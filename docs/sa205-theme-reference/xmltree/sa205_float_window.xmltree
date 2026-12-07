@@ -1,0 +1,13 @@
+N: android=http://schemas.android.com/apk/res/android (line=5)
+  N: app=http://schemas.android.com/apk/res-auto (line=5)
+    E: merge (line=5)
+      A: http://schemas.android.com/apk/res/android:layout_width(0x010100f4)=@0x7f060077
+      A: http://schemas.android.com/apk/res/android:layout_height(0x010100f5)=@0x7f060077
+        E: Button (line=15)
+          A: http://schemas.android.com/apk/res/android:id(0x010100d0)=@0x7f080061
+          A: http://schemas.android.com/apk/res/android:background(0x010100d4)=@0x7f070090
+          A: http://schemas.android.com/apk/res/android:layout_width(0x010100f4)=@0x7f060077
+          A: http://schemas.android.com/apk/res/android:layout_height(0x010100f5)=@0x7f060077
+          A: http://schemas.android.com/apk/res-auto:layout_constraintEnd_toEndOf(0x7f030113)=0
+          A: http://schemas.android.com/apk/res-auto:layout_constraintStart_toStartOf(0x7f030127)=0
+          A: http://schemas.android.com/apk/res-auto:layout_constraintTop_toTopOf(0x7f03012b)=0

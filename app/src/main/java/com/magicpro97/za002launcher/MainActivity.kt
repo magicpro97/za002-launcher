@@ -1,805 +1,552 @@
 package com.magicpro97.za002launcher
 
-import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.Typeface
+import android.content.IntentFilter
 import android.graphics.drawable.Drawable
-import android.location.Geocoder
-import android.location.LocationManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.text.Editable
-import android.text.InputType
-import android.text.TextUtils
-import android.text.TextWatcher
-import android.util.DisplayMetrics
-import android.util.TypedValue
-import android.view.Gravity
 import android.view.KeyEvent
-import android.view.View
-import android.view.ViewGroup
-import android.widget.EditText
-import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
-import androidx.core.view.WindowCompat
+import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.RecyclerView
-import org.json.JSONArray
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import java.text.Collator
+import kotlinx.coroutines.delay
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.roundToInt
 
-/**
- * Vehicle state as published on the CAN bus. Every field is nullable and null means
- * "this unit does not expose it"; the UI renders null as "--" so a missing signal can
- * never be mistaken for a live reading.
- */
-data class VehicleState(
-    val speedKph: Int? = null,
-    val gear: Char? = null,
-    val ready: Boolean? = null,
-    val odoKm: Int? = null,
-    val speedLimitKph: Int? = null,
-)
+/** One launcher activity with its icon already decoded. */
+private class AppEntry(val component: ComponentName, val label: String, val icon: Drawable)
 
-/** One seam for vehicle data: swap the implementation, the dashboard stays the same. */
-interface VehicleDataSource {
-    fun read(): VehicleState
+/** One of the 7 fixed dock slots; null component means the slot is empty. */
+private class Slot(val component: ComponentName?, val label: String, val icon: Drawable?)
+
+private val White = Color(0xFFF2FAFF)
+private val Dim = Color(0xFFB6C2CF)
+
+/** Reference geometry of the sa205 Home, straight from the mdpi-1600x720 dimens (dp == px). */
+private object G {
+    const val W = 1600
+    const val H = 720
+    const val STATUS = 60
+    const val TIME_X = 27; const val TIME_Y = 90; const val TIME_W = 754; const val TIME_H = 100
+    const val MEDIA_Y = 214; const val MEDIA_W = 754; const val MEDIA_H = 128
+    const val LOGO_Y = 366; const val LOGO_W = 754; const val LOGO_H = 128
+    const val NAVI_X = 873; const val NAVI_Y = 90; const val NAVI_W = 700; const val NAVI_H = 404
+    const val APPS_X = 27; const val APPS_Y = 518; const val APPS_W = 1278; const val APPS_H = 170
+    const val CELL_W = 157
+    const val ALLAPPS_RIGHT = 1265; const val ALLAPPS_W = 103
+    const val SWITCH_X = 1473; const val SWITCH_Y = 518; const val SWITCH_W = 100; const val SWITCH_H = 60
 }
 
 /**
- * ponytail: the ZA002 vendor stack owns the CAN bus (its launcher runs as uid.system), so a
- * normal app cannot read speed/gear/odometer. Every field stays null until this class is
- * replaced by a real reader (vendor SDK, ICU binder, or CarPropertyManager after
- * android.car access) - that replacement is the only code change wiring real data needs.
- */
-class AndroidVehicleDataSource(private val context: Context) : VehicleDataSource {
-    override fun read(): VehicleState = VehicleState()
-}
-
-/**
- * Home screen for the TMAS ZA002 cluster (1600x720, 240dpi).
+ * Home screen for the TMAS ZA002 cluster (1600x720, mdpi), built with Compose.
  *
- * Geometry, card order and artwork come from the vendor theme APK com.hcn.auto.theme.za01
- * (res/layout-port/layout_main.xml, copied to docs/za01-theme-reference/). Two columns, not
- * three: left = app row / media card / dock rail, right = FM radio / car status. Reference
- * values are the theme's 1280x720 dimensions, scaled to this panel at runtime.
+ * The skin that actually runs on the unit is com.hcn.auto.theme.sa205
+ * (persist.sys.launcher.theme.pkg), and its MainLayout.getLayoutResId() is R.layout.layout_main.
+ * Every rect below is that layout's mdpi-1600x720 dimen value, used as dp 1:1 - not a scale of
+ * the 1280x720 design - with the panel size read from getRealMetrics.
  */
 class MainActivity : AppCompatActivity() {
 
-    private data class AppEntry(val component: ComponentName, val label: String, val icon: Drawable)
-    private data class DockItem(val icon: Int, val label: String, val action: () -> Unit)
+    private var slots by mutableStateOf<List<Slot>>(emptyList())
+    private var windowOn by mutableStateOf(false)
 
-    private val bg = Color.parseColor("#02060C")
-    private val railBg = Color.parseColor("#061019")
-    private val ink = Color.parseColor("#F2FAFF")
-    private val dim = Color.parseColor("#8AA5B8")
-    private val accent = Color.parseColor("#37E8FD")
+    /** Slots live where the skin keeps them: SPUtils("app_list"), one entry per slot. */
+    private val prefs by lazy { getSharedPreferences("app_list", Context.MODE_PRIVATE) }
 
-    private val vehicle: VehicleDataSource = AndroidVehicleDataSource(this)
-    private var allApps: List<AppEntry> = emptyList()
-
-    private lateinit var overlay: View
-    private lateinit var searchField: EditText
-    private lateinit var appAdapter: AppAdapter
-    private lateinit var countView: TextView
-
-    private lateinit var clockView: TextView
-    private lateinit var cityView: TextView
-    private lateinit var tempView: TextView
-    private lateinit var speedView: TextView
-    private lateinit var odoView: TextView
-    private lateinit var readyView: TextView
-    private lateinit var gearChips: List<TextView>
-    private lateinit var dock: FrameLayout
-    private var dockExpanded = false
-    private var weatherRequested = false
-
-    private val ticker = Handler(Looper.getMainLooper())
-    private val tick = object : Runnable {
-        override fun run() {
-            updateClock()
-            renderVehicle()
-            ticker.postDelayed(this, 1000)
+    private val removedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            slots = resolveSlots()
         }
     }
-    private val clockFormat = DateTimeFormatter.ofPattern("HH:mm")
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-    /**
-     * Theme reference pixel -> this panel. The ZA01 design is a 1280x720 mdpi layout, so its
-     * numbers are dp; scaling by height keeps the card aspect the theme intends and leaves the
-     * extra width of a 20:9 panel to the app strip (the theme's DynamicAppRecyclerView scrolls).
-     *
-     * ponytail: real metrics, not resources.displayMetrics - the latter reports the window
-     * minus insets (680 of 720 here), which shrinks every card by 5% and leaves a dead band.
-     */
-    private fun ref(ref: Int) = (ref * panelHeight / 720f).toInt()
-
-    private val panelSize: Pair<Int, Int> by lazy {
-        val dm = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        windowManager.defaultDisplay.getRealMetrics(dm)
-        dm.widthPixels to dm.heightPixels
-    }
-    private val panelWidth: Int get() = panelSize.first
-    private val panelHeight: Int get() = panelSize.second
-
-    private fun frame(w: Int, h: Int, gravity: Int, l: Int = 0, t: Int = 0, r: Int = 0, b: Int = 0) =
-        FrameLayout.LayoutParams(w, h, gravity).apply {
-            leftMargin = l; topMargin = t; rightMargin = r; bottomMargin = b
-        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+        // android-edge-to-edge: enableEdgeToEdge() owns the decor-fits flags; the panel then
+        // hides the bars outright because it is a fixed 1600x720 dashboard.
+        enableEdgeToEdge()
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
 
-        allApps = loadApps(readStringArray("hidden.json").toSet())
-        overlay = buildAppOverlay().apply { visibility = View.GONE }
-
-        val root = FrameLayout(this).apply { setBackgroundColor(bg) }
-        root.addView(
-            buildHome(),
-            frame(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP)
+        slots = resolveSlots()
+        ContextCompat.registerReceiver(
+            this, removedReceiver, IntentFilter(Intent.ACTION_PACKAGE_REMOVED).apply {
+                addDataScheme("package")
+            }, ContextCompat.RECEIVER_NOT_EXPORTED
         )
-        root.addView(
-            overlay,
-            frame(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP)
-        )
-        setContentView(root)
 
-        updateClock()
-        renderVehicle()
-        ticker.post(tick)
-        askForLocationOnce()
-    }
+        setContent {
+            val clock by produceState("--:--" to "--") {
+                val timeFmt = DateTimeFormatter.ofPattern("HH:mm")
+                val dateFmt = DateTimeFormatter.ofPattern("yyyy/MM/dd", Locale.US)
+                val dayFmt = DateTimeFormatter.ofPattern("EEEE", Locale("vi", "VN"))
+                while (true) {
+                    val now = LocalDateTime.now()
+                    value = now.format(timeFmt) to "${now.format(dateFmt)}  ${now.format(dayFmt)}"
+                    delay(1000)
+                }
+            }
 
-    override fun onResume() {
-        super.onResume()
-        updateClock()
-        renderVehicle()
+            Home(
+                clock = clock,
+                slots = slots,
+                windowOn = windowOn,
+                onToggleWindow = { windowOn = !windowOn },
+                onLaunch = ::launch,
+                onAssign = { index, entry ->
+                    prefs.edit()
+                        .putString("slot$index", "${entry.component.packageName}/${entry.component.className}")
+                        .apply()
+                    slots = resolveSlots()
+                },
+                onMediaKey = ::mediaKey,
+                onPackage = ::openPackage,
+                onMaps = ::openMaps,
+            )
+        }
     }
 
     override fun onDestroy() {
-        ticker.removeCallbacks(tick)
+        unregisterReceiver(removedReceiver)
         super.onDestroy()
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (overlay.visibility == View.VISIBLE) hideOverlay() else super.onBackPressed()
+    // ---------------------------------------------------------------- layout_main (sa205)
+
+    @Composable
+    private fun Home(
+        clock: Pair<String, String>,
+        slots: List<Slot>,
+        windowOn: Boolean,
+        onToggleWindow: () -> Unit,
+        onLaunch: (ComponentName) -> Unit,
+        onAssign: (Int, AppEntry) -> Unit,
+        onMediaKey: (Int) -> Unit,
+        onPackage: (String, String) -> Unit,
+        onMaps: () -> Unit,
+    ) {
+        var pickSlot by remember { mutableStateOf<Int?>(null) }
+        var pickApp by remember { mutableStateOf(false) }
+        var pickWindow by remember { mutableStateOf(false) }
+
+        Box(Modifier.fillMaxSize()) {
+            Image(
+                painterResource(R.drawable.car_home_wallpaper), null,
+                Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds
+            )
+            TimeCard(clock, Modifier.at(G.TIME_X, G.TIME_Y, G.TIME_W, G.TIME_H))
+            MediaCard(onMediaKey, Modifier.at(G.TIME_X, G.MEDIA_Y, G.MEDIA_W, G.MEDIA_H))
+            LogoCard(Modifier.at(G.TIME_X, G.LOGO_Y, G.LOGO_W, G.LOGO_H))
+            NaviCard(onClick = { pickWindow = true }, Modifier.at(G.NAVI_X, G.NAVI_Y, G.NAVI_W, G.NAVI_H))
+            AppStrip(
+                slots = slots,
+                onLaunch = onLaunch,
+                onLongPress = { pickSlot = it },
+                modifier = Modifier.at(G.APPS_X, G.APPS_Y, G.APPS_W, G.APPS_H),
+            )
+            AllAppsButton(
+                onClick = { pickApp = true },
+                modifier = Modifier.at(G.ALLAPPS_RIGHT - G.ALLAPPS_W, G.APPS_Y, G.ALLAPPS_W, G.APPS_H),
+            )
+            SwitchCard(windowOn, onToggleWindow, Modifier.at(G.SWITCH_X, G.SWITCH_Y, G.SWITCH_W, G.SWITCH_H))
+        }
+
+        if (pickApp) {
+            AppPicker(allApps(), onPick = { onLaunch(it.component) }, onClose = { pickApp = false })
+        }
+        pickSlot?.let { index ->
+            val taken = slots.mapNotNull { it.component }
+            AppPicker(
+                apps = allApps().filterNot { it.component in taken },
+                onPick = { entry -> onAssign(index, entry); pickSlot = null },
+                onClose = { pickSlot = null },
+            )
+        }
+        if (pickWindow) {
+            WindowPicker(onMaps, onPackage) { pickWindow = false }
+        }
+        BackHandler(enabled = pickApp || pickSlot != null || pickWindow) {
+            pickApp = false; pickSlot = null; pickWindow = false
+        }
     }
 
-    // ---------------------------------------------------------------- layout_main
+    /** Compose Preview for the migrated screen (migration skill step 7). */
+    @Preview(name = "sa205 Home 1600x720", widthDp = 1600, heightDp = 720, showBackground = true)
+    @Composable
+    private fun HomePreview() {
+        Home(
+            clock = "18:20" to "2026/12/07  Thứ Hai",
+            slots = List(7) { Slot(null, "", null) },
+            windowOn = false,
+            onToggleWindow = {},
+            onLaunch = {},
+            onAssign = { _, _ -> },
+            onMediaKey = {},
+            onPackage = { _, _ -> },
+            onMaps = {},
+        )
+    }
+
+    private fun Modifier.at(x: Int, y: Int, w: Int, h: Int) =
+        this.offset(x.dp, y.dp).size(w.dp, h.dp)
+
+    /** sa205_card_time: hh:mm 90sp + yyyy/MM/dd and weekday 26sp. */
+    @Composable
+    private fun TimeCard(clock: Pair<String, String>, modifier: Modifier) {
+        Box(modifier.semantics { contentDescription = "card:time" }) {
+            Image(
+                painterResource(R.drawable.sa205_time_bg_n), null,
+                Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds
+            )
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.width(40.dp))
+                Text(
+                    clock.first, color = White, fontSize = 90.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.width(40.dp))
+                Text(clock.second, color = White, fontSize = 26.sp, maxLines = 1)
+            }
+        }
+    }
+
+    /** sa205_card_media: cover 110, title/artist 20sp, progress 500x6, pre/play/next 60. */
+    @Composable
+    private fun MediaCard(onMediaKey: (Int) -> Unit, modifier: Modifier) {
+        Box(modifier.semantics { contentDescription = "card:media" }) {
+            Image(
+                painterResource(R.drawable.sa205_media_bg_n), null,
+                Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds
+            )
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = 40.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(
+                    painterResource(R.drawable.sa205_icon_media_cover_n), null,
+                    Modifier.size(110.dp)
+                )
+                Column(Modifier.padding(start = 44.dp).widthIn(max = 500.dp)) {
+                    // ponytail: no media session is wired to the vendor player yet, so the
+                    // metadata slot stays honest instead of inventing a track.
+                    Text(
+                        "--", color = White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text("--", color = Dim, fontSize = 20.sp, maxLines = 1)
+                    Box(
+                        Modifier.padding(top = 4.dp).width(500.dp).height(6.dp)
+                            .background(Color(0x33FFFFFF), RoundedCornerShape(3.dp))
+                    ) {
+                        Image(
+                            painterResource(R.drawable.sa205_progress_n), null,
+                            Modifier.fillMaxWidth(0f), contentScale = ContentScale.FillBounds
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MediaButton(R.drawable.sa205_icon_pre_n, "Bài trước") {
+                        onMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    MediaButton(R.drawable.sa205_icon_play_n, "Phát / tạm dừng") {
+                        onMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    MediaButton(R.drawable.sa205_icon_next_n, "Bài sau") {
+                        onMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun MediaButton(icon: Int, label: String, onClick: () -> Unit) {
+        Box(Modifier.size(60.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+            Image(painterResource(icon), label, Modifier.size(60.dp))
+        }
+    }
+
+    /** sa205_card_logo: background art only. */
+    @Composable
+    private fun LogoCard(modifier: Modifier) {
+        Box(modifier.semantics { contentDescription = "card:logo" }) {
+            Image(
+                painterResource(R.drawable.sa205_logo_bg_n), null,
+                Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds
+            )
+        }
+    }
 
     /**
-     * res/layout/layout_main.xml (landscape): DockCard fills the left edge below the status
-     * strip; then car status on top, radio under it, media card right of the car status and
-     * app row right of the radio, bottom-aligned with it. Reference size is 1280x720.
+     * sa205_card_navi: bg art + a 586x323 freeform ImageView that the skin fills at runtime with
+     * a window snapshot. There is no static source for it in the APK, so the card shows the art
+     * only and the tap opens the window picker, as BaseNavigationCard does.
      */
-    private fun buildHome(): View {
-        val width = panelWidth
-        val dockW = ref(110)
-        val carLeft = dockW + ref(16)
-        val carTop = ref(75)
-        val carW = ref(744)
-        val carH = ref(438)
-        val radioTop = carTop + carH
-        val radioW = ref(504)
-        // layout_main pins the radio to the parent bottom as well as under the car card, so it
-        // absorbs the leftover band instead of leaving a strip of wallpaper under it.
-        val radioBottom = ref(720)
-        val appsH = ref(137)
-        val appsLeft = carLeft + radioW
-        val appsTop = radioBottom - appsH
-        val mediaLeft = carLeft + carW + ref(16)
-        val mediaW = ref(352)
-        val mediaH = ref(440)
-
-        val root = FrameLayout(this).apply { setBackgroundColor(bg) }
-        root.addView(
-            buildStatusBar(),
-            frame(ViewGroup.LayoutParams.MATCH_PARENT, ref(60), Gravity.TOP)
-        )
-        dock = buildDock().also { it.contentDescription = "card:dock" }
-        root.addView(dock, frame(dockW, ref(720) - ref(60), Gravity.TOP or Gravity.START, 0, ref(60)))
-        val car = buildCarStatusCard().also { it.contentDescription = "card:car" }
-        root.addView(car, frame(carW, carH, Gravity.TOP or Gravity.START, carLeft, carTop))
-        val media = buildMediaCard().also { it.contentDescription = "card:media" }
-        root.addView(media, frame(mediaW, mediaH, Gravity.TOP or Gravity.START, mediaLeft, carTop))
-        val radio = buildRadioCard().also { it.contentDescription = "card:radio" }
-        root.addView(radio, frame(radioW, radioBottom - radioTop, Gravity.TOP or Gravity.START, carLeft, radioTop))
-        // The app strip owns the rest of the width and scrolls, like the theme's recycler.
-        val apps = buildAppCard().also { it.contentDescription = "card:apps" }
-        root.addView(apps, frame(width - appsLeft, appsH, Gravity.TOP or Gravity.START, appsLeft, appsTop))
-        return root
-    }
-
-    /** Top strip: weather + city, clock, A/C placeholder, app search. */
-    private fun buildStatusBar(): View {
-        tempView = TextView(this).apply {
-            text = "--°C"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(ink)
-        }
-        cityView = TextView(this).apply {
-            text = "—"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(dim)
-            maxLines = 1
-            maxWidth = dp(170)
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        clockView = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(ink)
-        }
-
-        val left = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(glyph(R.drawable.icon_weather_n, 26))
-            addView(cityView, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(8) })
-            addView(tempView, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(8) })
-            addView(clockView, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(18) })
-        }
-        val acChip = TextView(this).apply {
-            // ponytail: HVAC state sits behind the vendor CAN service; slot shown, value is not.
-            text = "A/C  --°   ❄ --"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(dim)
-            setBackgroundResource(R.drawable.chip_bg)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-        }
-        val search = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundResource(R.drawable.chip_bg)
-            setPadding(dp(10), dp(8), dp(12), dp(8))
-            isClickable = true
-            setOnClickListener { showOverlay(true) }
-            addView(glyph(R.drawable.btn_search_n, 16))
-            addView(TextView(this@MainActivity).apply {
-                text = "Tìm kiếm"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(dim)
-                setPadding(dp(8), 0, 0, 0)
-            })
-        }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(railBg)
-            setPadding(dp(14), 0, dp(14), 0)
-            addView(left)
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(acChip)
-            addView(search, LinearLayout.LayoutParams(dp(190), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(12)
-            })
-        }
-    }
-
-    // ---------------------------------------------------------------- card: apps
-
-    /** za01_card_app: apps_bg strip + horizontal row of launcher icons (names hidden). */
-    private fun buildAppCard(): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), 0, dp(12), 0)
-        }
-        allApps.take(8).forEach { entry ->
-            row.addView(appCell(entry), LinearLayout.LayoutParams(dp(60), ViewGroup.LayoutParams.MATCH_PARENT).apply {
-                marginEnd = dp(8)
-            })
-        }
-        row.addView(appCell(null), LinearLayout.LayoutParams(dp(60), ViewGroup.LayoutParams.MATCH_PARENT))
-
-        return FrameLayout(this).apply {
-            setBackgroundResource(R.drawable.apps_bg)
-            addView(HorizontalScrollView(this@MainActivity).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(row)
-            }, frame(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP
-            ))
-        }
-    }
-
-    /** Icon-only cell like za01_item_app (the theme hides the name TextView). */
-    private fun appCell(entry: AppEntry?): View = FrameLayout(this).apply {
-        isClickable = true
-        contentDescription = entry?.label ?: "Tất cả ứng dụng"
-        setOnClickListener { if (entry == null) showOverlay(false) else launch(entry.component) }
-        addView(
-            if (entry == null) glyph(R.drawable.left_icon_apps_n, 40)
-            else ImageView(this@MainActivity).apply {
-                setImageDrawable(entry.icon)
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
-            },
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER
+    @Composable
+    private fun NaviCard(onClick: () -> Unit, modifier: Modifier) {
+        Box(modifier.semantics { contentDescription = "card:navi" }.clickable(onClick = onClick)) {
+            Image(
+                painterResource(R.drawable.sa205_navi_bg_n), null,
+                Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds
             )
-        )
-    }
-
-    // ---------------------------------------------------------------- card: media
-
-    /** za01_card_media: cover art, title/artist, 202x10dp progress, prev/play/next. */
-    private fun buildMediaCard(): View {
-        val cover = ImageView(this).apply {
-            setImageResource(R.drawable.music_cover)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-        }
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(12), dp(14), dp(12), dp(12))
-            addView(cover, LinearLayout.LayoutParams(dp(96), dp(96)))
-            addView(TextView(this@MainActivity).apply {
-                text = "Nhạc & video"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-                setTextColor(ink)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) })
-            addView(TextView(this@MainActivity).apply {
-                text = "Chạm nút phát để điều khiển ứng dụng đang chạy"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(dim)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(2) })
-            addView(ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
-                max = 100
-                progress = 0
-                progressDrawable = ContextCompat.getDrawable(this@MainActivity, R.drawable.seek_drawable)
-                minimumHeight = dp(10)
-            }, LinearLayout.LayoutParams(dp(202), dp(10)).apply { topMargin = dp(12) })
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 0, 1f))
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                addView(transport(R.drawable.btn_pre_n, "Bài trước", 38) {
-                    mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-                })
-                addView(transport(R.drawable.btn_play_n, "Phát / tạm dừng", 56) {
-                    mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-                }, LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginStart = dp(22); marginEnd = dp(22) })
-                addView(transport(R.drawable.btn_next_n, "Bài sau", 38) {
-                    mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
-                })
-            }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
-        }
-        return FrameLayout(this).apply {
-            setBackgroundResource(R.drawable.music_bg_n)
-            addView(column, frame(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP))
         }
     }
 
-    private fun transport(iconRes: Int, label: String, sizeDp: Int, onClick: () -> Unit) =
-        FrameLayout(this).apply {
-            isClickable = true
-            contentDescription = label
-            setOnClickListener { onClick() }
-            addView(glyph(iconRes, sizeDp), FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER
-            ))
-            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
-        }
-
-    // ---------------------------------------------------------------- card: radio
-
-    /** za01_card_radio: FM frequency 44sp + MHz + prev/next. */
-    private fun buildRadioCard(): View {
-        val freq = TextView(this).apply {
-            text = "--.-"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 44f)
-            typeface = Typeface.create("sans-serif-light", Typeface.BOLD)
-            setTextColor(ink)
-            includeFontPadding = false
-        }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(24), 0, dp(18), 0)
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(TextView(this@MainActivity).apply {
-                    text = "FM"
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    letterSpacing = 0.16f
-                    setTextColor(dim)
-                })
-                addView(LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.BOTTOM
-                    addView(freq)
-                    addView(TextView(this@MainActivity).apply {
-                        text = "MHz"
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-                        setTextColor(dim)
-                        setPadding(dp(8), 0, 0, dp(6))
-                    })
-                })
-            })
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(transport(R.drawable.btn_pre_n, "Kênh trước", 32) { radioStep(false) })
-            addView(transport(R.drawable.btn_next_n, "Kênh sau", 32) { radioStep(true) },
-                LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(14) })
-        }
-        return FrameLayout(this).apply {
-            setBackgroundResource(R.drawable.radio_bg_n)
-            isClickable = true
-            setOnClickListener { openPackage("com.hcn.autoradio", "Radio FM") }
-            addView(content, frame(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP))
-        }
-    }
-
-    private fun radioStep(next: Boolean) {
-        // ponytail: no radio tuner API is exposed to apps; fall back to the transport keys the
-        // vendor radio service listens for, and say so instead of pretending a station changed.
-        mediaKey(if (next) KeyEvent.KEYCODE_MEDIA_NEXT else KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-        toast("Radio do dịch vụ nhà máy điều khiển")
-    }
-
-    // ---------------------------------------------------------------- card: car status
-
-    /** za01_card_carstatus: navi_bg_n + big speed + car image, gear/READY/ODO placeholders. */
-    private fun buildCarStatusCard(): View {
-        speedView = TextView(this).apply {
-            text = "--"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 76f)
-            typeface = Typeface.create("sans-serif-light", Typeface.BOLD)
-            setTextColor(ink)
-            includeFontPadding = false
-            // The car graphic fills the card, so the number needs its own plate to stay legible.
-            setBackgroundResource(R.drawable.chip_bg)
-            setPadding(dp(10), dp(2), dp(10), dp(6))
-        }
-        gearChips = listOf('P', 'R', 'N', 'D').map { g ->
-            TextView(this).apply {
-                text = g.toString()
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(dim)
-                gravity = Gravity.CENTER
-                setBackgroundResource(R.drawable.chip_bg)
-            }
-        }
-        readyView = TextView(this).apply {
-            text = "READY"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(dim)
-            setBackgroundResource(R.drawable.chip_bg)
-            setPadding(dp(9), dp(4), dp(9), dp(4))
-        }
-        odoView = TextView(this).apply {
-            text = "ODO -- km"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(dim)
-        }
-
-        val topRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.BOTTOM
-            addView(speedView)
-            addView(TextView(this@MainActivity).apply {
-                text = "km/h"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-                setTextColor(dim)
-                setPadding(dp(6), 0, 0, dp(10))
-            })
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(TextView(this@MainActivity).apply {
-                    text = "Số"
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                    setTextColor(dim)
-                })
-                gearChips.forEach { chip ->
-                    addView(chip, LinearLayout.LayoutParams(dp(26), dp(22)).apply { marginStart = dp(5) })
+    /** sa205_card_dock_override: 7 fixed slots, 157 wide, icon 90 + name 24sp. */
+    @Composable
+    @OptIn(ExperimentalFoundationApi::class)
+    private fun AppStrip(
+        slots: List<Slot>,
+        onLaunch: (ComponentName) -> Unit,
+        onLongPress: (Int) -> Unit,
+        modifier: Modifier,
+    ) {
+        Box(modifier.semantics { contentDescription = "card:apps" }) {
+            Image(
+                painterResource(R.drawable.sa205_apps_bg), null,
+                Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds
+            )
+            Row(Modifier.fillMaxSize().padding(start = 10.dp, top = 20.dp)) {
+                slots.forEachIndexed { index, slot ->
+                    Column(
+                        Modifier.width(G.CELL_W.dp).fillMaxHeight()
+                            .semantics { contentDescription = "slot:$index" }
+                            .combinedClickable(
+                                onClick = { slot.component?.let(onLaunch) },
+                                onLongClick = { onLongPress(index) },
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        val icon = slot.icon
+                        if (icon == null) {
+                            Image(
+                                painterResource(R.drawable.icon_background_o), null,
+                                Modifier.size(90.dp)
+                            )
+                        } else {
+                            val bitmap = remember(slot) { icon.toBitmap().asImageBitmap() }
+                            Image(bitmap, slot.label, Modifier.size(90.dp))
+                        }
+                        Text(
+                            slot.label, color = White, fontSize = 24.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 15.dp).width(150.dp),
+                        )
+                    }
                 }
-            }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(14) })
-        }
-
-        val bottomRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(readyView)
-            addView(odoView, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(10) })
-            addView(TextView(this@MainActivity).apply {
-                text = "CAN: --"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
-                setTextColor(Color.parseColor("#5E7A8C"))
-            }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(10) })
-        }
-
-        return FrameLayout(this).apply {
-            setBackgroundResource(R.drawable.navi_bg_n)
-            addView(ImageView(this@MainActivity).apply {
-                setImageResource(R.drawable.navi_car)
-                scaleType = ImageView.ScaleType.CENTER_CROP
-            }, frame(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.BOTTOM))
-            addView(topRow, frame(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.START, dp(14), dp(6), dp(14), 0
-            ))
-            addView(bottomRow, frame(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.START, dp(14), 0, dp(14), dp(8)
-            ))
+            }
         }
     }
 
-    // ---------------------------------------------------------------- card: dock rail
-
-    /** za01_card_overlay_dock: collapsed left_bg rail, expands to leftopen_bg with more actions. */
-    private fun buildDock(): FrameLayout = FrameLayout(this).also { fillDock(it) }
-
-    private fun fillDock(rail: FrameLayout) {
-        rail.removeAllViews()
-        rail.setBackgroundResource(if (dockExpanded) R.drawable.leftopen_bg else R.drawable.left_bg)
-        val items = if (dockExpanded) listOf(
-            DockItem(R.drawable.leftopen_icon_navi_n, "Bản đồ") { openMaps() },
-            DockItem(R.drawable.leftopen_icon_dvr_n, "Camera hành trình") {
-                openPackage("com.hcn.dvr", "Camera hành trình")
-            },
-            DockItem(R.drawable.leftopen_icon_video_n, "Video") {
-                openPackage("com.google.android.youtube", "YouTube")
-            },
-            DockItem(R.drawable.leftopen_icon_speed_n, "Tốc độ") { openMaps() },
-            DockItem(R.drawable.leftopen_icon_youtube_n, "YouTube") {
-                openPackage("com.google.android.youtube", "YouTube")
-            },
-            DockItem(R.drawable.leftopen_icon_more_n, "Thu gọn") { toggleDock() },
-        ) else listOf(
-            DockItem(R.drawable.left_icon_setting_n, "Cài đặt") {
-                openPackage("com.android.settings", "Cài đặt")
-            },
-            DockItem(R.drawable.left_icon_navi_n, "Bản đồ") { openMaps() },
-            DockItem(R.drawable.left_icon_apps_n, "Ứng dụng") { showOverlay(false) },
-            DockItem(R.drawable.left_icon_more_n, "Mở rộng") { toggleDock() },
-        )
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(6), 0, dp(6))
-        }
-        items.forEach { item ->
-            column.addView(FrameLayout(this).apply {
-                isClickable = true
-                contentDescription = item.label
-                setOnClickListener { item.action() }
-                addView(glyph(item.icon, 38), FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER
-                ))
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        }
-        rail.addView(column, frame(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP
-        ))
-    }
-
-    private fun toggleDock() {
-        dockExpanded = !dockExpanded
-        fillDock(dock)
-    }
-
-    // ---------------------------------------------------------------- app overlay
-
-    private fun buildAppOverlay(): View {
-        searchField = EditText(this).apply {
-            hint = "Tìm ứng dụng"
-            setTextColor(ink)
-            setHintTextColor(dim)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setBackgroundResource(R.drawable.chip_bg)
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            inputType = InputType.TYPE_CLASS_TEXT
-            maxLines = 1
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) =
-                    filterApps(s?.toString().orEmpty())
-
-                override fun afterTextChanged(s: Editable?) {}
-            })
-        }
-        countView = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTextColor(dim)
-        }
-        appAdapter = AppAdapter(allApps) { launch(it); hideOverlay() }
-
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#F202060C"))
-            setPadding(dp(18), dp(10), dp(18), dp(10))
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(TextView(this@MainActivity).apply {
-                    text = "‹ Quay lại"
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    setTextColor(dim)
-                    setPadding(dp(4), dp(8), dp(12), dp(8))
-                    isClickable = true
-                    setOnClickListener { hideOverlay() }
-                })
-                addView(searchField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(countView, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = dp(12) })
-            })
-            addView(RecyclerView(this@MainActivity).apply {
-                layoutManager = GridLayoutManager(this@MainActivity, 6)
-                adapter = appAdapter
-                setPadding(0, dp(12), 0, 0)
-                clipToPadding = false
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        }
-    }
-
-    private fun showOverlay(focusSearch: Boolean) {
-        overlay.visibility = View.VISIBLE
-        searchField.setText("")
-        filterApps("")
-        if (focusSearch) searchField.requestFocus() else searchField.clearFocus()
-    }
-
-    private fun hideOverlay() {
-        overlay.visibility = View.GONE
-    }
-
-    private fun filterApps(q: String) {
-        val query = q.trim().lowercase(Locale("vi", "VN"))
-        val list = if (query.isEmpty()) allApps
-        else allApps.filter { it.label.lowercase(Locale("vi", "VN")).contains(query) }
-        appAdapter.submit(list)
-        countView.text = "${list.size} ứng dụng"
-    }
-
-    // ---------------------------------------------------------------- rendering
-
-    private fun updateClock() {
-        if (::clockView.isInitialized) clockView.text = LocalDateTime.now().format(clockFormat)
-    }
-
-    private fun renderVehicle() {
-        val s = vehicle.read()
-        if (!::speedView.isInitialized) return
-        speedView.text = s.speedKph?.toString() ?: "--"
-        odoView.text = if (s.odoKm != null) "ODO ${s.odoKm} km" else "ODO -- km"
-        readyView.text = if (s.ready == false) "OFF" else "READY"
-        readyView.setTextColor(if (s.ready == true) accent else dim)
-        gearChips.forEach { chip ->
-            val on = s.gear != null && chip.text[0] == s.gear
-            chip.setTextColor(if (on) accent else dim)
-        }
-    }
-
-    // ---------------------------------------------------------------- weather + location
-
-    private fun askForLocationOnce() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
-            == PackageManager.PERMISSION_GRANTED
+    /** sa205_card_apps: 90x90 button + label, right edge at app container end - 40. */
+    @Composable
+    private fun AllAppsButton(onClick: () -> Unit, modifier: Modifier) {
+        Column(
+            modifier.semantics { contentDescription = "card:allapps" }.clickable(onClick = onClick),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            refreshWeather()
-        } else {
-            requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION), 1)
+            Image(painterResource(R.drawable.sa205_icon_apps_n), "Tất cả ứng dụng", Modifier.size(90.dp))
+            Text(
+                "Ứng dụng", color = White, fontSize = 24.sp, maxLines = 1,
+                modifier = Modifier.padding(top = 15.dp),
+            )
         }
     }
 
-    override fun onRequestPermissionsResult(code: Int, perms: Array<String>, results: IntArray) {
-        super.onRequestPermissionsResult(code, perms, results)
-        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) refreshWeather()
-    }
-
-    /** Real fix -> city name + current temperature from open-meteo (free, no API key). */
-    private fun refreshWeather() {
-        if (weatherRequested) return
-        weatherRequested = true
-        Thread {
-            val loc = try {
-                val lm = getSystemService(LocationManager::class.java)
-                lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                    ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            } catch (e: SecurityException) {
-                null
-            } ?: return@Thread
-
-            val city = try {
-                @Suppress("DEPRECATION")
-                Geocoder(this, Locale("vi", "VN"))
-                    .getFromLocation(loc.latitude, loc.longitude, 1)
-                    ?.firstOrNull()
-                    ?.locality
-            } catch (e: Exception) {
-                null
-            }
-            val temp = try {
-                fetchTemperature(loc.latitude, loc.longitude)
-            } catch (e: Exception) {
-                null
-            }
-            runOnUiThread {
-                cityView.text = city ?: "—"
-                tempView.text = temp?.let { "${it.roundToInt()}°C" } ?: "--°C"
-            }
-        }.start()
-    }
-
-    private fun fetchTemperature(lat: Double, lon: Double): Double? {
-        val url = URL(
-            "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current_weather=true"
-        )
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            connectTimeout = 4000
-            readTimeout = 4000
-        }
-        return try {
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            JSONObject(body).getJSONObject("current_weather").getDouble("temperature")
-        } finally {
-            conn.disconnect()
+    /** sa205_card_switch: 100x60 toggle + "Window" label. */
+    @Composable
+    private fun SwitchCard(on: Boolean, onToggle: () -> Unit, modifier: Modifier) {
+        Column(
+            modifier.semantics { contentDescription = "card:switch" }.clickable(onClick = onToggle),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Image(
+                painterResource(if (on) R.drawable.sa205_switch_on else R.drawable.sa205_switch_off),
+                if (on) "Window bật" else "Window tắt",
+                Modifier.size(G.SWITCH_W.dp, G.SWITCH_H.dp),
+            )
+            Text("Window", color = White, fontSize = 24.sp, maxLines = 1)
         }
     }
 
-    // ---------------------------------------------------------------- actions
+    // ---------------------------------------------------------------- dialogs
+
+    /** sa205_card_dialog: 506x207 pop box with the three window sources. */
+    @Composable
+    private fun WindowPicker(onMaps: () -> Unit, onPackage: (String, String) -> Unit, onClose: () -> Unit) {
+        Dialog(
+            onDismissRequest = onClose,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            Box(Modifier.size(506.dp, 207.dp)) {
+                Image(
+                    painterResource(R.drawable.sa205_pop_box_bg), null,
+                    Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds
+                )
+                Row(
+                    Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WindowButton(R.drawable.sa205_window_icon_navi_n, "Bản đồ") { onMaps(); onClose() }
+                    WindowButton(R.drawable.sa205_window_icon_dvr_n, "Camera hành trình") {
+                        onPackage("com.hcn.dvr", "Camera hành trình"); onClose()
+                    }
+                    WindowButton(R.drawable.sa205_window_icon_video_n, "Video") {
+                        onPackage("com.google.android.youtube", "YouTube"); onClose()
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun WindowButton(icon: Int, label: String, onClick: () -> Unit) {
+        Column(
+            Modifier.clickable(onClick = onClick),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Image(painterResource(icon), label, Modifier.size(126.dp))
+            Text(label, color = White, fontSize = 16.sp, maxLines = 1)
+        }
+    }
+
+    /** Single-choice list of installed apps, used both to assign a slot and to launch one. */
+    @Composable
+    private fun AppPicker(
+        apps: List<AppEntry>,
+        onPick: (AppEntry) -> Unit,
+        onClose: () -> Unit,
+    ) {
+        Dialog(
+            onDismissRequest = onClose,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            Column(
+                Modifier.size(506.dp, 500.dp)
+                    .background(Color(0xEE0B1A26), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Chọn ứng dụng", color = White, fontSize = 22.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "✕", color = Dim, fontSize = 20.sp,
+                        modifier = Modifier.clickable(onClick = onClose).padding(12.dp),
+                    )
+                }
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp)) {
+                    items(apps, key = { it.component.flattenToString() }) { entry ->
+                        val bitmap = remember(entry) { entry.icon.toBitmap().asImageBitmap() }
+                        Row(
+                            Modifier.fillMaxWidth().height(60.dp)
+                                .clickable { onPick(entry); onClose() },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Image(bitmap, entry.label, Modifier.size(44.dp))
+                            Text(
+                                entry.label, color = White, fontSize = 20.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 14.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- data
+
+    private fun allApps(): List<AppEntry> = installedApps(this)
+
+    private fun resolveSlots(): List<Slot> {
+        val pm = packageManager
+        return (0 until SLOTS).map { i ->
+            val stored = prefs.getString("slot$i", DEFAULT_SLOTS[i]) ?: DEFAULT_SLOTS[i]
+            val component = parseComponent(stored)
+            val info = component?.let {
+                pm.resolveActivity(
+                    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(it), 0
+                )
+            }
+            if (component == null || info == null) Slot(null, "", null)
+            else Slot(component, info.loadLabel(pm).toString(), info.loadIcon(pm))
+        }
+    }
+
+    private fun parseComponent(value: String): ComponentName? {
+        if (value.isBlank() || !value.contains('/')) return null
+        val pkg = value.substringBefore('/')
+        val cls = value.substringAfter('/')
+        return ComponentName(pkg, if (cls.startsWith(".")) pkg + cls else cls)
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     private fun mediaKey(code: Int) {
         val am = getSystemService(AudioManager::class.java) ?: return
@@ -808,40 +555,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openMaps() {
-        open(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=")), "Google Maps")
-    }
-
-    private fun open(intent: Intent, what: String) {
         try {
-            startActivity(intent)
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=")))
         } catch (e: ActivityNotFoundException) {
-            toast("Không mở được $what")
-        } catch (e: SecurityException) {
-            toast("Không có quyền mở $what")
+            toast("Không mở được Google Maps")
         }
     }
 
     private fun openPackage(pkg: String, label: String) {
-        val component = resolveComponent(pkg) ?: run {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg)
+        val info = packageManager.queryIntentActivities(intent, 0).firstOrNull()?.activityInfo
+        if (info == null) {
             toast("Chưa cài $label")
             return
         }
-        try {
-            startActivity(
-                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(component)
-            )
-        } catch (e: ActivityNotFoundException) {
-            toast("Không mở được $label")
-        } catch (e: SecurityException) {
-            toast("Không có quyền mở $label")
-        }
-    }
-
-    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-
-    private fun glyph(res: Int, sizeDp: Int) = ImageView(this).apply {
-        setImageResource(res)
-        layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        launch(ComponentName(info.packageName, info.name))
     }
 
     private fun launch(component: ComponentName) {
@@ -856,94 +584,38 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---------------------------------------------------------------- data
+    private companion object {
+        const val SLOTS = 7
 
-    private fun loadApps(hidden: Set<String>): List<AppEntry> {
-        val pm = packageManager
-        val collator = Collator.getInstance(Locale("vi", "VN")).apply { strength = Collator.PRIMARY }
-        val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        // ponytail: no icon cache; the unit ships a few dozen packages and loadIcon is fast enough.
-        return pm.queryIntentActivities(query, 0)
-            .asSequence()
-            .filter { it.activityInfo.packageName != packageName && it.activityInfo.packageName !in hidden }
-            .map {
-                val info = it.activityInfo
-                AppEntry(
-                    ComponentName(info.packageName, info.name),
-                    it.loadLabel(pm).toString().ifBlank { info.packageName },
-                    it.loadIcon(pm)
-                )
-            }
-            .sortedWith(compareBy(collator) { it.label })
-            .toList()
-    }
+        /** sa205 AppCard defaults; an empty string is an empty slot. */
+        val DEFAULT_SLOTS = listOf(
+            "com.hcn.autoradio/com.hcn.autoradio.RadioMain",
+            "com.hcn.AutoMediaPlayer/com.hcn.AutoMediaPlayer.MusicPlayerUiActivity",
+            "com.autochips.bluetooth/com.autochips.bluetooth.MainBluetoothActivity",
+            "com.google.android.apps.maps/com.google.android.maps.MapsActivity",
+            "com.autochips.bluetooth/com.autochips.bluetooth.BtMusicActivity",
+            "com.hcn.AutoMediaPlayer/com.hcn.AutoMediaPlayer.VideoPlayerUiActivity",
+            "com.android.settings/com.android.settings.Settings",
+        )
 
-    private fun resolveComponent(pkg: String): ComponentName? {
-        if (pkg.isBlank()) return null
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg)
-        val info = packageManager.queryIntentActivities(intent, 0).firstOrNull()?.activityInfo
-            ?: return null
-        return ComponentName(info.packageName, info.name)
-    }
-
-    private fun readStringArray(name: String): List<String> {
-        val array = try {
-            JSONArray(assets.open(name).bufferedReader().use { it.readText() })
-        } catch (e: Exception) {
-            JSONArray()
+        fun installedApps(context: Context): List<AppEntry> {
+            val pm = context.packageManager
+            val collator = java.text.Collator.getInstance(Locale("vi", "VN"))
+                .apply { strength = java.text.Collator.PRIMARY }
+            return pm.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+            ).asSequence()
+                .filter { it.activityInfo.packageName != context.packageName }
+                .map {
+                    val info = it.activityInfo
+                    AppEntry(
+                        ComponentName(info.packageName, info.name),
+                        it.loadLabel(pm).toString().ifBlank { info.packageName },
+                        it.loadIcon(pm),
+                    )
+                }
+                .sortedWith(compareBy(collator) { it.label })
+                .toList()
         }
-        return (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
-    }
-
-    private class AppAdapter(
-        private var items: List<AppEntry>,
-        private val onClick: (ComponentName) -> Unit,
-    ) : RecyclerView.Adapter<AppAdapter.Holder>() {
-
-        class Holder(val cell: LinearLayout) : RecyclerView.ViewHolder(cell)
-
-        fun submit(list: List<AppEntry>) {
-            items = list
-            notifyDataSetChanged()
-        }
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
-            val ctx = parent.context
-            fun dp(v: Int) = (v * ctx.resources.displayMetrics.density).toInt()
-            val cell = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setBackgroundResource(R.drawable.tile_bg)
-                setPadding(dp(6), dp(8), dp(6), dp(8))
-                layoutParams = RecyclerView.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(104)
-                ).apply { bottomMargin = dp(12) }
-            }
-            val icon = ImageView(ctx).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
-            }
-            val label = TextView(ctx).apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(Color.parseColor("#B6C2CF"))
-                gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(8) }
-            }
-            cell.addView(icon)
-            cell.addView(label)
-            return Holder(cell)
-        }
-
-        override fun onBindViewHolder(holder: Holder, position: Int) {
-            val item = items[position]
-            (holder.cell.getChildAt(0) as ImageView).setImageDrawable(item.icon)
-            (holder.cell.getChildAt(1) as TextView).text = item.label
-            holder.cell.setOnClickListener { onClick(item.component) }
-        }
-
-        override fun getItemCount() = items.size
     }
 }

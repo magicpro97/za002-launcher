@@ -1,0 +1,23 @@
+N: android=http://schemas.android.com/apk/res/android (line=8)
+  N: app=http://schemas.android.com/apk/res-auto (line=8)
+    E: merge (line=8)
+      A: http://schemas.android.com/apk/res/android:id(0x010100d0)=@0x7f080167
+      A: http://schemas.android.com/apk/res/android:layout_width(0x010100f4)=-2
+      A: http://schemas.android.com/apk/res/android:layout_height(0x010100f5)=-2
+        E: ImageButton (line=17)
+          A: http://schemas.android.com/apk/res/android:id(0x010100d0)=@0x7f080060
+          A: http://schemas.android.com/apk/res/android:tag(0x010100d1)="za24_window_navi_bg" (Raw: "za24_window_navi_bg")
+          A: http://schemas.android.com/apk/res/android:background(0x010100d4)=@0x7f0700b6
+          A: http://schemas.android.com/apk/res/android:layout_width(0x010100f4)=-2
+          A: http://schemas.android.com/apk/res/android:layout_height(0x010100f5)=-2
+          A: http://schemas.android.com/apk/res-auto:layout_constraintStart_toStartOf(0x7f030127)=0
+          A: http://schemas.android.com/apk/res-auto:layout_constraintTop_toTopOf(0x7f03012b)=0
+        E: ImageView (line=27)
+          A: http://schemas.android.com/apk/res/android:id(0x010100d0)=@0x7f0800a2
+          A: http://schemas.android.com/apk/res/android:visibility(0x010100dc)=2
+          A: http://schemas.android.com/apk/res/android:layout_width(0x010100f4)=@0x7f06009a
+          A: http://schemas.android.com/apk/res/android:layout_height(0x010100f5)=@0x7f060099
+          A: http://schemas.android.com/apk/res-auto:layout_constraintBottom_toBottomOf(0x7f03010d)=@0x7f080060
+          A: http://schemas.android.com/apk/res-auto:layout_constraintEnd_toEndOf(0x7f030113)=@0x7f080060
+          A: http://schemas.android.com/apk/res-auto:layout_constraintStart_toStartOf(0x7f030127)=@0x7f080060
+          A: http://schemas.android.com/apk/res-auto:layout_constraintTop_toTopOf(0x7f03012b)=@0x7f080060

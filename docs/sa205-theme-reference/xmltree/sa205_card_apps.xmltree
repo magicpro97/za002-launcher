@@ -1,0 +1,28 @@
+N: android=http://schemas.android.com/apk/res/android (line=7)
+  N: app=http://schemas.android.com/apk/res-auto (line=7)
+    E: merge (line=7)
+      A: http://schemas.android.com/apk/res/android:layout_width(0x010100f4)=@0x7f0600a1
+      A: http://schemas.android.com/apk/res/android:layout_height(0x010100f5)=-2
+        E: Button (line=19)
+          A: http://schemas.android.com/apk/res/android:id(0x010100d0)=@0x7f08005e
+          A: http://schemas.android.com/apk/res/android:background(0x010100d4)=@0x7f070095
+          A: http://schemas.android.com/apk/res/android:layout_width(0x010100f4)=@0x7f06009d
+          A: http://schemas.android.com/apk/res/android:layout_height(0x010100f5)=@0x7f06009d
+          A: http://schemas.android.com/apk/res/android:layout_marginTop(0x010100f8)=@0x7f06007c
+          A: http://schemas.android.com/apk/res-auto:layout_constraintBottom_toTopOf(0x7f03010e)=@0x7f08005f
+          A: http://schemas.android.com/apk/res-auto:layout_constraintEnd_toEndOf(0x7f030113)=0
+          A: http://schemas.android.com/apk/res-auto:layout_constraintStart_toStartOf(0x7f030127)=0
+          A: http://schemas.android.com/apk/res-auto:layout_constraintTop_toTopOf(0x7f03012b)=0
+        E: TextView (line=34)
+          A: http://schemas.android.com/apk/res/android:textSize(0x01010095)=@0x7f060089
+          A: http://schemas.android.com/apk/res/android:textColor(0x01010098)=@0x0106000b
+          A: http://schemas.android.com/apk/res/android:gravity(0x010100af)=0x00000011
+          A: http://schemas.android.com/apk/res/android:id(0x010100d0)=@0x7f08005f
+          A: http://schemas.android.com/apk/res/android:layout_width(0x010100f4)=@0x7f06009b
+          A: http://schemas.android.com/apk/res/android:layout_height(0x010100f5)=-2
+          A: http://schemas.android.com/apk/res/android:layout_marginTop(0x010100f8)=@0x7f0600a2
+          A: http://schemas.android.com/apk/res/android:text(0x0101014f)=@0x7f0d0025
+          A: http://schemas.android.com/apk/res/android:singleLine(0x0101015d)=true
+          A: http://schemas.android.com/apk/res-auto:layout_constraintEnd_toEndOf(0x7f030113)=@0x7f08005e
+          A: http://schemas.android.com/apk/res-auto:layout_constraintStart_toStartOf(0x7f030127)=@0x7f08005e
+          A: http://schemas.android.com/apk/res-auto:layout_constraintTop_toBottomOf(0x7f03012a)=@0x7f08005e

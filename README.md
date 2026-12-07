@@ -1,32 +1,42 @@
 # za002-launcher
 
-Launcher riêng cho màn TMAS ZA002 (Android 10, 1600x720, landscape).
+Launcher riêng cho màn TMAS ZA002 (1600x720, mdpi, landscape), UI bằng Jetpack Compose.
 
-Home dựng lại đúng layout của theme hệ thống ZA01 (`com.hcn.auto.theme.za01`,
-`res/layout/layout_main.xml` bản landscape). Bản giải mã + dimens nằm trong
-`docs/za01-theme-reference/`; toạ độ trong `MainActivity.buildHome()` là pixel của bản
-1280x720 nhân theo kích thước màn thật.
+Home dựng lại đúng layout của skin **đang chạy** trên máy: `com.hcn.auto.theme.sa205`
+(`persist.sys.launcher.theme.pkg`), `MainLayout.getLayoutResId()` = `R.layout.layout_main`.
+Bản đo + dimens + art giải mã nằm trong `docs/sa205-theme-reference/`.
 
-Ba dải từ trái sang phải:
+Màn là mdpi 1600x720 nên số đo trong dimens dùng thẳng làm `dp` (1:1), không nhân scale;
+kích thước panel đọc từ `windowManager.defaultDisplay.getRealMetrics`.
 
-- **Dock rail** (trái, cao hết màn dưới thanh trạng thái): `left_bg` + 4 nút —
-  Cài đặt, Bản đồ, Ứng dụng, Mở rộng. Bấm "Mở rộng" đổi sang `leftopen_bg` với
-  6 nút navi / camera hành trình / video / tốc độ / YouTube / thu gọn.
-- **Giữa, trên**: card xe (`navi_bg_n` + `navi_speed_bg`): tốc độ, số P/R/N/D,
-  `READY`, ODO. **Giữa, dưới**: card FM (`radio_bg_n`): tần số + prev/next.
-- **Phải**: card media (`music_bg_n`): cover, tên bài, seekbar, prev/play/next.
-  **Phải, dưới**: hàng app (`apps_bg`) — 7 app đầu + ô "tất cả".
+Bảy vùng, toạ độ tuyệt đối (px = dp trên panel này):
 
-Tất cả icon/nền là PNG gốc lấy từ theme ZA01 (`app/src/main/res/drawable-nodpi/`).
+| vùng | x, y | kích thước | art |
+|---|---|---|---|
+| time | 27, 90 | 754x100 | `sa205_time_bg_n` |
+| media | 27, 214 | 754x128 | `sa205_media_bg_n` |
+| logo | 27, 366 | 754x128 | `sa205_logo_bg_n` |
+| navi | 873, 90 | 700x404 | `sa205_navi_bg_n` |
+| app strip | 27, 518 | 1278x170 | `sa205_apps_bg` |
+| all-apps | 1162, 518 | 103x170 | `sa205_icon_apps_n` + nhãn |
+| switch | 1473, 518 | 100x60 | `sa205_switch_off/on` + "Window" |
+
+Toàn bộ icon/nền là PNG gốc của skin (`app/src/main/res/drawable-nodpi/`), không vẽ lại.
 
 Hành vi:
 
-- Chạm icon app = mở app. Ô cuối hàng app = overlay tìm kiếm + lưới 6 cột.
-- Nút media phát `KEYCODE_MEDIA_*` qua `AudioManager.dispatchMediaKeyEvent`, nên
-  điều khiển app đang chạy mà không cần đọc metadata.
-- Ẩn app: `app/src/main/assets/hidden.json` (mảng tên package). Mặc định ẩn
-  `com.hcn.autoradio` (FM).
-- Thời tiết + tên thành phố: `LocationManager` (coarse) + open-meteo, không cần API key.
+- Hàng app = **7 slot cố định** (157 wide, icon 90 + tên 24sp), lưu trong
+  `SharedPreferences("app_list")` đúng như `SPUtils("app_list")` của skin. Mặc định là 7
+  component trong `AppCard`; slot nào chưa cài thì hiện `icon_background_o`.
+- Chạm slot = mở app. **Giữ** slot = danh sách chọn app đã cài (1 lựa chọn) để gán lại.
+  Gỡ package thì slot tự trống (`ACTION_PACKAGE_REMOVED`).
+- Nút all-apps = danh sách app đã cài để mở nhanh (không phải lưới, skin không có lưới).
+- Nút media phát `KEYCODE_MEDIA_*` qua `AudioManager.dispatchMediaKeyEvent`, nên điều khiển
+  app đang chạy mà không cần đọc metadata. Title/artist/progress để `--` / 0 vì chưa nối
+  media session của player vendor.
+- Card navi: art + vùng freeform 586x323 mà skin đổ ảnh cửa sổ vào lúc chạy (APK không có
+  ảnh tĩnh); chạm mở window picker (`sa205_pop_box_bg` + 3 nguồn navi/dvr/video).
+- Switch "Window" chỉ đổi art off/on; chưa nối `FloatWindowManager` của vendor.
 
 ## Dữ liệu xe
 
@@ -42,7 +52,8 @@ Hành vi:
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Sửa `hidden.json` rồi build lại — file nhúng vào APK, không đọc từ USB.
+Compose BOM 2024.10.01, Kotlin 2.0.21, AGP 8.7.3. Màn hình phải để density mdpi (160);
+nếu panel thật chạy density khác thì `dp` sẽ lệch, lúc đó phải nhân thêm hệ số.
 
 ## Cài lên màn hình từ USB
 
