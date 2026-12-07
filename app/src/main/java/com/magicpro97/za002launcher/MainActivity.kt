@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -13,8 +14,10 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyEvent
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -41,6 +44,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +61,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +87,9 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.TimeZone
+
+/** What a value prints when the unit gives no verified reading. */
+private const val DASH = "\u2014"
 
 /**
  * One grid tile: a package, the component that launches it (null when it is only pinned, not
@@ -174,6 +182,8 @@ class MainActivity : AppCompatActivity() {
 
     private var tiles by mutableStateOf<List<AppEntry>>(emptyList())
 
+    private val carSignals by lazy { CarSignals(this) }
+
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             tiles = homeTiles()
@@ -200,6 +210,8 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
 
+        carSignals.start()
+
         setContent {
             val now by produceState(now(), this) {
                 while (true) {
@@ -214,10 +226,12 @@ class MainActivity : AppCompatActivity() {
                     delay(REFRESH_MS)
                 }
             }
+            val climate by carSignals.climate.collectAsState()
             Screen(
                 now = now,
                 weather = weather,
                 tiles = tiles,
+                climate = climate,
                 onRail = ::rail,
                 onTile = ::openTile,
                 onMedia = ::mediaKey,
@@ -227,6 +241,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        carSignals.stop()
         unregisterReceiver(packageReceiver)
         super.onDestroy()
     }
@@ -238,6 +253,7 @@ class MainActivity : AppCompatActivity() {
         now: Now,
         weather: Weather?,
         tiles: List<AppEntry>,
+        climate: ClimateState,
         onRail: (Rail) -> Unit,
         onTile: (AppEntry) -> Unit,
         onMedia: (Int) -> Unit,
@@ -250,7 +266,10 @@ class MainActivity : AppCompatActivity() {
                     now, weather, tiles, onTile,
                     Modifier.width(Home.GRID.dp).fillMaxHeight().pane("grid"),
                 )
-                CarStatus(modifier = Modifier.width(Home.CAR.dp).fillMaxHeight().pane("car-status"))
+                CarStatus(
+                    climate,
+                    modifier = Modifier.width(Home.CAR.dp).fillMaxHeight().pane("car-status"),
+                )
                 WidgetColumn(now, weather, onMedia, Modifier.width(Home.COL.dp).fillMaxHeight().pane("widgets"))
                 RightRail(onRail, onVolume, Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-right"))
             }
@@ -428,16 +447,26 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------------ car status pane
 
     /**
-     * Speed, gear, range and the car scene. BaseCarStatusCard fills these from CarStatus and
-     * McuManager, which a normal app cannot reach.
+     * Speed from GPS, climate from AutoCan, the rest of the card from the screenshot.
      *
-     * ponytail: speed is the base class's own no-fix fallback "0" (a live value needs
-     * ACCESS_FINE_LOCATION and a runtime prompt); gear, range, charge, AC and the three red
-     * telltales are MCU/CAN values with no public API, so this pane shows the screenshot's
-     * constants until the app runs with the vendor McuManager on its classpath.
+     * ponytail: gear, range, charge, the red telltales and every light but the headlight are MCU /
+     * CAN values with no broadcast, provider or AIDL on this unit (they live inside AutoCan's own
+     * XZM_TMAS_Decoder and android.car does not exist here), so those slots print an em dash and the
+     * telltale art stays a constant. Add a source here when one is found.
      */
     @Composable
-    private fun CarStatus(modifier: Modifier) {
+    private fun CarStatus(climate: ClimateState, modifier: Modifier) {
+        val context = LocalContext.current
+        var located by remember { mutableStateOf(context.hasFineLocation()) }
+        val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+            located = it
+        }
+        // Nothing to show until the user grants the permission the speed tile asks for.
+        val speed by produceState<Int?>(null, located) {
+            if (!located) return@produceState
+            context.gpsSpeed().collect { value = it }
+        }
+
         Box(modifier) {
             Canvas(Modifier.fillMaxSize()) { carScene() }
 
@@ -445,31 +474,51 @@ class MainActivity : AppCompatActivity() {
             CarIcon(Modifier.at(56, 17, 40, 40)) { doorGlyph(Home.red) }
             CarIcon(Modifier.at(107, 17, 33, 40)) { seatbeltGlyph(Home.red) }
 
+            // The vendor's AC block: set temperatures, AC state, fan level, air path.
+            Row(
+                Modifier.at(140, 15, 176, 44),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            ) {
+                Text("L ${climate.leftTemp ?: DASH}", color = Home.fg, fontSize = 15.sp, maxLines = 1)
+                Text("R ${climate.rightTemp ?: DASH}", color = Home.fg, fontSize = 15.sp, maxLines = 1)
+                Text(
+                    "AC",
+                    color = if (climate.acOn == true) Home.green else Home.dim,
+                    fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                )
+            }
             Row(
                 Modifier.at(320, 15, 74, 44).background(Home.blue, RoundedCornerShape(22.dp)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Canvas(Modifier.size(40.dp)) { fanGlyph(Color.White) }
-                Text("2", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    climate.fanLevel?.toString() ?: DASH,
+                    color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                )
             }
             CarIcon(Modifier.at(413, 15, 44, 44)) { snowGlyph(Color(0xFFD6D8DC)) }
 
             Text(
-                "0", color = Color.White, fontSize = 96.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                textAlign = TextAlign.Center, modifier = Modifier.at(0, 67, Home.CAR, 90),
+                speed?.toString() ?: DASH, color = Color.White, fontSize = 96.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center,
+                modifier = Modifier.at(0, 67, Home.CAR, 90).clickable(enabled = !located) {
+                    askLocation.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                },
             )
             Text(
                 "Km/h", color = Home.fg, fontSize = 26.sp, maxLines = 1, textAlign = TextAlign.Center,
                 modifier = Modifier.at(0, 166, Home.CAR, 32),
             )
             Text(
-                "P", color = Home.green, fontSize = 50.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                DASH, color = Home.green, fontSize = 50.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                 textAlign = TextAlign.Center, modifier = Modifier.at(0, 200, Home.CAR, 52),
             )
             Row(Modifier.at(298, 222, 172, 22), verticalAlignment = Alignment.CenterVertically) {
-                Text("171 Km", color = Home.fg, fontSize = 18.sp, maxLines = 1)
+                Text("$DASH Km", color = Home.fg, fontSize = 18.sp, maxLines = 1)
                 Spacer(Modifier.width(10.dp))
-                Text("88%", color = Home.fg, fontSize = 18.sp, maxLines = 1)
+                Text("$DASH%", color = Home.fg, fontSize = 18.sp, maxLines = 1)
                 Spacer(Modifier.width(8.dp))
                 Canvas(Modifier.size(44.dp, 22.dp)) { batteryGlyph() }
             }
@@ -774,6 +823,7 @@ class MainActivity : AppCompatActivity() {
             now = Now("19:10", "Thứ 2, 7/12", monthCard(LocalDate.of(2026, 12, 7))),
             weather = Weather("Đà Nẵng", "Có mây", "27°C", "93,0%", "4,7 km/h"),
             tiles = emptyList(),
+            climate = ClimateState(),
             onRail = {},
             onTile = {},
             onMedia = {},

@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- The weather card reads Open-Meteo over HTTPS. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The speed readout is GPS, like the stock car card; asked for at runtime from the tile. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <application
         android:allowBackup="false"

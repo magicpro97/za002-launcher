@@ -18,6 +18,9 @@ android {
 
     buildFeatures {
         compose = true
+        // The AutoCan climate callback is an AIDL interface shipped by the vendor; its stubs are
+        // generated from app/src/main/aidl exactly as the APK declares them.
+        aidl = true
     }
 
     compileOptions {
@@ -40,4 +43,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    testImplementation("junit:junit:4.13.2")
 }
