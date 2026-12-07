@@ -74,7 +74,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -664,8 +666,8 @@ class MainActivity : AppCompatActivity() {
                 Canvas(Modifier.size(44.dp, 22.dp)) { batteryGlyph() }
             }
 
-            // The car itself: lane lines converging up the pane and the model seen from behind/above.
-            Canvas(Modifier.at(0, 255, Home.CAR, 380)) { carScreen(model) }
+            // The car itself: lane lines converging up the pane, then the model — VF3 as a real photo.
+            CarScreen(model, Modifier.at(0, 255, Home.CAR, 380))
 
             // Model picker and the 360 on/off chip, centred under the car.
             Row(
@@ -1603,15 +1605,32 @@ private fun DrawScope.nextGlyph(color: Color) {
 }
 
 /**
- * The car screen inside the 480x380 canvas: two lane lines converging toward the top and the car
- * seen from behind and above (nose up), drawn as vectors so no bitmap is shipped. Absolute pixels
- * are safe here because the panel is fixed at density 160, so 1 px = 1 dp.
+ * The car screen inside a 480x380 box: two lane lines converging toward the top, then the model.
+ * A model with a photograph (VF3) shows it scaled to fit — no stretch, no square backing; a model
+ * without one (VF5) is drawn as vectors. Lane lines are shared by both. Absolute pixels are safe
+ * because the panel is fixed at density 160, so 1 px = 1 dp.
  */
-private fun DrawScope.carScreen(model: CarModel) {
-    lane(bottomX = 52f, topX = 150f)
-    lane(bottomX = 428f, topX = 330f)
-    val top = 30f
-    drawCar(model, cx = 240f, top = top, bottom = top + model.length)
+@Composable
+private fun CarScreen(model: CarModel, modifier: Modifier) {
+    Box(modifier) {
+        Canvas(Modifier.fillMaxSize()) {
+            lane(bottomX = 52f, topX = 150f)
+            lane(bottomX = 428f, topX = 330f)
+        }
+        val photo = model.photo
+        if (photo != null) {
+            Image(
+                painterResource(photo),
+                contentDescription = "xe ${model.label}",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Canvas(Modifier.fillMaxSize()) {
+                drawCar(model, cx = 240f, top = 30f, bottom = 30f + model.length)
+            }
+        }
+    }
 }
 
 /** One lane line: a wide soft stroke under a thin bright core, so it reads as an edge, not a bar. */
@@ -1623,8 +1642,8 @@ private fun DrawScope.lane(bottomX: Float, topX: Float) {
 }
 
 /**
- * The car: tapered nose at the top, roof and rear window down the middle, trunk, tail bar and
- * bumper at the bottom, two rear wheels poking out each side. Dark body, bright trim, one frame.
+ * A model with no photograph yet — VF5 today: tapered nose at the top, roof and rear window down the
+ * middle, trunk, tail bar and bumper at the bottom, two rear wheels poking out each side.
  */
 private fun DrawScope.drawCar(model: CarModel, cx: Float, top: Float, bottom: Float) {
     val w = model.width

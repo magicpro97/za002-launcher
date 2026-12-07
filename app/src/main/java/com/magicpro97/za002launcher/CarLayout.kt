@@ -9,8 +9,8 @@ internal const val PLATE_MAX = 12
 internal const val DEFAULT_PLATE = "TMAS"
 
 /**
- * A car the centre pane can draw. Every model shares the frame, camera and lane lines; only the
- * body proportions and the two colours differ, so switching a model never moves anything else.
+ * A car the centre pane can draw. VF3 ships a real photograph (`photo`); the other model has no
+ * photo yet and is still drawn as vectors from `width`/`length`.
  */
 internal class CarModel(
     val id: String,
@@ -19,11 +19,15 @@ internal class CarModel(
     val trim: Color,
     val width: Float,
     val length: Float,
+    val photo: Int? = null,
 )
 
 /** At least two models, one drawn frame. Dark body, bright trim, like the pane's own palette. */
 internal val CAR_MODELS = listOf(
-    CarModel("vf3", "VF3", Color(0xFF23364E), Color(0xFF8FB2D6), width = 150f, length = 300f),
+    CarModel(
+        "vf3", "VF3", Color(0xFF23364E), Color(0xFF8FB2D6), width = 150f, length = 300f,
+        photo = R.drawable.vf3_model,
+    ),
     CarModel("vf5", "VF5", Color(0xFF3A2A20), Color(0xFFCBA98A), width = 174f, length = 318f),
 )
 

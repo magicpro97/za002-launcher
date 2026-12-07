@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The centre pane draws the VF3 as a real photograph (`res/drawable-nodpi/vf3_model.webp`, 512×368
+  RGBA, background removed, `ContentScale.Fit`) instead of the hand-drawn vector; the VF5 picker entry
+  has no photo yet and keeps its vector. Photo: Ethan Llamas, Wikimedia Commons, CC BY-SA 4.0 —
+  `docs/credits.md`.
 - Toolchain moved to Gradle 9.9.3 + AGP 9.6.0-alpha08 (9.6.0 has no stable release yet; latest
   stable is 9.5.3) with built-in Kotlin, so `org.jetbrains.kotlin.android` is gone and `kotlinOptions`
   became `kotlin.compilerOptions`; Kotlin Compose compiler plugin 2.5.0, Compose BOM 2026.09.00 (2026.11+
