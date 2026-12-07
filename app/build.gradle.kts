@@ -31,6 +31,11 @@ android {
             // ponytail: debug key so the release build is installable for measurement; swap for a real
             // keystore when this ships.
             signingConfig = signingConfigs.getByName("debug")
+            // The car is arm64; the extra ABIs only carry libandroidx.graphics.path.so here.
+            // -PabiFilters=arm64-v8a,x86_64 produces the emulator-installable variant.
+            ndk {
+                abiFilters += (findProperty("abiFilters") as String?)?.split(",") ?: listOf("arm64-v8a")
+            }
             // AGP stores dex uncompressed at minSdk >= 28; compress it so the delivered
             // APK is smaller. Costs a little install-time decompression, saves ~1.7 MB.
             packaging {
