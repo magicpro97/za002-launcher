@@ -7,9 +7,9 @@
   included yet (item 21 still open). Only `CHANGELOG.md` conflicted; both sides were kept. Toolchain
   stays Gradle 9.9.3 + AGP 9.6.0-alpha08 because `assembleDebug` and 26 unit tests pass on it.
   Evidence: `docs/integration-home.png` (emulator-5554, 1600x720).
-- The centre pane draws the VF3 as a real photograph (`res/drawable-nodpi/vf3_model.webp`, 512×368
-  RGBA, background removed, `ContentScale.Fit`) instead of the hand-drawn vector; the VF5 picker entry
-  has no photo yet and keeps its vector. Photo: Ethan Llamas, Wikimedia Commons, CC BY-SA 4.0 —
+- The centre pane draws the VF3 as a real photograph (`res/drawable-nodpi/vf3_model.webp`, 512×495
+  RGBA rear-view render, `ContentScale.Fit`) instead of the hand-drawn vector; the VF5 picker entry
+  has no photo yet and keeps its vector. Render: carimage.dev (meterapp) —
   `docs/credits.md`.
 - Toolchain moved to Gradle 9.9.3 + AGP 9.6.0-alpha08 (9.6.0 has no stable release yet; latest
   stable is 9.5.3) with built-in Kotlin, so `org.jetbrains.kotlin.android` is gone and `kotlinOptions`

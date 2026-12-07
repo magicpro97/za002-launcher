@@ -2,4 +2,5 @@
 
 Third-party media bundled in the APK.
 
-- `vf3_model.webp` — photo by Ethan Llamas, Wikimedia Commons, CC BY-SA 4.0 (cropped, background removed).
+- `vf3_model.webp` — Vehicle render: carimage.dev (meterapp), VinFast VF3 rear view, generated for
+  this project.
