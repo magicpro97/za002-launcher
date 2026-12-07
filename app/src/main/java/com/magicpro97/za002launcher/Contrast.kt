@@ -36,3 +36,11 @@ internal fun contrastRatio(a: Int, b: Int): Double {
 
 /** Contrast of this colour drawn on [background]. */
 internal fun Color.contrastOn(background: Color): Double = contrastRatio(rgb(), background.rgb())
+
+/**
+ * Ink for text drawn on [card], chosen by the card's luminance so a palette change moves the text
+ * with it: black or white, whichever [contrastOn] scores higher. The max of those two extremes is
+ * >= 4.58:1 on any background, so a small label always clears AA no matter what the card becomes.
+ */
+internal fun inkOn(card: Color): Color =
+    if (Color.Black.contrastOn(card) >= Color.White.contrastOn(card)) Color.Black else Color.White

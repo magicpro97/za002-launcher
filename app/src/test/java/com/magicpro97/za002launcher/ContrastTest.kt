@@ -19,8 +19,8 @@ class ContrastTest {
 
     /** fg/bg as the composables pair them; [Home] is the only palette. */
     private val pairs = listOf(
-        // App grid: 14sp labels on the light card.
-        Pair("app label on paper card", Home.ink, Home.paper, text),
+        // App grid: 14sp labels on the light card, ink derived from the card (see below).
+        Pair("app label on paper card", inkOn(Home.paper), Home.paper, text),
         // Page indicator dots on that card (graphics).
         Pair("active page dot on paper", Home.navy, Home.paper, large),
         Pair("inactive page dot on paper", Home.pill, Home.paper, large),
@@ -47,6 +47,29 @@ class ContrastTest {
             if (ratio >= p.min) null else "${p.what}: ${"%.2f".format(ratio)}:1 < ${p.min}:1"
         }
         assertTrue(failures.joinToString("\n", prefix = "\n"), failures.isEmpty())
+    }
+
+    @Test
+    fun appLabelIsDerivedFromTheCardColour() {
+        // The card is pinned in the palette, never read from the system theme.
+        assertEquals(0xE5E4E0, Home.paper.rgb())
+        // Ink is chosen by the card's luminance: a pale card gets black, a dark one white, so
+        // editing Home.paper moves the label with it instead of leaving a stranded constant.
+        assertEquals(Color.Black, inkOn(Home.paper))
+        assertEquals(Color.White, inkOn(Color(0xFF101010)))
+        for (card in listOf(Home.paper, Color(0xFF101010), Color(0xFF767676))) {
+            val ratio = inkOn(card).contrastOn(card)
+            assertTrue("ink on $card: ${"%.2f".format(ratio)}:1 < 4.5:1", ratio >= 4.5)
+        }
+    }
+
+    @Test
+    fun aHardcodedLabelColourWouldFailOnAChangedCard() {
+        // 0x4A4A4A was the old hardcoded ink: 7:1 on paper, unreadable on a dark card. A label
+        // hardcoded instead of derived fails exactly here, which is why the app derives it.
+        val oldInk = Color(0xFF4A4A4A)
+        assertTrue(oldInk.contrastOn(Home.paper) >= 4.5)
+        assertTrue(oldInk.contrastOn(Color(0xFF101010)) < 4.5)
     }
 
     @Test

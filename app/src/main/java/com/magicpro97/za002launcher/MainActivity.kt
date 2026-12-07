@@ -35,7 +35,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -46,10 +45,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -58,7 +55,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -165,6 +161,11 @@ internal object Home {
     const val CELL_W = 109
     const val CELL_H = 156
 
+    /** The app list is pages of 4 x 4 cells: 4*109 + 14 left inset = 450 < 456 card width, and
+     *  34 top + 4*156 = 658 < 660 card height, so no page cuts an icon or a label. */
+    const val COLS = 4
+    const val PAGE_TOP = 34
+
     /** Widget cards down the right column: time+weather, media, calendar. */
     const val CARD_A = 179
     const val CARD_B = 179
@@ -176,10 +177,16 @@ internal object Home {
 
     val navy = Color(0xFF19233A)
     val seam = Color(0xFF101D2F)
+
+    /**
+     * The app list card. Pinned here on purpose: it must NOT be read from MaterialTheme's
+     * colourScheme or Configuration.uiMode, because the old ivicar launcher followed the system
+     * theme and its list changed when the unit went light -> dark. This card stays this colour in
+     * both. The label ink is derived from it by [inkOn] (Contrast.kt), so editing this one line
+     * moves the text with it.
+     */
     val paper = Color(0xFFE5E4E0)
 
-    /** App labels on [paper]: 7.0:1, WCAG AA for 14sp text (0x707070 was 3.9:1 and unreadable). */
-    val ink = Color(0xFF4A4A4A)
     val fg = Color(0xFFE6E8EC)
     val dim = Color(0xFF9AA1AF)
     val green = Color(0xFF23B351)
@@ -526,30 +533,24 @@ class MainActivity : AppCompatActivity() {
     ) {
         Box(modifier) {
             StatusStrip(now, weather, Modifier.at(0, 0, Home.GRID, Home.STATUS))
-            val state = rememberLazyGridState()
-            val pages = ((tiles.size + PER_PAGE - 1) / PER_PAGE).coerceAtLeast(1)
-            val page by remember(tiles) { derivedStateOf { state.firstVisibleItemIndex / PER_PAGE } }
+            // Horizontal pages, never a vertical scroll: the list advances sideways like the stock
+            // unit. 16 tiles (4 x 4) fit the 456x660 card without cutting an icon or a label.
+            val pageCount = ((tiles.size + PER_PAGE - 1) / PER_PAGE).coerceAtLeast(1)
+            val pager = rememberPagerState(pageCount = { pageCount })
 
             Box(
                 Modifier.at(Home.CARD_INSET, Home.STATUS, Home.CARD_W, 660)
                     .background(Home.paper)
             ) {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
-                    state = state,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 14.dp, top = 37.dp),
-                ) {
-                    items(tiles, key = { it.packageName }) { entry ->
-                        AppCell(entry, onTile)
-                    }
+                HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { index ->
+                    AppPage(tiles.drop(index * PER_PAGE).take(PER_PAGE), onTile)
                 }
                 Row(
                     Modifier.align(Alignment.BottomCenter).offset(y = (-16).dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    repeat(pages) { index ->
-                        val active = index == page
+                    repeat(pageCount) { index ->
+                        val active = index == pager.currentPage
                         Box(
                             Modifier.size(if (active) 20.dp else 4.dp, 4.dp).background(
                                 if (active) Home.navy else Home.pill,
@@ -571,6 +572,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** One page of the list: up to 16 cells, four to a row, at fixed positions. No scrolling. */
+    @Composable
+    private fun AppPage(pageTiles: List<AppEntry>, onTile: (AppEntry) -> Unit) {
+        Column(Modifier.fillMaxSize().padding(start = 14.dp, top = Home.PAGE_TOP.dp)) {
+            pageTiles.chunked(Home.COLS).forEach { row ->
+                Row { row.forEach { entry -> AppCell(entry, onTile) } }
+            }
+        }
+    }
+
     @Composable
     private fun AppCell(entry: AppEntry, onTile: (AppEntry) -> Unit) {
         Column(
@@ -588,7 +599,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             Text(
-                entry.label, color = Home.ink, fontSize = 14.sp, lineHeight = 15.sp,
+                entry.label, color = inkOn(Home.paper), fontSize = 14.sp, lineHeight = 15.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 modifier = Modifier.width(Home.CELL_W.dp).offset(y = 3.dp),
             )
