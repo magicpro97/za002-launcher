@@ -11,8 +11,9 @@
   `docs/car-color-{yellow,white,black,red,blue}.png` and `docs/car-color-restart.png` (emulator-5554,
   1600x720; the restart shot is pixel-identical to the blue one and `car.xml` holds `car_color=blue`).
 - Integration build: `integration` merges `toolchain` (e601f06), `contrast` (88e07ca), `ondine`
-  (020ac17) and `shrimp` (16ba49d) into one APK for a first install on the car. `rasbora` is not
-  included yet (item 21 still open). Only `CHANGELOG.md` conflicted; both sides were kept. Toolchain
+  (020ac17), `shrimp` (16ba49d) and `rasbora` (dd743c8: `IconChip` glyph centring + theme-following
+  app list) into one APK for a first install on the car. Only `CHANGELOG.md` conflicted (overlapping
+  Unreleased lists); both sides were kept. Toolchain
   stays Gradle 9.9.3 + AGP 9.6.0-alpha08 because `assembleDebug` and 26 unit tests pass on it.
   Evidence: `docs/integration-home.png` (emulator-5554, 1600x720).
 - The centre pane draws the VF3 as a real photograph (`res/drawable-nodpi/vf3_model.webp`, 512×495
@@ -30,6 +31,27 @@
   measurable cold-start difference on emulator-5554 (median 1368 ms vs 1370 ms without).
 - `lint { disable += "ExpiredTargetSdkVersion" }`: the targetSdk 31 fatal lint error only applies to
   Play uploads, and a side-loaded head-unit launcher never goes through Play.
+- Icons that sit on a chip are centred by one shared helper now (`IconChip` / `chipInsets`,
+  IconChip.kt): the glyph gets the same inset on all four sides, so its centre is the chip's
+  centre. Used for the three telltales in the car pane (40dp chip, 36dp glyph, inset 2) and the
+  fan-icon slot in the blue climate pill; the pill centres the icon + level group as one row.
+  Glyph geometry that was off inside its own box was re-centred too (door translated +0.0625/+0.10,
+  seatbelt +0.05 in y, fan blades moved from 0.44 to 0.5 with a 0.06 y correction, parking ring
+  0.46 to 0.44 so it no longer clips the chip edge). Measured on the emulator: door ink was
+  (-3.0, -4.0) of its box, seatbelt (0.5, -2.0), fan group 4px left / 18px right inside the pill;
+  after the fix every telltale is within 1px on both axes and the pill has 17px left / 14px right
+  with 15px above and below. `IconChipTest` covers the inset maths for each pair in use. Evidence:
+  `docs/home-pane.png`, `docs/vehicle-info-icons.png` (2x crop of the vehicle info cluster).
+
+- The app list is horizontal pages now (Compose `HorizontalPager`, 4 x 4 = 16 tiles per page), not a
+  vertical scroll, and its card follows the launcher's own palette for the active theme
+  (`launcherPalette`, selected by the `launcher_night` resource qualifier — not MaterialTheme, not
+  `Configuration.uiMode`): white in light, the launcher's navy background in dark, so the list can
+  never drift from the rest of the launcher the way the old ivicar launcher did. The 14sp label ink
+  is derived from that card (`inkOn`, Contrast.kt) and asserted >= 4.5:1 in both themes;
+  `ContrastTest` fails if the card is the same constant in both. Evidence:
+  `docs/app-list-light.png`, `docs/app-list-dark.png`, `docs/app-list-page-2.png`.
+
 - Status bar is hidden at all times and re-hidden on resume, focus gain and configuration change
   (`isAppearanceLightStatusBars = false`, transient bars still swipeable). The window stays
   edge-to-edge, so when it does flash in its icons are white on the launcher's own navy: no

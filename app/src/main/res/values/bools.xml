@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Which launcher palette is active. values-night overrides this to true. -->
+    <bool name="launcher_night">false</bool>
+</resources>

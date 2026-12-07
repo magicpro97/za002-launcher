@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher
 
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -17,14 +18,9 @@ class ContrastTest {
     private val text = 4.5
     private val large = 3.0
 
-    /** fg/bg as the composables pair them; [Home] is the only palette. */
+    /** fg/bg as the composables pair them; [Home] and [launcherPalette] are the only palettes. */
     private val pairs = listOf(
-        // App grid: 14sp labels on the light card.
-        Pair("app label on paper card", Home.ink, Home.paper, text),
-        // Page indicator dots on that card (graphics).
-        Pair("active page dot on paper", Home.navy, Home.paper, large),
-        Pair("inactive page dot on paper", Home.pill, Home.paper, large),
-        // Everything on the launcher's navy surface.
+        // Everything on the launcher's navy surface (the app card is measured per theme below).
         Pair("clock and titles (fg) on navy", Home.fg, Home.navy, text),
         Pair("dim labels on navy", Home.dim, Home.navy, text),
         Pair("white on navy", Color.White, Home.navy, text),
@@ -47,6 +43,57 @@ class ContrastTest {
             if (ratio >= p.min) null else "${p.what}: ${"%.2f".format(ratio)}:1 < ${p.min}:1"
         }
         assertTrue(failures.joinToString("\n", prefix = "\n"), failures.isEmpty())
+    }
+
+    /**
+     * The card follows the launcher palette for the active theme, and the label ink follows the
+     * card: dark system theme must NOT keep the light card the owner reported as the bug.
+     */
+    @Test
+    fun appCardFollowsTheThemeAndItsTextStaysReadable() {
+        val light = launcherPalette(night = false)
+        val dark = launcherPalette(night = true)
+
+        // A constant card colour is exactly the regression: both themes must differ.
+        assertNotEquals(
+            "app card must change with the theme, not be a pinned constant",
+            light.appCard, dark.appCard,
+        )
+        // Dark takes the launcher's own background; light is the app's white surface.
+        assertEquals(dark.background, dark.appCard)
+        assertEquals(Color.White, light.appCard)
+
+        // Ink is derived from the card, and flips with it.
+        assertEquals(Color.Black, inkOn(light.appCard))
+        assertEquals(Color.White, inkOn(dark.appCard))
+
+        for ((name, palette) in listOf("light" to light, "dark" to dark)) {
+            val card = palette.appCard
+            val label = inkOn(card).contrastOn(card)
+            assertTrue("$name label on card: ${"%.2f".format(label)}:1 < 4.5:1", label >= text)
+            // Page dots: active ink, inactive the same ink at half alpha over the card (graphics).
+            val inactive = blended(inkOn(card).copy(alpha = 0.5f), card).contrastOn(card)
+            assertTrue("$name active page dot: ${"%.2f".format(label)}:1 < 3:1", label >= large)
+            assertTrue("$name inactive page dot: ${"%.2f".format(inactive)}:1 < 3:1", inactive >= large)
+        }
+    }
+
+    /** The old hardcoded ink: fine on the light card, unreadable once the card goes dark. */
+    @Test
+    fun aHardcodedLabelColourWouldFailOnTheDarkCard() {
+        val oldInk = Color(0xFF4A4A4A)
+        assertTrue(oldInk.contrastOn(launcherPalette(night = false).appCard) >= 4.5)
+        assertTrue(oldInk.contrastOn(launcherPalette(night = true).appCard) < 4.5)
+    }
+
+    /** [fg] at its own alpha painted over [bg], i.e. what the screen really shows. */
+    private fun blended(fg: Color, bg: Color): Color {
+        val a = fg.alpha
+        return Color(
+            red = fg.red * a + bg.red * (1 - a),
+            green = fg.green * a + bg.green * (1 - a),
+            blue = fg.blue * a + bg.blue * (1 - a),
+        )
     }
 
     @Test

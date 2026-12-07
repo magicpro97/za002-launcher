@@ -35,7 +35,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -46,10 +45,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -58,7 +55,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -74,6 +70,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -167,6 +164,11 @@ internal object Home {
     const val CELL_W = 109
     const val CELL_H = 156
 
+    /** The app list is pages of 4 x 4 cells: 4*109 + 14 left inset = 450 < 456 card width, and
+     *  34 top + 4*156 = 658 < 660 card height, so no page cuts an icon or a label. */
+    const val COLS = 4
+    const val PAGE_TOP = 34
+
     /** Widget cards down the right column: time+weather, media, calendar. */
     const val CARD_A = 179
     const val CARD_B = 179
@@ -178,10 +180,7 @@ internal object Home {
 
     val navy = Color(0xFF19233A)
     val seam = Color(0xFF101D2F)
-    val paper = Color(0xFFE5E4E0)
 
-    /** App labels on [paper]: 7.0:1, WCAG AA for 14sp text (0x707070 was 3.9:1 and unreadable). */
-    val ink = Color(0xFF4A4A4A)
     val fg = Color(0xFFE6E8EC)
     val dim = Color(0xFF9AA1AF)
     val green = Color(0xFF23B351)
@@ -203,6 +202,24 @@ internal object Home {
     val VI_WEEKDAY = listOf("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")
     val CAL_HEADER = listOf("CN", "T2", "T3", "T4", "T5", "T6", "T7")
 }
+
+/**
+ * The launcher's palette for the active theme: the pane surface and the app-list card that sits on
+ * it, from one source so the list cannot drift from the rest of the launcher the way the old ivicar
+ * launcher did by following the system theme by itself.
+ *
+ * Which theme is active comes from the platform's `launcher_night` resource qualifier
+ * (values / values-night), not from MaterialTheme and not by reading Configuration.uiMode.
+ */
+internal class LauncherPalette(val background: Color, val appCard: Color)
+
+internal fun launcherPalette(night: Boolean): LauncherPalette = if (night) NIGHT else DAY
+
+/** Light: the list is the app's white surface; the chrome keeps its navy, as before. */
+private val DAY = LauncherPalette(background = Home.navy, appCard = Color.White)
+
+/** Dark: the list is the launcher's own background colour, so the pane merges with the chrome. */
+private val NIGHT = LauncherPalette(background = Home.navy, appCard = Home.navy)
 
 /**
  * Home screen for the TMAS ZA002 unit (1600x720, density 160), Compose only.
@@ -400,11 +417,14 @@ class MainActivity : AppCompatActivity() {
         onOpen360: () -> Unit,
     ) {
         var editingPlate by remember { mutableStateOf(false) }
-        Box(Modifier.fillMaxSize().background(Home.navy)) {
+        // The active theme is a resource qualifier; the palette belongs to the launcher, so neither
+        // the card nor the chrome reads MaterialTheme or Configuration.uiMode directly.
+        val palette = launcherPalette(LocalContext.current.resources.getBoolean(R.bool.launcher_night))
+        Box(Modifier.fillMaxSize().background(palette.background)) {
             Row(Modifier.fillMaxSize()) {
                 LeftRail(onRail, Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-left"))
                 GridPane(
-                    now, weather, tiles, onTile, hosted, onExitPane,
+                    now, weather, tiles, onTile, hosted, onExitPane, palette,
                     Modifier.width(Home.GRID.dp).fillMaxHeight().pane("grid"),
                 )
                 CarStatus(
@@ -531,37 +551,33 @@ class MainActivity : AppCompatActivity() {
         onTile: (AppEntry) -> Unit,
         hosted: AppEntry?,
         onExitPane: () -> Unit,
+        palette: LauncherPalette,
         modifier: Modifier,
     ) {
         Box(modifier) {
             StatusStrip(now, weather, Modifier.at(0, 0, Home.GRID, Home.STATUS))
-            val state = rememberLazyGridState()
-            val pages = ((tiles.size + PER_PAGE - 1) / PER_PAGE).coerceAtLeast(1)
-            val page by remember(tiles) { derivedStateOf { state.firstVisibleItemIndex / PER_PAGE } }
+            // Horizontal pages, never a vertical scroll: the list advances sideways like the stock
+            // unit. 16 tiles (4 x 4) fit the 456x660 card without cutting an icon or a label.
+            val pageCount = ((tiles.size + PER_PAGE - 1) / PER_PAGE).coerceAtLeast(1)
+            val pager = rememberPagerState(pageCount = { pageCount })
+            val card = palette.appCard
 
             Box(
                 Modifier.at(Home.CARD_INSET, Home.STATUS, Home.CARD_W, 660)
-                    .background(Home.paper)
+                    .background(card)
             ) {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
-                    state = state,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 14.dp, top = 37.dp),
-                ) {
-                    items(tiles, key = { it.packageName }) { entry ->
-                        AppCell(entry, onTile)
-                    }
+                HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { index ->
+                    AppPage(tiles.drop(index * PER_PAGE).take(PER_PAGE), card, onTile)
                 }
                 Row(
                     Modifier.align(Alignment.BottomCenter).offset(y = (-16).dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    repeat(pages) { index ->
-                        val active = index == page
+                    repeat(pageCount) { index ->
+                        val active = index == pager.currentPage
                         Box(
                             Modifier.size(if (active) 20.dp else 4.dp, 4.dp).background(
-                                if (active) Home.navy else Home.pill,
+                                if (active) inkOn(card) else inkOn(card).copy(alpha = 0.5f),
                                 RoundedCornerShape(2.dp),
                             )
                         )
@@ -580,8 +596,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** One page of the list: up to 16 cells, four to a row, at fixed positions. No scrolling. */
     @Composable
-    private fun AppCell(entry: AppEntry, onTile: (AppEntry) -> Unit) {
+    private fun AppPage(pageTiles: List<AppEntry>, card: Color, onTile: (AppEntry) -> Unit) {
+        Column(Modifier.fillMaxSize().padding(start = 14.dp, top = Home.PAGE_TOP.dp)) {
+            pageTiles.chunked(Home.COLS).forEach { row ->
+                Row { row.forEach { entry -> AppCell(entry, card, onTile) } }
+            }
+        }
+    }
+
+    @Composable
+    private fun AppCell(entry: AppEntry, card: Color, onTile: (AppEntry) -> Unit) {
         Column(
             Modifier.width(Home.CELL_W.dp).height(Home.CELL_H.dp)
                 .clickable { onTile(entry) },
@@ -597,7 +623,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             Text(
-                entry.label, color = Home.ink, fontSize = 14.sp, lineHeight = 15.sp,
+                entry.label, color = inkOn(card), fontSize = 14.sp, lineHeight = 15.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 modifier = Modifier.width(Home.CELL_W.dp).offset(y = 3.dp),
             )
@@ -665,9 +691,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         Box(modifier) {
-            CarIcon(Modifier.at(6, 17, 44, 40)) { parkingGlyph(Home.red) }
-            CarIcon(Modifier.at(56, 17, 40, 40)) { doorGlyph(Home.red) }
-            CarIcon(Modifier.at(107, 17, 33, 40)) { seatbeltGlyph(Home.red) }
+            IconChip(40, 36, modifier = Modifier.at(8, 17, 40, 40)) { parkingGlyph(Home.red) }
+            IconChip(40, 36, modifier = Modifier.at(58, 17, 40, 40)) { doorGlyph(Home.red) }
+            IconChip(40, 36, modifier = Modifier.at(108, 17, 40, 40)) { seatbeltGlyph(Home.red) }
 
             // The vendor's AC block: set temperatures, AC state, fan level, air path.
             Row(
@@ -683,15 +709,20 @@ class MainActivity : AppCompatActivity() {
                     fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                 )
             }
-            Row(
-                Modifier.at(320, 15, 74, 44).background(Home.blue, RoundedCornerShape(22.dp)),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Canvas(Modifier.size(40.dp)) { fanGlyph(Color.White) }
-                Text(
-                    climate.fanLevel?.toString() ?: DASH,
-                    color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
-                )
+            Box(Modifier.at(320, 15, 74, 44).background(Home.blue, RoundedCornerShape(22.dp))) {
+                // Icon and level are one centred group: equal outer gaps on both sides, instead of
+                // the icon hugging the left edge of the pill with the number beside it.
+                Row(
+                    Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    IconChip(24, 24) { fanGlyph(Color.White) }
+                    Text(
+                        climate.fanLevel?.toString() ?: DASH,
+                        color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                    )
+                }
             }
             CarIcon(Modifier.at(413, 15, 44, 44)) { snowGlyph(Home.snow) }
 
@@ -724,7 +755,7 @@ class MainActivity : AppCompatActivity() {
                 Spacer(Modifier.width(10.dp))
                 Text("${battery?.toString() ?: DASH}%", color = Home.fg, fontSize = 18.sp, maxLines = 1)
                 Spacer(Modifier.width(8.dp))
-                Canvas(Modifier.size(44.dp, 22.dp)) { batteryGlyph() }
+                IconChip(44, 44, chipH = 22, iconH = 22) { batteryGlyph() }
             }
 
             // The car itself: lane lines converging up the pane, then the model. The photo is the
@@ -1519,7 +1550,9 @@ private fun DrawScope.wifiGlyph(color: Color) {
 }
 
 private fun DrawScope.parkingGlyph(color: Color) {
-    ring(0.46f, size.minDimension * 0.09f, color)
+    // Radius 0.44 + half the 0.09 stroke stays inside the icon box (0.485 < 0.5): a 0.46 ring was
+    // clipped against the chip edge and read as off-centre.
+    ring(0.44f, size.minDimension * 0.09f, color)
     drawRoundRect(
         color, Offset(size.width * 0.40f, size.height * 0.26f),
         Size(size.width * 0.10f, size.height * 0.48f), CornerRadius(2f),
@@ -1535,7 +1568,10 @@ private fun DrawScope.parkingGlyph(color: Color) {
     )
 }
 
-private fun DrawScope.doorGlyph(color: Color) {
+private fun DrawScope.doorGlyph(color: Color) = withTransform({
+    // The drawing sits up-left of its box (ink measured at -3,-4 of 40); one translate centres it.
+    translate(size.width * 0.0625f, size.height * 0.10f)
+}) {
     drawRoundRect(
         color, Offset(size.width * 0.14f, size.height * 0.30f),
         Size(size.width * 0.72f, size.height * 0.42f), CornerRadius(4f),
@@ -1554,7 +1590,10 @@ private fun DrawScope.doorGlyph(color: Color) {
     )
 }
 
-private fun DrawScope.seatbeltGlyph(color: Color) {
+private fun DrawScope.seatbeltGlyph(color: Color) = withTransform({
+    // Ink sat 2 of 40 above the box centre; this translate puts it back on the centreline.
+    translate(0f, size.height * 0.05f)
+}) {
     drawCircle(color, size.minDimension * 0.14f, Offset(size.width * 0.50f, size.height * 0.20f))
     drawRoundRect(
         color, Offset(size.width * 0.34f, size.height * 0.38f),
@@ -1566,8 +1605,13 @@ private fun DrawScope.seatbeltGlyph(color: Color) {
     )
 }
 
-private fun DrawScope.fanGlyph(color: Color) {
-    val cx = size.width * 0.44f
+private fun DrawScope.fanGlyph(color: Color) = withTransform({
+    // Three blades at -90/30/150 reach 0.37 down but only 0.25 up, so the ink sits 0.06 high;
+    // this drops the drawing back onto the box centre.
+    translate(0f, size.minDimension * 0.06f)
+}) {
+    // Dead centre of its box: 0.44 pushed the blades 2dp left inside the pill.
+    val cx = size.width * 0.5f
     val cy = size.height * 0.5f
     val s = size.minDimension
     drawCircle(color, s * 0.10f, Offset(cx, cy))

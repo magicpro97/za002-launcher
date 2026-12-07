@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark system theme: the app list takes the launcher's own dark background. -->
+    <bool name="launcher_night">true</bool>
+</resources>
