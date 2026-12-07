@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Icons that sit on a chip are centred by one shared helper now (`IconChip` / `chipInsets`,
+  IconChip.kt): the glyph gets the same inset on all four sides, so its centre is the chip's
+  centre. Used for the three telltales in the car pane (40dp chip, 36dp glyph, inset 2) and the
+  fan-icon slot in the blue climate pill; the pill centres the icon + level group as one row.
+  Glyph geometry that was off inside its own box was re-centred too (door translated +0.0625/+0.10,
+  seatbelt +0.05 in y, fan blades moved from 0.44 to 0.5 with a 0.06 y correction, parking ring
+  0.46 to 0.44 so it no longer clips the chip edge). Measured on the emulator: door ink was
+  (-3.0, -4.0) of its box, seatbelt (0.5, -2.0), fan group 4px left / 18px right inside the pill;
+  after the fix every telltale is within 1px on both axes and the pill has 17px left / 14px right
+  with 15px above and below. `IconChipTest` covers the inset maths for each pair in use. Evidence:
+  `docs/home-pane.png`, `docs/vehicle-info-icons.png` (2x crop of the vehicle info cluster).
+
 - The app list is horizontal pages now (Compose `HorizontalPager`, 4 x 4 = 16 tiles per page), not a
   vertical scroll, and its card follows the launcher's own palette for the active theme
   (`launcherPalette`, selected by the `launcher_night` resource qualifier — not MaterialTheme, not

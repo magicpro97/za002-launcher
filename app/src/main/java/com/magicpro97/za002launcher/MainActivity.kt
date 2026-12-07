@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -679,9 +680,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         Box(modifier) {
-            CarIcon(Modifier.at(6, 17, 44, 40)) { parkingGlyph(Home.red) }
-            CarIcon(Modifier.at(56, 17, 40, 40)) { doorGlyph(Home.red) }
-            CarIcon(Modifier.at(107, 17, 33, 40)) { seatbeltGlyph(Home.red) }
+            IconChip(40, 36, modifier = Modifier.at(8, 17, 40, 40)) { parkingGlyph(Home.red) }
+            IconChip(40, 36, modifier = Modifier.at(58, 17, 40, 40)) { doorGlyph(Home.red) }
+            IconChip(40, 36, modifier = Modifier.at(108, 17, 40, 40)) { seatbeltGlyph(Home.red) }
 
             // The vendor's AC block: set temperatures, AC state, fan level, air path.
             Row(
@@ -697,15 +698,20 @@ class MainActivity : AppCompatActivity() {
                     fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                 )
             }
-            Row(
-                Modifier.at(320, 15, 74, 44).background(Home.blue, RoundedCornerShape(22.dp)),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Canvas(Modifier.size(40.dp)) { fanGlyph(Color.White) }
-                Text(
-                    climate.fanLevel?.toString() ?: DASH,
-                    color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
-                )
+            Box(Modifier.at(320, 15, 74, 44).background(Home.blue, RoundedCornerShape(22.dp))) {
+                // Icon and level are one centred group: equal outer gaps on both sides, instead of
+                // the icon hugging the left edge of the pill with the number beside it.
+                Row(
+                    Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    IconChip(24, 24) { fanGlyph(Color.White) }
+                    Text(
+                        climate.fanLevel?.toString() ?: DASH,
+                        color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                    )
+                }
             }
             CarIcon(Modifier.at(413, 15, 44, 44)) { snowGlyph(Home.snow) }
 
@@ -738,7 +744,7 @@ class MainActivity : AppCompatActivity() {
                 Spacer(Modifier.width(10.dp))
                 Text("${battery?.toString() ?: DASH}%", color = Home.fg, fontSize = 18.sp, maxLines = 1)
                 Spacer(Modifier.width(8.dp))
-                Canvas(Modifier.size(44.dp, 22.dp)) { batteryGlyph() }
+                IconChip(44, 44, chipH = 22, iconH = 22) { batteryGlyph() }
             }
 
             // The car itself: lane lines converging up the pane and the model seen from behind/above.
@@ -1499,7 +1505,9 @@ private fun DrawScope.wifiGlyph(color: Color) {
 }
 
 private fun DrawScope.parkingGlyph(color: Color) {
-    ring(0.46f, size.minDimension * 0.09f, color)
+    // Radius 0.44 + half the 0.09 stroke stays inside the icon box (0.485 < 0.5): a 0.46 ring was
+    // clipped against the chip edge and read as off-centre.
+    ring(0.44f, size.minDimension * 0.09f, color)
     drawRoundRect(
         color, Offset(size.width * 0.40f, size.height * 0.26f),
         Size(size.width * 0.10f, size.height * 0.48f), CornerRadius(2f),
@@ -1515,7 +1523,10 @@ private fun DrawScope.parkingGlyph(color: Color) {
     )
 }
 
-private fun DrawScope.doorGlyph(color: Color) {
+private fun DrawScope.doorGlyph(color: Color) = withTransform({
+    // The drawing sits up-left of its box (ink measured at -3,-4 of 40); one translate centres it.
+    translate(size.width * 0.0625f, size.height * 0.10f)
+}) {
     drawRoundRect(
         color, Offset(size.width * 0.14f, size.height * 0.30f),
         Size(size.width * 0.72f, size.height * 0.42f), CornerRadius(4f),
@@ -1534,7 +1545,10 @@ private fun DrawScope.doorGlyph(color: Color) {
     )
 }
 
-private fun DrawScope.seatbeltGlyph(color: Color) {
+private fun DrawScope.seatbeltGlyph(color: Color) = withTransform({
+    // Ink sat 2 of 40 above the box centre; this translate puts it back on the centreline.
+    translate(0f, size.height * 0.05f)
+}) {
     drawCircle(color, size.minDimension * 0.14f, Offset(size.width * 0.50f, size.height * 0.20f))
     drawRoundRect(
         color, Offset(size.width * 0.34f, size.height * 0.38f),
@@ -1546,8 +1560,13 @@ private fun DrawScope.seatbeltGlyph(color: Color) {
     )
 }
 
-private fun DrawScope.fanGlyph(color: Color) {
-    val cx = size.width * 0.44f
+private fun DrawScope.fanGlyph(color: Color) = withTransform({
+    // Three blades at -90/30/150 reach 0.37 down but only 0.25 up, so the ink sits 0.06 high;
+    // this drops the drawing back onto the box centre.
+    translate(0f, size.minDimension * 0.06f)
+}) {
+    // Dead centre of its box: 0.44 pushed the blades 2dp left inside the pill.
+    val cx = size.width * 0.5f
     val cy = size.height * 0.5f
     val s = size.minDimension
     drawCircle(color, s * 0.10f, Offset(cx, cy))
