@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Status bar is hidden at all times and re-hidden on resume, focus gain and configuration change
+  (`isAppearanceLightStatusBars = false`, transient bars still swipeable). The window stays
+  edge-to-edge, so when it does flash in its icons are white on the launcher's own navy: no
+  `statusBarColor`, no system scrim (`isStatusBarContrastEnforced = false`). Navigation bar handling
+  is unchanged. `docs/contrast/statusbar-hidden.png` / `statusbar-swiped.png`.
+- Text contrast fixed against WCAG 2.1 AA: app labels on the light card `0x707070 -> 0x4A4A4A`
+  (3.9:1 -> 7.0:1), telltale red on navy `0xC0282F -> 0xE04A4F` (2.7:1 -> 3.9:1), page-indicator dots
+  `white -> navy/pill` on the light card (1.3:1 -> 12.3/7.3:1). Hardcoded glyph colours (snowflake,
+  chevron, humidity, battery, plate) moved into the `Home` palette. `Contrast.kt` (WCAG luminance +
+  ratio, pure) plus `ContrastTest`, which walks every fg/bg pair the home draws and fails below its
+  threshold — e.g. `app label on paper card: 3.89:1 < 4.5:1` when the old ink is restored.
+
 - Vehicle signals now come from real sources: speed from AutoCan's `car_speed_value` (GPS only as the
   fallback), gear from `key_can_gear` mapped exactly as the vendor's `Util.setGear` prints it (`—` for
   its "invaluable"), air path from `AIR.windMode`, and every bind/callback outcome logged under
