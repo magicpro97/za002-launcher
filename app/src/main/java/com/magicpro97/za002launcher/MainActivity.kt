@@ -20,6 +20,7 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -128,11 +129,24 @@ class MainActivity : AppCompatActivity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    /** Theme reference pixel -> x on this panel (reference width 1280). */
-    private fun refX(ref: Int) = (ref * resources.displayMetrics.widthPixels / 1280f).toInt()
+    /**
+     * Theme reference pixel -> this panel. The ZA01 design is a 1280x720 mdpi layout, so its
+     * numbers are dp; scaling by height keeps the card aspect the theme intends and leaves the
+     * extra width of a 20:9 panel to the app strip (the theme's DynamicAppRecyclerView scrolls).
+     *
+     * ponytail: real metrics, not resources.displayMetrics - the latter reports the window
+     * minus insets (680 of 720 here), which shrinks every card by 5% and leaves a dead band.
+     */
+    private fun ref(ref: Int) = (ref * panelHeight / 720f).toInt()
 
-    /** Theme reference pixel -> y on this panel (reference height 720). */
-    private fun refY(ref: Int) = (ref * resources.displayMetrics.heightPixels / 720f).toInt()
+    private val panelSize: Pair<Int, Int> by lazy {
+        val dm = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay.getRealMetrics(dm)
+        dm.widthPixels to dm.heightPixels
+    }
+    private val panelWidth: Int get() = panelSize.first
+    private val panelHeight: Int get() = panelSize.second
 
     private fun frame(w: Int, h: Int, gravity: Int, l: Int = 0, t: Int = 0, r: Int = 0, b: Int = 0) =
         FrameLayout.LayoutParams(w, h, gravity).apply {
@@ -191,36 +205,40 @@ class MainActivity : AppCompatActivity() {
      * app row right of the radio, bottom-aligned with it. Reference size is 1280x720.
      */
     private fun buildHome(): View {
-        val dockW = refX(110)
-        val carLeft = dockW + refX(16)
-        val carTop = refY(75)
-        val carW = refX(744)
-        val carH = refY(438)
+        val width = panelWidth
+        val dockW = ref(110)
+        val carLeft = dockW + ref(16)
+        val carTop = ref(75)
+        val carW = ref(744)
+        val carH = ref(438)
         val radioTop = carTop + carH
-        val radioW = refX(504)
-        val radioH = refY(171)
-        val appsW = refX(646)
-        val appsH = refY(137)
+        val radioW = ref(504)
+        // layout_main pins the radio to the parent bottom as well as under the car card, so it
+        // absorbs the leftover band instead of leaving a strip of wallpaper under it.
+        val radioBottom = ref(720)
+        val appsH = ref(137)
         val appsLeft = carLeft + radioW
-        val appsTop = radioTop + radioH - appsH
-        val mediaLeft = carLeft + carW + refX(16)
-        val mediaW = refX(352)
-        val mediaH = refY(440)
+        val appsTop = radioBottom - appsH
+        val mediaLeft = carLeft + carW + ref(16)
+        val mediaW = ref(352)
+        val mediaH = ref(440)
 
         val root = FrameLayout(this).apply { setBackgroundColor(bg) }
         root.addView(
             buildStatusBar(),
-            frame(ViewGroup.LayoutParams.MATCH_PARENT, refY(60), Gravity.TOP)
+            frame(ViewGroup.LayoutParams.MATCH_PARENT, ref(60), Gravity.TOP)
         )
-        dock = buildDock()
-        root.addView(
-            dock,
-            frame(dockW, refY(720) - refY(60), Gravity.TOP or Gravity.START, 0, refY(60))
-        )
-        root.addView(buildCarStatusCard(), frame(carW, carH, Gravity.TOP or Gravity.START, carLeft, carTop))
-        root.addView(buildMediaCard(), frame(mediaW, mediaH, Gravity.TOP or Gravity.START, mediaLeft, carTop))
-        root.addView(buildRadioCard(), frame(radioW, radioH, Gravity.TOP or Gravity.START, carLeft, radioTop))
-        root.addView(buildAppCard(), frame(appsW, appsH, Gravity.TOP or Gravity.START, appsLeft, appsTop))
+        dock = buildDock().also { it.contentDescription = "card:dock" }
+        root.addView(dock, frame(dockW, ref(720) - ref(60), Gravity.TOP or Gravity.START, 0, ref(60)))
+        val car = buildCarStatusCard().also { it.contentDescription = "card:car" }
+        root.addView(car, frame(carW, carH, Gravity.TOP or Gravity.START, carLeft, carTop))
+        val media = buildMediaCard().also { it.contentDescription = "card:media" }
+        root.addView(media, frame(mediaW, mediaH, Gravity.TOP or Gravity.START, mediaLeft, carTop))
+        val radio = buildRadioCard().also { it.contentDescription = "card:radio" }
+        root.addView(radio, frame(radioW, radioBottom - radioTop, Gravity.TOP or Gravity.START, carLeft, radioTop))
+        // The app strip owns the rest of the width and scrolls, like the theme's recycler.
+        val apps = buildAppCard().also { it.contentDescription = "card:apps" }
+        root.addView(apps, frame(width - appsLeft, appsH, Gravity.TOP or Gravity.START, appsLeft, appsTop))
         return root
     }
 
@@ -306,7 +324,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), 0, dp(12), 0)
         }
-        allApps.take(7).forEach { entry ->
+        allApps.take(8).forEach { entry ->
             row.addView(appCell(entry), LinearLayout.LayoutParams(dp(60), ViewGroup.LayoutParams.MATCH_PARENT).apply {
                 marginEnd = dp(8)
             })
