@@ -79,6 +79,12 @@ private class AppEntry(val component: ComponentName, val label: String, val icon
 /** One of the 7 fixed dock slots; null component means the slot is empty. */
 private class Slot(val component: ComponentName?, val label: String, val icon: Drawable?)
 
+/** BaseTimeCard's three texts. */
+private class ClockText(val time: String, val date: String, val week: String)
+
+/** One Amap guidance frame: remaining distance plus the current and next road. */
+private class Guide(val remainM: Int, val fromRoad: String?, val toRoad: String?)
+
 private val White = Color(0xFFF2FAFF)
 private val Dim = Color(0xFFB6C2CF)
 
@@ -109,6 +115,7 @@ class MainActivity : AppCompatActivity() {
 
     private var slots by mutableStateOf<List<Slot>>(emptyList())
     private var windowOn by mutableStateOf(false)
+    private var guide by mutableStateOf<Guide?>(null)
 
     /** Slots live where the skin keeps them: SPUtils("app_list"), one entry per slot. */
     private val prefs by lazy { getSharedPreferences("app_list", Context.MODE_PRIVATE) }
@@ -116,6 +123,32 @@ class MainActivity : AppCompatActivity() {
     private val removedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             slots = resolveSlots()
+        }
+    }
+
+    /**
+     * BaseNavigationCard's guidance feed: the Amap (autonavi) service broadcasts the current
+     * turn as KEY_TYPE 10001 and the navi state as 10019; an ACC off clears it. The skin's own
+     * icon_turn_* art is not shipped in AutoTheme_SA205, so only distance and road names are
+     * rendered - the arrow slot stays empty rather than inventing a turn.
+     */
+    private val naviReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                NAVI_STATE -> when (intent.getIntExtra("KEY_TYPE", 0)) {
+                    // 10001: only trust a frame that carries a live speed, like the base class.
+                    10001 -> if (intent.getIntExtra("CUR_SPEED", 0) != 0) {
+                        guide = Guide(
+                            remainM = intent.getIntExtra("SEG_REMAIN_DIS", 0),
+                            fromRoad = intent.getStringExtra("CUR_ROAD_NAME"),
+                            toRoad = intent.getStringExtra("NEXT_ROAD_NAME"),
+                        )
+                    }
+                    // 10019: EXTRA_STATE 9/12/39 = stopped / sim stopped / arrived.
+                    10019 -> if (intent.getIntExtra("EXTRA_STATE", 0) in setOf(9, 12, 39)) guide = null
+                }
+                ACC_ACTION -> guide = null
+            }
         }
     }
 
@@ -135,21 +168,34 @@ class MainActivity : AppCompatActivity() {
                 addDataScheme("package")
             }, ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        // EXPORTED: the guidance frames come from another app (the Amap/autonavi service), so a
+        // NOT_EXPORTED receiver would never see them - BaseNavigationCard registers the same way.
+        ContextCompat.registerReceiver(
+            this, naviReceiver, IntentFilter().apply {
+                addAction(NAVI_STATE)
+                addAction(ACC_ACTION)
+            }, ContextCompat.RECEIVER_EXPORTED
+        )
 
         setContent {
-            val clock by produceState("--:--" to "--") {
-                val timeFmt = DateTimeFormatter.ofPattern("HH:mm")
+            // BaseTimeCard: "HH:mm" when the device is 24h, else the skin's "hh:mm"; date
+            // "yyyy/MM/dd"; week "E" (short weekday).
+            val clock by produceState(ClockText("--:--", "--", "--")) {
+                val ctx = this@MainActivity
+                val hour24 = android.text.format.DateFormat.is24HourFormat(ctx)
+                val timeFmt = DateTimeFormatter.ofPattern(if (hour24) "HH:mm" else "hh:mm", Locale.US)
                 val dateFmt = DateTimeFormatter.ofPattern("yyyy/MM/dd", Locale.US)
-                val dayFmt = DateTimeFormatter.ofPattern("EEEE", Locale("vi", "VN"))
+                val weekFmt = DateTimeFormatter.ofPattern("E", Locale.getDefault())
                 while (true) {
                     val now = LocalDateTime.now()
-                    value = now.format(timeFmt) to "${now.format(dateFmt)}  ${now.format(dayFmt)}"
+                    value = ClockText(now.format(timeFmt), now.format(dateFmt), now.format(weekFmt))
                     delay(1000)
                 }
             }
 
             Home(
                 clock = clock,
+                guide = guide,
                 slots = slots,
                 windowOn = windowOn,
                 onToggleWindow = { windowOn = !windowOn },
@@ -162,13 +208,16 @@ class MainActivity : AppCompatActivity() {
                 },
                 onMediaKey = ::mediaKey,
                 onPackage = ::openPackage,
-                onMaps = ::openMaps,
+                onNavigation = ::startNavigation,
+                onTimeSettings = ::openTimeSettings,
+                onCalendar = ::openCalendar,
             )
         }
     }
 
     override fun onDestroy() {
         unregisterReceiver(removedReceiver)
+        unregisterReceiver(naviReceiver)
         super.onDestroy()
     }
 
@@ -176,7 +225,8 @@ class MainActivity : AppCompatActivity() {
 
     @Composable
     private fun Home(
-        clock: Pair<String, String>,
+        clock: ClockText,
+        guide: Guide?,
         slots: List<Slot>,
         windowOn: Boolean,
         onToggleWindow: () -> Unit,
@@ -184,7 +234,9 @@ class MainActivity : AppCompatActivity() {
         onAssign: (Int, AppEntry) -> Unit,
         onMediaKey: (Int) -> Unit,
         onPackage: (String, String) -> Unit,
-        onMaps: () -> Unit,
+        onNavigation: () -> Unit,
+        onTimeSettings: () -> Unit,
+        onCalendar: () -> Unit,
     ) {
         var pickSlot by remember { mutableStateOf<Int?>(null) }
         var pickApp by remember { mutableStateOf(false) }
@@ -195,10 +247,18 @@ class MainActivity : AppCompatActivity() {
                 painterResource(R.drawable.car_home_wallpaper), null,
                 Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds
             )
-            TimeCard(clock, Modifier.at(G.TIME_X, G.TIME_Y, G.TIME_W, G.TIME_H))
+            TimeCard(
+                clock, onTimeSettings, onCalendar,
+                Modifier.at(G.TIME_X, G.TIME_Y, G.TIME_W, G.TIME_H),
+            )
             MediaCard(onMediaKey, Modifier.at(G.TIME_X, G.MEDIA_Y, G.MEDIA_W, G.MEDIA_H))
             LogoCard(Modifier.at(G.TIME_X, G.LOGO_Y, G.LOGO_W, G.LOGO_H))
-            NaviCard(onClick = { pickWindow = true }, Modifier.at(G.NAVI_X, G.NAVI_Y, G.NAVI_W, G.NAVI_H))
+            NaviCard(
+                guide = guide,
+                onClick = onNavigation,
+                onLongClick = { pickWindow = true },
+                modifier = Modifier.at(G.NAVI_X, G.NAVI_Y, G.NAVI_W, G.NAVI_H),
+            )
             AppStrip(
                 slots = slots,
                 onLaunch = onLaunch,
@@ -224,7 +284,7 @@ class MainActivity : AppCompatActivity() {
             )
         }
         if (pickWindow) {
-            WindowPicker(onMaps, onPackage) { pickWindow = false }
+            WindowPicker(onNavigation, onPackage) { pickWindow = false }
         }
         BackHandler(enabled = pickApp || pickSlot != null || pickWindow) {
             pickApp = false; pickSlot = null; pickWindow = false
@@ -236,7 +296,8 @@ class MainActivity : AppCompatActivity() {
     @Composable
     private fun HomePreview() {
         Home(
-            clock = "18:20" to "2026/12/07  Thứ Hai",
+            clock = ClockText("18:20", "2026/12/07", "T2"),
+            guide = null,
             slots = List(7) { Slot(null, "", null) },
             windowOn = false,
             onToggleWindow = {},
@@ -244,17 +305,28 @@ class MainActivity : AppCompatActivity() {
             onAssign = { _, _ -> },
             onMediaKey = {},
             onPackage = { _, _ -> },
-            onMaps = {},
+            onNavigation = {},
+            onTimeSettings = {},
+            onCalendar = {},
         )
     }
 
     private fun Modifier.at(x: Int, y: Int, w: Int, h: Int) =
         this.offset(x.dp, y.dp).size(w.dp, h.dp)
 
-    /** sa205_card_time: hh:mm 90sp + yyyy/MM/dd and weekday 26sp. */
+    /**
+     * sa205_card_time: hh:mm 90sp + yyyy/MM/dd and weekday 26sp. BaseTimeCard wires the time
+     * text to the date/time settings and the date/week text to the calendar app.
+     */
     @Composable
-    private fun TimeCard(clock: Pair<String, String>, modifier: Modifier) {
-        Box(modifier.semantics { contentDescription = "card:time" }) {
+    private fun TimeCard(
+        clock: ClockText,
+        onTimeSettings: () -> Unit,
+        onCalendar: () -> Unit,
+        modifier: Modifier,
+    ) {
+        Box(modifier.semantics { contentDescription = "card:time" }
+            .clickable(onClick = onTimeSettings)) {
             Image(
                 painterResource(R.drawable.sa205_time_bg_n), null,
                 Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds
@@ -262,11 +334,15 @@ class MainActivity : AppCompatActivity() {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.width(40.dp))
                 Text(
-                    clock.first, color = White, fontSize = 90.sp, fontWeight = FontWeight.Bold,
+                    clock.time, color = White, fontSize = 90.sp, fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
                 Spacer(Modifier.width(40.dp))
-                Text(clock.second, color = White, fontSize = 26.sp, maxLines = 1)
+                Row(Modifier.clickable(onClick = onCalendar)) {
+                    Text(clock.date, color = White, fontSize = 26.sp, maxLines = 1)
+                    Spacer(Modifier.width(16.dp))
+                    Text(clock.week, color = White, fontSize = 26.sp, maxLines = 1)
+                }
             }
         }
     }
@@ -342,17 +418,53 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * sa205_card_navi: bg art + a 586x323 freeform ImageView that the skin fills at runtime with
-     * a window snapshot. There is no static source for it in the APK, so the card shows the art
-     * only and the tap opens the window picker, as BaseNavigationCard does.
+     * sa205_card_navi: the 586x323 freeform ImageView is filled by the skin at runtime (a window
+     * snapshot, no static source in the APK), so idle shows the art alone. Tap starts navigation
+     * like BaseNavigationCard.onBtnBgClicked; long press opens the window picker. While Amap is
+     * guiding, the distance and road line replace the art.
      */
     @Composable
-    private fun NaviCard(onClick: () -> Unit, modifier: Modifier) {
-        Box(modifier.semantics { contentDescription = "card:navi" }.clickable(onClick = onClick)) {
+    @OptIn(ExperimentalFoundationApi::class)
+    private fun NaviCard(
+        guide: Guide?,
+        onClick: () -> Unit,
+        onLongClick: () -> Unit,
+        modifier: Modifier,
+    ) {
+        Box(
+            modifier.semantics { contentDescription = "card:navi" }
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        ) {
             Image(
                 painterResource(R.drawable.sa205_navi_bg_n), null,
                 Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds
             )
+            if (guide != null) {
+                Column(
+                    Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        if (guide.remainM < 1000) "${guide.remainM}m"
+                        else String.format(Locale.US, "%.1fkm", guide.remainM / 1000f),
+                        color = White, fontSize = 56.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    )
+                    val from = guide.fromRoad
+                    val to = guide.toRoad
+                    if (!from.isNullOrBlank() && !to.isNullOrBlank() && from != to) {
+                        Text(
+                            "Từ $from đến $to", color = White, fontSize = 22.sp, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                        )
+                    } else if (!from.isNullOrBlank()) {
+                        Text(
+                            "Đang trên $from", color = White, fontSize = 22.sp, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -402,7 +514,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** sa205_card_apps: 90x90 button + label, right edge at app container end - 40. */
+    /**
+     * sa205_card_apps: 90x90 button + label, right edge at app container end - 40.
+     *
+     * ponytail: BaseDockCard.onBtnAllAppClicked injects MCU key 335 to open the stock drawer, and
+     * a normal app cannot inject a hardware key - so this button opens our own Compose app list
+     * instead. Swap it for the MCU call only if the app ever runs with system privileges.
+     */
     @Composable
     private fun AllAppsButton(onClick: () -> Unit, modifier: Modifier) {
         Column(
@@ -437,7 +555,7 @@ class MainActivity : AppCompatActivity() {
 
     /** sa205_card_dialog: 506x207 pop box with the three window sources. */
     @Composable
-    private fun WindowPicker(onMaps: () -> Unit, onPackage: (String, String) -> Unit, onClose: () -> Unit) {
+    private fun WindowPicker(onNavigation: () -> Unit, onPackage: (String, String) -> Unit, onClose: () -> Unit) {
         Dialog(
             onDismissRequest = onClose,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -452,7 +570,7 @@ class MainActivity : AppCompatActivity() {
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    WindowButton(R.drawable.sa205_window_icon_navi_n, "Bản đồ") { onMaps(); onClose() }
+                    WindowButton(R.drawable.sa205_window_icon_navi_n, "Bản đồ") { onNavigation(); onClose() }
                     WindowButton(R.drawable.sa205_window_icon_dvr_n, "Camera hành trình") {
                         onPackage("com.hcn.dvr", "Camera hành trình"); onClose()
                     }
@@ -554,11 +672,38 @@ class MainActivity : AppCompatActivity() {
         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
     }
 
-    private fun openMaps() {
+    /** Utils.startNavigation: prefer Amap auto (the vendor navi), then any map app. */
+    private fun startNavigation() {
+        for (pkg in listOf("com.autonavi.amapauto", "com.google.android.apps.maps")) {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg)
+            val info = packageManager.queryIntentActivities(intent, 0).firstOrNull()?.activityInfo
+            if (info != null) {
+                launch(ComponentName(info.packageName, info.name))
+                return
+            }
+        }
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=")))
         } catch (e: ActivityNotFoundException) {
-            toast("Không mở được Google Maps")
+            toast("Không mở được ứng dụng bản đồ")
+        }
+    }
+
+    /** Utils.startTimeSetting: android.settings.DATE_SETTINGS. */
+    private fun openTimeSettings() {
+        try {
+            startActivity(Intent("android.settings.DATE_SETTINGS"))
+        } catch (e: ActivityNotFoundException) {
+            toast("Không mở được cài đặt ngày giờ")
+        }
+    }
+
+    /** Utils.startCalendar: the calendar app, falling back to the date/time settings. */
+    private fun openCalendar() {
+        try {
+            startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR))
+        } catch (e: ActivityNotFoundException) {
+            openTimeSettings()
         }
     }
 
@@ -586,6 +731,8 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val SLOTS = 7
+        const val NAVI_STATE = "AUTONAVI_STANDARD_BROADCAST_SEND"
+        const val ACC_ACTION = "android.mcu.device.action.ACC"
 
         /** sa205 AppCard defaults; an empty string is an empty slot. */
         val DEFAULT_SLOTS = listOf(
