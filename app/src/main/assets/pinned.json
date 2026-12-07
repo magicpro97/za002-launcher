@@ -1,4 +1,5 @@
 [
-  { "package": "com.google.android.youtube", "activity": "com.google.android.apps.youtube.app.WatchWhileActivity" },
-  { "package": "com.android.settings", "activity": "com.android.settings.Settings" }
+  { "package": "com.google.android.youtube", "activity": "com.google.android.youtube.app.honeycomb.Shell$HomeActivity" },
+  { "package": "com.google.android.apps.youtube.music", "activity": "com.google.android.apps.youtube.music.activities.MusicActivity" },
+  { "package": "com.apple.android.music" }
 ]

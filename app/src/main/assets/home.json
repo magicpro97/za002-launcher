@@ -1,0 +1,14 @@
+[
+  { "package": "com.google.android.apps.maps",   "activity": "com.google.android.maps.MapsActivity",                         "label": "Maps" },
+  { "package": "com.google.android.youtube",      "activity": "com.google.android.youtube.app.honeycomb.Shell$HomeActivity",  "label": "YouTube" },
+  { "package": "com.google.android.apps.youtube.music", "activity": "com.google.android.apps.youtube.music.activities.MusicActivity", "label": "YT Music" },
+  { "package": "com.apple.android.music",         "label": "Apple Music" },
+  { "package": "com.spotify.music",               "label": "Spotify" },
+  { "package": "com.android.camera2",             "activity": "com.android.camera.CameraLauncher",                            "label": "Camera" },
+  { "package": "com.google.android.gm",           "activity": "com.google.android.gm.ConversationListActivityGmail",          "label": "Gmail" },
+  { "package": "com.google.android.apps.weather", "label": "Thời tiết" },
+  { "package": "com.android.settings",            "activity": "com.android.settings.Settings",                                "label": "Cài đặt" },
+  { "package": "com.google.android.dialer",       "activity": "com.google.android.dialer.extensions.GoogleDialtactsActivity",  "label": "Điện thoại" },
+  { "package": "com.android.vending",             "activity": "com.android.vending.AssetBrowserActivity",                     "label": "Kho ứng dụng" },
+  { "drawer": true, "label": "Tất cả" }
+]
