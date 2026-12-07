@@ -178,15 +178,6 @@ internal object Home {
     val navy = Color(0xFF19233A)
     val seam = Color(0xFF101D2F)
 
-    /**
-     * The app list card. Pinned here on purpose: it must NOT be read from MaterialTheme's
-     * colourScheme or Configuration.uiMode, because the old ivicar launcher followed the system
-     * theme and its list changed when the unit went light -> dark. This card stays this colour in
-     * both. The label ink is derived from it by [inkOn] (Contrast.kt), so editing this one line
-     * moves the text with it.
-     */
-    val paper = Color(0xFFE5E4E0)
-
     val fg = Color(0xFFE6E8EC)
     val dim = Color(0xFF9AA1AF)
     val green = Color(0xFF23B351)
@@ -208,6 +199,24 @@ internal object Home {
     val VI_WEEKDAY = listOf("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")
     val CAL_HEADER = listOf("CN", "T2", "T3", "T4", "T5", "T6", "T7")
 }
+
+/**
+ * The launcher's palette for the active theme: the pane surface and the app-list card that sits on
+ * it, from one source so the list cannot drift from the rest of the launcher the way the old ivicar
+ * launcher did by following the system theme by itself.
+ *
+ * Which theme is active comes from the platform's `launcher_night` resource qualifier
+ * (values / values-night), not from MaterialTheme and not by reading Configuration.uiMode.
+ */
+internal class LauncherPalette(val background: Color, val appCard: Color)
+
+internal fun launcherPalette(night: Boolean): LauncherPalette = if (night) NIGHT else DAY
+
+/** Light: the list is the app's white surface; the chrome keeps its navy, as before. */
+private val DAY = LauncherPalette(background = Home.navy, appCard = Color.White)
+
+/** Dark: the list is the launcher's own background colour, so the pane merges with the chrome. */
+private val NIGHT = LauncherPalette(background = Home.navy, appCard = Home.navy)
 
 /**
  * Home screen for the TMAS ZA002 unit (1600x720, density 160), Compose only.
@@ -400,11 +409,14 @@ class MainActivity : AppCompatActivity() {
         onOpen360: () -> Unit,
     ) {
         var editingPlate by remember { mutableStateOf(false) }
-        Box(Modifier.fillMaxSize().background(Home.navy)) {
+        // The active theme is a resource qualifier; the palette belongs to the launcher, so neither
+        // the card nor the chrome reads MaterialTheme or Configuration.uiMode directly.
+        val palette = launcherPalette(LocalContext.current.resources.getBoolean(R.bool.launcher_night))
+        Box(Modifier.fillMaxSize().background(palette.background)) {
             Row(Modifier.fillMaxSize()) {
                 LeftRail(onRail, Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-left"))
                 GridPane(
-                    now, weather, tiles, onTile, hosted, onExitPane,
+                    now, weather, tiles, onTile, hosted, onExitPane, palette,
                     Modifier.width(Home.GRID.dp).fillMaxHeight().pane("grid"),
                 )
                 CarStatus(
@@ -529,6 +541,7 @@ class MainActivity : AppCompatActivity() {
         onTile: (AppEntry) -> Unit,
         hosted: AppEntry?,
         onExitPane: () -> Unit,
+        palette: LauncherPalette,
         modifier: Modifier,
     ) {
         Box(modifier) {
@@ -537,13 +550,14 @@ class MainActivity : AppCompatActivity() {
             // unit. 16 tiles (4 x 4) fit the 456x660 card without cutting an icon or a label.
             val pageCount = ((tiles.size + PER_PAGE - 1) / PER_PAGE).coerceAtLeast(1)
             val pager = rememberPagerState(pageCount = { pageCount })
+            val card = palette.appCard
 
             Box(
                 Modifier.at(Home.CARD_INSET, Home.STATUS, Home.CARD_W, 660)
-                    .background(Home.paper)
+                    .background(card)
             ) {
                 HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { index ->
-                    AppPage(tiles.drop(index * PER_PAGE).take(PER_PAGE), onTile)
+                    AppPage(tiles.drop(index * PER_PAGE).take(PER_PAGE), card, onTile)
                 }
                 Row(
                     Modifier.align(Alignment.BottomCenter).offset(y = (-16).dp),
@@ -553,7 +567,7 @@ class MainActivity : AppCompatActivity() {
                         val active = index == pager.currentPage
                         Box(
                             Modifier.size(if (active) 20.dp else 4.dp, 4.dp).background(
-                                if (active) Home.navy else Home.pill,
+                                if (active) inkOn(card) else inkOn(card).copy(alpha = 0.5f),
                                 RoundedCornerShape(2.dp),
                             )
                         )
@@ -574,16 +588,16 @@ class MainActivity : AppCompatActivity() {
 
     /** One page of the list: up to 16 cells, four to a row, at fixed positions. No scrolling. */
     @Composable
-    private fun AppPage(pageTiles: List<AppEntry>, onTile: (AppEntry) -> Unit) {
+    private fun AppPage(pageTiles: List<AppEntry>, card: Color, onTile: (AppEntry) -> Unit) {
         Column(Modifier.fillMaxSize().padding(start = 14.dp, top = Home.PAGE_TOP.dp)) {
             pageTiles.chunked(Home.COLS).forEach { row ->
-                Row { row.forEach { entry -> AppCell(entry, onTile) } }
+                Row { row.forEach { entry -> AppCell(entry, card, onTile) } }
             }
         }
     }
 
     @Composable
-    private fun AppCell(entry: AppEntry, onTile: (AppEntry) -> Unit) {
+    private fun AppCell(entry: AppEntry, card: Color, onTile: (AppEntry) -> Unit) {
         Column(
             Modifier.width(Home.CELL_W.dp).height(Home.CELL_H.dp)
                 .clickable { onTile(entry) },
@@ -599,7 +613,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             Text(
-                entry.label, color = inkOn(Home.paper), fontSize = 14.sp, lineHeight = 15.sp,
+                entry.label, color = inkOn(card), fontSize = 14.sp, lineHeight = 15.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 modifier = Modifier.width(Home.CELL_W.dp).offset(y = 3.dp),
             )

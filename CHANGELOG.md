@@ -3,13 +3,13 @@
 ## Unreleased
 
 - The app list is horizontal pages now (Compose `HorizontalPager`, 4 x 4 = 16 tiles per page), not a
-  vertical scroll: it advances sideways with the page dots, and the card's colour is pinned in the
-  launcher's own palette (`Home.paper` 0xE5E4E0), never read from MaterialTheme or
-  `Configuration.uiMode` — the old ivicar launcher broke exactly by following the system theme. The
-  14sp label ink is derived from that card's luminance (`inkOn`, Contrast.kt) and asserted >= 4.5:1,
-  so changing the card moves the text with it, and `ContrastTest` fails when a hardcoded label no
-  longer matches. Evidence in both system themes and on a second page: `docs/app-list-light.png`,
-  `docs/app-list-dark.png`, `docs/app-list-page-2.png`.
+  vertical scroll, and its card follows the launcher's own palette for the active theme
+  (`launcherPalette`, selected by the `launcher_night` resource qualifier — not MaterialTheme, not
+  `Configuration.uiMode`): white in light, the launcher's navy background in dark, so the list can
+  never drift from the rest of the launcher the way the old ivicar launcher did. The 14sp label ink
+  is derived from that card (`inkOn`, Contrast.kt) and asserted >= 4.5:1 in both themes;
+  `ContrastTest` fails if the card is the same constant in both. Evidence:
+  `docs/app-list-light.png`, `docs/app-list-dark.png`, `docs/app-list-page-2.png`.
 
 - Status bar is hidden at all times and re-hidden on resume, focus gain and configuration change
   (`isAppearanceLightStatusBars = false`, transient bars still swipeable). The window stays
