@@ -273,12 +273,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (pickApp) {
-            AppPicker(allApps(), onPick = { onLaunch(it.component) }, onClose = { pickApp = false })
+            AppPicker(installedApps(), onPick = { onLaunch(it.component) }, onClose = { pickApp = false })
         }
         pickSlot?.let { index ->
             val taken = slots.mapNotNull { it.component }
             AppPicker(
-                apps = allApps().filterNot { it.component in taken },
+                apps = installedApps().filterNot { it.component in taken },
                 onPick = { entry -> onAssign(index, entry); pickSlot = null },
                 onClose = { pickSlot = null },
             )
@@ -640,8 +640,6 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------------------------------------------------------- data
 
-    private fun allApps(): List<AppEntry> = installedApps(this)
-
     private fun resolveSlots(): List<Slot> {
         val pm = packageManager
         return (0 until SLOTS).map { i ->
@@ -744,25 +742,26 @@ class MainActivity : AppCompatActivity() {
             "com.hcn.AutoMediaPlayer/com.hcn.AutoMediaPlayer.VideoPlayerUiActivity",
             "com.android.settings/com.android.settings.Settings",
         )
-
-        fun installedApps(context: Context): List<AppEntry> {
-            val pm = context.packageManager
-            val collator = java.text.Collator.getInstance(Locale("vi", "VN"))
-                .apply { strength = java.text.Collator.PRIMARY }
-            return pm.queryIntentActivities(
-                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
-            ).asSequence()
-                .filter { it.activityInfo.packageName != context.packageName }
-                .map {
-                    val info = it.activityInfo
-                    AppEntry(
-                        ComponentName(info.packageName, info.name),
-                        it.loadLabel(pm).toString().ifBlank { info.packageName },
-                        it.loadIcon(pm),
-                    )
-                }
-                .sortedWith(compareBy(collator) { it.label })
-                .toList()
-        }
     }
+}
+
+/** Every launchable activity except our own, sorted the way a Vietnamese user expects. */
+private fun Context.installedApps(): List<AppEntry> {
+    val pm = packageManager
+    val collator = java.text.Collator.getInstance(Locale("vi", "VN"))
+        .apply { strength = java.text.Collator.PRIMARY }
+    return pm.queryIntentActivities(
+        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+    ).asSequence()
+        .filter { it.activityInfo.packageName != packageName }
+        .map {
+            val info = it.activityInfo
+            AppEntry(
+                ComponentName(info.packageName, info.name),
+                it.loadLabel(pm).toString().ifBlank { info.packageName },
+                it.loadIcon(pm),
+            )
+        }
+        .sortedWith(compareBy(collator) { it.label })
+        .toList()
 }
