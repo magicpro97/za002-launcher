@@ -1,0 +1,9 @@
+uiautomator dump of com.magicpro97.za002launcher on emulator-5554 (1600x720, density 160)
+pane:rail-left     bounds [0,0][96,720]  w=96 h=720
+pane:grid          bounds [96,0][560,720]  w=464 h=720
+pane:car-status    bounds [560,0][1040,720]  w=480 h=720
+pane:widgets       bounds [1040,0][1504,720]  w=464 h=720
+pane:card-time     bounds [1040,0][1504,179]  w=464 h=179
+pane:card-media    bounds [1040,179][1504,358]  w=464 h=179
+pane:card-calendar bounds [1040,358][1504,718]  w=464 h=360
+pane:rail-right    bounds [1504,0][1600,720]  w=96 h=720
