@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge
+  android:layout_width="wrap_content"
+  android:layout_height="wrap_content">
+  <ImageView
+    android:id="@id/navi_bg"
+    android:background="@drawable/navi_bg_n"
+    android:layout_width="wrap_content"
+    android:layout_height="@dimen/za01_card_carstatus_navi_bg_layout_height"
+    android:scaleType="1"
+    app:layout_constraintStart_toStartOf="0"
+    app:layout_constraintTop_toTopOf="0" />
+  <ImageView
+    android:id="@id/iv_carStatus"
+    android:layout_width="wrap_content"
+    android:layout_height="@dimen/za01_card_carstatus_iv_carStatus_layout_height"
+    android:layout_marginLeft="@dimen/za01_card_carstatus_tv_speed_layout_marginLeft"
+    android:layout_marginTop="@dimen/za01_card_carstatus_tv_speed_layout_marginTop"
+    android:src="@drawable/navi_speed_bg"
+    android:scaleType="1"
+    app:layout_constraintStart_toStartOf="@id/navi_bg"
+    app:layout_constraintTop_toTopOf="@id/navi_bg" />
+  <TextView
+    android:textSize="@dimen/za01_card_carstatus_tv_speed_textSize"
+    android:textStyle="0x00000001"
+    android:textColor="@0x0106000b"
+    android:gravity="0x00000011"
+    android:id="@id/tv_speed"
+    android:background="@null"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text=""0""
+    app:layout_constraintEnd_toEndOf="@id/iv_carStatus"
+    app:layout_constraintStart_toStartOf="@id/iv_carStatus" />
+  <TextView
+    android:textSize="@dimen/za01_card_carstatus_tv_speed_unit_size"
+    android:textColor="#80ffffff"
+    android:id="@id/tv_speed_unit"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="@string/auto_launcher_carstatus_speed_unit"
+    app:layout_constraintEnd_toEndOf="@id/tv_speed"
+    app:layout_constraintStart_toStartOf="@id/tv_speed"
+    app:layout_constraintTop_toBottomOf="@id/tv_speed" />
+  <ImageView
+    android:id="@id/freeform"
+    android:layout_width="wrap_content"
+    android:layout_height="@dimen/za01_card_carstatus_freeform_height"
+    android:layout_marginLeft="@dimen/za01_card_carstatus_tv_speed_layout_marginLeft"
+    android:layout_marginTop="@dimen/za01_card_carstatus_tv_speed_layout_marginTop"
+    app:layout_constraintStart_toStartOf="@id/navi_bg"
+    app:layout_constraintTop_toTopOf="@id/navi_bg" />
+</merge>

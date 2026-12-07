@@ -3,6 +3,10 @@
 
     <!-- Needed on API 30+ to enumerate all installed launcher apps. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- Map card (OSM tiles) and the open-meteo temperature in the status strip. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Coarse fix for the city name / map centre; the dashboard works without it. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <application
         android:allowBackup="false"

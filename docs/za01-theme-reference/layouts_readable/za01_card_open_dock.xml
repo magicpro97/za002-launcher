@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge
+  android:layout_width="wrap_content"
+  android:layout_height="wrap_content">
+  <ImageView
+    android:id="@id/btn_bg"
+    android:background="@drawable/leftopen_bg"
+    android:layout_width="wrap_content"
+    android:layout_height="match_parent"
+    app:layout_constraintBottom_toBottomOf="0"
+    app:layout_constraintStart_toStartOf="0" />
+  <Button
+    android:id="@id/btn_open_navi"
+    android:background="@drawable/za01_btn_open_navi_selector"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    app:layout_constraintBottom_toTopOf="@id/btn_open_driving"
+    app:layout_constraintTop_toTopOf="@id/btn_bg" />
+  <Button
+    android:id="@id/btn_open_driving"
+    android:background="@drawable/za01_btn_driving_selector"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    app:layout_constraintBottom_toTopOf="@id/btn_open_video"
+    app:layout_constraintTop_toBottomOf="@id/btn_open_navi" />
+  <Button
+    android:id="@id/btn_open_video"
+    android:background="@drawable/za01_btn_open_video_selector"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    app:layout_constraintBottom_toTopOf="@id/btn_open_speed"
+    app:layout_constraintTop_toBottomOf="@id/btn_open_driving" />
+  <Button
+    android:id="@id/btn_open_speed"
+    android:background="@drawable/za01_btn_open_speed_selector"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    app:layout_constraintBottom_toTopOf="@id/space"
+    app:layout_constraintTop_toBottomOf="@id/btn_open_video" />
+  <Space
+    android:id="@id/space"
+    android:layout_width="wrap_content"
+    android:layout_height="@dimen/za01_btn_open_youtube_size"
+    app:layout_constraintBottom_toTopOf="@id/btn_open_more"
+    app:layout_constraintTop_toBottomOf="@id/btn_open_speed" />
+  <Button
+    android:id="@id/btn_open_youtube"
+    android:background="@drawable/za01_btn_open_youtube_selector"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    app:layout_constraintBottom_toTopOf="@id/btn_open_more"
+    app:layout_constraintTop_toBottomOf="@id/btn_open_speed" />
+  <Button
+    android:id="@id/btn_open_more"
+    android:background="@drawable/za01_btn_open_more_selector"
+    android:visibility="1"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    app:layout_constraintBottom_toBottomOf="@id/btn_bg"
+    app:layout_constraintStart_toStartOf="@id/btn_bg" />
+</merge>

@@ -1,0 +1,220 @@
+CustomCheckBox_drawableSize	default=70.000000dp
+CustomCheckBox_padding	default=15.000000dp
+CustomCheckBox_textMarginTop	default=10.000000dp
+CustomCheckBox_textSize	default=16.000000sp
+abc_action_bar_content_inset_material	default=16.000000dp  sw600dp=24.000000dp
+abc_action_bar_content_inset_with_nav	default=72.000000dp  sw600dp=80.000000dp
+abc_action_bar_default_height_material	default=56.000000dp  sw600dp=64.000000dp  land=48.000000dp
+abc_action_bar_default_padding_end_material	default=0.000000dp  sw600dp=8.000000dp
+abc_action_bar_default_padding_start_material	default=0.000000dp  sw600dp=8.000000dp
+abc_action_bar_elevation_material	default=4.000000dp
+abc_action_bar_icon_vertical_padding_material	default=16.000000dp
+abc_action_bar_overflow_padding_end_material	default=10.000000dp
+abc_action_bar_overflow_padding_start_material	default=6.000000dp
+abc_action_bar_stacked_max_height	default=48.000000dp
+abc_action_bar_stacked_tab_max_width	default=180.000000dp
+abc_action_bar_subtitle_bottom_margin_material	default=5.000000dp
+abc_action_bar_subtitle_top_margin_material	default=16777213.000000dp
+abc_action_button_min_height_material	default=48.000000dp
+abc_action_button_min_width_material	default=48.000000dp
+abc_action_button_min_width_overflow_material	default=36.000000dp
+abc_alert_dialog_button_bar_height	default=48.000000dp  h720dp=54.000000dp
+abc_alert_dialog_button_dimen	default=48.000000dp
+abc_button_inset_horizontal_material	default=@dimen/abc_control_inset_material
+abc_button_inset_vertical_material	default=6.000000dp
+abc_button_padding_horizontal_material	default=8.000000dp
+abc_button_padding_vertical_material	default=@dimen/abc_control_padding_material
+abc_cascading_menus_min_smallest_width	default=720.000000dp
+abc_config_prefDialogWidth	default=320.000000dp  sw600dp=580.000000dp  large=440.000000dp
+abc_control_corner_material	default=2.000000dp
+abc_control_inset_material	default=4.000000dp
+abc_control_padding_material	default=4.000000dp
+abc_dialog_corner_radius_material	default=2.000000dp
+abc_dialog_fixed_height_major	default=0.800000%  large=0.600000%
+abc_dialog_fixed_height_minor	default=1.000000%  large=0.900000%
+abc_dialog_fixed_width_major	default=320.000000dp  large=0.600000%  xlarge=0.500000%
+abc_dialog_fixed_width_minor	default=320.000000dp  large=0.900000%  xlarge=0.700000%
+abc_dialog_list_padding_bottom_no_buttons	default=8.000000dp
+abc_dialog_list_padding_top_no_title	default=8.000000dp
+abc_dialog_min_width_major	default=0.650000%  large=0.550000%  xlarge=0.450000%
+abc_dialog_min_width_minor	default=0.950000%  large=0.800000%  xlarge=0.720000%
+abc_dialog_padding_material	default=24.000000dp
+abc_dialog_padding_top_material	default=18.000000dp
+abc_dialog_title_divider_material	default=8.000000dp
+abc_disabled_alpha_material_dark	default=0.3
+abc_disabled_alpha_material_light	default=0.26
+abc_dropdownitem_icon_width	default=32.000000dp
+abc_dropdownitem_text_padding_left	default=8.000000dp
+abc_dropdownitem_text_padding_right	default=8.000000dp
+abc_edit_text_inset_bottom_material	default=7.000000dp
+abc_edit_text_inset_horizontal_material	default=4.000000dp
+abc_edit_text_inset_top_material	default=10.000000dp
+abc_floating_window_z	default=16.000000dp
+abc_list_item_height_large_material	default=80.000000dp
+abc_list_item_height_material	default=64.000000dp
+abc_list_item_height_small_material	default=48.000000dp
+abc_list_item_padding_horizontal_material	default=@dimen/abc_action_bar_content_inset_material
+abc_panel_menu_list_width	default=296.000000dp
+abc_progress_bar_height_material	default=4.000000dp
+abc_search_view_preferred_height	default=48.000000dp
+abc_search_view_preferred_width	default=320.000000dp
+abc_seekbar_track_background_height_material	default=2.000000dp
+abc_seekbar_track_progress_height_material	default=2.000000dp
+abc_select_dialog_padding_start_material	default=20.000000dp
+abc_star_big	default=48.000000dp
+abc_star_medium	default=36.000000dp
+abc_star_small	default=16.000000dp
+abc_switch_padding	default=0.000000px
+abc_text_size_body_1_material	default=14.000000sp
+abc_text_size_body_2_material	default=14.000000sp
+abc_text_size_button_material	default=14.000000sp
+abc_text_size_caption_material	default=12.000000sp
+abc_text_size_display_1_material	default=34.000000sp
+abc_text_size_display_2_material	default=45.000000sp
+abc_text_size_display_3_material	default=56.000000sp
+abc_text_size_display_4_material	default=112.000000sp
+abc_text_size_headline_material	default=24.000000sp
+abc_text_size_large_material	default=22.000000sp
+abc_text_size_medium_material	default=18.000000sp
+abc_text_size_menu_header_material	default=14.000000sp
+abc_text_size_menu_material	default=16.000000sp
+abc_text_size_small_material	default=14.000000sp
+abc_text_size_subhead_material	default=16.000000sp
+abc_text_size_subtitle_material_toolbar	default=16.000000dp  sw600dp=16.000000dp  land=12.000000dp
+abc_text_size_title_material	default=20.000000sp
+abc_text_size_title_material_toolbar	default=20.000000dp  sw600dp=20.000000dp  land=14.000000dp
+compat_button_inset_horizontal_material	default=4.000000dp
+compat_button_inset_vertical_material	default=6.000000dp
+compat_button_padding_horizontal_material	default=8.000000dp
+compat_button_padding_vertical_material	default=4.000000dp
+compat_control_corner_material	default=2.000000dp
+compat_notification_large_icon_max_height	default=320.000000dp
+compat_notification_large_icon_max_width	default=320.000000dp
+disabled_alpha_material_dark	default=0.3
+disabled_alpha_material_light	default=0.26
+fastscroll_default_thickness	default=8.000000dp
+fastscroll_margin	default=0.000000dp
+fastscroll_minimum_range	default=50.000000dp
+highlight_alpha_material_colored	default=0.26
+highlight_alpha_material_dark	default=0.2
+highlight_alpha_material_light	default=0.12
+hint_alpha_material_dark	default=0.5
+hint_alpha_material_light	default=0.38
+hint_pressed_alpha_material_dark	default=0.7
+hint_pressed_alpha_material_light	default=0.54
+item_checkbox_layout_height	default=125.000000dp
+item_checkbox_layout_width	default=140.000000dp
+item_dialog_grid_app_icon_layout_height	default=80.000000dp  sw720dp=100.000000dp
+item_dialog_grid_app_icon_layout_width	default=80.000000dp  sw720dp=100.000000dp
+item_dialog_grid_app_name_layout_marginTop	default=9.000000dp  sw720dp=10.000000dp
+item_dialog_grid_app_name_textSize	default=16.000000sp  sw720dp=19.000000sp
+item_dialog_grid_layout_height	default=125.000000dp
+item_dialog_grid_layout_width	default=140.000000dp
+item_dialog_grid_padding	default=20.000000dp  sw720dp=30.000000dp
+item_dialog_linear_app_icon_layout_height	default=60.000000dp  sw720dp=75.000000dp
+item_dialog_linear_app_icon_layout_width	default=60.000000dp  sw720dp=75.000000dp
+item_dialog_linear_app_name_layout_marginLeft	default=20.000000dp  sw720dp=24.000000dp
+item_dialog_linear_app_name_maxWidth	default=220.000000dp  sw720dp=300.000000dp
+item_dialog_linear_app_name_textSize	default=17.000000sp  sw720dp=21.000000sp
+item_dialog_linear_layout_height	default=100.000000dp
+item_dialog_linear_layout_width	default=650.000000dp
+item_dialog_linear_paddingBottom	default=10.000000dp  sw720dp=12.000000dp
+item_dialog_linear_paddingTop	default=10.000000dp  sw720dp=12.000000dp
+item_touch_helper_max_drag_scroll_per_frame	default=20.000000dp
+item_touch_helper_swipe_escape_max_velocity	default=800.000000dp
+item_touch_helper_swipe_escape_velocity	default=120.000000dp
+layout_checkbox_rv_dialog_btn_confirm_textSize	default=24.000000sp
+layout_checkbox_rv_dialog_padding	default=10.000000dp
+layout_checkbox_rv_dialog_title_textSize	default=24.000000sp
+layout_rv_dialog_height	default=500.000000dp
+layout_rv_dialog_padding	default=20.000000dp
+layout_rv_dialog_tv_title_layout_marginBottom	default=10.000000dp
+layout_rv_dialog_tv_title_textSize	default=20.000000sp
+layout_rv_dialog_width	default=750.000000dp
+navigation_bar_height	default=0.000000dp  port=130.000000dp
+notification_action_icon_size	default=32.000000dp
+notification_action_text_size	default=13.000000sp
+notification_big_circle_margin	default=12.000000dp
+notification_content_margin_start	default=0.000000dp
+notification_large_icon_height	default=64.000000dp
+notification_large_icon_width	default=64.000000dp
+notification_main_column_padding_top	default=0.000000dp
+notification_media_narrow_margin	default=12.000000dp
+notification_right_icon_size	default=16.000000dp
+notification_right_side_padding_top	default=4.000000dp
+notification_small_icon_background_padding	default=3.000000dp
+notification_small_icon_size_as_large	default=24.000000dp
+notification_subtext_size	default=13.000000sp
+notification_top_pad	default=10.000000dp
+notification_top_pad_large_text	default=5.000000dp
+status_bar_height	default=60.000000dp  port=40.000000dp  land-1280x720=65.000000dp
+tooltip_corner_radius	default=2.000000dp
+tooltip_horizontal_padding	default=16.000000dp
+tooltip_margin	default=8.000000dp
+tooltip_precise_anchor_extra_offset	default=8.000000dp
+tooltip_precise_anchor_threshold	default=96.000000dp
+tooltip_vertical_padding	default=6.500000dp
+tooltip_y_offset_non_touch	default=0.000000dp
+tooltip_y_offset_touch	default=16.000000dp
+za01_app_card_dialog_item_app_name_marginTop	default=8.000000dp  1280x720=10.000000dp  sw600dp-port=3.000000dp  sw720dp-port=10.000000dp
+za01_app_card_dialog_item_app_name_textSize	default=14.000000sp  1280x720=18.000000sp  sw600dp-port=12.000000sp  sw720dp-port=18.000000sp
+za01_app_card_dialog_item_icon_size	default=54.000000dp  1280x720=70.000000dp  sw600dp-port=80.000000dp  sw720dp-port=70.000000dp
+za01_app_card_dialog_item_layout_height	default=90.000000dp  1280x720=120.000000dp  sw600dp-port=108.000000dp  sw720dp-port=120.000000dp
+za01_app_card_dialog_item_layout_width	default=100.000000dp  1280x720=120.000000dp  sw600dp-port=74.000000dp  sw720dp-port=90.000000dp
+za01_app_card_dialog_layout_height	default=350.000000dp  1280x720=420.000000dp  1920x1200=450.000000dp  sw600dp-port=420.000000dp
+za01_app_card_dialog_layout_width	default=630.000000dp  1280x720=750.000000dp  sw600dp-port=504.000000dp  sw720dp-port=600.000000dp
+za01_app_card_dialog_title_textSize	default=16.000000sp  1280x720=22.000000sp  1920x1200=18.000000sp  sw600dp-port=17.000000sp  sw720dp-port=22.000000sp
+za01_btn_open_youtube_size	default=80.000000dp  1280x720=110.000000dp
+za01_card_app_darv_apps_layout_height	default=117.000000dp  1280x720=137.000000dp  sw600dp-port=100.000000dp  sw720dp-port=124.000000dp
+za01_card_app_darv_apps_layout_width	default=516.000000dp  1280x720=646.000000dp  sw600dp-port=516.000000dp  sw720dp-port=646.000000dp
+za01_card_app_darv_apps_paddingHorizontal	default=18.000000dp  1280x720=23.000000dp  sw600dp-port=18.000000dp  sw720dp-port=23.000000dp
+za01_card_carstatus_freeform_height	default=343.000000dp  1280x720=428.000000dp  1280x800=500.000000dp  1360x800=428.000000dp  sw600dp-port=362.000000dp  sw720dp-port=467.000000dp
+za01_card_carstatus_iv_carStatus_layout_height	default=343.000000dp  1280x720=428.000000dp  1280x800=500.000000dp  1360x800=428.000000dp  sw600dp-port=361.000000dp  sw720dp-port=467.000000dp
+za01_card_carstatus_navi_bg_layout_height	default=351.000000dp  1280x720=438.000000dp  1280x800=510.000000dp  1360x800=438.000000dp  sw600dp-port=370.000000dp  sw720dp-port=477.000000dp
+za01_card_carstatus_tv_speed_layout_marginLeft	default=6.000000dp  1280x720=8.000000dp  sw600dp-port=6.000000dp  sw720dp-port=8.000000dp
+za01_card_carstatus_tv_speed_layout_marginTop	default=5.000000dp  1280x720=7.000000dp  sw600dp-port=5.000000dp  sw720dp-port=7.000000dp
+za01_card_carstatus_tv_speed_textSize	default=100.000000sp  1280x720=100.000000sp  sw600dp-port=78.000000sp  sw720dp-port=100.000000sp
+za01_card_carstatus_tv_speed_unit_size	default=24.000000sp  1280x720=24.000000sp  sw600dp-port=18.000000sp  sw720dp-port=24.000000sp
+za01_card_dock_status_bar_height	default=395.000000dp  1280x720=460.000000dp  1280x800=540.000000dp  1360x800=460.000000dp  sw600dp-port=252.000000dp  sw720dp-port=327.000000dp
+za01_card_media_card_app_layout_marginHorizontal	default=16.000000dp  1280x720=20.000000dp  sw600dp-port=16.000000dp  sw720dp-port=20.000000dp
+za01_card_media_freeform_width	default=734.000000dp
+za01_card_media_iv_cover_bg_layout_height	default=353.000000dp  1280x720=440.000000dp  1280x800=510.000000dp  1360x800=440.000000dp  sw600dp-port=286.000000dp  sw720dp-port=372.000000dp
+za01_card_media_iv_cover_bg_layout_width	default=282.000000dp  1280x720=352.000000dp  sw600dp-port=264.000000dp  sw720dp-port=330.000000dp
+za01_card_media_iv_cover_layout_height	default=152.000000dp  1280x720=176.000000dp  sw600dp-port=134.000000dp  sw720dp-port=168.000000dp
+za01_card_media_iv_cover_layout_marginTop	default=68.000000dp  1280x720=80.000000dp  sw600dp-port=47.000000dp  sw720dp-port=60.000000dp
+za01_card_media_iv_cover_layout_width	default=151.000000dp  1280x720=176.000000dp  sw600dp-port=134.000000dp  sw720dp-port=168.000000dp
+za01_card_media_iv_music_name_bg_layout_marginLeft	default=72.000000dp  1280x720=83.000000dp  sw600dp-port=62.000000dp  sw720dp-port=75.000000dp
+za01_card_media_iv_music_name_bg_layout_marginTop	default=55.000000dp  1280x720=55.000000dp  sw600dp-port=32.000000dp  sw720dp-port=48.000000dp
+za01_card_media_iv_source_layout_marginLeft	default=12.000000dp  1280x720=25.000000dp  sw600dp-port=5.000000dp  sw720dp-port=12.000000dp
+za01_card_media_iv_source_layout_marginTop	default=12.000000dp  1280x720=25.000000dp  sw600dp-port=5.000000dp  sw720dp-port=12.000000dp
+za01_card_media_ll_icon_bt_layout_marginLeft	default=10.000000dp
+za01_card_media_ll_icon_bt_layout_marginTop	default=20.000000dp  1280x720=20.000000dp  sw600dp-port=10.000000dp
+za01_card_media_sb_music_progress_height	default=10.000000dp
+za01_card_media_sb_music_progress_layout_marginTop	default=18.000000dp  1280x720=40.000000dp  1280x800=70.000000dp  1360x800=40.000000dp  sw600dp-port=13.000000dp  sw720dp-port=26.000000dp
+za01_card_media_sb_music_progress_thumbOffset	default=12.000000dp  1280x720=13.000000dp  sw600dp-port=12.000000dp  sw720dp-port=13.000000dp
+za01_card_media_sb_music_progress_width	default=202.000000dp  1280x720=252.000000dp  sw600dp-port=202.000000dp  sw720dp-port=252.000000dp
+za01_card_media_tv_artist_TextSize	default=18.000000sp
+za01_card_media_tv_artist_layout_marginEnd	default=10.000000dp
+za01_card_media_tv_title_layout_marginEnd	default=10.000000dp
+za01_card_media_tv_title_layout_marginStart	default=10.000000dp
+za01_card_media_tv_title_textSize	default=20.000000sp  sw720dp-port=24.000000sp
+za01_card_overlay_dock_status_bar_height	default=60.000000dp  1280x720=65.000000dp  sw600dp-port=60.000000dp
+za01_card_radio_btn_previous_layout_marginStart	default=20.000000dp  1280x720=20.000000dp  sw600dp-port=14.000000dp  sw720dp-port=18.000000dp
+za01_card_radio_btn_previous_layout_marginTop	default=65.000000dp  1280x720=75.000000dp  sw600dp-port=212.000000dp  sw720dp-port=278.000000dp
+za01_card_radio_iv_radio_cover_layout_marginStart	default=47.000000dp
+za01_card_radio_iv_radio_cover_layout_marginTop	sw600dp-port=32.000000sp  sw720dp-port=44.000000sp
+za01_card_radio_tv_radio_layout_marginBottom	default=10.000000dp  1280x720=2.000000dp  sw600dp-port=12.000000dp  sw720dp-port=16.000000dp
+za01_card_radio_tv_radio_title_size	default=36.000000sp  1280x720=48.000000sp  sw600dp-port=36.000000sp  sw720dp-port=48.000000sp
+za01_card_radio_tv_unit_layout_marginEnd	default=35.000000dp  1280x720=40.000000dp  sw600dp-port=30.000000dp  sw720dp-port=35.000000dp
+za01_card_radio_tv_unit_textSize	default=24.000000sp  1280x720=30.000000sp  sw600dp-port=18.000000sp  sw720dp-port=24.000000sp
+za01_item_app_height	default=88.000000dp  1280x720=105.000000dp  1280x800=110.000000dp  1360x800=105.000000dp  sw600dp-port=88.000000dp  sw720dp-port=110.000000dp
+za01_item_app_name_textSize	default=20.000000sp
+za01_item_app_width	default=88.000000dp  1280x720=110.000000dp  sw600dp-port=88.000000dp  sw720dp-port=110.000000dp
+za01_layout_layout_dock_overlay_card_layout_marginTop	sw600dp-port=24.000000dp  sw720dp-port=30.000000dp
+za01_layout_main_carstatus_card_layout_marginLeft	default=16.000000dp  1360x800=50.000000dp  1920x1200=16.000000dp  2000x1200=47.000000dp
+za01_layout_main_carstatus_card_layout_marginTop	default=75.000000dp  1360x800=95.000000dp
+za01_layout_main_layout_media_card_layout_marginLeft	default=16.000000dp  1280x720=16.000000dp  1360x800=50.000000dp  1920x1200=16.000000dp  2000x1200=32.000000dp  sw600dp-port=24.000000dp  sw720dp-port=20.000000dp
+za01_layout_main_layout_media_card_layout_marginTop	sw600dp-port=8.000000dp  sw720dp-port=14.000000dp
+za01_layout_main_layout_radio_card_layout_marginLeft	default=16.000000dp  1280x720=16.000000dp  1360x800=50.000000dp  1920x1200=16.000000dp  2000x1200=47.000000dp  sw600dp-port=24.000000dp  sw720dp-port=20.000000dp
+za01_layout_main_layout_radio_card_layout_marginTop	default=0.000000dp  1360x800=40.000000dp
+za02_layout_main_layout_radio_card_layout_marginTop	default=0.000000dp

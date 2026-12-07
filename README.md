@@ -2,23 +2,38 @@
 
 Launcher riêng cho màn TMAS ZA002 (Android 10, 1600x720, landscape).
 
-Hai màn trong một Activity:
+Home dựng lại đúng layout của theme hệ thống ZA01 (`com.hcn.auto.theme.za01`,
+`res/layout/layout_main.xml` bản landscape). Bản giải mã + dimens nằm trong
+`docs/za01-theme-reference/`; toạ độ trong `MainActivity.buildHome()` là pixel của bản
+1280x720 nhân theo kích thước màn thật.
 
-- **Home** (mặc định khi bấm Home): topbar giờ `HH:mm` + ngày tiếng Việt lấy
-  từ hệ thống, 2 pill `Nhạc` / `4G` (không có nguồn thời tiết nên không có pill
-  nhiệt độ). Lưới cố định 6 cột x 2 hàng = 12 ô đọc từ
-  `app/src/main/assets/home.json` (`[{"package","activity","label"}]`, ô cuối
-  `{"drawer": true, "label": "Tất cả"}` là nút mở app drawer, không phải app).
-  Package chưa cài thì ô đó để trống, lưới không co lại.
-- **Drawer** (bấm ô "Tất cả"): mọi app có `ACTION_MAIN` + `CATEGORY_LAUNCHER`,
-  sắp theo tên bằng Collator tiếng Việt. BACK hoặc nút "‹ Quay lại" về Home.
-- Dock phải 176dp tiêu đề `GHIM`: shortcut đọc từ `app/src/main/assets/pinned.json`
-  (`[{"package": "...", "activity": "..."}]`, `activity` bỏ trống thì lấy launcher
-  activity đầu tiên của package). Mục rỗng bị bỏ qua, package chưa cài thì ẩn im
-  lặng. Cuối danh sách có ô viền đứt "＋ thêm ghim" (chỉ hiển thị).
-- Ẩn app: `app/src/main/assets/hidden.json` (mảng tên package). Mặc định đã ẩn
+Ba dải từ trái sang phải:
+
+- **Dock rail** (trái, cao hết màn dưới thanh trạng thái): `left_bg` + 4 nút —
+  Cài đặt, Bản đồ, Ứng dụng, Mở rộng. Bấm "Mở rộng" đổi sang `leftopen_bg` với
+  6 nút navi / camera hành trình / video / tốc độ / YouTube / thu gọn.
+- **Giữa, trên**: card xe (`navi_bg_n` + `navi_speed_bg`): tốc độ, số P/R/N/D,
+  `READY`, ODO. **Giữa, dưới**: card FM (`radio_bg_n`): tần số + prev/next.
+- **Phải**: card media (`music_bg_n`): cover, tên bài, seekbar, prev/play/next.
+  **Phải, dưới**: hàng app (`apps_bg`) — 7 app đầu + ô "tất cả".
+
+Tất cả icon/nền là PNG gốc lấy từ theme ZA01 (`app/src/main/res/drawable-nodpi/`).
+
+Hành vi:
+
+- Chạm icon app = mở app. Ô cuối hàng app = overlay tìm kiếm + lưới 6 cột.
+- Nút media phát `KEYCODE_MEDIA_*` qua `AudioManager.dispatchMediaKeyEvent`, nên
+  điều khiển app đang chạy mà không cần đọc metadata.
+- Ẩn app: `app/src/main/assets/hidden.json` (mảng tên package). Mặc định ẩn
   `com.hcn.autoradio` (FM).
-- Chạm = mở app. Nhấn giữ chưa làm gì (v1 không quản lý app).
+- Thời tiết + tên thành phố: `LocationManager` (coarse) + open-meteo, không cần API key.
+
+## Dữ liệu xe
+
+`VehicleDataSource` là điểm nối duy nhất. `AndroidVehicleDataSource` hiện trả toàn
+`null` vì CAN bus thuộc vendor stack (launcher gốc chạy `uid.system`), nên UI hiện
+`--` chứ không bịa số. Thay class đó bằng reader thật (SDK vendor, binder ICU, hoặc
+`CarPropertyManager` sau khi có quyền `android.car`) là xong, không phải sửa UI.
 
 ## Build
 
@@ -27,8 +42,7 @@ Hai màn trong một Activity:
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Sửa `home.json` / `pinned.json` / `hidden.json` rồi build lại — chúng nhúng vào APK, không đọc
-từ USB.
+Sửa `hidden.json` rồi build lại — file nhúng vào APK, không đọc từ USB.
 
 ## Cài lên màn hình từ USB
 

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+  android:gravity="0x00000011"
+  android:orientation="1"
+  android:layout_width="wrap_content"
+  android:layout_height="wrap_content"
+  android:layout_marginHorizontal="@dimen/za01_card_media_card_app_layout_marginHorizontal">
+  <ImageView
+    android:id="@id/app_icon"
+    android:layout_width="@dimen/za01_item_app_width"
+    android:layout_height="@dimen/za01_item_app_height" />
+  <TextView
+    android:textSize="@dimen/za01_item_app_name_textSize"
+    android:textColor="@0x0106000b"
+    android:ellipsize="3"
+    android:gravity="0x00000011"
+    android:id="@id/app_name"
+    android:visibility="2"
+    android:layout_width="@dimen/za01_item_app_width"
+    android:layout_height="wrap_content"
+    android:maxLines="1" />
+</LinearLayout>

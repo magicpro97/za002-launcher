@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout
+  android:id="@id/za01_card_media"
+  android:layout_width="wrap_content"
+  android:layout_height="wrap_content">
+  <ImageView
+    android:id="@id/iv_cover_bg"
+    android:background="@drawable/za01_media_bg_selector"
+    android:layout_width="@dimen/za01_card_media_iv_cover_bg_layout_width"
+    android:layout_height="@dimen/za01_card_media_iv_cover_bg_layout_height"
+    app:layout_constraintStart_toStartOf="0"
+    app:layout_constraintTop_toTopOf="0" />
+  <ImageView
+    android:id="@id/iv_source_switch"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginLeft="@dimen/za01_card_media_iv_source_layout_marginLeft"
+    android:layout_marginTop="@dimen/za01_card_media_iv_source_layout_marginTop"
+    android:src="@drawable/za01_btn_btmusic_icon_selector"
+    app:layout_constraintStart_toStartOf="@id/iv_cover_bg"
+    app:layout_constraintTop_toTopOf="@id/iv_cover_bg" />
+  <ImageView
+    android:id="@id/iv_cover"
+    android:background="@drawable/za01_music_cover"
+    android:layout_width="@dimen/za01_card_media_iv_cover_layout_width"
+    android:layout_height="@dimen/za01_card_media_iv_cover_layout_height"
+    android:layout_marginTop="@dimen/za01_card_media_iv_cover_layout_marginTop"
+    app:layout_constraintEnd_toEndOf="0"
+    app:layout_constraintStart_toStartOf="0"
+    app:layout_constraintTop_toTopOf="0" />
+  <SeekBar
+    android:id="@id/sb_music_progress"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="@dimen/za01_card_media_sb_music_progress_layout_marginTop"
+    android:maxWidth="@dimen/za01_card_media_sb_music_progress_width"
+    android:maxHeight="@dimen/za01_card_media_sb_music_progress_height"
+    android:max="100"
+    android:progress="100"
+    android:progressDrawable="@drawable/za01_music_seekbar"
+    android:minWidth="@dimen/za01_card_media_sb_music_progress_width"
+    android:minHeight="@dimen/za01_card_media_sb_music_progress_height"
+    android:thumb="@null"
+    android:paddingStart="0.000000dp"
+    android:paddingEnd="0.000000dp"
+    android:splitTrack="false"
+    app:layout_constraintEnd_toEndOf="@id/iv_cover_bg"
+    app:layout_constraintStart_toStartOf="@id/iv_cover_bg"
+    app:layout_constraintTop_toBottomOf="@id/iv_cover"
+    style="?0x01010078" />
+  <ImageView
+    android:id="@id/iv_music_name_bg"
+    android:background="@drawable/musicname_bg"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="@dimen/za01_card_media_iv_music_name_bg_layout_marginTop"
+    android:layout_marginStart="@dimen/za01_card_media_iv_music_name_bg_layout_marginLeft"
+    app:layout_constraintStart_toStartOf="@id/iv_cover"
+    app:layout_constraintTop_toTopOf="0" />
+  <TextView
+    android:textSize="@dimen/za01_card_media_tv_title_textSize"
+    android:textColor="#fffefefe"
+    android:ellipsize="3"
+    android:id="@id/tv_title"
+    android:layout_width="0.000000dp"
+    android:layout_height="wrap_content"
+    android:singleLine="true"
+    android:layout_marginStart="@dimen/za01_card_media_tv_title_layout_marginStart"
+    android:layout_marginEnd="@dimen/za01_card_media_tv_title_layout_marginEnd"
+    app:layout_constraintEnd_toEndOf="@id/iv_music_name_bg"
+    app:layout_constraintStart_toStartOf="@id/iv_music_name_bg"
+    app:layout_constraintTop_toTopOf="@id/iv_music_name_bg" />
+  <TextView
+    android:textSize="@dimen/za01_card_media_tv_artist_TextSize"
+    android:textColor="#fffefefe"
+    android:ellipsize="3"
+    android:id="@id/tv_artist"
+    android:layout_width="0.000000dp"
+    android:layout_height="wrap_content"
+    android:singleLine="true"
+    android:layout_marginEnd="@dimen/za01_card_media_tv_artist_layout_marginEnd"
+    app:layout_constraintEnd_toEndOf="@id/tv_title"
+    app:layout_constraintStart_toStartOf="@id/tv_title"
+    app:layout_constraintTop_toBottomOf="@id/tv_title" />
+  <ImageButton
+    android:id="@id/btn_previous"
+    android:background="@drawable/za01_btn_previous_selector"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    app:layout_constraintBottom_toBottomOf="0"
+    app:layout_constraintEnd_toStartOf="@id/btn_play"
+    app:layout_constraintStart_toStartOf="0"
+    app:layout_constraintTop_toTopOf="0"
+    app:layout_constraintVertical_bias="0.96" />
+  <ImageButton
+    android:id="@id/btn_play"
+    android:background="@drawable/za01_btn_play_selector"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    app:layout_constraintBottom_toBottomOf="@id/btn_previous"
+    app:layout_constraintEnd_toStartOf="@id/btn_next"
+    app:layout_constraintStart_toEndOf="@id/btn_previous" />
+  <ImageButton
+    android:id="@id/btn_next"
+    android:background="@drawable/za01_btn_next_selector"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    app:layout_constraintBottom_toBottomOf="@id/btn_play"
+    app:layout_constraintEnd_toEndOf="0"
+    app:layout_constraintStart_toEndOf="@id/btn_play" />
+  <LinearLayout
+    android:orientation="0"
+    android:id="@id/ll_icon_bt"
+    android:visibility="2"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="@dimen/za01_card_media_ll_icon_bt_layout_marginTop"
+    app:layout_constraintEnd_toEndOf="0"
+    app:layout_constraintStart_toStartOf="0"
+    app:layout_constraintTop_toBottomOf="@id/iv_source_switch">
+    <ImageView
+      android:layout_gravity="0x00000011"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:src="@drawable/icon_bt" />
+    <TextView
+      android:textSize="24.000000sp"
+      android:textColor="@0x0106000b"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginLeft="@dimen/za01_card_media_ll_icon_bt_layout_marginLeft"
+      android:text=""Bluetooth 5.1"" />
+  </LinearLayout>
+  <ImageView
+    android:id="@id/iv_animation"
+    android:visibility="2"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    app:layout_constraintBottom_toBottomOf="@id/iv_cover_bg"
+    app:layout_constraintEnd_toEndOf="@id/iv_cover_bg"
+    app:layout_constraintStart_toStartOf="@id/iv_cover_bg"
+    app:layout_constraintTop_toTopOf="@id/iv_cover_bg" />
+</androidx.constraintlayout.widget.ConstraintLayout>
