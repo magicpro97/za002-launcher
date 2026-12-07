@@ -31,6 +31,13 @@ android {
             // ponytail: debug key so the release build is installable for measurement; swap for a real
             // keystore when this ships.
             signingConfig = signingConfigs.getByName("debug")
+            // AGP stores dex uncompressed at minSdk >= 28; compress it so the delivered
+            // APK is smaller. Costs a little install-time decompression, saves ~1.7 MB.
+            packaging {
+                dex {
+                    useLegacyPackaging = true
+                }
+            }
         }
         create("benchmark") {
             initWith(getByName("release"))
