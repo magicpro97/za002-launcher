@@ -2,6 +2,8 @@ package com.magicpro97.za002launcher
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -44,5 +46,12 @@ class CarLayoutTest {
         assertNotEquals(CAR_MODELS[0].width, CAR_MODELS[1].width)
         // an unknown saved id resolves to a real model
         assertEquals(CAR_MODELS[0].id, carModel("no-such-model").id)
+    }
+
+    @Test
+    fun vf3ShipsAPhotoAndVf5StillDraws() {
+        // The photo model must point at a resource; the vector-only model must not.
+        assertNotNull(carModel("vf3").photo)
+        assertNull(carModel("vf5").photo)
     }
 }
