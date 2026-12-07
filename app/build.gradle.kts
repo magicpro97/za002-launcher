@@ -14,6 +14,12 @@ android {
         targetSdk = 31
         versionCode = 1
         versionName = "0.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    androidResources {
+        // Keep the 4.2 MB model stored as-is: no inflate pass on every cold start.
+        noCompress += "tflite"
     }
 
     buildFeatures {
@@ -68,8 +74,13 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    // Object detection: plain TFLite interpreter (no Play Services on the car unit).
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
 
     testImplementation("junit:junit:4.13.2")
+
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 
     baselineProfile(project(":baselineprofile"))
 }

@@ -1,0 +1,31 @@
+SSD MobileNet V1 300 int8 (300x300) trên sdk_gphone64_x86_64, API 36, emulator=not ZA002
+pedestrian.jpg -> PEDESTRIAN x6 (0.76 conf), 1280x963, median 31 ms, min 29 ms, max 31 ms
+  PEDESTRIAN   conf=0.76 box=[1077,348,1179,622] h=273px 3.3m RED
+  PEDESTRIAN   conf=0.75 box=[787,345,986,938] h=593px 1.5m RED
+  PEDESTRIAN   conf=0.71 box=[1116,348,1232,617] h=269px 3.4m RED
+  PEDESTRIAN   conf=0.69 box=[544,391,746,909] h=518px 1.8m RED
+  PEDESTRIAN   conf=0.68 box=[142,379,568,953] h=574px 1.6m RED
+  FOUR_WHEEL   conf=0.66 box=[691,378,825,479] h=101px 8.0m ORANGE
+  FOUR_WHEEL   conf=0.52 box=[672,383,782,481] h=98px 8.3m ORANGE
+  PEDESTRIAN   conf=0.50 box=[1155,348,1180,397] h=50px 18.4m YELLOW
+motorcycle.jpg -> TWO_WHEEL x7 (0.64 conf), 1280x853, median 32 ms, min 29 ms, max 36 ms
+  PEDESTRIAN   conf=0.68 box=[478,576,702,846] h=271px 3.4m RED
+  TWO_WHEEL    conf=0.64 box=[1086,519,1280,757] h=238px 3.4m RED
+  FOUR_WHEEL   conf=0.63 box=[866,560,953,645] h=85px 9.5m ORANGE
+  TWO_WHEEL    conf=0.63 box=[799,590,878,701] h=111px 7.2m ORANGE
+  PEDESTRIAN   conf=0.63 box=[289,595,414,853] h=258px 3.5m RED
+  TWO_WHEEL    conf=0.56 box=[730,594,807,707] h=113px 7.1m ORANGE
+  TWO_WHEEL    conf=0.54 box=[1077,552,1161,662] h=110px 7.3m ORANGE
+  TWO_WHEEL    conf=0.54 box=[678,589,764,724] h=135px 6.0m ORANGE
+  TWO_WHEEL    conf=0.54 box=[687,621,773,741] h=121px 6.7m ORANGE
+  TWO_WHEEL    conf=0.51 box=[1182,536,1280,771] h=235px 3.4m RED
+car.jpg -> FOUR_WHEEL x9 (0.64 conf), 1280x960, median 34 ms, min 30 ms, max 38 ms
+  FOUR_WHEEL   conf=0.64 box=[160,514,1112,889] h=375px 2.2m RED
+  FOUR_WHEEL   conf=0.62 box=[671,696,760,768] h=72px 11.2m YELLOW
+  FOUR_WHEEL   conf=0.61 box=[801,689,884,772] h=83px 9.7m ORANGE
+  FOUR_WHEEL   conf=0.61 box=[505,887,641,958] h=71px 11.4m YELLOW
+  FOUR_WHEEL   conf=0.60 box=[717,923,839,960] h=37px 21.7m NONE
+  FOUR_WHEEL   conf=0.59 box=[328,619,410,658] h=39px 20.7m NONE
+  FOUR_WHEEL   conf=0.57 box=[812,571,845,598] h=27px 30.2m NONE
+  FOUR_WHEEL   conf=0.56 box=[665,741,746,817] h=76px 10.7m YELLOW
+  FOUR_WHEEL   conf=0.56 box=[584,802,667,862] h=61px 13.3m YELLOW

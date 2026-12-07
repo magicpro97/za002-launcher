@@ -1,0 +1,90 @@
+package com.magicpro97.za002launcher.detect
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.security.MessageDigest
+
+/** Pure rules of the warning layer: COCO folding, pinhole distance, colour ladders, pinned model. */
+class DetectLogicTest {
+
+    @Test
+    fun cocoHeadIndicesFoldIntoThreeClasses() {
+        assertEquals(ObjectClass.PEDESTRIAN, ObjectClass.COCO_INDEX[0]) // person
+        assertEquals(ObjectClass.TWO_WHEEL, ObjectClass.COCO_INDEX[1]) // bicycle
+        assertEquals(ObjectClass.FOUR_WHEEL, ObjectClass.COCO_INDEX[2]) // car
+        assertEquals(ObjectClass.TWO_WHEEL, ObjectClass.COCO_INDEX[3]) // motorcycle
+        assertEquals(ObjectClass.FOUR_WHEEL, ObjectClass.COCO_INDEX[5]) // bus
+        assertEquals(ObjectClass.FOUR_WHEEL, ObjectClass.COCO_INDEX[7]) // truck
+        // Everything else in the 90-class head is noise for this pane.
+        val used = setOf(0, 1, 2, 3, 5, 7)
+        for (index in 0..89) {
+            if (index !in used) assertTrue("index $index must be dropped", index !in ObjectClass.COCO_INDEX)
+        }
+    }
+
+    @Test
+    fun distanceIsPinholeWithClassHeight() {
+        // f = 0.42 * 320 px, person 1.7 m, box 45 px -> 5.1 m
+        assertEquals(5.08f, distanceMeters(45f, 1.7f, 320f), 0.02f)
+        // Same box height, shorter object -> proportionally nearer.
+        assertEquals(4.48f, distanceMeters(45f, 1.5f, 320f), 0.02f)
+        // The same object fills twice the pixels at half the width -> half the focal length.
+        assertEquals(2.54f, distanceMeters(45f, 1.7f, 160f), 0.02f)
+        // A degenerate box cannot be placed; the caller's ladder then shows no warning.
+        assertTrue(distanceMeters(0f, 1.7f, 320f).isInfinite())
+        assertTrue(distanceMeters(-3f, 1.7f, 320f).isInfinite())
+    }
+
+    @Test
+    fun distanceLadderColoursAtItsThresholds() {
+        assertEquals(WarnLevel.RED, warnByDistance(5f))
+        assertEquals(WarnLevel.ORANGE, warnByDistance(5.1f))
+        assertEquals(WarnLevel.ORANGE, warnByDistance(10f))
+        assertEquals(WarnLevel.YELLOW, warnByDistance(10.1f))
+        assertEquals(WarnLevel.YELLOW, warnByDistance(20f))
+        assertEquals(WarnLevel.NONE, warnByDistance(20.1f))
+        assertEquals(WarnLevel.NONE, warnByDistance(Float.POSITIVE_INFINITY))
+    }
+
+    @Test
+    fun ttcLadderColoursAtItsThresholds() {
+        assertEquals(WarnLevel.RED, warnByTtc(1f))
+        assertEquals(WarnLevel.ORANGE, warnByTtc(1.1f))
+        assertEquals(WarnLevel.ORANGE, warnByTtc(1.5f))
+        assertEquals(WarnLevel.YELLOW, warnByTtc(2.5f))
+        assertEquals(WarnLevel.NONE, warnByTtc(2.6f))
+    }
+
+    @Test
+    fun ttcWinsWhenACallerHasOneElseDistanceDecides() {
+        assertEquals(WarnLevel.RED, warnLevel(distanceM = 18f, ttcSeconds = 0.8f))
+        assertEquals(WarnLevel.YELLOW, warnLevel(distanceM = 18f, ttcSeconds = null))
+    }
+
+    @Test
+    fun labelCarriesClassAndRoundedMetres() {
+        val warning = Warning(ObjectClass.TWO_WHEEL, 0.8f, 0f, 0f, 10f, 10f, 12.4f, WarnLevel.ORANGE)
+        assertEquals("Xe 2 bánh 12 m", warning.label)
+        // An unplaceable box still gets a class label rather than "2147483647 m".
+        val unplaced = warning.copy(distanceM = Float.POSITIVE_INFINITY)
+        assertEquals("Xe 2 bánh", unplaced.label)
+    }
+
+    /**
+     * The index map above is only valid for this exact file. Swapping in another COCO export (other
+     * labelmap order, other post-process) must fail here instead of silently mislabelling the pane.
+     */
+    @Test
+    fun modelAssetIsThePinnedSsdInt8() {
+        val model = File("src/main/assets/$MODEL_ASSET")
+        assertTrue("missing $model", model.isFile)
+        val digest = MessageDigest.getInstance("SHA-256").digest(model.readBytes())
+        assertEquals(MODEL_SHA256, digest.joinToString("") { "%02x".format(it) })
+    }
+
+    private companion object {
+        const val MODEL_SHA256 = "e4b118e5e4531945de2e659742c7c590f7536f8d0ed26d135abcfe83b4779d13"
+    }
+}

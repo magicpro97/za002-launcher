@@ -1,0 +1,10 @@
+headless detect+overlay soak, sdk_gphone64_x86_64 API 36
+minute 1: 1630 frames in 60 s, 27.2 fps, median 35 ms, p95 45 ms, max 399 ms, pss 70672 KB, java 5718 KB, native 14220 KB
+minute 2: 1755 frames in 60 s, 29.3 fps, median 33 ms, p95 40 ms, max 48 ms, pss 71867 KB, java 6790 KB, native 14248 KB
+minute 3: 1754 frames in 60 s, 29.2 fps, median 33 ms, p95 40 ms, max 58 ms, pss 72223 KB, java 7146 KB, native 14248 KB
+minute 4: 1761 frames in 60 s, 29.4 fps, median 33 ms, p95 39 ms, max 51 ms, pss 71151 KB, java 6082 KB, native 14236 KB
+minute 5: 1751 frames in 60 s, 29.2 fps, median 33 ms, p95 40 ms, max 63 ms, pss 70791 KB, java 5730 KB, native 14228 KB
+minute 6: 934 frames in 60 s, 15.6 fps, median 67 ms, p95 77 ms, max 108 ms, pss 72227 KB, java 7146 KB, native 14248 KB
+minute 7: 879 frames in 60 s, 14.6 fps, median 67 ms, p95 75 ms, max 113 ms, pss 71151 KB, java 6082 KB, native 14236 KB
+minute 8: 871 frames in 60 s, 14.5 fps, median 67 ms, p95 76 ms, max 101 ms, pss 71515 KB, java 6438 KB, native 14244 KB
+minute 9: 882 frames in 60 s, 14.7 fps, median 67 ms, p95 75 ms, max 93 ms, pss 71507 KB, java 6438 KB, native 14236 KB
