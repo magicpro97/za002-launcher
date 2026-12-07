@@ -1,4 +1,8 @@
 uiautomator dump of com.magicpro97.za002launcher on emulator-5554 (1600x720, density 160)
+five-pane geometry is fixed: 96 / 464 / 480 / 464 / 96 with 1 px seams. Widget cards keep the
+measured 179 / 179 / 360 when all are shown; a hidden card leaves no hole (see below).
+
+== all widget cards shown (default) ==
 pane:rail-left     bounds [0,0][96,720]  w=96 h=720
 pane:grid          bounds [96,0][560,720]  w=464 h=720
 pane:car-status    bounds [560,0][1040,720]  w=480 h=720
@@ -7,3 +11,39 @@ pane:card-time     bounds [1040,0][1504,179]  w=464 h=179
 pane:card-media    bounds [1040,179][1504,358]  w=464 h=179
 pane:card-calendar bounds [1040,358][1504,718]  w=464 h=360
 pane:rail-right    bounds [1504,0][1600,720]  w=96 h=720
+
+== calendar card hidden ==
+pane:card-time     bounds [1040,0][1504,179]  w=464 h=179
+pane:card-media    bounds [1040,179][1504,720]  w=464 h=541   (fills the freed space)
+(pane:card-calendar absent)
+
+== media and calendar both hidden ==
+pane:card-time     bounds [1040,0][1504,720]  w=464 h=720   (clock never hides)
+
+In every state the five pane bounds above (rail-left / grid / car-status / widgets / rail-right)
+and both rails are unchanged from the default.
+
+== widget visibility toggles ==
+Two small chips, "Đài" (media) and "Lịch" (calendar), stack at the top-right of the widget
+column over the clock card, clear of the weather numbers. A chip is filled when its card is
+shown and outlined when hidden; tapping flips it. State is written to
+SharedPreferences("widgets") and reloaded on start, so it survives force-stop / reboot. The clock
+card has no toggle and can never be hidden.
+
+Chip hit boxes (uiautomator): Đài [1457,0][1504,43], Lịch [1454,27][1502,75].
+Verified: hid Lịch -> media grew to [1040,179][1504,720]; hid both -> clock [1040,0][1504,720];
+force-stop + relaunch kept both hidden; tapping each chip restored the 179/179/360 default.
+
+== launching other apps ==
+A grid tile launches its app with ACTION_MAIN + CATEGORY_LAUNCHER + FLAG_ACTIVITY_NEW_TASK,
+resolved through PackageManager when the grid is built. A tile whose app is not installed is
+dropped, so a tile always resolves. Verified: tap Clock tile -> mCurrentFocus =
+com.google.android.deskclock/com.android.deskclock.DeskClock (fullscreen); KEYCODE_HOME ->
+mCurrentFocus = com.magicpro97.za002launcher/MainActivity. The launcher holds no code that
+re-raises itself (no moveTaskToFront, no showWhenLocked override), so an opened app stays on top.
+
+== reload / rebuild ==
+./gradlew clean assembleDebug testDebugUnitTest   (testDebugUnitTest runs WidgetLayoutTest)
+
+Screenshots in docs/: home-cards-all.png (a), home-cards-no-calendar.png (b),
+home-cards-none.png (c), home-open-app.png (d), home-after-home.png (e).

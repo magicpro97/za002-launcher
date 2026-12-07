@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.drawable.Drawable
 import android.media.AudioManager
-import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyEvent
@@ -35,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -182,6 +182,10 @@ class MainActivity : AppCompatActivity() {
 
     private var tiles by mutableStateOf<List<AppEntry>>(emptyList())
 
+    /** Which optional widget cards are on; persisted so a reboot keeps the owner's choice. */
+    private var showMedia by mutableStateOf(true)
+    private var showCalendar by mutableStateOf(true)
+
     private val carSignals by lazy { CarSignals(this) }
 
     private val packageReceiver = object : BroadcastReceiver() {
@@ -199,6 +203,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         tiles = homeTiles()
+        showMedia = widgetShown(KEY_SHOW_MEDIA)
+        showCalendar = widgetShown(KEY_SHOW_CALENDAR)
         ContextCompat.registerReceiver(
             this, packageReceiver,
             IntentFilter().apply {
@@ -232,10 +238,14 @@ class MainActivity : AppCompatActivity() {
                 weather = weather,
                 tiles = tiles,
                 climate = climate,
+                showMedia = showMedia,
+                showCalendar = showCalendar,
                 onRail = ::rail,
                 onTile = ::openTile,
                 onMedia = ::mediaKey,
                 onVolume = ::volume,
+                onToggleMedia = ::toggleMedia,
+                onToggleCalendar = ::toggleCalendar,
             )
         }
     }
@@ -254,10 +264,14 @@ class MainActivity : AppCompatActivity() {
         weather: Weather?,
         tiles: List<AppEntry>,
         climate: ClimateState,
+        showMedia: Boolean,
+        showCalendar: Boolean,
         onRail: (Rail) -> Unit,
         onTile: (AppEntry) -> Unit,
         onMedia: (Int) -> Unit,
         onVolume: (Int) -> Unit,
+        onToggleMedia: () -> Unit,
+        onToggleCalendar: () -> Unit,
     ) {
         Box(Modifier.fillMaxSize().background(Home.navy)) {
             Row(Modifier.fillMaxSize()) {
@@ -270,7 +284,10 @@ class MainActivity : AppCompatActivity() {
                     climate,
                     modifier = Modifier.width(Home.CAR.dp).fillMaxHeight().pane("car-status"),
                 )
-                WidgetColumn(now, weather, onMedia, Modifier.width(Home.COL.dp).fillMaxHeight().pane("widgets"))
+                WidgetColumn(
+                    now, weather, onMedia, showMedia, showCalendar, onToggleMedia, onToggleCalendar,
+                    Modifier.width(Home.COL.dp).fillMaxHeight().pane("widgets"),
+                )
                 RightRail(onRail, onVolume, Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-right"))
             }
             // The screenshot separates the panes with a single dark pixel, over the navy.
@@ -278,8 +295,10 @@ class MainActivity : AppCompatActivity() {
             Seam(559, 0, 1, 720)
             Seam(1039, 0, 1, 720)
             Seam(1503, 0, 1, 720)
-            Seam(1040, 179, 464, 1)
-            Seam(1040, 359, 464, 1)
+            // Widget card seams: clock|next while anything sits under it, media|calendar only when
+            // both are drawn. A hidden card leaves no seam and no gap.
+            if (showMedia || showCalendar) Seam(1040, 179, 464, 1)
+            if (showMedia && showCalendar) Seam(1040, 359, 464, 1)
             // Under the status band, so the strip has a band of its own above the pane content.
             Seam(96, 59, 464, 1)
         }
@@ -549,11 +568,59 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------------ right widget column
 
     @Composable
-    private fun WidgetColumn(now: Now, weather: Weather?, onMedia: (Int) -> Unit, modifier: Modifier) {
-        Column(modifier) {
-            ClockCard(now, weather, Modifier.fillMaxWidth().height(Home.CARD_A.dp).pane("card-time"))
-            MediaCard(onMedia, Modifier.fillMaxWidth().height(Home.CARD_B.dp).pane("card-media"))
-            CalendarCard(now.month, Modifier.fillMaxWidth().height(Home.CARD_C.dp).pane("card-calendar"))
+    private fun WidgetColumn(
+        now: Now,
+        weather: Weather?,
+        onMedia: (Int) -> Unit,
+        showMedia: Boolean,
+        showCalendar: Boolean,
+        onToggleMedia: () -> Unit,
+        onToggleCalendar: () -> Unit,
+        modifier: Modifier,
+    ) {
+        // No holes: the visible cards fill the column, the hidden one's share goes to its sibling.
+        val heights = widgetHeights(showMedia, showCalendar)
+        Box(modifier) {
+            Column(Modifier.fillMaxSize()) {
+                ClockCard(now, weather, Modifier.fillMaxWidth().height(heights.clock.dp).pane("card-time"))
+                if (showMedia) {
+                    MediaCard(onMedia, Modifier.fillMaxWidth().height(heights.media.dp).pane("card-media"))
+                }
+                if (showCalendar) {
+                    CalendarCard(
+                        now.month,
+                        Modifier.fillMaxWidth().height(heights.calendar.dp).pane("card-calendar"),
+                    )
+                }
+            }
+            // In-place show/hide for the two optional cards; the choice is remembered across reboot.
+            // Stacked on the right edge, clear of the clock's weather metrics.
+            Column(
+                Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
+                WidgetChip("Đài", showMedia, onToggleMedia)
+                WidgetChip("Lịch", showCalendar, onToggleCalendar)
+            }
+        }
+    }
+
+    /** A small toggle: filled when the card is shown, outlined when it is hidden. Tap flips it. */
+    @Composable
+    private fun WidgetChip(label: String, on: Boolean, onToggle: () -> Unit) {
+        Box(
+            Modifier.height(26.dp)
+                .background(if (on) Home.pill else Color.Transparent, RoundedCornerShape(7.dp))
+                .border(1.dp, if (on) Home.pill else Color(0x556F7686), RoundedCornerShape(7.dp))
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label, color = if (on) Color.White else Home.dim, fontSize = 13.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1,
+            )
         }
     }
 
@@ -787,32 +854,37 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * A grid tile: launch the app when it is installed, otherwise drop its Play Store page. The two
-     * pinned music tiles are the ones the owner asked to replace the FM and calendar tiles.
+     * A grid tile launches the app it stands for. Tiles whose app is not installed are dropped when
+     * the grid is built, so a component is always present; the toast is only a safety net.
      */
     private fun openTile(entry: AppEntry) {
-        entry.component?.let { launch(it); return }
-        // ponytail: market:// then the https page; no store-client query for one tile.
-        for (uri in listOf("market://details?id=", "https://play.google.com/store/apps/details?id=")) {
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri + entry.packageName))); return
-            } catch (e: ActivityNotFoundException) {
-                continue
-            }
-        }
-        toast("Chưa cài ${entry.label}")
+        entry.component?.let { launch(it) } ?: toast("Chưa cài ${entry.label}")
     }
 
     private fun launch(component: ComponentName) {
         try {
             startActivity(
-                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(component)
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setComponent(component)
+                    // New task: the opened app sits above the launcher, and Home/back returns here
+                    // instead of the launcher forcing itself back to the front.
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         } catch (e: ActivityNotFoundException) {
             toast("Không mở được ${component.packageName}")
         } catch (e: SecurityException) {
             toast("Không có quyền mở ${component.packageName}")
         }
+    }
+
+    private fun toggleMedia() {
+        showMedia = !showMedia
+        setWidgetShown(KEY_SHOW_MEDIA, showMedia)
+    }
+
+    private fun toggleCalendar() {
+        showCalendar = !showCalendar
+        setWidgetShown(KEY_SHOW_CALENDAR, showCalendar)
     }
 
     /** Compose Preview of the rebuilt screen at the unit's own resolution. */
@@ -824,10 +896,14 @@ class MainActivity : AppCompatActivity() {
             weather = Weather("Đà Nẵng", "Có mây", "27°C", "93,0%", "4,7 km/h"),
             tiles = emptyList(),
             climate = ClimateState(),
+            showMedia = true,
+            showCalendar = true,
             onRail = {},
             onTile = {},
             onMedia = {},
             onVolume = {},
+            onToggleMedia = {},
+            onToggleCalendar = {},
         )
     }
 
@@ -1265,9 +1341,24 @@ private val PINNED = listOf(
 private const val PREFS = "weather"
 private const val KEY_LAST = "last"
 
-/** The grid: the pinned music tiles first, then every other installed app once. */
+/** Card visibility lives in its own small prefs file, read once at start and written on each tap. */
+private const val WIDGET_PREFS = "widgets"
+private const val KEY_SHOW_MEDIA = "show_media"
+private const val KEY_SHOW_CALENDAR = "show_calendar"
+
+private fun Context.widgetShown(key: String): Boolean =
+    getSharedPreferences(WIDGET_PREFS, Context.MODE_PRIVATE).getBoolean(key, true)
+
+private fun Context.setWidgetShown(key: String, shown: Boolean) {
+    getSharedPreferences(WIDGET_PREFS, Context.MODE_PRIVATE).edit().putBoolean(key, shown).apply()
+}
+
+/**
+ * The grid: installed pinned music tiles first, then every other installed app once. A pinned app
+ * that is not installed is left out, so no tile can fail to launch.
+ */
 private fun Context.homeTiles(): List<AppEntry> =
-    PINNED.map { (pkg, label) -> pinnedTile(pkg, label) } +
+    PINNED.mapNotNull { (pkg, label) -> pinnedTile(pkg, label).takeIf { it.component != null } } +
         installedApps().filter { entry -> PINNED.none { it.first == entry.packageName } }
 
 /** A pinned tile: its launch intent and icon when installed, nothing when it is not. */
