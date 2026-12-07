@@ -593,12 +593,11 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             }
-            // In-place show/hide for the two optional cards; the choice is remembered across reboot.
-            // Stacked on the right edge, clear of the clock's weather metrics.
-            Column(
-                Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalAlignment = Alignment.End,
+            // Thin toggle strip along the bottom of the column, below the last card's content, so a
+            // chip never covers card text. Card heights and the five panes are untouched.
+            Row(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 WidgetChip("Đài", showMedia, onToggleMedia)
                 WidgetChip("Lịch", showCalendar, onToggleCalendar)
@@ -606,21 +605,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** A small toggle: filled when the card is shown, outlined when it is hidden. Tap flips it. */
+    /**
+     * A small toggle in the bottom strip: filled dot + filled pill when the card is shown, hollow
+     * dot + outline when it is hidden. Tap flips it; the choice is persisted.
+     */
     @Composable
     private fun WidgetChip(label: String, on: Boolean, onToggle: () -> Unit) {
-        Box(
-            Modifier.height(26.dp)
+        val tint = if (on) Color.White else Home.dim
+        Row(
+            Modifier.height(24.dp)
                 .background(if (on) Home.pill else Color.Transparent, RoundedCornerShape(7.dp))
                 .border(1.dp, if (on) Home.pill else Color(0x556F7686), RoundedCornerShape(7.dp))
                 .clickable(onClick = onToggle)
-                .padding(horizontal = 8.dp),
-            contentAlignment = Alignment.Center,
+                .semantics { contentDescription = if (on) "Ẩn thẻ $label" else "Hiện thẻ $label" }
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                label, color = if (on) Color.White else Home.dim, fontSize = 13.sp,
-                fontWeight = FontWeight.Bold, maxLines = 1,
-            )
+            Canvas(Modifier.size(8.dp)) {
+                if (on) drawCircle(tint) else drawCircle(tint, style = Stroke(1.5f))
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(label, color = tint, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }
 

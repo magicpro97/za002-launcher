@@ -24,13 +24,15 @@ In every state the five pane bounds above (rail-left / grid / car-status / widge
 and both rails are unchanged from the default.
 
 == widget visibility toggles ==
-Two small chips, "Đài" (media) and "Lịch" (calendar), stack at the top-right of the widget
-column over the clock card, clear of the weather numbers. A chip is filled when its card is
-shown and outlined when hidden; tapping flips it. State is written to
+Two small chips, "Đài" (media) and "Lịch" (calendar), sit in a thin strip along the bottom of the
+widget column, below the last card's content, so they never cover card text. Filled dot + filled
+pill = card shown; hollow dot + outline = card hidden; tapping flips it. State is written to
 SharedPreferences("widgets") and reloaded on start, so it survives force-stop / reboot. The clock
 card has no toggle and can never be hidden.
 
-Chip hit boxes (uiautomator): Đài [1457,0][1504,43], Lịch [1454,27][1502,75].
+Chip hit boxes (uiautomator): Đài [1213,694][1266,718], Lịch [1274,694][1332,718].
+The lowest card text (calendar dates) ends at y=684, so the chips clear it by 10 px in every
+state; all three card panes stay 179/179/360.
 Verified: hid Lịch -> media grew to [1040,179][1504,720]; hid both -> clock [1040,0][1504,720];
 force-stop + relaunch kept both hidden; tapping each chip restored the 179/179/360 default.
 
