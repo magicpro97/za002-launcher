@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "za002-launcher"
 include(":app")
+include(":baselineprofile")
