@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.graphics.drawable.Drawable
 import android.location.Location
 import android.location.LocationManager
@@ -149,7 +150,7 @@ private enum class Rail(val label: String) {
  * Five panes, left to right: 96 rail, 464 app grid, 480 car status, 464 widgets, 96 rail, with a
  * 1 px seam between them; the widget column splits 179 / 179 / 360 the same way.
  */
-private object Home {
+internal object Home {
     const val RAIL = 96
     const val GRID = 464
     const val CAR = 480
@@ -176,13 +177,26 @@ private object Home {
     val navy = Color(0xFF19233A)
     val seam = Color(0xFF101D2F)
     val paper = Color(0xFFE5E4E0)
-    val ink = Color(0xFF707070)
+
+    /** App labels on [paper]: 7.0:1, WCAG AA for 14sp text (0x707070 was 3.9:1 and unreadable). */
+    val ink = Color(0xFF4A4A4A)
     val fg = Color(0xFFE6E8EC)
     val dim = Color(0xFF9AA1AF)
     val green = Color(0xFF23B351)
-    val red = Color(0xFFC0282F)
+
+    /** Telltales and the thermometer on [navy]: 3.9:1, AA for graphics (0xC0282F was 2.7:1). */
+    val red = Color(0xFFE04A4F)
     val blue = Color(0xFF2A6D9C)
     val pill = Color(0xFF3E4759)
+
+    /** Glyph-only tints, on [navy]: snowflake, calendar chevron, humidity drop, battery outline. */
+    val snow = Color(0xFFD6D8DC)
+    val chevron = Color(0xFF8D929D)
+    val humidity = Color(0xFF3C81B0)
+    val battery = Color(0xFFB9BEC6)
+
+    /** The plate under the car, 22sp bold on [navy]. */
+    val plateText = Color(0xFFEDEFF2)
 
     val VI_WEEKDAY = listOf("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")
     val CAL_HEADER = listOf("CN", "T2", "T3", "T4", "T5", "T6", "T7")
@@ -225,10 +239,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
+        applyStatusBar()
 
         tiles = homeTiles()
         showMedia = widgetShown(KEY_SHOW_MEDIA)
@@ -306,6 +317,47 @@ class MainActivity : AppCompatActivity() {
         carSignals.stop()
         unregisterReceiver(packageReceiver)
         super.onDestroy()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyStatusBar()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyStatusBar()
+    }
+
+    /** A swipe-down shows the bar for a moment; the next focus gain pins it hidden again. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyStatusBar()
+    }
+
+    /**
+     * The status bar is never part of this screen: hidden, white icons, transient on a swipe-up.
+     *
+     * The window is edge-to-edge and the launcher paints its own navy behind the whole panel, so
+     * the bar's own background *is* the launcher's dark surface - nothing is drawn on the window
+     * itself (no deprecated `statusBarColor`, no scrim fighting the navy). Re-applied on resume,
+     * configuration change and focus gain because the system re-shows the bar when another window
+     * or a layout pass asks it to.
+     *
+     * ponytail: the home is a fixed 720dp board measured off the unit, so no inset padding is
+     * applied - padding would shift every pane and clip the plate off the bottom. Content is only
+     * under the bar during the swipe-down transient, which re-hides itself.
+     */
+    private fun applyStatusBar() {
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            // Light icons: the launcher's background is dark.
+            isAppearanceLightStatusBars = false
+            // Same navigation bar handling as before: hidden, swipe shows it transiently.
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+        // The platform would otherwise paint its own scrim behind the transparent bar.
+        window.isStatusBarContrastEnforced = false
     }
 
     // ------------------------------------------------------------------ the five panes
@@ -500,7 +552,7 @@ class MainActivity : AppCompatActivity() {
                         val active = index == page
                         Box(
                             Modifier.size(if (active) 20.dp else 4.dp, 4.dp).background(
-                                if (active) Color.White else Color(0x66FFFFFF),
+                                if (active) Home.navy else Home.pill,
                                 RoundedCornerShape(2.dp),
                             )
                         )
@@ -630,7 +682,7 @@ class MainActivity : AppCompatActivity() {
                     color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
                 )
             }
-            CarIcon(Modifier.at(413, 15, 44, 44)) { snowGlyph(Color(0xFFD6D8DC)) }
+            CarIcon(Modifier.at(413, 15, 44, 44)) { snowGlyph(Home.snow) }
 
             // Speed number and its unit. AutoCan's CAN value wins; GPS is only the fallback, so the
             // tile asks for fine location only while no CAN speed has arrived.
@@ -691,7 +743,7 @@ class MainActivity : AppCompatActivity() {
 
             // The plate: long-press opens the name/plate editor.
             Text(
-                plate, color = Color(0xFFEDEFF2), fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                plate, color = Home.plateText, fontSize = 22.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, textAlign = TextAlign.Center,
                 modifier = Modifier.at(0, 668, Home.CAR, 30)
                     .combinedClickable(onClick = {}, onLongClick = onEditPlate)
@@ -863,7 +915,7 @@ class MainActivity : AppCompatActivity() {
             Canvas(Modifier.at(160, 112, 36, 37)) { sunCloudGlyph() }
 
             Metric(28, Home.red, weather?.temp) { thermoGlyph(it) }
-            Metric(85, Color(0xFF3C81B0), weather?.humidity) { dropGlyph(it) }
+            Metric(85, Home.humidity, weather?.humidity) { dropGlyph(it) }
             Metric(135, Home.dim, weather?.wind) { windGlyph(it) }
         }
     }
@@ -934,8 +986,8 @@ class MainActivity : AppCompatActivity() {
     @Composable
     private fun CalendarCard(month: MonthCard, modifier: Modifier) {
         Box(modifier) {
-            CarIcon(Modifier.at(27, 18, 12, 26)) { chevron(false, Color(0xFF8D929D)) }
-            CarIcon(Modifier.at(424, 18, 12, 26)) { chevron(true, Color(0xFF8D929D)) }
+            CarIcon(Modifier.at(27, 18, 12, 26)) { chevron(false, Home.chevron) }
+            CarIcon(Modifier.at(424, 18, 12, 26)) { chevron(true, Home.chevron) }
             Text(
                 month.title, color = Color.White, fontSize = 30.sp, maxLines = 1,
                 textAlign = TextAlign.Center,
@@ -1501,7 +1553,7 @@ private fun DrawScope.snowGlyph(color: Color) {
 
 private fun DrawScope.batteryGlyph() {
     drawRoundRect(
-        Color(0xFFB9BEC6), Offset(0f, size.height * 0.10f), Size(size.width * 0.88f, size.height * 0.80f),
+        Home.battery, Offset(0f, size.height * 0.10f), Size(size.width * 0.88f, size.height * 0.80f),
         CornerRadius(3f), style = Stroke(size.height * 0.08f),
     )
     drawRoundRect(
@@ -1509,7 +1561,7 @@ private fun DrawScope.batteryGlyph() {
         CornerRadius(2f),
     )
     drawRoundRect(
-        Color(0xFFB9BEC6), Offset(size.width * 0.90f, size.height * 0.38f),
+        Home.battery, Offset(size.width * 0.90f, size.height * 0.38f),
         Size(size.width * 0.10f, size.height * 0.24f), CornerRadius(2f),
     )
 }
