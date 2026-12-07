@@ -6,6 +6,9 @@ Home dựng lại đúng layout của skin **đang chạy** trên máy: `com.hcn
 (`persist.sys.launcher.theme.pkg`), `MainLayout.getLayoutResId()` = `R.layout.layout_main`.
 Bản đo + dimens + art giải mã nằm trong `docs/sa205-theme-reference/`.
 
+Nguồn số liệu xe (tốc độ, số, điều hoà, pin) và lý do các ô còn `—`: `docs/vehicle-signals.md`.
+Nhúng app vào pane (ActivityView và giới hạn quyền của app thường): `docs/app-pane.md`.
+
 Màn là mdpi 1600x720 nên số đo trong dimens dùng thẳng làm `dp` (1:1), không nhân scale;
 kích thước panel đọc từ `windowManager.defaultDisplay.getRealMetrics`.
 

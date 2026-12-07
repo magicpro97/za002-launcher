@@ -19,6 +19,7 @@ import android.os.Parcelable
 class AIR(
     val powerFlag: Int = 0,
     val windLevel: Int = 0,
+    val windMode: Int = 0,
     val leftTempNum: String? = null,
     val rightTempNum: String? = null,
     val leftTempValue: Float = 0f,
@@ -71,7 +72,7 @@ internal object AirWire {
         p.readString()                                        // TAG
         val powerFlag = p.readInt()                             // powerFlag
         val windLevel = p.readInt()                             // wind_level
-        p.readInt()                                             // windMode
+        val windMode = p.readInt()                              // windMode
         p.readInt()                                             // windMode_right
         p.readInt()                                             // bigAutoFlag
         p.readInt()                                             // smallAutoFlag
@@ -174,6 +175,7 @@ internal object AirWire {
         return AIR(
             powerFlag = powerFlag,
             windLevel = windLevel,
+            windMode = windMode,
             leftTempNum = leftTempNum,
             rightTempNum = rightTempNum,
             leftTempValue = leftTempValue,
@@ -186,7 +188,7 @@ internal object AirWire {
         p.writeString(null)                                     // TAG
         p.writeInt(a.powerFlag)                                 // powerFlag
         p.writeInt(a.windLevel)                                 // wind_level
-        p.writeInt(0)                                           // windMode
+        p.writeInt(a.windMode)                                  // windMode
         p.writeInt(0)                                           // windMode_right
         p.writeInt(0)                                           // bigAutoFlag
         p.writeInt(0)                                           // smallAutoFlag

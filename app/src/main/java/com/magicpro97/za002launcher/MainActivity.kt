@@ -8,9 +8,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.drawable.Drawable
+import android.location.Location
+import android.location.LocationManager
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Log
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -86,7 +90,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -97,6 +103,7 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
 /** What a value prints when the unit gives no verified reading. */
@@ -204,6 +211,9 @@ class MainActivity : AppCompatActivity() {
     private var bubbleX by mutableStateOf(1538f)
     private var bubbleY by mutableStateOf(10f)
 
+    /** The tile whose app is running inside the grid pane, null when the grid itself is shown. */
+    private var hostedTile by mutableStateOf<AppEntry?>(null)
+
     private val carSignals by lazy { CarSignals(this) }
 
     private val packageReceiver = object : BroadcastReceiver() {
@@ -238,14 +248,19 @@ class MainActivity : AppCompatActivity() {
         carSignals.start()
 
         setContent {
+            // The weather card needs a coarse fix; the system dialog is asked for once, here.
+            val askCoarse = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
             val now by produceState(now(), this) {
                 while (true) {
                     value = this@MainActivity.now()
                     delay(1000)
                 }
             }
-            // The card keeps the last good reading; a failed fetch leaves it alone.
-            val weather by produceState(cachedWeather(), this) {
+            // The card keeps the last good reading; a failed fetch leaves it alone and logs why.
+            // Keyed on the permission so granting location re-runs the first fetch.
+            val coarse = hasCoarseLocation()
+            val weather by produceState(cachedWeather(), coarse) {
+                if (!coarse) askCoarse.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                 while (true) {
                     withContext(Dispatchers.IO) { fetchWeather() }?.let { value = it }
                     delay(REFRESH_MS)
@@ -253,12 +268,16 @@ class MainActivity : AppCompatActivity() {
             }
             val climate by carSignals.climate.collectAsState()
             val battery by carSignals.battery.collectAsState()
+            val canSpeed by carSignals.canSpeed.collectAsState()
+            val gear by carSignals.gear.collectAsState()
             Screen(
                 now = now,
                 weather = weather,
                 tiles = tiles,
                 climate = climate,
                 battery = battery,
+                canSpeed = canSpeed,
+                gear = gear,
                 carModel = carModel(carModelId),
                 plate = plate,
                 showBubble = showBubble,
@@ -266,6 +285,8 @@ class MainActivity : AppCompatActivity() {
                 bubbleY = bubbleY,
                 showMedia = showMedia,
                 showCalendar = showCalendar,
+                hosted = hostedTile,
+                onExitPane = { hostedTile = null },
                 onRail = ::rail,
                 onTile = ::openTile,
                 onMedia = ::mediaKey,
@@ -296,6 +317,8 @@ class MainActivity : AppCompatActivity() {
         tiles: List<AppEntry>,
         climate: ClimateState,
         battery: Int?,
+        canSpeed: Int?,
+        gear: String?,
         carModel: CarModel,
         plate: String,
         showBubble: Boolean,
@@ -303,6 +326,8 @@ class MainActivity : AppCompatActivity() {
         bubbleY: Float,
         showMedia: Boolean,
         showCalendar: Boolean,
+        hosted: AppEntry?,
+        onExitPane: () -> Unit,
         onRail: (Rail) -> Unit,
         onTile: (AppEntry) -> Unit,
         onMedia: (Int) -> Unit,
@@ -320,12 +345,14 @@ class MainActivity : AppCompatActivity() {
             Row(Modifier.fillMaxSize()) {
                 LeftRail(onRail, Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-left"))
                 GridPane(
-                    now, weather, tiles, onTile,
+                    now, weather, tiles, onTile, hosted, onExitPane,
                     Modifier.width(Home.GRID.dp).fillMaxHeight().pane("grid"),
                 )
                 CarStatus(
                     climate,
                     battery,
+                    canSpeed,
+                    gear,
                     carModel,
                     plate,
                     showBubble,
@@ -441,6 +468,8 @@ class MainActivity : AppCompatActivity() {
         weather: Weather?,
         tiles: List<AppEntry>,
         onTile: (AppEntry) -> Unit,
+        hosted: AppEntry?,
+        onExitPane: () -> Unit,
         modifier: Modifier,
     ) {
         Box(modifier) {
@@ -477,6 +506,15 @@ class MainActivity : AppCompatActivity() {
                         )
                     }
                 }
+            }
+            // A tapped tile's app runs here, over the grid, inside the pane: the pane bounds and the
+            // status strip stay where uiautomator measured them.
+            hosted?.component?.let { component ->
+                AppPane(
+                    component = component,
+                    modifier = Modifier.at(0, 0, Home.GRID, 720).pane("app-pane"),
+                    onExit = onExitPane,
+                )
             }
         }
     }
@@ -529,19 +567,21 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------------ car status pane
 
     /**
-     * The car screen: speed from GPS, climate from AutoCan and battery from the vendor MCU, the car
-     * and lane lines drawn as vectors, the plate and model chosen by the owner.
+     * The car screen: speed and gear from AutoCan's Settings mirror (GPS when the CAN value is
+     * absent), climate from the AutoCan AIDL callback, battery from the vendor MCU, the car and lane
+     * lines drawn as vectors, the plate and model chosen by the owner.
      *
-     * ponytail: gear, range and the red telltales are MCU / CAN values with no broadcast, provider
-     * or AIDL on this unit (they live inside AutoCan's own XZM_TMAS_Decoder and android.car does not
-     * exist here), so those slots print an em dash. Km is the odometer and has no source at all, so
-     * it stays a dash and is never faked from GPS. Add a source here when one is found.
+     * ponytail: range, odometer and the red telltales have no source on this unit (they live inside
+     * AutoCan's own XZM_TMAS_Decoder and android.car does not exist here), so those slots print an
+     * em dash. Add a source here when one is found.
      */
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
     private fun CarStatus(
         climate: ClimateState,
         battery: Int?,
+        canSpeed: Int?,
+        gear: String?,
         model: CarModel,
         plate: String,
         showBubble: Boolean,
@@ -592,20 +632,28 @@ class MainActivity : AppCompatActivity() {
             }
             CarIcon(Modifier.at(413, 15, 44, 44)) { snowGlyph(Color(0xFFD6D8DC)) }
 
-            // Speed number and its unit: unchanged from the earlier car pane.
+            // Speed number and its unit. AutoCan's CAN value wins; GPS is only the fallback, so the
+            // tile asks for fine location only while no CAN speed has arrived.
             Text(
-                speed?.toString() ?: DASH, color = Color.White, fontSize = 96.sp,
+                (canSpeed ?: speed)?.toString() ?: DASH, color = Color.White, fontSize = 96.sp,
                 fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center,
-                modifier = Modifier.at(0, 67, Home.CAR, 90).clickable(enabled = !located) {
-                    askLocation.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                },
+                modifier = Modifier.at(0, 67, Home.CAR, 90)
+                    .clickable(enabled = !located && canSpeed == null) {
+                        askLocation.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                    },
             )
             Text(
                 "Km/h", color = Home.fg, fontSize = 26.sp, maxLines = 1, textAlign = TextAlign.Center,
                 modifier = Modifier.at(0, 166, Home.CAR, 32),
             )
+            // Air path from the same AIR callback (the vendor's windMode code, 0..7), right of the unit.
             Text(
-                DASH, color = Home.green, fontSize = 50.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                "Gió ${climate.airFlow?.toString() ?: DASH}", color = Home.dim, fontSize = 16.sp,
+                maxLines = 1, textAlign = TextAlign.End, modifier = Modifier.at(330, 172, 140, 22),
+            )
+            // Gear, exactly where the reference prints its green letter (Util.setGear's own letters).
+            Text(
+                gear ?: DASH, color = Home.green, fontSize = 50.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                 textAlign = TextAlign.Center, modifier = Modifier.at(0, 200, Home.CAR, 52),
             )
             Row(Modifier.at(298, 222, 172, 22), verticalAlignment = Alignment.CenterVertically) {
@@ -822,11 +870,12 @@ class MainActivity : AppCompatActivity() {
 
     @Composable
     private fun Metric(y: Int, tint: Color, value: String?, draw: DrawScope.(Color) -> Unit) {
-        Box(Modifier.at(294, y - 6, 110, 30)) {
+        // 150 wide, not 110: "14,3 km/h" does not fit in 76 at 18sp and was cut to "14,3 km...".
+        Box(Modifier.at(294, y - 6, 150, 30)) {
             Canvas(Modifier.at(0, 0, 26, 26)) { draw(tint) }
             Text(
                 value ?: "--", color = Home.dim, fontSize = 18.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.at(34, 3, 76, 24),
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.at(34, 3, 110, 24),
             )
         }
     }
@@ -920,7 +969,17 @@ class MainActivity : AppCompatActivity() {
                     fontSize = 17.sp,
                     maxLines = 1,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.at(cellX + 7, cellY + 9, 40, 22),
+                    modifier = Modifier.at(cellX + 7, cellY + 7, 40, 22),
+                )
+                // Âm lịch under the solar day, like the stock card: the lunar day number, and
+                // "1/tháng" on the first so a month boundary is readable without counting.
+                Text(
+                    date.lunarLabel(),
+                    color = if (today) Home.fg else Home.dim,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.at(cellX + 7, cellY + 28, 40, 16),
                 )
             }
         }
@@ -959,7 +1018,7 @@ class MainActivity : AppCompatActivity() {
             Rail.MAP -> startNavigation()
             Rail.YOUTUBE -> openPackage("com.google.android.youtube", "YouTube")
             Rail.CHROME -> openPackage("com.android.chrome", "Chrome")
-            Rail.RADIO -> openPackage("com.hcn.autoradio", "Radio")
+            Rail.RADIO -> openRadio()
             Rail.VOLUME_UP, Rail.VOLUME_DOWN -> Unit
         }
     }
@@ -1009,8 +1068,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openPackage(pkg: String, label: String) {
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg)
-        val info = packageManager.queryIntentActivities(intent, 0).firstOrNull()?.activityInfo
+        val info = mainActivity(pkg)
         if (info == null) {
             toast("Chưa cài $label")
             return
@@ -1019,11 +1077,43 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * A grid tile launches the app it stands for. Tiles whose app is not installed are dropped when
-     * the grid is built, so a component is always present; the toast is only a safety net.
+     * The radio: the app's own main activity, not the skin/widget picker that also answers the
+     * launcher query. Resolved at runtime - `com.hcn.autoradio` is a system app whose class names
+     * are not part of any API, so nothing is hardcoded here.
+     */
+    private fun openRadio() {
+        val info = mainActivity(RADIO_PACKAGE)
+        if (info == null) {
+            toast("Chưa cài Radio")
+            return
+        }
+        Log.i(CAR_LOG, "radio -> ${info.packageName}/${info.name}")
+        launch(ComponentName(info.packageName, info.name))
+    }
+
+    /**
+     * The launch activity of [pkg], preferring the app's own screen over a skin / widget / config
+     * activity that also declares MAIN+LAUNCHER (which is what the stock unit shows for the radio).
+     */
+    private fun mainActivity(pkg: String): android.content.pm.ActivityInfo? {
+        val all = packageManager.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg), 0,
+        ).map { it.activityInfo }
+        val chosen = mainScreen(all.map { it.name }) ?: return null
+        return all.first { it.name == chosen }
+    }
+
+    /**
+     * A grid tile runs its app inside the grid pane: the pane hosts it, the launcher never opens a
+     * full-screen activity over the home. Tiles whose app is not installed are dropped when the grid
+     * is built, so a component is always present; the toast is only a safety net.
      */
     private fun openTile(entry: AppEntry) {
-        entry.component?.let { launch(it) } ?: toast("Chưa cài ${entry.label}")
+        if (entry.component == null) {
+            toast("Chưa cài ${entry.label}")
+            return
+        }
+        hostedTile = entry
     }
 
     private fun launch(component: ComponentName) {
@@ -1114,6 +1204,8 @@ class MainActivity : AppCompatActivity() {
             tiles = emptyList(),
             climate = ClimateState(),
             battery = 88,
+            canSpeed = 0,
+            gear = "P",
             carModel = CAR_MODELS.first(),
             plate = DEFAULT_PLATE,
             showBubble = true,
@@ -1121,6 +1213,8 @@ class MainActivity : AppCompatActivity() {
             bubbleY = 10f,
             showMedia = true,
             showCalendar = true,
+            hosted = null,
+            onExitPane = {},
             onRail = {},
             onTile = {},
             onMedia = {},
@@ -1140,7 +1234,7 @@ class MainActivity : AppCompatActivity() {
         const val PER_PAGE = 16
 
         /** Open-Meteo allows this; the card keeps the cached reading between calls. */
-        const val REFRESH_MS = 15 * 60_000L
+        const val REFRESH_MS = 15 * 60 * 1000L
     }
 }
 
@@ -1641,6 +1735,29 @@ private const val BUBBLE = 56
 /** The 360 camera app on the unit; opened from the bubble, never assumed to be installed. */
 private const val CAM360 = "ivicar.cn.ivicaravm"
 
+private const val WEATHER_LOG = "Za002Weather"
+
+/** Đà Nẵng's centre: the weather card's coordinates when the unit reports no location at all. */
+private val DANANG = 16.05 to 108.20
+
+/** The FM radio. System app, so its activity is resolved rather than named. */
+private const val RADIO_PACKAGE = "com.hcn.autoradio"
+
+/**
+ * Activity-name fragments of the radio's skin / widget / config screens. The radio declares more
+ * than one MAIN+LAUNCHER activity, and the first one is the widget picker the owner kept landing on.
+ */
+private val SKIN_ACTIVITIES = listOf("skin", "widget", "config", "setting")
+
+/**
+ * Which of a package's MAIN+LAUNCHER activities to open: the app's own screen, i.e. the first whose
+ * class name is not a skin / widget / config screen. Falls back to the first when they all are, and
+ * to null when the package has none. Pure, so the pick is pinned by a test instead of by a device.
+ */
+internal fun mainScreen(names: List<String>): String? =
+    names.firstOrNull { name -> SKIN_ACTIVITIES.none { name.contains(it, ignoreCase = true) } }
+        ?: names.firstOrNull()
+
 private fun Context.widgetShown(key: String): Boolean =
     getSharedPreferences(WIDGET_PREFS, Context.MODE_PRIVATE).getBoolean(key, true)
 
@@ -1706,23 +1823,64 @@ private fun List<AppEntry>.oneTilePerApp(): List<AppEntry> {
 }
 
 /**
- * City and coordinates: the timezone names the city, and an unknown zone is Đà Nẵng.
- *
- * ponytail: no location permission, so a unit set to another zone gets the zone's capital rather
- * than its real position; swap in a geocoder when the unit ever reports a location.
+ * The card's city label: the timezone names it, and an unknown zone is Đà Nẵng. The coordinates in
+ * the request are the real fix when there is one (see [weatherFix]); this is only the label.
  */
-private fun spot(): Triple<String, Double, Double> = when (TimeZone.getDefault().id) {
-    "Asia/Bangkok" -> Triple("Bangkok", 13.75, 100.50)
-    "Asia/Singapore" -> Triple("Singapore", 1.35, 103.82)
-    "Asia/Tokyo" -> Triple("Tokyo", 35.68, 139.69)
-    "Asia/Seoul" -> Triple("Seoul", 37.57, 126.98)
-    "Asia/Shanghai", "Asia/Hong_Kong" -> Triple("Thượng Hải", 31.23, 121.47)
-    else -> Triple("Đà Nẵng", 16.05, 108.20)
+private fun zoneCity(): String = when (TimeZone.getDefault().id) {
+    "Asia/Bangkok" -> "Bangkok"
+    "Asia/Singapore" -> "Singapore"
+    "Asia/Tokyo" -> "Tokyo"
+    "Asia/Seoul" -> "Seoul"
+    "Asia/Shanghai", "Asia/Hong_Kong" -> "Thượng Hải"
+    else -> "Đà Nẵng"
+}
+
+/**
+ * A location for the weather card: one fresh fix from the network provider (or GPS if that fails),
+ * then whatever the system last cached. Coarse permission is enough - a city block is plenty for a
+ * weather card. Every refusal is logged and the caller falls back to Đà Nẵng's own coordinates.
+ */
+private suspend fun Context.weatherFix(): Location? {
+    if (!hasCoarseLocation()) {
+        Log.w(WEATHER_LOG, "no ACCESS_COARSE_LOCATION, so the card uses Đà Nẵng's coordinates")
+        return null
+    }
+    val manager = getSystemService(LocationManager::class.java) ?: return null
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val executor = ContextCompat.getMainExecutor(this)
+        for (provider in listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)) {
+            val fix = try {
+                withTimeoutOrNull(6_000) {
+                    suspendCancellableCoroutine<Location?> { cont ->
+                        manager.getCurrentLocation(provider, null, executor) { location ->
+                            if (cont.isActive) cont.resume(location)
+                        }
+                    }
+                }
+            } catch (e: SecurityException) {
+                Log.w(WEATHER_LOG, "location fix refused on $provider", e)
+                null
+            } catch (e: IllegalArgumentException) {
+                null // The provider does not exist on this build; try the next one.
+            }
+            if (fix != null) return fix
+            Log.w(WEATHER_LOG, "no fix from $provider within 6s")
+        }
+    }
+    return try {
+        manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            ?: manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+    } catch (e: SecurityException) {
+        null
+    }
 }
 
 /** One Open-Meteo reading, formatted for the card; null when the call fails, cache stays. */
-private fun Context.fetchWeather(): Weather? = try {
-    val (city, lat, lon) = spot()
+private suspend fun Context.fetchWeather(): Weather? = try {
+    val city = zoneCity()
+    val fix = weatherFix()
+    val lat = fix?.latitude ?: DANANG.first
+    val lon = fix?.longitude ?: DANANG.second
     val url = URL(
         "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
             "&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code"
@@ -1750,8 +1908,11 @@ private fun Context.fetchWeather(): Weather? = try {
         JSONArray().put(city).put(weather.sky).put(weather.temp)
             .put(weather.humidity).put(weather.wind).toString(),
     ).apply()
+    Log.i(WEATHER_LOG, "weather from ${"%.3f".format(lat)},${"%.3f".format(lon)}: ${weather.temp} ${weather.sky}")
     weather
 } catch (e: Exception) {
+    // The reason a card keeps its cache, in the log: no network, DNS, a 4xx, malformed JSON.
+    Log.w(WEATHER_LOG, "fetch failed: ${e.javaClass.name}: ${e.message}")
     null
 }
 

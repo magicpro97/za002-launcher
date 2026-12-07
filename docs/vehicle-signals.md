@@ -7,10 +7,13 @@ em dash means. Everything here is read-only: the app binds, listens, and never s
 
 | Value | Source | Notes |
 | --- | --- | --- |
-| Speed | `LocationManager.requestLocationUpdates("gps", 1000L, 0.1f, ...)`, `Location.getSpeed()` | Same call the stock `BaseCarStatusCard` makes. m/s → km/h truncated to int, then the `preferred_speed_unit` mph factor `0.6213711`, then the `speed_correction_value` percentage - `CarSignals.kt: speedFrom`. Both keys are `Settings.System` ints, read on every fix. Needs `ACCESS_FINE_LOCATION`, asked for when the speed tile is tapped; until granted the tile shows the em dash. |
+| Speed | `Settings.System.getInt("car_speed_value")` first, GPS second | AutoCan's decoders write the CAN speed into `car_speed_value` with `Settings$System.putInt`. A plain read needs no permission; polled every second (`CarSignals.readMirrors`) because the key has no change notification. GPS is the fallback only while that key is absent or negative: `LocationManager.requestLocationUpdates("gps", 1000L, 0.1f, ...)` + `Location.getSpeed()`, m/s → km/h truncated, then `preferred_speed_unit` mph factor `0.6213711`, then `speed_correction_value` percent (`CarSignals.kt: speedFrom`). Needs `ACCESS_FINE_LOCATION`, asked for on a speed-tile tap. |
+| Gear | `Settings.System.getInt("key_can_gear")` | Written by AutoCan's own `Util.setGear` (`smali_classes18/com/hcn/util/Util.smali`). Codes as its `gearDisp` prints them: `-1` invaluable (dash), `0` N, `100` D, `101` P, `102` R, `103` S, `104` L, `1..10` the manual gear number. `CarSignals.kt: gearText`, pinned by `GearTextTest`. |
+| Air path | same callback → `AIR.windMode` | Printed as `Gió <code>` right of `Km/h`. The vendor's `XZM_TMAS_Decoder.dealWindMode` is the identity on the CAN value 0..7, so this is the raw code, not a face/feet enum. |
 | AC on/off | AutoCan `IAirCallBack.CallBackEvent(AIR)` → `AIR.powerFlag` | Label `AC` left of the fan pill: green = on, grey = off or not answered yet. |
 | Left / right set temperature | same callback → `AIR.leftTempNum` / `rightTempNum`, falling back to `leftTempValue` / `rightTempValue` when the string is empty | Printed as `L 22.5`, `R 22.5`. |
 | Fan level | same callback → `AIR.wind_level` | The number inside the blue fan pill. |
+| Weather card location | `LocationManager.getCurrentLocation(network, gps)` then `getLastKnownLocation`, `ACCESS_COARSE_LOCATION` | Coordinates go to Open-Meteo; the city label still comes from the timezone (`zoneCity`). No permission, no fix, or no provider → Đà Nẵng's own coordinates, and the reason is logged as `Za002Weather`. |
 | Battery % | `Settings.System.getInt("car_battery_volume")` first, then the vendor `android.carsource.IMcuManager.getBattery()` when a service for action `android.carsource.IMcuManager` resolves | See "Battery" below. When neither answers, the pane prints `—%`. |
 
 ## Battery
@@ -39,8 +42,7 @@ car_total_mileage` is `null`. Add a source here if one is ever found.
 
 | Value | Reason |
 | --- | --- |
-| Gear | Only inside AutoCan's CAN decoder (`XZM_TMAS_Decoder`); no broadcast, no provider, no AIDL, and `android.car` does not exist on this unit. |
-| Range (`— Km`) | Same: an MCU value with no published API, and km is the odometer with no source (see above). |
+| Range (`— Km`) | An MCU value with no published API, and km is the odometer with no source (see above). |
 | Battery (`—%`) only when both sources decline | `car_battery_volume` absent / outside 0..100 and no `android.carsource.IMcuManager` service (or its call is refused); otherwise the real percent is shown. |
 | Door, trunk, TPMS, outdoor temperature, lights other than the headlight | Same. `android.carstatus` carries the headlight bit only, which this pane does not draw. |
 | The three red telltales (park brake, door, seatbelt) | Art copied from the owner's screenshot, not live values - the bits they would draw are in the list above. |
@@ -56,9 +58,18 @@ car_total_mileage` is `null`. Add a source here if one is ever found.
     `registerCallBack` (2), `unRegisterCallBack` (3).
   - `com/hcn/autocan/aidl/IAirCallBack.aidl` - `CallBackEvent(in AIR)` (transaction 1, repliable).
   - `com/hcn/autocan/hiworld/gm/air/AIR.aidl` - the parcelable.
-- `CarSignals` binds on start, registers the callback, and unbinds on destroy. If the service dies
-  it unbinds and re-binds with a 1 s → 30 s backoff. No AutoCan installed → no bind, no retry,
-  no logging.
+- `CarSignals` binds on start with the service's explicit `ComponentName` **and** the action (the
+  action selects which binder `onBind` returns), registers the callback, and unbinds on destroy. If
+  the service dies it unbinds and re-binds with a 1 s → 30 s backoff.
+- Every outcome is one logcat line under `Za002Car`: `no AutoCan CanService on this build`,
+  `AutoCan bound, air callback registered`, `air ClimateState(...)` once per real change, plus
+  `bindService refused` / `registerCallBack failed` with the exception. On the unit
+  `adb logcat -s Za002Car` is therefore enough to tell "not installed" from "installed but silent".
+- **Liveness caveat:** AutoCan only pushes `CallBackEvent(AIR)` from its own air popup
+  (`CanAirWindowDisp.Update()`) and its CAN settings screen (`CansetActivity`). Nothing in its AIDL
+  is a getter, so a cold home sees the last pushed frame and nothing newer until AutoCan's own air
+  window refreshes. The values shown are therefore real, but they can be stale: they are the last
+  frame the vendor itself emitted.
 
 ## AIR parcel layout
 

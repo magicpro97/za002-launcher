@@ -18,6 +18,7 @@ class AirWireTest {
         val sent = AIR(
             powerFlag = 1,
             windLevel = 5,
+            windMode = 3,
             leftTempNum = "22.5",
             rightTempNum = "LO",
             leftTempValue = 22.5f,
@@ -30,6 +31,7 @@ class AirWireTest {
         val got = AirWire.read(parcel.rewind())
         assertEquals(1, got.powerFlag)
         assertEquals(5, got.windLevel)
+        assertEquals(3, got.windMode)
         assertEquals("22.5", got.leftTempNum)
         assertEquals("LO", got.rightTempNum)
         assertEquals(22.5f, got.leftTempValue, 0f)

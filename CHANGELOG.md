@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Vehicle signals now come from real sources: speed from AutoCan's `car_speed_value` (GPS only as the
+  fallback), gear from `key_can_gear` mapped exactly as the vendor's `Util.setGear` prints it (`—` for
+  its "invaluable"), air path from `AIR.windMode`, and every bind/callback outcome logged under
+  `Za002Car` so `adb logcat -s Za002Car` separates "AutoCan missing" from "installed but silent".
+- Calendar card prints the âm lịch (Vietnamese lunar) day under every solar day, `1/tháng` on a lunar
+  month start, computed locally (Hồ Ngọc Đức's algorithm, UTC+7) — `Lunar.kt` + `LunarTest` pinning
+  Tết 2024–2026, both Trung thu, the 2025 tháng 6 nhuận and the day the build was cut.
+- Weather card asks Open-Meteo for the unit's own position (`LocationManager.getCurrentLocation`,
+  coarse permission asked once at start, Đà Nẵng only when nothing answers) and logs why a fetch
+  failed instead of silently keeping the cache. The wind value's slot was 76dp wide and cut
+  `14,3 km/h` to `14,3 km...`; it is 110dp now.
+- A tapped tile now asks the grid pane to host the app (`android.app.ActivityView`, reflection): it
+  stays inside the pane, and when the platform refuses, the pane prints the exact exception and a `✕`
+  chip instead of launching full screen — `docs/app-pane.md`. On the emulator the refusal is
+  `ClassNotFoundException: android.app.ActivityView` (the image ships no such class); the panes to its
+  right are pixel-identical before and after the tap.
+- Radio button resolves the app's own main activity instead of the first MAIN+LAUNCHER match (the
+  skin/widget picker it used to land on), logged as `radio -> pkg/activity`.
+
 - Centre pane is now a car screen: two lane lines converging toward the top, and the car drawn as a
   Compose Path/Canvas vector (nose up, roof + rear window + trunk + tail-light bar + bumper + two
   rear wheels), no bitmap and no company photo asset. Speed number + `Km/h` and the climate strip

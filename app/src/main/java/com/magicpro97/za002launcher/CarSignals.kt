@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.RemoteException
 import android.provider.Settings
+import android.util.Log
 import android.carsource.IMcuManager
 import androidx.core.content.ContextCompat
 import com.hcn.autocan.aidl.IAirCallBack
@@ -33,9 +34,13 @@ internal data class ClimateState(
     val leftTemp: String? = null,
     val rightTemp: String? = null,
     val fanLevel: Int? = null,
+    val airFlow: Int? = null,
 )
 
+internal const val CAR_LOG = "Za002Car"
+
 private const val AUTOCAN_PACKAGE = "com.hcn.autocan"
+private const val AUTOCAN_SERVICE = "com.hcn.autocan.service.CanService"
 private const val AUTOCAN_ACTION = "com.hcn.autocan.CanService"
 private const val RETRY_MIN_MS = 1_000L
 private const val RETRY_MAX_MS = 30_000L
@@ -43,14 +48,17 @@ private const val SPEED_CORRECTION = "speed_correction_value"
 private const val SPEED_UNIT = "preferred_speed_unit"
 private const val MCU_ACTION = "android.carsource.IMcuManager"
 private const val BATTERY_KEY = "car_battery_volume"
-private const val BATTERY_POLL_MS = 15_000L
+private const val CAN_SPEED_KEY = "car_speed_value"
+private const val GEAR_KEY = "key_can_gear"
+private const val POLL_MS = 1_000L
 
 /**
- * Read-only vehicle signals: climate over AutoCan's exported AIDL service, speed over GPS.
+ * Read-only vehicle signals: climate over AutoCan's exported AIDL service, the values AutoCan
+ * mirrors into Settings.System (speed, gear, battery), and GPS as the speed fallback.
  *
  * Listens only. Nothing here writes to the car - airCtrl is never sent - the service is bound when
  * the home starts and released on destroy. A build without AutoCan (the emulator) resolves no
- * service and returns, so the pane keeps its dashes and nothing is retried or logged.
+ * service: the pane keeps its dashes and the reason goes to logcat under [CAR_LOG].
  *
  * ponytail: gear, doors, trunk, outdoor temperature and every light but the headlight have no
  * broadcast, provider or AIDL on this unit - they live only inside AutoCan's own CAN decoder - so
@@ -65,21 +73,35 @@ internal class CarSignals(private val context: Context) {
     private val _battery = MutableStateFlow<Int?>(null)
     val battery: StateFlow<Int?> = _battery.asStateFlow()
 
+    /** Speed AutoCan mirrors from the CAN bus, null when the key is absent (the pane falls back to GPS). */
+    private val _canSpeed = MutableStateFlow<Int?>(null)
+    val canSpeed: StateFlow<Int?> = _canSpeed.asStateFlow()
+
+    /** Gear as the vendor's own Util.setGear prints it, null for its "invaluable" (-1). */
+    private val _gear = MutableStateFlow<String?>(null)
+    val gear: StateFlow<String?> = _gear.asStateFlow()
+
     private val handler = Handler(Looper.getMainLooper())
     private var bound = false
     private var retryMs = RETRY_MIN_MS
     private var service: IAirCtrlServices? = null
+    private var lastLogged: ClimateState? = null
 
     // The vendor MCU battery service. Bound best-effort; a normal app's call fails (uid system is
     // required), and the emulator has no such service, so both paths fall back to the settings key.
     private var mcuBound = false
     private var mcu: IMcuManager? = null
 
-    private val batteryPoll = Runnable { readBattery() }
+    private val poll = Runnable { readMirrors() }
 
     private val callback = object : IAirCallBack.Stub() {
         override fun CallBackEvent(air: AIR?) {
-            if (air != null) _climate.value = air.climate()
+            if (air == null) return
+            val next = air.climate()
+            // One line per real change: logcat on the unit is where climate can actually be checked.
+            if (next != lastLogged) Log.i(CAR_LOG, "air $next")
+            lastLogged = next
+            _climate.value = next
         }
     }
 
@@ -89,11 +111,18 @@ internal class CarSignals(private val context: Context) {
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             val remote = IAirCtrlServices.Stub.asInterface(binder)
+            if (remote == null) {
+                Log.w(CAR_LOG, "AutoCan bound but returned no IAirCtrlServices binder")
+                retryLater()
+                return
+            }
             try {
-                remote?.registerCallBack(callback)
+                remote.registerCallBack(callback)
                 service = remote
                 retryMs = RETRY_MIN_MS
+                Log.i(CAR_LOG, "AutoCan bound, air callback registered")
             } catch (e: RemoteException) {
+                Log.w(CAR_LOG, "AutoCan registerCallBack failed", e)
                 retryLater()
             }
         }
@@ -108,7 +137,7 @@ internal class CarSignals(private val context: Context) {
     private val mcuConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             mcu = IMcuManager.Stub.asInterface(binder)
-            readBattery()
+            readMirrors()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -120,24 +149,36 @@ internal class CarSignals(private val context: Context) {
         handler.post {
             bind()
             bindMcu()
-            readBattery()
+            readMirrors()
         }
     }
 
     fun stop() {
         handler.removeCallbacks(retry)
-        handler.removeCallbacks(batteryPoll)
+        handler.removeCallbacks(poll)
         unbind()
         unbindMcu()
         _climate.value = ClimateState()
         _battery.value = null
+        _canSpeed.value = null
+        _gear.value = null
     }
 
     private fun bind() {
         if (bound) return
-        val intent = Intent(AUTOCAN_ACTION).setPackage(AUTOCAN_PACKAGE)
-        if (context.packageManager.resolveService(intent, 0) == null) return
-        bound = context.applicationContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        // Explicit component, and the action kept: CanService.onBind reads getAction() to decide
+        // which binder it hands back (DATA_CTRL_SERVICE, or IAirCtrlServices for anything else).
+        val intent = Intent(AUTOCAN_ACTION).setComponent(ComponentName(AUTOCAN_PACKAGE, AUTOCAN_SERVICE))
+        if (context.packageManager.resolveService(intent, 0) == null) {
+            Log.i(CAR_LOG, "no AutoCan CanService on this build")
+            return
+        }
+        bound = try {
+            context.applicationContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        } catch (e: SecurityException) {
+            Log.w(CAR_LOG, "bindService refused", e)
+            false
+        }
         if (!bound) retryLater()
     }
 
@@ -183,11 +224,14 @@ internal class CarSignals(private val context: Context) {
     }
 
     /**
-     * Settings.System first (no permission), the MCU AIDL second. Both call the vendor's own key /
-     * method, so nothing is invented: when neither answers the pane prints an em dash. The settings
-     * read is polled because the MCU mirrors it lazily; the AIDL call is polled only when bound.
+     * Settings.System is where AutoCan puts speed, gear and battery (`Settings$System.putInt` in its
+     * CanService and decoders), so a plain read needs no permission and no AIDL. Polled because the
+     * mirror has no change notification. Battery's second source is the vendor MCU AIDL; a refused
+     * call (a normal app does not hold uid system) is skipped and the settings value stands.
      */
-    private fun readBattery() {
+    private fun readMirrors() {
+        _canSpeed.value = context.readSettingsInt(CAN_SPEED_KEY)?.takeIf { it >= 0 }
+        _gear.value = context.readSettingsInt(GEAR_KEY)?.let { gearText(it) }
         val fromSettings = context.readBatteryPercent()
         val fromMcu = try {
             mcu?.getBattery()?.takeIf { it in 0..100 }
@@ -197,9 +241,24 @@ internal class CarSignals(private val context: Context) {
             null // The MCU service died between the bind and this call.
         }
         _battery.value = fromSettings ?: fromMcu
-        handler.removeCallbacks(batteryPoll)
-        handler.postDelayed(batteryPoll, BATTERY_POLL_MS)
+        handler.removeCallbacks(poll)
+        handler.postDelayed(poll, POLL_MS)
     }
+}
+
+/**
+ * AutoCan's gear code as the vendor's own `Util.setGear` prints it: -1 is its "invaluable" (no
+ * reading), 0 N, 100 D, 101 P, 102 R, 103 S, 104 L, and 1..10 the manual gear number itself.
+ */
+internal fun gearText(raw: Int): String? = when (raw) {
+    -1 -> null
+    0 -> "N"
+    100 -> "D"
+    101 -> "P"
+    102 -> "R"
+    103 -> "S"
+    104 -> "L"
+    else -> raw.toString()
 }
 
 /** Only the values the car pane prints; the vendor sends every field on each callback. */
@@ -208,6 +267,7 @@ private fun AIR.climate() = ClimateState(
     leftTemp = tempText(leftTempNum, leftTempValue),
     rightTemp = tempText(rightTempNum, rightTempValue),
     fanLevel = windLevel,
+    airFlow = windMode,
 )
 
 private fun tempText(num: String?, value: Float): String? =
@@ -217,6 +277,18 @@ private fun tempText(num: String?, value: Float): String? =
 internal fun Context.hasFineLocation(): Boolean =
     ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
+
+/** The weather card works with a coarse fix; asked for when the home starts. */
+internal fun Context.hasCoarseLocation(): Boolean =
+    ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED
+
+/** One Settings.System int, or null when the key is missing or the namespace refuses the read. */
+internal fun Context.readSettingsInt(key: String): Int? = try {
+    Settings.System.getInt(contentResolver, key, Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE }
+} catch (e: SecurityException) {
+    null
+}
 
 /**
  * Battery percent from the vendor's own settings mirror. Reading Settings.System needs no
