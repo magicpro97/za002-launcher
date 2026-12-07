@@ -14,9 +14,11 @@
   (020ac17), `shrimp` (16ba49d) and `rasbora` (dd743c8: `IconChip` glyph centring + theme-following
   app list) into one APK for a first install on the car. Only `CHANGELOG.md` conflicted (overlapping
   Unreleased lists); both sides were kept. Toolchain
-  stays Gradle 9.9.3 + AGP 9.6.0-alpha08 because `assembleDebug` and 26 unit tests pass on it.
-  Evidence: `docs/integration-home.png` (emulator-5554, 1600x720).
-- The centre pane draws the VF3 as a real photograph (`res/drawable-nodpi/vf3_model.webp`, 512×495
+  stays Gradle 9.9.3 + AGP 9.6.0-alpha08 because `assembleDebug` and 35 unit tests (8 suites) pass on
+  it. Evidence: `docs/integration-home.png` plus the merged-theme shots `docs/final-light.png`,
+  `docs/final-dark.png`, the five paints `docs/final-car-{yellow,white,black,red,blue}.png`, the
+  2x icon crop `docs/final-icons.png`; install run-through in `docs/install-checklist.md`.
+- The centre pane draws the VF3 as a real photograph (`res/drawable-nodpi/vf3_model_yellow.webp`, 512×495
   RGBA rear-view render, `ContentScale.Fit`) instead of the hand-drawn vector; the VF5 picker entry
   has no photo yet and keeps its vector. Render: carimage.dev (meterapp) —
   `docs/credits.md`.

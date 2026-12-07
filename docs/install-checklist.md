@@ -1,0 +1,75 @@
+# Cài launcher ZA002 lên xe — checklist 12 mục
+
+Một lượt, làm đúng thứ tự. Mọi lệnh chạy từ máy tính đã cắm vào cổng 4-pin của đầu
+(SDK platform-tools có `adb`). APK dùng ở đây: `app/build/outputs/apk/debug/app-debug.apk`
+(`applicationId=com.magicpro97.za002launcher`, versionCode 1, ký bằng debug key).
+Màn hình unit: 1600x720 @ density 160.
+
+## 1. Thay launcher gốc
+```sh
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell cmd package set-home-activity com.magicpro97.za002launcher/.MainActivity
+adb shell input keyevent KEYCODE_HOME
+```
+Bấm Home phải ra launcher này, không ra ivicar. Nếu máy hỏi "chọn Home", chọn
+"ZA002 Launcher" + "Luôn dùng".
+
+## 2. Giữ nguyên package, keystore, uid
+- `applicationId` là `com.magicpro97.za002launcher`; **không đổi tên package**, không
+  thêm/bớt `sharedUserId` (manifest hiện tại không khai `sharedUserId`, giữ nguyên như vậy).
+- APK cài đè phải cùng chữ ký với bản đang có trên xe: cả hai dùng debug keystore của
+  máy build (`~/.android/debug.keystore`). Đổi keystore thì Android từ chối cài đè
+  (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`) — lúc đó phải gỡ app, và mọi
+  `SharedPreferences` (màu xe, biển tên, widget) mất sạch, nên đừng đổi key.
+
+## 3. Kiểm điều hòa đọc từ AutoCan
+Bật điều hòa thật trên xe rồi xem panel giữa: nhiệt độ L/R, tốc độ gió, `AC`, hướng gió
+(`Gió n`) phải khớp với màn hình điều hòa của xe. Nếu trống:
+```sh
+adb logcat -s Za002Car
+```
+Dòng log nói rõ "AutoCan missing" (app chưa cài) hay "installed but silent" (cài rồi mà
+không trả callback).
+
+## 4. Danh sách ứng dụng
+Pane trái phải liệt kê đủ app đã cài, cuộn ngang theo trang (4x4 = 16 app/trang).
+Bấm 1 app: app mở **trong pane** (ActivityView). Nếu máy từ chối, pane in đúng exception
++ chip `✕` thay vì mở toàn màn hình — chụp lại exception đó để báo.
+
+## 5. Đổi màu xe
+Bấm 5 chấm màu dưới hàng chip VF3/VF5/360: vàng → trắng → đen → đỏ → xanh. Xe ở pane
+giữa phải đổi màu ngay, không giật, không cần khởi động lại. Chấm đang chọn có viền trắng.
+
+## 6. Theme sáng / tối
+```sh
+adb shell cmd uimode night no    # sáng: card app list trắng, chữ đen
+adb shell cmd uimode night yes   # tối: card app list = nền navy của launcher, chữ trắng
+```
+Đổi qua lại 2 lần, card app list phải đổi theo, chữ vẫn đọc được (đen trên trắng,
+trắng trên navy).
+
+## 7. Icon căn tâm
+Ba đèn báo trong pane xe (phanh tay, cửa mở, dây an toàn) và icon quạt trong viên
+điều hòa xanh phải nằm giữa chip, không lệch trái/phải. Nhìn thẳng, không nghiêng màn hình.
+
+## 8. Lịch âm
+Card lịch in ngày âm lịch dưới mỗi ngày dương; ngày mùng 1 âm in `1/tháng`. Đối chiếu
+1 ngày với lịch âm bên ngoài (hôm nay, không phải ngày Tết) — sai thì ghi ngày đó lại.
+
+## 9. Thời tiết
+Card thời tiết phải hiện đúng thành phố đang đứng (Open-Meteo theo vị trí máy), không
+phải số cũ trong cache. Lần đầu hỏi quyền vị trí → cho phép "Khi dùng ứng dụng".
+
+## 10. Status bar ẩn
+Thanh trạng thái Android không được hiện thường trực. Vuốt từ mép trên vẫn kéo ra được
+(như thiết kế), vuốt lại thì ẩn đi. Mở app khác rồi quay về Home: vẫn phải ẩn.
+
+## 11. Bong bóng 360
+Chạm chip `360` để hiện/ẩn bong bóng. Kéo bong bóng tới 4 góc — không được ra ngoài
+màn hình, thả ra là nhớ vị trí. Bấm bong bóng: mở `ivicar.cn.ivicaravm`; nếu xe không cài
+app đó thì bong bóng tự ẩn.
+
+## 12. Nhớ lựa chọn sau khi reboot
+Khởi động lại đầu (`adb reboot` rồi chờ lên), kiểm 5 thứ còn nguyên: màu xe đã chọn,
+model VF3/VF5, biển tên (giữ biển để sửa: nhấn giữ), card Lịch/Đài đang ẩn hay hiện,
+vị trí bong bóng 360.
