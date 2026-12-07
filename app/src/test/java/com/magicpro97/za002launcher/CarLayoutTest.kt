@@ -54,4 +54,21 @@ class CarLayoutTest {
         assertNotNull(carModel("vf3").photo)
         assertNull(carModel("vf5").photo)
     }
+
+    @Test
+    fun fivePaintsMapToFiveDistinctDrawables() {
+        val ids = CarColor.entries.map { carDrawable(it) }
+        assertEquals(5, CarColor.entries.size)
+        // No colour may share another's render, and none may be the "unset" resource id 0.
+        assertEquals(5, ids.toSet().size)
+        assertTrue(ids.none { it == 0 })
+        assertEquals(CarColor.YELLOW.res, carModel("vf3").photo)
+    }
+
+    @Test
+    fun savedPaintWinsAndUnknownPaintFallsBackToYellow() {
+        CarColor.entries.forEach { assertEquals(it, carColor(it.id)) }
+        assertEquals(CarColor.YELLOW, carColor("no-such-colour"))
+        assertEquals(CarColor.YELLOW, carColor(""))
+    }
 }

@@ -9,8 +9,27 @@ internal const val PLATE_MAX = 12
 internal const val DEFAULT_PLATE = "TMAS"
 
 /**
- * A car the centre pane can draw. VF3 ships a real photograph (`photo`); the other model has no
- * photo yet and is still drawn as vectors from `width`/`length`.
+ * A paint the VF3 render can wear. All five drawables share one geometry and differ only in colour,
+ * so the swatch dot and the drawable live together here; [YELLOW] is the default the pane opens on.
+ */
+internal enum class CarColor(val id: String, val label: String, val swatch: Color, val res: Int) {
+    YELLOW("yellow", "vàng", Color(0xFFF0C020), R.drawable.vf3_model_yellow),
+    WHITE("white", "trắng", Color(0xFFEDEDED), R.drawable.vf3_model_white),
+    BLACK("black", "đen", Color(0xFF15181C), R.drawable.vf3_model_black),
+    RED("red", "đỏ", Color(0xFFD32F2F), R.drawable.vf3_model_red),
+    BLUE("blue", "xanh", Color(0xFF2A6D9C), R.drawable.vf3_model_blue),
+}
+
+/** The drawable for a paint. Pure, so a JVM test pins the mapping without an Android runtime. */
+internal fun carDrawable(color: CarColor): Int = color.res
+
+/** The saved id when it still names a paint, else the yellow default. */
+internal fun carColor(id: String): CarColor = CarColor.entries.firstOrNull { it.id == id } ?: CarColor.YELLOW
+
+/**
+ * A car the centre pane can draw. VF3 ships a real photograph: `photo` marks it as photo-capable and
+ * names the default yellow render, which the pane swaps for [CarColor]'s drawable. The other model
+ * has no photo yet and is still drawn as vectors from `width`/`length`.
  */
 internal class CarModel(
     val id: String,
@@ -26,7 +45,7 @@ internal class CarModel(
 internal val CAR_MODELS = listOf(
     CarModel(
         "vf3", "VF3", Color(0xFF23364E), Color(0xFF8FB2D6), width = 150f, length = 300f,
-        photo = R.drawable.vf3_model,
+        photo = R.drawable.vf3_model_yellow,
     ),
     CarModel("vf5", "VF5", Color(0xFF3A2A20), Color(0xFFCBA98A), width = 174f, length = 318f),
 )

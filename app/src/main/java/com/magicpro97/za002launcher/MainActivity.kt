@@ -220,8 +220,9 @@ class MainActivity : AppCompatActivity() {
     private var showMedia by mutableStateOf(true)
     private var showCalendar by mutableStateOf(true)
 
-    /** The centre pane's own choices: car model, plate text and the 360 bubble. All persisted. */
+    /** The centre pane's own choices: car model, paint, plate text and the 360 bubble. All persisted. */
     private var carModelId by mutableStateOf(CAR_MODELS.first().id)
+    private var carColorId by mutableStateOf(CarColor.YELLOW.id)
     private var plate by mutableStateOf(DEFAULT_PLATE)
     private var showBubble by mutableStateOf(true)
     private var bubbleX by mutableStateOf(1538f)
@@ -292,6 +293,7 @@ class MainActivity : AppCompatActivity() {
                 canSpeed = canSpeed,
                 gear = gear,
                 carModel = carModel(carModelId),
+                carColor = carColor(carColorId),
                 plate = plate,
                 showBubble = showBubble,
                 bubbleX = bubbleX,
@@ -307,6 +309,7 @@ class MainActivity : AppCompatActivity() {
                 onToggleMedia = ::toggleMedia,
                 onToggleCalendar = ::toggleCalendar,
                 onModel = ::selectModel,
+                onColor = ::selectColor,
                 onPlate = ::savePlate,
                 onToggleBubble = ::toggleBubble,
                 onBubbleMove = ::moveBubble,
@@ -374,6 +377,7 @@ class MainActivity : AppCompatActivity() {
         canSpeed: Int?,
         gear: String?,
         carModel: CarModel,
+        carColor: CarColor,
         plate: String,
         showBubble: Boolean,
         bubbleX: Float,
@@ -389,6 +393,7 @@ class MainActivity : AppCompatActivity() {
         onToggleMedia: () -> Unit,
         onToggleCalendar: () -> Unit,
         onModel: (String) -> Unit,
+        onColor: (String) -> Unit,
         onPlate: (String) -> Unit,
         onToggleBubble: () -> Unit,
         onBubbleMove: (Float, Float) -> Unit,
@@ -408,9 +413,11 @@ class MainActivity : AppCompatActivity() {
                     canSpeed,
                     gear,
                     carModel,
+                    carColor,
                     plate,
                     showBubble,
                     onModel = onModel,
+                    onColor = onColor,
                     onEditPlate = { editingPlate = true },
                     onToggleBubble = onToggleBubble,
                     modifier = Modifier.width(Home.CAR.dp).fillMaxHeight().pane("car-status"),
@@ -637,9 +644,11 @@ class MainActivity : AppCompatActivity() {
         canSpeed: Int?,
         gear: String?,
         model: CarModel,
+        color: CarColor,
         plate: String,
         showBubble: Boolean,
         onModel: (String) -> Unit,
+        onColor: (String) -> Unit,
         onEditPlate: () -> Unit,
         onToggleBubble: () -> Unit,
         modifier: Modifier,
@@ -718,8 +727,13 @@ class MainActivity : AppCompatActivity() {
                 Canvas(Modifier.size(44.dp, 22.dp)) { batteryGlyph() }
             }
 
-            // The car itself: lane lines converging up the pane, then the model — VF3 as a real photo.
-            CarScreen(model, Modifier.at(0, 255, Home.CAR, 380))
+            // The car itself: lane lines converging up the pane, then the model. The photo is the
+            // selected paint's drawable; a model with no photo keeps its vector drawing.
+            CarScreen(
+                model,
+                photo = model.photo?.let { carDrawable(color) },
+                Modifier.at(0, 255, Home.CAR, 380),
+            )
 
             // Model picker and the 360 on/off chip, centred under the car.
             Row(
@@ -741,6 +755,12 @@ class MainActivity : AppCompatActivity() {
                     description = if (showBubble) "ẩn bong bóng 360" else "hiện bong bóng 360",
                     onClick = onToggleBubble,
                 )
+                // The five paints, one dot each on the same line; the selected dot wears a white ring.
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CarColor.entries.forEach { candidate ->
+                        ColorDot(candidate, on = candidate == color) { onColor(candidate.id) }
+                    }
+                }
             }
 
             // The plate: long-press opens the name/plate editor.
@@ -769,6 +789,21 @@ class MainActivity : AppCompatActivity() {
         ) {
             Text(label, color = tint, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
+    }
+
+    /**
+     * One paint dot: 14dp of the car's own colour, ringed in white when it is the selected one.
+     * Tap applies it immediately - no animation, the photo simply redraws.
+     */
+    @Composable
+    private fun ColorDot(color: CarColor, on: Boolean, onClick: () -> Unit) {
+        Box(
+            Modifier.size(14.dp)
+                .background(color.swatch, CircleShape)
+                .border(if (on) 2.dp else 1.dp, if (on) Color.White else Color(0x556F7686), CircleShape)
+                .clickable(onClick = onClick)
+                .semantics { contentDescription = "màu ${color.label}" },
+        )
     }
 
     /**
@@ -1203,6 +1238,7 @@ class MainActivity : AppCompatActivity() {
     private fun loadCarPrefs() {
         val prefs = carPrefs()
         carModelId = carModel(prefs.getString(KEY_MODEL, null) ?: "").id
+        carColorId = carColor(prefs.getString(KEY_CAR_COLOR, null) ?: "").id
         plate = prefs.getString(KEY_PLATE, null)?.let { sanitizePlate(it) } ?: DEFAULT_PLATE
         showBubble = prefs.getBoolean(KEY_BUBBLE, true)
         bubbleX = prefs.getFloat(KEY_BUBBLE_X, 1538f)
@@ -1212,6 +1248,11 @@ class MainActivity : AppCompatActivity() {
     private fun selectModel(id: String) {
         carModelId = carModel(id).id
         carPrefs().edit().putString(KEY_MODEL, carModelId).apply()
+    }
+
+    private fun selectColor(id: String) {
+        carColorId = carColor(id).id
+        carPrefs().edit().putString(KEY_CAR_COLOR, carColorId).apply()
     }
 
     private fun savePlate(text: String) {
@@ -1261,6 +1302,7 @@ class MainActivity : AppCompatActivity() {
             canSpeed = 0,
             gear = "P",
             carModel = CAR_MODELS.first(),
+            carColor = CarColor.YELLOW,
             plate = DEFAULT_PLATE,
             showBubble = true,
             bubbleX = 1538f,
@@ -1276,6 +1318,7 @@ class MainActivity : AppCompatActivity() {
             onToggleMedia = {},
             onToggleCalendar = {},
             onModel = {},
+            onColor = {},
             onPlate = {},
             onToggleBubble = {},
             onBubbleMove = { _, _ -> },
@@ -1663,13 +1706,12 @@ private fun DrawScope.nextGlyph(color: Color) {
  * because the panel is fixed at density 160, so 1 px = 1 dp.
  */
 @Composable
-private fun CarScreen(model: CarModel, modifier: Modifier) {
+private fun CarScreen(model: CarModel, photo: Int?, modifier: Modifier) {
     Box(modifier) {
         Canvas(Modifier.fillMaxSize()) {
             lane(bottomX = 52f, topX = 150f)
             lane(bottomX = 428f, topX = 330f)
         }
-        val photo = model.photo
         if (photo != null) {
             Image(
                 painterResource(photo),
@@ -1794,9 +1836,10 @@ private const val WIDGET_PREFS = "widgets"
 private const val KEY_SHOW_MEDIA = "show_media"
 private const val KEY_SHOW_CALENDAR = "show_calendar"
 
-/** The centre pane's own prefs: car model, plate text, and the 360 bubble's show state and corner. */
+/** The centre pane's own prefs: car model, paint, plate text, and the 360 bubble's state and corner. */
 private const val CAR_PREFS = "car"
 private const val KEY_MODEL = "model_id"
+private const val KEY_CAR_COLOR = "car_color"
 private const val KEY_PLATE = "plate"
 private const val KEY_BUBBLE = "show_bubble"
 private const val KEY_BUBBLE_X = "bubble_x"

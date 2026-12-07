@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The owner can repaint the VF3: five 14dp dots under the model chips (yellow, white, black, red,
+  blue, ~10dp apart, selected one ringed white) swap the centre-pane render instantly, and the pick
+  is kept in `SharedPreferences` (`car`, key `car_color`) so a restart opens on it. All five
+  `res/drawable-nodpi/vf3_model_<colour>.webp` share one geometry (285,31-1891,1585), so a tap only
+  changes the drawable; `vf3_model.webp` is gone, yellow lives once as `vf3_model_yellow.webp`.
+  Mapping is pure (`carDrawable`), pinned by 2 unit tests (27 tests / 7 suites green). Evidence:
+  `docs/car-color-{yellow,white,black,red,blue}.png` and `docs/car-color-restart.png` (emulator-5554,
+  1600x720; the restart shot is pixel-identical to the blue one and `car.xml` holds `car_color=blue`).
 - Integration build: `integration` merges `toolchain` (e601f06), `contrast` (88e07ca), `ondine`
   (020ac17) and `shrimp` (16ba49d) into one APK for a first install on the car. `rasbora` is not
   included yet (item 21 still open). Only `CHANGELOG.md` conflicted; both sides were kept. Toolchain
