@@ -44,6 +44,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    androidResources {
+        // Only the two locales the launcher actually shows; drops the other ~80 locale
+        // tables that appcompat/material3 otherwise carry in resources.arsc.
+        localeFilters += listOf("en", "vi")
+    }
+
     lint {
         // Side-loaded onto the car unit, not published on Play; targetSdk stays 31 because the real
         // device runs API 29 and the vendor services expect the old target.
