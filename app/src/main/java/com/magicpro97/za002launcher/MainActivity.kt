@@ -19,10 +19,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,8 +45,12 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -61,6 +69,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -68,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -87,6 +97,7 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.roundToInt
 
 /** What a value prints when the unit gives no verified reading. */
 private const val DASH = "\u2014"
@@ -186,6 +197,13 @@ class MainActivity : AppCompatActivity() {
     private var showMedia by mutableStateOf(true)
     private var showCalendar by mutableStateOf(true)
 
+    /** The centre pane's own choices: car model, plate text and the 360 bubble. All persisted. */
+    private var carModelId by mutableStateOf(CAR_MODELS.first().id)
+    private var plate by mutableStateOf(DEFAULT_PLATE)
+    private var showBubble by mutableStateOf(true)
+    private var bubbleX by mutableStateOf(1538f)
+    private var bubbleY by mutableStateOf(10f)
+
     private val carSignals by lazy { CarSignals(this) }
 
     private val packageReceiver = object : BroadcastReceiver() {
@@ -205,6 +223,7 @@ class MainActivity : AppCompatActivity() {
         tiles = homeTiles()
         showMedia = widgetShown(KEY_SHOW_MEDIA)
         showCalendar = widgetShown(KEY_SHOW_CALENDAR)
+        loadCarPrefs()
         ContextCompat.registerReceiver(
             this, packageReceiver,
             IntentFilter().apply {
@@ -233,11 +252,18 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             val climate by carSignals.climate.collectAsState()
+            val battery by carSignals.battery.collectAsState()
             Screen(
                 now = now,
                 weather = weather,
                 tiles = tiles,
                 climate = climate,
+                battery = battery,
+                carModel = carModel(carModelId),
+                plate = plate,
+                showBubble = showBubble,
+                bubbleX = bubbleX,
+                bubbleY = bubbleY,
                 showMedia = showMedia,
                 showCalendar = showCalendar,
                 onRail = ::rail,
@@ -246,6 +272,11 @@ class MainActivity : AppCompatActivity() {
                 onVolume = ::volume,
                 onToggleMedia = ::toggleMedia,
                 onToggleCalendar = ::toggleCalendar,
+                onModel = ::selectModel,
+                onPlate = ::savePlate,
+                onToggleBubble = ::toggleBubble,
+                onBubbleMove = ::moveBubble,
+                onOpen360 = ::open360,
             )
         }
     }
@@ -264,6 +295,12 @@ class MainActivity : AppCompatActivity() {
         weather: Weather?,
         tiles: List<AppEntry>,
         climate: ClimateState,
+        battery: Int?,
+        carModel: CarModel,
+        plate: String,
+        showBubble: Boolean,
+        bubbleX: Float,
+        bubbleY: Float,
         showMedia: Boolean,
         showCalendar: Boolean,
         onRail: (Rail) -> Unit,
@@ -272,7 +309,13 @@ class MainActivity : AppCompatActivity() {
         onVolume: (Int) -> Unit,
         onToggleMedia: () -> Unit,
         onToggleCalendar: () -> Unit,
+        onModel: (String) -> Unit,
+        onPlate: (String) -> Unit,
+        onToggleBubble: () -> Unit,
+        onBubbleMove: (Float, Float) -> Unit,
+        onOpen360: () -> Unit,
     ) {
+        var editingPlate by remember { mutableStateOf(false) }
         Box(Modifier.fillMaxSize().background(Home.navy)) {
             Row(Modifier.fillMaxSize()) {
                 LeftRail(onRail, Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-left"))
@@ -282,6 +325,13 @@ class MainActivity : AppCompatActivity() {
                 )
                 CarStatus(
                     climate,
+                    battery,
+                    carModel,
+                    plate,
+                    showBubble,
+                    onModel = onModel,
+                    onEditPlate = { editingPlate = true },
+                    onToggleBubble = onToggleBubble,
                     modifier = Modifier.width(Home.CAR.dp).fillMaxHeight().pane("car-status"),
                 )
                 WidgetColumn(
@@ -301,6 +351,19 @@ class MainActivity : AppCompatActivity() {
             if (showMedia && showCalendar) Seam(1040, 359, 464, 1)
             // Under the status band, so the strip has a band of its own above the pane content.
             Seam(96, 59, 464, 1)
+
+            // The 360 bubble floats over the whole panel and is draggable anywhere; it is drawn in
+            // this Compose tree (no WindowManager overlay), so it only shows while the launcher is up.
+            if (showBubble) {
+                Car360Bubble(x = bubbleX, y = bubbleY, onMove = onBubbleMove, onTap = onOpen360)
+            }
+            if (editingPlate) {
+                PlateDialog(
+                    initial = plate,
+                    onDismiss = { editingPlate = false },
+                    onConfirm = { text -> onPlate(text); editingPlate = false },
+                )
+            }
         }
     }
 
@@ -466,15 +529,27 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------------ car status pane
 
     /**
-     * Speed from GPS, climate from AutoCan, the rest of the card from the screenshot.
+     * The car screen: speed from GPS, climate from AutoCan and battery from the vendor MCU, the car
+     * and lane lines drawn as vectors, the plate and model chosen by the owner.
      *
-     * ponytail: gear, range, charge, the red telltales and every light but the headlight are MCU /
-     * CAN values with no broadcast, provider or AIDL on this unit (they live inside AutoCan's own
-     * XZM_TMAS_Decoder and android.car does not exist here), so those slots print an em dash and the
-     * telltale art stays a constant. Add a source here when one is found.
+     * ponytail: gear, range and the red telltales are MCU / CAN values with no broadcast, provider
+     * or AIDL on this unit (they live inside AutoCan's own XZM_TMAS_Decoder and android.car does not
+     * exist here), so those slots print an em dash. Km is the odometer and has no source at all, so
+     * it stays a dash and is never faked from GPS. Add a source here when one is found.
      */
+    @OptIn(ExperimentalFoundationApi::class)
     @Composable
-    private fun CarStatus(climate: ClimateState, modifier: Modifier) {
+    private fun CarStatus(
+        climate: ClimateState,
+        battery: Int?,
+        model: CarModel,
+        plate: String,
+        showBubble: Boolean,
+        onModel: (String) -> Unit,
+        onEditPlate: () -> Unit,
+        onToggleBubble: () -> Unit,
+        modifier: Modifier,
+    ) {
         val context = LocalContext.current
         var located by remember { mutableStateOf(context.hasFineLocation()) }
         val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -487,8 +562,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         Box(modifier) {
-            Canvas(Modifier.fillMaxSize()) { carScene() }
-
             CarIcon(Modifier.at(6, 17, 44, 40)) { parkingGlyph(Home.red) }
             CarIcon(Modifier.at(56, 17, 40, 40)) { doorGlyph(Home.red) }
             CarIcon(Modifier.at(107, 17, 33, 40)) { seatbeltGlyph(Home.red) }
@@ -519,6 +592,7 @@ class MainActivity : AppCompatActivity() {
             }
             CarIcon(Modifier.at(413, 15, 44, 44)) { snowGlyph(Color(0xFFD6D8DC)) }
 
+            // Speed number and its unit: unchanged from the earlier car pane.
             Text(
                 speed?.toString() ?: DASH, color = Color.White, fontSize = 96.sp,
                 fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center,
@@ -537,32 +611,118 @@ class MainActivity : AppCompatActivity() {
             Row(Modifier.at(298, 222, 172, 22), verticalAlignment = Alignment.CenterVertically) {
                 Text("$DASH Km", color = Home.fg, fontSize = 18.sp, maxLines = 1)
                 Spacer(Modifier.width(10.dp))
-                Text("$DASH%", color = Home.fg, fontSize = 18.sp, maxLines = 1)
+                Text("${battery?.toString() ?: DASH}%", color = Home.fg, fontSize = 18.sp, maxLines = 1)
                 Spacer(Modifier.width(8.dp))
                 Canvas(Modifier.size(44.dp, 22.dp)) { batteryGlyph() }
             }
 
-            CarIcon(Modifier.at(27, 455, 44, 40)) { chevron(false, Color(0xFF39445A)) }
-            CarIcon(Modifier.at(408, 455, 44, 40)) { chevron(true, Color(0xFF39445A)) }
-            CarIcon(Modifier.at(297, 418, 84, 84)) {
-                ring(0.44f, 3f, Color(0xFF7C828C))
-                arc(0.30f, 200f, 130f, 4f, Color(0xFF7C828C))
-            }
-            Text(
-                "360", color = Color.White, fontSize = 16.sp, maxLines = 1, textAlign = TextAlign.Center,
-                modifier = Modifier.at(297, 452, 84, 20),
-            )
-            Box(
-                Modifier.at(188, 477, 104, 30).background(Home.green, RoundedCornerShape(15.dp)),
-                contentAlignment = Alignment.Center,
+            // The car itself: lane lines converging up the pane and the model seen from behind/above.
+            Canvas(Modifier.at(0, 255, Home.CAR, 380)) { carScreen(model) }
+
+            // Model picker and the 360 on/off chip, centred under the car.
+            Row(
+                Modifier.at(0, 640, Home.CAR, 24),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("READY", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                CAR_MODELS.forEach { candidate ->
+                    CarChip(
+                        label = candidate.label,
+                        on = candidate.id == model.id,
+                        description = "mẫu ${candidate.label}",
+                        onClick = { onModel(candidate.id) },
+                    )
+                }
+                CarChip(
+                    label = "360",
+                    on = showBubble,
+                    description = if (showBubble) "ẩn bong bóng 360" else "hiện bong bóng 360",
+                    onClick = onToggleBubble,
+                )
             }
+
+            // The plate: long-press opens the name/plate editor.
             Text(
-                "TMAS", color = Color(0xFFEDEFF2), fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                maxLines = 1, textAlign = TextAlign.Center, modifier = Modifier.at(0, 648, Home.CAR, 28),
+                plate, color = Color(0xFFEDEFF2), fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, textAlign = TextAlign.Center,
+                modifier = Modifier.at(0, 668, Home.CAR, 30)
+                    .combinedClickable(onClick = {}, onLongClick = onEditPlate)
+                    .semantics { contentDescription = "biển tên xe" },
             )
         }
+    }
+
+    /** A small selectable chip: filled when active, outlined otherwise. Used for model and 360. */
+    @Composable
+    private fun CarChip(label: String, on: Boolean, description: String, onClick: () -> Unit) {
+        val tint = if (on) Color.White else Home.dim
+        Box(
+            Modifier.height(24.dp)
+                .background(if (on) Home.pill else Color.Transparent, RoundedCornerShape(7.dp))
+                .border(1.dp, if (on) Home.pill else Color(0x556F7686), RoundedCornerShape(7.dp))
+                .clickable(onClick = onClick)
+                .semantics { contentDescription = description }
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, color = tint, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+    }
+
+    /**
+     * A small round 360 button the owner can drop anywhere on the panel. Drawn in the launcher's own
+     * Compose tree (no WindowManager overlay), so it only shows while the launcher is up; tapping
+     * opens the 360 camera app, dragging moves the bubble and persists its corner.
+     */
+    @Composable
+    private fun Car360Bubble(x: Float, y: Float, onMove: (Float, Float) -> Unit, onTap: () -> Unit) {
+        val size = BUBBLE.toFloat()
+        var pos by remember { mutableStateOf(Offset(x, y)) }
+        Box(
+            Modifier
+                .offset { IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }
+                .size(BUBBLE.dp)
+                .background(Home.pill.copy(alpha = 0.90f), CircleShape)
+                .border(1.5.dp, Color(0xFF7FB2E5), CircleShape)
+                .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragEnd = { onMove(pos.x, pos.y) },
+                    ) { change, drag ->
+                        change.consume()
+                        val (nx, ny) = clampBubble(pos.x + drag.x, pos.y + drag.y, size)
+                        pos = Offset(nx, ny)
+                    }
+                }
+                .semantics { contentDescription = "360" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("360", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+    }
+
+    /** The plate editor: one line, at most [PLATE_MAX] characters, empty falls back to the default. */
+    @Composable
+    private fun PlateDialog(initial: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+        var draft by remember { mutableStateOf(initial) }
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Tên xe / biển số") },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { if (!it.contains('\n') && it.length <= PLATE_MAX) draft = it },
+                    singleLine = true,
+                    label = { Text("Tối đa $PLATE_MAX ký tự") },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { onConfirm(sanitizePlate(draft)) }) { Text("Lưu") }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) { Text("Huỷ") }
+            },
+        )
     }
 
     // ------------------------------------------------------------------ right widget column
@@ -892,6 +1052,58 @@ class MainActivity : AppCompatActivity() {
         setWidgetShown(KEY_SHOW_CALENDAR, showCalendar)
     }
 
+    // ------------------------------------------------------------------ car pane state
+
+    private fun carPrefs() = getSharedPreferences(CAR_PREFS, MODE_PRIVATE)
+
+    private fun loadCarPrefs() {
+        val prefs = carPrefs()
+        carModelId = carModel(prefs.getString(KEY_MODEL, null) ?: "").id
+        plate = prefs.getString(KEY_PLATE, null)?.let { sanitizePlate(it) } ?: DEFAULT_PLATE
+        showBubble = prefs.getBoolean(KEY_BUBBLE, true)
+        bubbleX = prefs.getFloat(KEY_BUBBLE_X, 1538f)
+        bubbleY = prefs.getFloat(KEY_BUBBLE_Y, 10f)
+    }
+
+    private fun selectModel(id: String) {
+        carModelId = carModel(id).id
+        carPrefs().edit().putString(KEY_MODEL, carModelId).apply()
+    }
+
+    private fun savePlate(text: String) {
+        plate = sanitizePlate(text)
+        carPrefs().edit().putString(KEY_PLATE, plate).apply()
+    }
+
+    private fun toggleBubble() {
+        showBubble = !showBubble
+        carPrefs().edit().putBoolean(KEY_BUBBLE, showBubble).apply()
+    }
+
+    private fun moveBubble(x: Float, y: Float) {
+        val (nx, ny) = clampBubble(x, y, BUBBLE.toFloat())
+        bubbleX = nx
+        bubbleY = ny
+        carPrefs().edit().putFloat(KEY_BUBBLE_X, nx).putFloat(KEY_BUBBLE_Y, ny).apply()
+    }
+
+    /** Open the 360 camera app; when it is not installed, hide the bubble so it stops inviting a tap. */
+    private fun open360() {
+        val info = packageManager.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(CAM360), 0
+        ).firstOrNull()?.activityInfo
+            ?: packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_VIEW).setPackage(CAM360), 0
+            ).firstOrNull()?.activityInfo
+        if (info == null) {
+            showBubble = false
+            carPrefs().edit().putBoolean(KEY_BUBBLE, false).apply()
+            toast("Chưa cài camera 360")
+            return
+        }
+        launch(ComponentName(info.packageName, info.name))
+    }
+
     /** Compose Preview of the rebuilt screen at the unit's own resolution. */
     @Preview(name = "ZA002 home 1600x720", widthDp = 1600, heightDp = 720, showBackground = true)
     @Composable
@@ -901,6 +1113,12 @@ class MainActivity : AppCompatActivity() {
             weather = Weather("Đà Nẵng", "Có mây", "27°C", "93,0%", "4,7 km/h"),
             tiles = emptyList(),
             climate = ClimateState(),
+            battery = 88,
+            carModel = CAR_MODELS.first(),
+            plate = DEFAULT_PLATE,
+            showBubble = true,
+            bubbleX = 1538f,
+            bubbleY = 10f,
             showMedia = true,
             showCalendar = true,
             onRail = {},
@@ -909,6 +1127,11 @@ class MainActivity : AppCompatActivity() {
             onVolume = {},
             onToggleMedia = {},
             onToggleCalendar = {},
+            onModel = {},
+            onPlate = {},
+            onToggleBubble = {},
+            onBubbleMove = { _, _ -> },
+            onOpen360 = {},
         )
     }
 
@@ -1286,45 +1509,100 @@ private fun DrawScope.nextGlyph(color: Color) {
 }
 
 /**
- * The car pane art: hills, the road and the car seen from behind, in the screenshot's blues.
- * Absolute pixels are safe here because the panel is fixed at density 160, so 1 px = 1 dp.
+ * The car screen inside the 480x380 canvas: two lane lines converging toward the top and the car
+ * seen from behind and above (nose up), drawn as vectors so no bitmap is shipped. Absolute pixels
+ * are safe here because the panel is fixed at density 160, so 1 px = 1 dp.
  */
-private fun DrawScope.carScene() {
-    val road = Color(0xFF122A4C)
-    val hill = Color(0xFF16325C)
-    val line = Color(0xFF2E6FA8)
+private fun DrawScope.carScreen(model: CarModel) {
+    lane(bottomX = 52f, topX = 150f)
+    lane(bottomX = 428f, topX = 330f)
+    val top = 30f
+    drawCar(model, cx = 240f, top = top, bottom = top + model.length)
+}
 
-    drawPath(
-        Path().apply {
-            moveTo(0f, 300f); lineTo(150f, 312f); lineTo(240f, 352f); lineTo(0f, 372f); close()
-        },
-        hill,
-    )
-    drawPath(
-        Path().apply {
-            moveTo(480f, 296f); lineTo(330f, 322f); lineTo(250f, 356f); lineTo(480f, 380f); close()
-        },
-        hill.copy(alpha = 0.7f),
-    )
-    drawPath(
-        Path().apply {
-            moveTo(150f, 720f); lineTo(196f, 470f); lineTo(284f, 470f); lineTo(330f, 720f); close()
-        },
-        road,
-    )
-    drawLine(line, Offset(196f, 470f), Offset(150f, 720f), 3f)
-    drawLine(line, Offset(284f, 470f), Offset(330f, 720f), 3f)
+/** One lane line: a wide soft stroke under a thin bright core, so it reads as an edge, not a bar. */
+private fun DrawScope.lane(bottomX: Float, topX: Float) {
+    val bottom = Offset(bottomX, 372f)
+    val top = Offset(topX, 20f)
+    drawLine(Color(0x332E6FA8), bottom, top, 7f)
+    drawLine(Color(0xFF3E82C4), bottom, top, 2.5f)
+}
 
-    // Rear view: shadow, wheels, body, rear window, tail lights, bumper.
-    drawOval(Color(0x88000000), Offset(132f, 655f), Size(216f, 26f))
-    drawRoundRect(Color(0xFF2B2F36), Offset(158f, 636f), Size(56f, 28f), CornerRadius(10f))
-    drawRoundRect(Color(0xFF2B2F36), Offset(266f, 636f), Size(56f, 28f), CornerRadius(10f))
-    drawRoundRect(Color(0xFF7D838C), Offset(190f, 512f), Size(100f, 70f), CornerRadius(14f))
-    drawRoundRect(Color(0xFF2B3A4E), Offset(200f, 522f), Size(80f, 44f), CornerRadius(8f))
-    drawRoundRect(Color(0xFF9CA2AA), Offset(152f, 552f), Size(176f, 106f), CornerRadius(22f))
-    drawRoundRect(Color(0xFFC0282F), Offset(160f, 586f), Size(44f, 16f), CornerRadius(6f))
-    drawRoundRect(Color(0xFFC0282F), Offset(276f, 586f), Size(44f, 16f), CornerRadius(6f))
-    drawRoundRect(Color(0xFF6E747C), Offset(168f, 618f), Size(144f, 22f), CornerRadius(8f))
+/**
+ * The car: tapered nose at the top, roof and rear window down the middle, trunk, tail bar and
+ * bumper at the bottom, two rear wheels poking out each side. Dark body, bright trim, one frame.
+ */
+private fun DrawScope.drawCar(model: CarModel, cx: Float, top: Float, bottom: Float) {
+    val w = model.width
+    val len = bottom - top
+    val l = cx - w / 2f
+    val r = cx + w / 2f
+    val corner = w * 0.16f
+
+    // Ground shadow, then the two rear wheels so the body overlaps their inner half.
+    drawOval(Color(0x66000000), Offset(cx - w * 0.62f, bottom - len * 0.02f), Size(w * 1.24f, len * 0.10f))
+    val wheelW = w * 0.13f
+    val wheelH = len * 0.16f
+    val wheel = Color(0xFF0B0F15)
+    drawRoundRect(wheel, Offset(l - wheelW * 0.5f, bottom - wheelH * 0.85f), Size(wheelW, wheelH), CornerRadius(wheelW * 0.45f))
+    drawRoundRect(wheel, Offset(r - wheelW * 0.5f, bottom - wheelH * 0.85f), Size(wheelW, wheelH), CornerRadius(wheelW * 0.45f))
+
+    // Body: narrower front edge that rounds out to full width at the shoulders.
+    val noseHalf = w * 0.30f
+    val shoulder = top + len * 0.16f
+    val body = Path().apply {
+        moveTo(cx - noseHalf, top)
+        lineTo(cx + noseHalf, top)
+        quadraticBezierTo(r, top, r, shoulder)
+        lineTo(r, bottom - corner)
+        quadraticBezierTo(r, bottom, r - corner, bottom)
+        lineTo(l + corner, bottom)
+        quadraticBezierTo(l, bottom, l, bottom - corner)
+        lineTo(l, shoulder)
+        quadraticBezierTo(l, top, cx - noseHalf, top)
+        close()
+    }
+    drawPath(body, model.body)
+    drawPath(body, model.trim, style = Stroke(2.5f))
+
+    // Glass roof panel with a highlight line down its centre.
+    val roofL = cx - w * 0.34f
+    val roofR = cx + w * 0.34f
+    val roofT = top + len * 0.10f
+    val roofB = top + len * 0.50f
+    drawRoundRect(Color(0xFF10161F), Offset(roofL, roofT), Size(roofR - roofL, roofB - roofT), CornerRadius(w * 0.13f))
+    drawRoundRect(
+        Color(0xFF33414F), Offset(roofL, roofT), Size(roofR - roofL, roofB - roofT),
+        CornerRadius(w * 0.13f), style = Stroke(1.5f),
+    )
+    drawLine(model.trim.copy(alpha = 0.35f), Offset(cx, roofT + w * 0.05f), Offset(cx, roofB - w * 0.05f), 1.5f)
+
+    // Rear window (kính sau), tapering up toward the roof.
+    val winT = top + len * 0.46f
+    val winB = top + len * 0.62f
+    val winTHalf = w * 0.28f
+    val winBHalf = w * 0.34f
+    val win = Path().apply {
+        moveTo(cx - winTHalf, winT)
+        lineTo(cx + winTHalf, winT)
+        lineTo(cx + winBHalf, winB)
+        lineTo(cx - winBHalf, winB)
+        close()
+    }
+    drawPath(win, Color(0xFF0C121A))
+    drawPath(win, model.trim.copy(alpha = 0.7f), style = Stroke(1.5f))
+
+    // Trunk crease, the tail-light bar and the bumper band at the tail.
+    val trunkY = top + len * 0.74f
+    drawLine(model.trim.copy(alpha = 0.5f), Offset(l + w * 0.12f, trunkY), Offset(r - w * 0.12f, trunkY), 1.5f)
+    val tailY = top + len * 0.82f
+    drawRoundRect(Color(0xFFC0282F), Offset(l + w * 0.10f, tailY), Size(w * 0.24f, len * 0.045f), CornerRadius(3f))
+    drawRoundRect(Color(0xFFC0282F), Offset(r - w * 0.10f - w * 0.24f, tailY), Size(w * 0.24f, len * 0.045f), CornerRadius(3f))
+    drawLine(Color(0x66C0282F), Offset(l + w * 0.34f, tailY + len * 0.02f), Offset(r - w * 0.34f, tailY + len * 0.02f), 2f)
+    drawRoundRect(
+        Color(0xFF1A1E24), Offset(l + w * 0.06f, bottom - len * 0.06f),
+        Size(w * 0.88f, len * 0.055f), CornerRadius(w * 0.05f),
+    )
 }
 
 /** Any drawn glyph in its own box; a plain Box+Canvas without touch handling. */
@@ -1350,6 +1628,18 @@ private const val KEY_LAST = "last"
 private const val WIDGET_PREFS = "widgets"
 private const val KEY_SHOW_MEDIA = "show_media"
 private const val KEY_SHOW_CALENDAR = "show_calendar"
+
+/** The centre pane's own prefs: car model, plate text, and the 360 bubble's show state and corner. */
+private const val CAR_PREFS = "car"
+private const val KEY_MODEL = "model_id"
+private const val KEY_PLATE = "plate"
+private const val KEY_BUBBLE = "show_bubble"
+private const val KEY_BUBBLE_X = "bubble_x"
+private const val KEY_BUBBLE_Y = "bubble_y"
+private const val BUBBLE = 56
+
+/** The 360 camera app on the unit; opened from the bubble, never assumed to be installed. */
+private const val CAM360 = "ivicar.cn.ivicaravm"
 
 private fun Context.widgetShown(key: String): Boolean =
     getSharedPreferences(WIDGET_PREFS, Context.MODE_PRIVATE).getBoolean(key, true)

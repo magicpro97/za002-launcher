@@ -1,0 +1,48 @@
+package com.magicpro97.za002launcher
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Guards the car pane's pure rules: plate cleaning, bubble clamping, two distinct models. */
+class CarLayoutTest {
+
+    @Test
+    fun plateIsOneLineAtMostTwelveChars() {
+        assertEquals("TMAS", sanitizePlate("TMAS"))
+        assertEquals("XE CUA TOI", sanitizePlate("  XE CUA TOI  "))
+        // A newline is folded to a space, never kept, and the result is capped at PLATE_MAX.
+        assertEquals("AB CDEFGHIJK", sanitizePlate("AB\nCDEFGHIJKLMNOP"))
+        assertEquals(PLATE_MAX, sanitizePlate("1234567890123456").length)
+    }
+
+    @Test
+    fun emptyPlateFallsBackToDefault() {
+        assertEquals(DEFAULT_PLATE, sanitizePlate(""))
+        assertEquals(DEFAULT_PLATE, sanitizePlate("   "))
+        assertEquals(DEFAULT_PLATE, sanitizePlate("\n\r"))
+    }
+
+    @Test
+    fun bubbleClampsToPanelBounds() {
+        val size = 56f
+        // top-left corner of each edge stays on the panel
+        assertEquals(0f, clampBubble(-40f, -40f, size).first)
+        assertEquals(0f, clampBubble(-40f, -40f, size).second)
+        assertEquals(1600f - size, clampBubble(9999f, 9999f, size).first)
+        assertEquals(720f - size, clampBubble(9999f, 9999f, size).second)
+        // an in-bounds point is untouched
+        assertEquals(300f to 200f, clampBubble(300f, 200f, size))
+    }
+
+    @Test
+    fun atLeastTwoDistinctModels() {
+        assertTrue("need two models to pick between", CAR_MODELS.size >= 2)
+        assertNotEquals(CAR_MODELS[0].id, CAR_MODELS[1].id)
+        // same camera, different body: the two models must not share proportions
+        assertNotEquals(CAR_MODELS[0].width, CAR_MODELS[1].width)
+        // an unknown saved id resolves to a real model
+        assertEquals(CAR_MODELS[0].id, carModel("no-such-model").id)
+    }
+}

@@ -11,13 +11,37 @@ em dash means. Everything here is read-only: the app binds, listens, and never s
 | AC on/off | AutoCan `IAirCallBack.CallBackEvent(AIR)` → `AIR.powerFlag` | Label `AC` left of the fan pill: green = on, grey = off or not answered yet. |
 | Left / right set temperature | same callback → `AIR.leftTempNum` / `rightTempNum`, falling back to `leftTempValue` / `rightTempValue` when the string is empty | Printed as `L 22.5`, `R 22.5`. |
 | Fan level | same callback → `AIR.wind_level` | The number inside the blue fan pill. |
+| Battery % | `Settings.System.getInt("car_battery_volume")` first, then the vendor `android.carsource.IMcuManager.getBattery()` when a service for action `android.carsource.IMcuManager` resolves | See "Battery" below. When neither answers, the pane prints `—%`. |
+
+## Battery
+
+Two sources, tried in this order, never a guess:
+
+1. `Settings.System.getInt(contentResolver, "car_battery_volume", -1)` - no permission needed; the
+   value is used only when it is 0..100. On the emulator the key does not exist, so the read returns
+   the `-1` default and the pane keeps `—%` (`adb shell settings get system car_battery_volume` ->
+   `null`).
+2. `android.carsource.IMcuManager.getBattery()` (`app/src/main/aidl/android/carsource/IMcuManager.aidl`)
+   bound by action `android.carsource.IMcuManager`. The app binds best-effort only when
+   `resolveService` finds something (`CarSignals.bindMcu`); on the emulator `cmd package
+   query-services -a android.carsource.IMcuManager` reports `No services found`, so no bind is made.
+   On the real unit the service is system-owned: a call from this app throws `SecurityException`
+   because it does not hold uid system (the manifest's `sharedUserId` is left unchanged by design),
+   which the code catches and turns into a dash.
+
+## Km / odometer
+
+There is no odometer source on this unit - no broadcast, provider or AIDL exposes total km, so the
+pane prints `— Km` and never fakes it from GPS. On the emulator `settings get system
+car_total_mileage` is `null`. Add a source here if one is ever found.
 
 ## Em dash, and why
 
 | Value | Reason |
 | --- | --- |
 | Gear | Only inside AutoCan's CAN decoder (`XZM_TMAS_Decoder`); no broadcast, no provider, no AIDL, and `android.car` does not exist on this unit. |
-| Range / charge (`— Km`, `—%`) | Same: MCU/battery values with no published API on the device. |
+| Range (`— Km`) | Same: an MCU value with no published API, and km is the odometer with no source (see above). |
+| Battery (`—%`) only when both sources decline | `car_battery_volume` absent / outside 0..100 and no `android.carsource.IMcuManager` service (or its call is refused); otherwise the real percent is shown. |
 | Door, trunk, TPMS, outdoor temperature, lights other than the headlight | Same. `android.carstatus` carries the headlight bit only, which this pane does not draw. |
 | The three red telltales (park brake, door, seatbelt) | Art copied from the owner's screenshot, not live values - the bits they would draw are in the list above. |
 | Climate on the emulator | AutoCan is not installed there, so `CarSignals` resolves no service and stays silent; the pane keeps the dashes. That is the expected emulator state, not a failure. |

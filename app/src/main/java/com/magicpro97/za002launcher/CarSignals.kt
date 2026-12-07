@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.RemoteException
 import android.provider.Settings
+import android.carsource.IMcuManager
 import androidx.core.content.ContextCompat
 import com.hcn.autocan.aidl.IAirCallBack
 import com.hcn.autocan.aidl.IAirCtrlServices
@@ -40,6 +41,9 @@ private const val RETRY_MIN_MS = 1_000L
 private const val RETRY_MAX_MS = 30_000L
 private const val SPEED_CORRECTION = "speed_correction_value"
 private const val SPEED_UNIT = "preferred_speed_unit"
+private const val MCU_ACTION = "android.carsource.IMcuManager"
+private const val BATTERY_KEY = "car_battery_volume"
+private const val BATTERY_POLL_MS = 15_000L
 
 /**
  * Read-only vehicle signals: climate over AutoCan's exported AIDL service, speed over GPS.
@@ -57,10 +61,21 @@ internal class CarSignals(private val context: Context) {
     private val _climate = MutableStateFlow(ClimateState())
     val climate: StateFlow<ClimateState> = _climate.asStateFlow()
 
+    /** Battery percent from a real source, or null when neither one answers (the pane shows a dash). */
+    private val _battery = MutableStateFlow<Int?>(null)
+    val battery: StateFlow<Int?> = _battery.asStateFlow()
+
     private val handler = Handler(Looper.getMainLooper())
     private var bound = false
     private var retryMs = RETRY_MIN_MS
     private var service: IAirCtrlServices? = null
+
+    // The vendor MCU battery service. Bound best-effort; a normal app's call fails (uid system is
+    // required), and the emulator has no such service, so both paths fall back to the settings key.
+    private var mcuBound = false
+    private var mcu: IMcuManager? = null
+
+    private val batteryPoll = Runnable { readBattery() }
 
     private val callback = object : IAirCallBack.Stub() {
         override fun CallBackEvent(air: AIR?) {
@@ -90,14 +105,32 @@ internal class CarSignals(private val context: Context) {
         }
     }
 
+    private val mcuConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            mcu = IMcuManager.Stub.asInterface(binder)
+            readBattery()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            mcu = null
+        }
+    }
+
     fun start() {
-        handler.post { bind() }
+        handler.post {
+            bind()
+            bindMcu()
+            readBattery()
+        }
     }
 
     fun stop() {
         handler.removeCallbacks(retry)
+        handler.removeCallbacks(batteryPoll)
         unbind()
+        unbindMcu()
         _climate.value = ClimateState()
+        _battery.value = null
     }
 
     private fun bind() {
@@ -129,6 +162,44 @@ internal class CarSignals(private val context: Context) {
         handler.postDelayed(retry, retryMs)
         retryMs = (retryMs * 2).coerceAtMost(RETRY_MAX_MS)
     }
+
+    /** Best-effort bind to the vendor MCU battery service; skipped when nothing resolves it. */
+    private fun bindMcu() {
+        if (mcuBound) return
+        val intent = Intent(MCU_ACTION)
+        if (context.packageManager.resolveService(intent, 0) == null) return
+        mcuBound = context.applicationContext.bindService(intent, mcuConnection, Context.BIND_AUTO_CREATE)
+    }
+
+    private fun unbindMcu() {
+        if (!mcuBound) return
+        try {
+            context.applicationContext.unbindService(mcuConnection)
+        } catch (e: IllegalArgumentException) {
+            // Not registered: nothing to release.
+        }
+        mcuBound = false
+        mcu = null
+    }
+
+    /**
+     * Settings.System first (no permission), the MCU AIDL second. Both call the vendor's own key /
+     * method, so nothing is invented: when neither answers the pane prints an em dash. The settings
+     * read is polled because the MCU mirrors it lazily; the AIDL call is polled only when bound.
+     */
+    private fun readBattery() {
+        val fromSettings = context.readBatteryPercent()
+        val fromMcu = try {
+            mcu?.getBattery()?.takeIf { it in 0..100 }
+        } catch (e: SecurityException) {
+            null // A normal app does not hold uid system; the vendor service refuses it.
+        } catch (e: RemoteException) {
+            null // The MCU service died between the bind and this call.
+        }
+        _battery.value = fromSettings ?: fromMcu
+        handler.removeCallbacks(batteryPoll)
+        handler.postDelayed(batteryPoll, BATTERY_POLL_MS)
+    }
 }
 
 /** Only the values the car pane prints; the vendor sends every field on each callback. */
@@ -146,6 +217,16 @@ private fun tempText(num: String?, value: Float): String? =
 internal fun Context.hasFineLocation(): Boolean =
     ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
+
+/**
+ * Battery percent from the vendor's own settings mirror. Reading Settings.System needs no
+ * permission and throws SecurityException on a locked key, so both cases fall back to null.
+ */
+internal fun Context.readBatteryPercent(): Int? = try {
+    Settings.System.getInt(contentResolver, BATTERY_KEY, -1).takeIf { it in 0..100 }
+} catch (e: SecurityException) {
+    null
+}
 
 /**
  * The stock card's own conversion, BaseCarStatusCard.setSpeed: m/s to km/h truncated to int, then

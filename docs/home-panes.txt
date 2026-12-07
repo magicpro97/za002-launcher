@@ -45,7 +45,56 @@ mCurrentFocus = com.magicpro97.za002launcher/MainActivity. The launcher holds no
 re-raises itself (no moveTaskToFront, no showWhenLocked override), so an opened app stays on top.
 
 == reload / rebuild ==
-./gradlew clean assembleDebug testDebugUnitTest   (testDebugUnitTest runs WidgetLayoutTest)
+./gradlew clean assembleDebug testDebugUnitTest   (testDebugUnitTest runs WidgetLayoutTest + CarLayoutTest)
 
 Screenshots in docs/: home-cards-all.png (a), home-cards-no-calendar.png (b),
 home-cards-none.png (c), home-open-app.png (d), home-after-home.png (e).
+
+== car screen (centre pane) ==
+The old car art (hills + road + a flat rear car) is replaced by the car screen: two lane lines that
+converge toward the top, and the car drawn as a Compose Path/Canvas vector (nose up, roof + rear
+window + trunk + tail-light bar + bumper + two rear wheels). No bitmap, no company photo asset,
+dark body + bright trim. Speed (number + Km/h) and the climate strip are unchanged; the gear dash
+and the range/battery row stay, battery now reads a real source.
+
+Model picker: two chips VF3 and VF5 (same frame/camera, different body proportions and colour).
+Tapping a chip redraws that model; the choice is saved in SharedPreferences("car") / "model_id".
+
+Plate: the text under the chips ("TMAS" by default). Long-press it to open a one-line editor, max
+12 characters, newlines rejected; saving writes SharedPreferences("car") / "plate". An empty box
+falls back to "TMAS".
+
+360 bubble: a round "360" button free to drag over the whole 1600x720 panel. Drag: detected in the
+launcher's own Compose pointerInput (no WindowManager overlay / foreground service), clamped so its
+56x56 box stays on the panel; the corner is saved ("bubble_x"/"bubble_y"). Tap: opens
+ivicar.cn.ivicaravm via ACTION_MAIN + CATEGORY_LAUNCHER, falling back to ACTION_VIEW; when neither
+resolves it hides the bubble and saves "show_bubble"=false. The chip "360" toggles the bubble; state
+persists across reboot. Because it is drawn in the launcher tree it only floats over the launcher;
+to float over every app you would need an overlay + permission, which this round does not do.
+
+Pane geometry is unchanged (uiautomator dump after the rework, state VF5 / "XE CUA LINH" / bubble at
+its dragged corner):
+pane:rail-left   [0,0][96,720]      w=96  h=720
+pane:grid        [96,0][560,720]    w=464 h=720
+pane:car-status  [560,0][1040,720]  w=480 h=720
+pane:widgets     [1040,0][1504,720] w=464 h=720
+pane:card-time     [1040,0][1504,179]   w=464 h=179
+pane:card-media    [1040,179][1504,358] w=464 h=179
+pane:card-calendar [1040,358][1504,718] w=464 h=360
+pane:rail-right  [1504,0][1600,720] w=96  h=720
+car-status children: mẫu VF3 [729,640][772,664], mẫu VF5 [780,640][823,664],
+  ẩn/hiện bong bóng 360 [831,640][872,664], biển tên xe [560,659][1040,707],
+  360 bubble (dragged) [308,565][364,621]. Grid cells stay 109x156.
+
+Persistence check: set model VF5, plate "XE CUA LINH", dragged the bubble to [308,565] and hid it,
+then force-stop + relaunch -> plate still "XE CUA LINH", bubble still hidden, re-enabling the chip
+brought the bubble back at exactly [308,565].
+
+Screenshots: home-car-screen.png (a: default VF3 + lane lines + Km/h + climate),
+home-car-model-vf5.png (b: model switched to VF5), home-car-plate.png (c: plate renamed),
+home-car-bubble-drag.png (d: 360 bubble at the dragged corner),
+home-car-bubble-off.png (e: bubble disabled).
+
+Not done: a ghost car beside ours read from the 360 camera with an estimated distance. The 360
+camera belongs to ivicar.cn.ivicaravm, exports no frame API, and reading /dev/video needs root and
+fights AVM for the port, so this pane draws only its own car.
