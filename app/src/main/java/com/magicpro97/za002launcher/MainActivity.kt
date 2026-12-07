@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.drawable.Drawable
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyEvent
@@ -68,15 +69,39 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.TimeZone
 
-/** One launcher activity with its icon already decoded. */
-private class AppEntry(val component: ComponentName, val label: String, val icon: Drawable)
+/**
+ * One grid tile: a package, the component that launches it (null when it is only pinned, not
+ * installed) and its icon when we have one.
+ */
+private class AppEntry(
+    val packageName: String,
+    val label: String,
+    val component: ComponentName?,
+    val icon: Drawable?,
+)
+
+/** The last Open-Meteo reading, already formatted the way the weather card prints it. */
+private class Weather(
+    val city: String,
+    val sky: String,
+    val temp: String,
+    val humidity: String,
+    val wind: String,
+)
 
 /** One month of the calendar card: title, the cells (nulls lead in) and today. */
 private class MonthCard(val title: String, val cells: List<LocalDate?>, val today: LocalDate)
@@ -147,11 +172,11 @@ private object Home {
  */
 class MainActivity : AppCompatActivity() {
 
-    private var apps by mutableStateOf<List<AppEntry>>(emptyList())
+    private var tiles by mutableStateOf<List<AppEntry>>(emptyList())
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            apps = installedApps()
+            tiles = homeTiles()
         }
     }
 
@@ -163,7 +188,7 @@ class MainActivity : AppCompatActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
 
-        apps = installedApps()
+        tiles = homeTiles()
         ContextCompat.registerReceiver(
             this, packageReceiver,
             IntentFilter().apply {
@@ -182,11 +207,19 @@ class MainActivity : AppCompatActivity() {
                     delay(1000)
                 }
             }
+            // The card keeps the last good reading; a failed fetch leaves it alone.
+            val weather by produceState(cachedWeather(), this) {
+                while (true) {
+                    withContext(Dispatchers.IO) { fetchWeather() }?.let { value = it }
+                    delay(REFRESH_MS)
+                }
+            }
             Screen(
                 now = now,
-                apps = apps,
+                weather = weather,
+                tiles = tiles,
                 onRail = ::rail,
-                onLaunch = ::launch,
+                onTile = ::openTile,
                 onMedia = ::mediaKey,
                 onVolume = ::volume,
             )
@@ -203,18 +236,22 @@ class MainActivity : AppCompatActivity() {
     @Composable
     private fun Screen(
         now: Now,
-        apps: List<AppEntry>,
+        weather: Weather?,
+        tiles: List<AppEntry>,
         onRail: (Rail) -> Unit,
-        onLaunch: (ComponentName) -> Unit,
+        onTile: (AppEntry) -> Unit,
         onMedia: (Int) -> Unit,
         onVolume: (Int) -> Unit,
     ) {
         Box(Modifier.fillMaxSize().background(Home.navy)) {
             Row(Modifier.fillMaxSize()) {
                 LeftRail(onRail, Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-left"))
-                GridPane(now, apps, onLaunch, Modifier.width(Home.GRID.dp).fillMaxHeight().pane("grid"))
+                GridPane(
+                    now, weather, tiles, onTile,
+                    Modifier.width(Home.GRID.dp).fillMaxHeight().pane("grid"),
+                )
                 CarStatus(modifier = Modifier.width(Home.CAR.dp).fillMaxHeight().pane("car-status"))
-                WidgetColumn(now, onMedia, Modifier.width(Home.COL.dp).fillMaxHeight().pane("widgets"))
+                WidgetColumn(now, weather, onMedia, Modifier.width(Home.COL.dp).fillMaxHeight().pane("widgets"))
                 RightRail(onRail, onVolume, Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-right"))
             }
             // The screenshot separates the panes with a single dark pixel, over the navy.
@@ -224,6 +261,8 @@ class MainActivity : AppCompatActivity() {
             Seam(1503, 0, 1, 720)
             Seam(1040, 179, 464, 1)
             Seam(1040, 359, 464, 1)
+            // Under the status band, so the strip has a band of its own above the pane content.
+            Seam(96, 59, 464, 1)
         }
     }
 
@@ -298,15 +337,16 @@ class MainActivity : AppCompatActivity() {
     @Composable
     private fun GridPane(
         now: Now,
-        apps: List<AppEntry>,
-        onLaunch: (ComponentName) -> Unit,
+        weather: Weather?,
+        tiles: List<AppEntry>,
+        onTile: (AppEntry) -> Unit,
         modifier: Modifier,
     ) {
         Box(modifier) {
-            StatusStrip(now, Modifier.at(0, 0, Home.GRID, Home.STATUS))
+            StatusStrip(now, weather, Modifier.at(0, 0, Home.GRID, Home.STATUS))
             val state = rememberLazyGridState()
-            val pages = ((apps.size + PER_PAGE - 1) / PER_PAGE).coerceAtLeast(1)
-            val page by remember(apps) { derivedStateOf { state.firstVisibleItemIndex / PER_PAGE } }
+            val pages = ((tiles.size + PER_PAGE - 1) / PER_PAGE).coerceAtLeast(1)
+            val page by remember(tiles) { derivedStateOf { state.firstVisibleItemIndex / PER_PAGE } }
 
             Box(
                 Modifier.at(Home.CARD_INSET, Home.STATUS, Home.CARD_W, 660)
@@ -318,8 +358,8 @@ class MainActivity : AppCompatActivity() {
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 14.dp, top = 37.dp),
                 ) {
-                    items(apps, key = { it.component.flattenToString() }) { entry ->
-                        AppCell(entry, onLaunch)
+                    items(tiles, key = { it.packageName }) { entry ->
+                        AppCell(entry, onTile)
                     }
                 }
                 Row(
@@ -341,34 +381,44 @@ class MainActivity : AppCompatActivity() {
     }
 
     @Composable
-    private fun AppCell(entry: AppEntry, onLaunch: (ComponentName) -> Unit) {
+    private fun AppCell(entry: AppEntry, onTile: (AppEntry) -> Unit) {
         Column(
             Modifier.width(Home.CELL_W.dp).height(Home.CELL_H.dp)
-                .clickable { onLaunch(entry.component) },
+                .clickable { onTile(entry) },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val bitmap = remember(entry) { entry.icon.toBitmap().asImageBitmap() }
-            Image(bitmap, entry.label, Modifier.size(Home.ICON.dp))
+            val bitmap = remember(entry) { entry.icon?.toBitmap()?.asImageBitmap() }
+            if (bitmap != null) {
+                Image(bitmap, entry.label, Modifier.size(Home.ICON.dp))
+            } else {
+                // A pinned tile whose app is not installed: drawn disc with a note, no icon to load.
+                Box(Modifier.size(Home.ICON.dp)) {
+                    Canvas(Modifier.fillMaxSize()) { musicTileGlyph() }
+                }
+            }
             Text(
                 entry.label, color = Home.ink, fontSize = 14.sp, lineHeight = 15.sp,
-                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().offset(y = 3.dp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                modifier = Modifier.width(Home.CELL_W.dp).offset(y = 3.dp),
             )
         }
     }
 
     /**
      * The strip above the light card: weekday+date, outside temperature, clock, signal, wifi.
-     * The temperature is the weather card's data, so it shows the same "--" as that card.
+     * Each item owns a slot wide enough for its own text, so nothing runs into its neighbour.
      */
     @Composable
-    private fun StatusStrip(now: Now, modifier: Modifier) {
+    private fun StatusStrip(now: Now, weather: Weather?, modifier: Modifier) {
         Box(modifier) {
             Text(
                 now.status, color = Home.dim, fontSize = 16.sp, maxLines = 1,
-                modifier = Modifier.at(6, 20, 84, 20),
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.at(6, 20, 104, 20),
             )
-            Text("-- °C", color = Home.dim, fontSize = 16.sp, maxLines = 1, modifier = Modifier.at(89, 20, 70, 20))
+            Text(
+                weather?.temp ?: "-- °C", color = Home.dim, fontSize = 16.sp, maxLines = 1,
+                modifier = Modifier.at(114, 20, 68, 20),
+            )
             Text(now.time, color = Home.fg, fontSize = 16.sp, maxLines = 1, modifier = Modifier.at(213, 20, 70, 20))
             Canvas(Modifier.at(377, 18, 24, 20)) { signalGlyph(Home.dim) }
             Canvas(Modifier.at(423, 17, 24, 22)) { wifiGlyph(Home.dim) }
@@ -450,9 +500,9 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------------ right widget column
 
     @Composable
-    private fun WidgetColumn(now: Now, onMedia: (Int) -> Unit, modifier: Modifier) {
+    private fun WidgetColumn(now: Now, weather: Weather?, onMedia: (Int) -> Unit, modifier: Modifier) {
         Column(modifier) {
-            ClockCard(now, Modifier.fillMaxWidth().height(Home.CARD_A.dp).pane("card-time"))
+            ClockCard(now, weather, Modifier.fillMaxWidth().height(Home.CARD_A.dp).pane("card-time"))
             MediaCard(onMedia, Modifier.fillMaxWidth().height(Home.CARD_B.dp).pane("card-media"))
             CalendarCard(now.month, Modifier.fillMaxWidth().height(Home.CARD_C.dp).pane("card-calendar"))
         }
@@ -461,39 +511,53 @@ class MainActivity : AppCompatActivity() {
     /**
      * BaseTimeCard's real clock (tap opens the date/time settings) laid out like BaseWeatherCard.
      *
-     * ponytail: the weather values arrive as the vendor's com.hcn.common.WeatherInfo Parcelable on
-     * com.hcn.autoweather.action.weather.INFO_UPDATE; we do not ship that class, so city,
-     * temperature, humidity, wind and condition stay "--" instead of inventing numbers.
+     * ponytail: values come from Open-Meteo over HTTPS, not the vendor's
+     * com.hcn.common.WeatherInfo broadcast. City is picked from the unit's timezone (no location
+     * permission); add a geo lookup when the real unit ships one. The last good reading is cached,
+     * so a failed fetch keeps showing numbers instead of returning to "--".
      */
     @Composable
-    private fun ClockCard(now: Now, modifier: Modifier) {
+    private fun ClockCard(now: Now, weather: Weather?, modifier: Modifier) {
         Box(modifier.clickable { openTimeSettings() }) {
             Text(
                 now.time, color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, modifier = Modifier.at(37, 14, 200, 40),
             )
-            Text("--", color = Home.fg, fontSize = 22.sp, maxLines = 1, modifier = Modifier.at(34, 74, 120, 26))
-            Text("--", color = Home.fg, fontSize = 22.sp, maxLines = 1, modifier = Modifier.at(35, 123, 100, 26))
-            Canvas(Modifier.at(90, 116, 36, 37)) { sunCloudGlyph() }
+            Text(
+                weather?.city ?: "--", color = Home.fg, fontSize = 20.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.at(34, 74, 120, 26),
+            )
+            Text(
+                weather?.sky ?: "--", color = Home.fg, fontSize = 20.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.at(34, 118, 120, 30),
+            )
+            Canvas(Modifier.at(160, 112, 36, 37)) { sunCloudGlyph() }
 
-            Metric(28, Home.red) { thermoGlyph(it) }
-            Metric(85, Color(0xFF3C81B0)) { dropGlyph(it) }
-            Metric(135, Home.dim) { windGlyph(it) }
+            Metric(28, Home.red, weather?.temp) { thermoGlyph(it) }
+            Metric(85, Color(0xFF3C81B0), weather?.humidity) { dropGlyph(it) }
+            Metric(135, Home.dim, weather?.wind) { windGlyph(it) }
         }
     }
 
     @Composable
-    private fun Metric(y: Int, tint: Color, draw: DrawScope.(Color) -> Unit) {
-        Box(Modifier.at(298, y - 6, 90, 30)) {
+    private fun Metric(y: Int, tint: Color, value: String?, draw: DrawScope.(Color) -> Unit) {
+        Box(Modifier.at(294, y - 6, 110, 30)) {
             Canvas(Modifier.at(0, 0, 26, 26)) { draw(tint) }
-            Text("--", color = Home.dim, fontSize = 20.sp, maxLines = 1, modifier = Modifier.at(41, 3, 49, 24))
+            Text(
+                value ?: "--", color = Home.dim, fontSize = 18.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.at(34, 3, 76, 24),
+            )
         }
     }
 
     /**
-     * BaseMediaCard's controls as the screenshot draws them: the title is the card's own "Music"
-     * label, and the three buttons dispatch media keys through AudioManager like BaseMediaCard
-     * does, so the vendor player reacts without us reading its session.
+     * BaseMediaCard's controls as the screenshot draws them, and the three buttons dispatch media
+     * keys through AudioManager like BaseMediaCard does, so the vendor player reacts without us
+     * reading its session.
+     *
+     * ponytail: a track title needs MediaSessionManager plus a notification-listener grant the
+     * owner will not give, so the card says "Chưa có nhạc" instead of "--"; swap in
+     * getActiveSessions(ComponentName(this, MediaListener::class.java)) once that grant exists.
      */
     @Composable
     private fun MediaCard(onMedia: (Int) -> Unit, modifier: Modifier) {
@@ -501,6 +565,10 @@ class MainActivity : AppCompatActivity() {
             Text(
                 "Music", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, modifier = Modifier.at(26, 20, 200, 28),
+            )
+            Text(
+                "Chưa có nhạc", color = Home.dim, fontSize = 18.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.at(26, 58, 300, 24),
             )
             MediaButton(Modifier.at(46, 108, 29, 29), onMedia, KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
                 prevGlyph(Color.White)
@@ -584,8 +652,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun now(): Now {
         val at = LocalDateTime.now()
-        val hour24 = android.text.format.DateFormat.is24HourFormat(this)
-        val time = at.format(DateTimeFormatter.ofPattern(if (hour24) "HH:mm" else "hh:mm", Locale.US))
+        // The reference prints 19:10, so the home clock is 24-hour whatever the locale says.
+        val time = at.format(DateTimeFormatter.ofPattern("HH:mm", Locale.US))
         val status = "${Home.VI_WEEKDAY[at.dayOfWeek.value - 1]}, ${at.dayOfMonth}/${at.monthValue}"
         return Now(time, status, monthCard(LocalDate.now()))
     }
@@ -606,7 +674,7 @@ class MainActivity : AppCompatActivity() {
             } catch (e: ActivityNotFoundException) {
                 toast("Không mở được cài đặt")
             }
-            Rail.GRID -> apps = installedApps()
+            Rail.GRID -> tiles = homeTiles()
             Rail.MAP -> startNavigation()
             Rail.YOUTUBE -> openPackage("com.google.android.youtube", "YouTube")
             Rail.CHROME -> openPackage("com.android.chrome", "Chrome")
@@ -669,6 +737,23 @@ class MainActivity : AppCompatActivity() {
         launch(ComponentName(info.packageName, info.name))
     }
 
+    /**
+     * A grid tile: launch the app when it is installed, otherwise drop its Play Store page. The two
+     * pinned music tiles are the ones the owner asked to replace the FM and calendar tiles.
+     */
+    private fun openTile(entry: AppEntry) {
+        entry.component?.let { launch(it); return }
+        // ponytail: market:// then the https page; no store-client query for one tile.
+        for (uri in listOf("market://details?id=", "https://play.google.com/store/apps/details?id=")) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri + entry.packageName))); return
+            } catch (e: ActivityNotFoundException) {
+                continue
+            }
+        }
+        toast("Chưa cài ${entry.label}")
+    }
+
     private fun launch(component: ComponentName) {
         try {
             startActivity(
@@ -687,9 +772,10 @@ class MainActivity : AppCompatActivity() {
     private fun ScreenPreview() {
         Screen(
             now = Now("19:10", "Thứ 2, 7/12", monthCard(LocalDate.of(2026, 12, 7))),
-            apps = emptyList(),
+            weather = Weather("Đà Nẵng", "Có mây", "27°C", "93,0%", "4,7 km/h"),
+            tiles = emptyList(),
             onRail = {},
-            onLaunch = {},
+            onTile = {},
             onMedia = {},
             onVolume = {},
         )
@@ -698,6 +784,9 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         /** 4 columns x 4 rows: the screenshot's grid. */
         const val PER_PAGE = 16
+
+        /** Open-Meteo allows this; the card keeps the cached reading between calls. */
+        const val REFRESH_MS = 15 * 60_000L
     }
 }
 
@@ -782,11 +871,7 @@ private fun DrawScope.glyph(item: Rail, tint: Color) {
             }
             drawCircle(Color(0xFF2F6FD0), 0.17f * s, Offset(s / 2, s / 2))
         }
-        Rail.RADIO -> {
-            ring(0.34f, s * 0.10f, tint)
-            drawCircle(tint, 0.10f * s, Offset(s / 2, s / 2))
-            drawLine(tint, Offset(0.18f * s, 0.82f * s), Offset(0.82f * s, 0.18f * s), s * 0.08f)
-        }
+        Rail.RADIO -> radioGlyph(tint)
         Rail.VOLUME_UP, Rail.VOLUME_DOWN -> {
             drawPath(
                 Path().apply {
@@ -806,6 +891,31 @@ private fun DrawScope.glyph(item: Rail, tint: Color) {
             }
         }
     }
+}
+
+/** The reference's portable radio: body, antenna, speaker dial, display slit. */
+private fun DrawScope.radioGlyph(tint: Color) {
+    val s = size.minDimension
+    drawRoundRect(tint, Offset(0.12f * s, 0.30f * s), Size(0.76f * s, 0.52f * s), CornerRadius(0.10f * s))
+    drawLine(tint, Offset(0.24f * s, 0.32f * s), Offset(0.62f * s, 0.05f * s), s * 0.09f)
+    drawCircle(Home.navy, 0.14f * s, Offset(0.31f * s, 0.62f * s))
+    drawCircle(tint, 0.05f * s, Offset(0.31f * s, 0.62f * s))
+    drawRoundRect(
+        Home.navy, Offset(0.49f * s, 0.38f * s), Size(0.33f * s, 0.20f * s), CornerRadius(0.04f * s),
+    )
+}
+
+/** Icon for a pinned music tile whose app is not installed: a red disc with a note. */
+private fun DrawScope.musicTileGlyph() {
+    val s = size.minDimension
+    drawCircle(Color(0xFFE0245E), 0.47f * s, Offset(size.width / 2, size.height / 2))
+    drawRoundRect(
+        Color.White, Offset(0.56f * s, 0.22f * s), Size(0.07f * s, 0.36f * s), CornerRadius(2f),
+    )
+    drawRoundRect(
+        Color.White, Offset(0.41f * s, 0.22f * s), Size(0.22f * s, 0.07f * s), CornerRadius(2f),
+    )
+    drawCircle(Color.White, 0.10f * s, Offset(0.48f * s, 0.63f * s))
 }
 
 private fun DrawScope.ring(radius: Float, stroke: Float, color: Color) =
@@ -1096,23 +1206,139 @@ private fun CarIcon(modifier: Modifier, draw: DrawScope.() -> Unit) {
 
 // ---------------------------------------------------------------------- data
 
-/** Every launchable activity except our own, sorted the way a Vietnamese user expects. */
+/** The two music tiles the owner asked for in the slots the FM and calendar tiles used. */
+private val PINNED = listOf(
+    "com.google.android.apps.youtube.music" to "YouTube Music",
+    "com.apple.android.music" to "Apple Music",
+)
+
+private const val PREFS = "weather"
+private const val KEY_LAST = "last"
+
+/** The grid: the pinned music tiles first, then every other installed app once. */
+private fun Context.homeTiles(): List<AppEntry> =
+    PINNED.map { (pkg, label) -> pinnedTile(pkg, label) } +
+        installedApps().filter { entry -> PINNED.none { it.first == entry.packageName } }
+
+/** A pinned tile: its launch intent and icon when installed, nothing when it is not. */
+private fun Context.pinnedTile(pkg: String, label: String): AppEntry {
+    val component = packageManager.getLaunchIntentForPackage(pkg)?.component
+    val icon = component?.let { runCatching { packageManager.getApplicationIcon(pkg) }.getOrNull() }
+    return AppEntry(pkg, label, component, icon)
+}
+
+/** Every launchable activity, one tile per package, sorted the way a Vietnamese user expects. */
 private fun Context.installedApps(): List<AppEntry> {
     val pm = packageManager
     val collator = java.text.Collator.getInstance(Locale("vi", "VN"))
         .apply { strength = java.text.Collator.PRIMARY }
+    val seen = HashSet<String>()
     return pm.queryIntentActivities(
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
     ).asSequence()
-        .filter { it.activityInfo.packageName != packageName }
+        .map { it.activityInfo }
+        // A package that answers the launcher query twice still gets one tile.
+        .filter { it.packageName != packageName && seen.add(it.packageName) }
         .map {
-            val info = it.activityInfo
             AppEntry(
-                ComponentName(info.packageName, info.name),
-                it.loadLabel(pm).toString().ifBlank { info.packageName },
+                it.packageName,
+                it.loadLabel(pm).toString().ifBlank { it.packageName },
+                ComponentName(it.packageName, it.name),
                 it.loadIcon(pm),
             )
         }
         .sortedWith(compareBy(collator) { it.label })
         .toList()
+        .oneTilePerApp()
+}
+
+/**
+ * The same app installed under two package ids answers the launcher query twice with the same label
+ * and icon; keep one tile so the grid never shows the pair as a duplicate.
+ */
+private fun List<AppEntry>.oneTilePerApp(): List<AppEntry> {
+    val bitmaps = associateWith { entry ->
+        entry.icon?.let { runCatching { it.toBitmap() }.getOrNull() }
+    }
+    val tiles = mutableListOf<AppEntry>()
+    for (entry in this) {
+        val icon = bitmaps[entry]
+        val twin = tiles.any { kept -> kept.label == entry.label && icon != null && icon.sameAs(bitmaps[kept]) }
+        if (!twin) tiles.add(entry)
+    }
+    return tiles
+}
+
+/**
+ * City and coordinates: the timezone names the city, and an unknown zone is Đà Nẵng.
+ *
+ * ponytail: no location permission, so a unit set to another zone gets the zone's capital rather
+ * than its real position; swap in a geocoder when the unit ever reports a location.
+ */
+private fun spot(): Triple<String, Double, Double> = when (TimeZone.getDefault().id) {
+    "Asia/Bangkok" -> Triple("Bangkok", 13.75, 100.50)
+    "Asia/Singapore" -> Triple("Singapore", 1.35, 103.82)
+    "Asia/Tokyo" -> Triple("Tokyo", 35.68, 139.69)
+    "Asia/Seoul" -> Triple("Seoul", 37.57, 126.98)
+    "Asia/Shanghai", "Asia/Hong_Kong" -> Triple("Thượng Hải", 31.23, 121.47)
+    else -> Triple("Đà Nẵng", 16.05, 108.20)
+}
+
+/** One Open-Meteo reading, formatted for the card; null when the call fails, cache stays. */
+private fun Context.fetchWeather(): Weather? = try {
+    val (city, lat, lon) = spot()
+    val url = URL(
+        "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+            "&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code"
+    )
+    val body = (url.openConnection() as HttpURLConnection).run {
+        connectTimeout = 8000
+        readTimeout = 8000
+        try {
+            inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            disconnect()
+        }
+    }
+    val current = JSONObject(body).getJSONObject("current")
+    val vi = Locale("vi", "VN")
+    val weather = Weather(
+        city,
+        sky(current.getInt("weather_code")),
+        String.format(Locale.US, "%.0f°C", current.getDouble("temperature_2m")),
+        String.format(vi, "%.1f%%", current.getDouble("relative_humidity_2m")),
+        String.format(vi, "%.1f km/h", current.getDouble("wind_speed_10m")),
+    )
+    getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(
+        KEY_LAST,
+        JSONArray().put(city).put(weather.sky).put(weather.temp)
+            .put(weather.humidity).put(weather.wind).toString(),
+    ).apply()
+    weather
+} catch (e: Exception) {
+    null
+}
+
+/** The last good reading, so a failed fetch keeps numbers instead of falling back to "--". */
+private fun Context.cachedWeather(): Weather? {
+    val raw = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LAST, null) ?: return null
+    return runCatching {
+        val saved = JSONArray(raw)
+        Weather(
+            saved.getString(0), saved.getString(1), saved.getString(2),
+            saved.getString(3), saved.getString(4),
+        )
+    }.getOrNull()
+}
+
+/** WMO weather code to the card's short Vietnamese description. */
+private fun sky(code: Int): String = when (code) {
+    1, 2 -> "Ít mây"
+    3 -> "Có mây"
+    45, 48 -> "Sương mù"
+    51, 53, 55, 56, 57 -> "Mưa phùn"
+    61, 63, 65, 66, 67, 80, 81, 82 -> "Mưa"
+    71, 73, 75, 77, 85, 86 -> "Tuyết"
+    95, 96, 99 -> "Giông"
+    else -> "Trời quang"
 }

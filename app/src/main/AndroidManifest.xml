@@ -3,6 +3,8 @@
 
     <!-- Needed on API 30+ to enumerate all installed launcher apps. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- The weather card reads Open-Meteo over HTTPS. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:allowBackup="false"
