@@ -176,10 +176,8 @@ internal object Home {
     /** The full panel height; the pane runs edge to edge, y = 0..[H]. */
     const val H = 720
 
-    /** Panel width. Right of the car pane live [SLOTS] freeform windows, [SLOT] wide each. */
+    /** Panel width. Right of the car pane sits the widget column, which one app can take whole. */
     const val W = 1600
-    const val SLOTS = 2
-    const val SLOT = COL / SLOTS
 
     /** Status strip above the light app card, inside the grid pane. */
     const val STATUS = 60
@@ -278,6 +276,9 @@ class MainActivity : AppCompatActivity() {
     /** The freeform hint is said once per launch of the launcher, not on every tap. */
     private var warnedFreeform = false
 
+    /** True while another window (the column app) has focus, so the widgets step aside. */
+    private var columnTaken by mutableStateOf(false)
+
     private val carSignals by lazy { CarSignals(this) }
     private val media by lazy { MediaWatcher(this) }
     private val address by lazy { AddressProvider(this) { toast(it) } }
@@ -370,11 +371,11 @@ class MainActivity : AppCompatActivity() {
                 bubbleY = bubbleY,
                 showMedia = showMedia,
                 showCalendar = showCalendar,
+                columnTaken = columnTaken,
                 hosted = hostedTile,
                 onExitPane = { hostedTile = null },
                 onRail = ::rail,
                 onTile = ::openTile,
-                onTileWindow = ::openTileWindow,
                 onMedia = ::mediaKey,
                 onVolume = ::volume,
                 onGrantMedia = ::openNotificationSettings,
@@ -425,9 +426,17 @@ class MainActivity : AppCompatActivity() {
         applyStatusBar()
     }
 
-    /** A swipe-down shows the bar for a moment; the next focus gain pins it hidden again. */
+    /**
+     * A swipe-down shows the bar for a moment; the next focus gain pins it hidden again.
+     *
+     * Focus is also how the pane knows an app is covering the widget column: the freeform window
+     * takes focus, the launcher loses it, and the widgets step aside until the window closes.
+     * ponytail: focus, not the real window stack - a dialog above the launcher hides them too, which
+     * is harmless because nothing is visible behind it either.
+     */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        columnTaken = !hasFocus
         if (hasFocus) applyStatusBar()
     }
 
@@ -484,11 +493,11 @@ class MainActivity : AppCompatActivity() {
         bubbleY: Float,
         showMedia: Boolean,
         showCalendar: Boolean,
+        columnTaken: Boolean,
         hosted: AppEntry?,
         onExitPane: () -> Unit,
         onRail: (Rail) -> Unit,
         onTile: (AppEntry) -> Unit,
-        onTileWindow: (AppEntry) -> Unit,
         onMedia: (Int) -> Unit,
         onVolume: (Int) -> Unit,
         onGrantMedia: () -> Unit,
@@ -511,7 +520,7 @@ class MainActivity : AppCompatActivity() {
             Row(Modifier.fillMaxSize()) {
                 LeftRail(onRail, Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-left"))
                 GridPane(
-                    now, weather, tiles, onTile, onTileWindow, hosted, onExitPane, palette,
+                    now, weather, tiles, onTile, hosted, onExitPane, palette,
                     Modifier.width(Home.GRID.dp).fillMaxHeight().pane("grid"),
                 )
                 CarStatus(
@@ -539,11 +548,16 @@ class MainActivity : AppCompatActivity() {
                     onDeleteModel = onDeleteModel,
                     modifier = Modifier.width(Home.CAR.dp).fillMaxHeight().pane("car-status"),
                 )
-                WidgetColumn(
-                    now, weather, mediaNow, onMedia, onGrantMedia, showMedia, showCalendar,
-                    onToggleMedia, onToggleCalendar,
-                    Modifier.width(Home.COL.dp).fillMaxHeight().pane("widgets"),
-                )
+                if (columnTaken) {
+                    // The column app owns that space; an empty box keeps the rail where it was.
+                    Spacer(Modifier.width(Home.COL.dp).fillMaxHeight().pane("widgets"))
+                } else {
+                    WidgetColumn(
+                        now, weather, mediaNow, onMedia, onGrantMedia, showMedia, showCalendar,
+                        onToggleMedia, onToggleCalendar,
+                        Modifier.width(Home.COL.dp).fillMaxHeight().pane("widgets"),
+                    )
+                }
                 RightRail(onRail, onVolume, Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-right"))
             }
             // The screenshot separates the panes with a single dark pixel, over the navy.
@@ -553,8 +567,8 @@ class MainActivity : AppCompatActivity() {
             Seam(1503, 0, 1, 720)
             // Widget card seams: clock|next while anything sits under it, media|calendar only when
             // both are drawn. A hidden card leaves no seam and no gap.
-            if (showMedia || showCalendar) Seam(1040, 179, 464, 1)
-            if (showMedia && showCalendar) Seam(1040, 359, 464, 1)
+            if (!columnTaken && (showMedia || showCalendar)) Seam(1040, 179, 464, 1)
+            if (!columnTaken && showMedia && showCalendar) Seam(1040, 359, 464, 1)
             // Under the status band, so the strip has a band of its own above the pane content.
             Seam(96, 59, 464, 1)
 
@@ -647,7 +661,6 @@ class MainActivity : AppCompatActivity() {
         weather: Weather?,
         tiles: List<AppEntry>,
         onTile: (AppEntry) -> Unit,
-        onTileWindow: (AppEntry) -> Unit,
         hosted: AppEntry?,
         onExitPane: () -> Unit,
         palette: LauncherPalette,
@@ -666,7 +679,7 @@ class MainActivity : AppCompatActivity() {
                     .background(card)
             ) {
                 HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { index ->
-                    AppPage(tiles.drop(index * PER_PAGE).take(PER_PAGE), card, onTile, onTileWindow)
+                    AppPage(tiles.drop(index * PER_PAGE).take(PER_PAGE), card, onTile)
                 }
                 Row(
                     Modifier.align(Alignment.BottomCenter).offset(y = (-16).dp),
@@ -701,31 +714,26 @@ class MainActivity : AppCompatActivity() {
         pageTiles: List<AppEntry>,
         card: Color,
         onTile: (AppEntry) -> Unit,
-        onTileWindow: (AppEntry) -> Unit,
     ) {
         Column(Modifier.fillMaxSize().padding(start = 14.dp, top = Home.PAGE_TOP.dp)) {
             pageTiles.chunked(Home.COLS).forEach { row ->
-                Row { row.forEach { entry -> AppCell(entry, card, onTile, onTileWindow) } }
+                Row { row.forEach { entry -> AppCell(entry, card, onTile) } }
             }
         }
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     @Composable
     private fun AppCell(
         entry: AppEntry,
         card: Color,
         onTile: (AppEntry) -> Unit,
-        onTileWindow: (AppEntry) -> Unit,
     ) {
         Column(
             Modifier.width(Home.CELL_W.dp).height(Home.CELL_H.dp)
-                // Tap: the tile's app over the grid pane. Long press: a window right of the
-                // launcher, so the grid stays usable and a second app can sit beside it.
-                .combinedClickable(
-                    onClick = { onTile(entry) },
-                    onLongClick = { onTileWindow(entry) },
-                ),
+                // ponytail: tap only. A long press used to open a second, narrower window; now that
+                // one tap takes the whole widget column the two did the same thing, so the second
+                // path is deleted rather than kept in sync.
+                .clickable { onTile(entry) },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val bitmap = remember(entry) { entry.icon?.toBitmap()?.asImageBitmap() }
@@ -1494,7 +1502,7 @@ class MainActivity : AppCompatActivity() {
         }
         when {
             paneRefusal() == null -> hostedTile = entry
-            freeformAvailable() -> launchInPane(component, slotBounds(slotFor(component), resources.displayMetrics.density))
+            freeformAvailable() -> launchInColumn(component)
             else -> {
                 if (!warnedFreeform) {
                     warnedFreeform = true
@@ -1506,43 +1514,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * The slot [component] belongs in: the one it already owns (re-pressing raises that window),
-     * otherwise the first free slot, and when both are taken, slot 0 is replaced — no window close
-     * exists on this ROM, so a rule has to choose. Never two slots, one app.
+     * One app takes the whole widget column: clock, media and calendar give up their space while the
+     * app is up ([Screen] hides them while the launcher has no window focus) and come back when it
+     * closes. The choice is remembered so [restoreWindows] can put it back after a boot.
      */
-    private fun slotFor(component: ComponentName): Int {
-        val flat = component.flattenToString()
-        val prefs = windowPrefs()
-        val used = (0 until Home.SLOTS).map { prefs.getString(slotKey(it), null) }
-        val slot = used.indexOf(flat).takeIf { it >= 0 }
-            ?: used.indexOfFirst { it == null }.takeIf { it >= 0 } ?: 0
-        prefs.edit().putString(slotKey(slot), flat).apply()
-        return slot
-    }
-
-    /**
-     * Long press: open the tile's app as a window **right of the launcher** instead of over the grid,
-     * so the grid stays usable and a second long press puts a second app beside the first
-     * (launcher + 2 apps on one screen). The arrangement is kept in [WINDOW_PREFS] and reopened by
-     * [restoreWindows] when the launcher starts again after a reboot.
-     *
-     * The first free slot takes the app; when both are taken, slot 0 is replaced - no window close
-     * exists on this ROM, so a rule has to choose. No freeform (off, or an image without the hidden
-     * windowing mode setter): full screen as before plus one toast, never a crash.
-     */
-    private fun openTileWindow(entry: AppEntry) {
-        val component = entry.component
-        if (component == null) {
-            toast("Chưa cài ${entry.label}")
-            return
-        }
-        if (!freeformAvailable()) {
-            toast("Máy không bật freeform: mở toàn màn hình")
-            launch(component)
-            return
-        }
-        val slot = slotFor(component)
-        launchInPane(component, slotBounds(slot, resources.displayMetrics.density))
+    private fun launchInColumn(component: ComponentName) {
+        windowPrefs().edit().putString(PANE_APP, component.flattenToString()).apply()
+        val column = columnBounds(resources.displayMetrics.density)
+        // ponytail: this ROM drops a freeform window down by the status bar (measured: bounds
+        // 0..720 came up 24..744), so the bottom is pulled in by that height; another ROM just
+        // loses those few pixels. Upgrading means asking the system for the inset instead of guessing.
+        val bar = runCatching {
+            resources.getDimensionPixelSize(
+                resources.getIdentifier("status_bar_height", "dimen", "android"),
+            )
+        }.getOrDefault(0)
+        launchInPane(component, Rect(column.left, column.top, column.right, column.bottom - bar))
     }
 
     /**
@@ -1570,27 +1557,22 @@ class MainActivity : AppCompatActivity() {
 
     private fun windowPrefs() = getSharedPreferences(WINDOW_PREFS, MODE_PRIVATE)
 
-    private fun slotKey(slot: Int) = "slot_$slot"
-
     /**
-     * Reopens the remembered slot windows after the launcher starts (boot, or a cold start). The
+     * Reopens the remembered column app after the launcher starts (boot, or a cold start). The
      * launcher is the home activity, so it is the thing that starts on boot; a saved instance state
-     * means a config change, not a boot, and keeps the windows that are already up.
+     * means a config change, not a boot, and keeps the window that is already up.
      */
     private fun restoreWindows() {
         if (!freeformAvailable()) return
         val prefs = windowPrefs()
-        val density = resources.displayMetrics.density
-        for (slot in 0 until Home.SLOTS) {
-            val component = prefs.getString(slotKey(slot), null)
-                ?.let { ComponentName.unflattenFromString(it) } ?: continue
-            // Uninstalled since last run: drop the memory instead of throwing a toast at boot.
-            if (packageManager.getLaunchIntentForPackage(component.packageName) == null) {
-                prefs.edit().remove(slotKey(slot)).apply()
-                continue
-            }
-            launchInPane(component, slotBounds(slot, density))
+        val component = prefs.getString(PANE_APP, null)
+            ?.let { ComponentName.unflattenFromString(it) } ?: return
+        // Uninstalled since last run: drop the memory instead of throwing a toast at boot.
+        if (packageManager.getLaunchIntentForPackage(component.packageName) == null) {
+            prefs.edit().remove(PANE_APP).apply()
+            return
         }
+        launchInColumn(component)
     }
 
     /**
@@ -1820,11 +1802,11 @@ class MainActivity : AppCompatActivity() {
             bubbleY = 10f,
             showMedia = true,
             showCalendar = true,
+            columnTaken = false,
             hosted = null,
             onExitPane = {},
             onRail = {},
             onTile = {},
-            onTileWindow = {},
             onMedia = {},
             onVolume = {},
             onGrantMedia = {},
@@ -2504,8 +2486,11 @@ private const val KEY_LAST = "last"
 
 /** Card visibility lives in its own small prefs file, read once at start and written on each tap. */
 private const val WIDGET_PREFS = "widgets"
-/** Which app sits in each right-hand window slot, so a reboot reopens the same two windows. */
+/** The app that took the widget column, as `ComponentName.flattenToString()`. */
 private const val WINDOW_PREFS = "windows"
+
+/** The app that took the widget column, as `ComponentName.flattenToString()`. */
+private const val PANE_APP = "pane_app"
 private const val KEY_SHOW_MEDIA = "show_media"
 private const val KEY_SHOW_CALENDAR = "show_calendar"
 

@@ -25,15 +25,16 @@ class PaneBoundsTest {
     }
 
     /**
-     * The windows: two equal columns inside the 464 px widget column right of the car pane, 232
-     * each, so the launcher, the car pane and the right rail all stay visible beside the apps.
+     * The column app: the widget column's own rect (rail 96 + grid 464 + car 480 = 1040 on the
+     * left, that + 464 = 1504 on the right), whole panel height, so clock, media and calendar give
+     * up exactly the space the app takes and the car pane keeps its place.
      */
     @Test
-    fun windowsSitSideBySideRightOfTheCarPane() {
-        assertArrayEquals(intArrayOf(1040, 0, 1272, 720), slotEdges(0, 1f))
-        assertArrayEquals(intArrayOf(1272, 0, 1504, 720), slotEdges(1, 1f))
-        // Same rects at density 2: they scale with the running display, not with the unit's own dp.
-        assertArrayEquals(intArrayOf(2080, 0, 2544, 1440), slotEdges(0, 2f))
-        assertArrayEquals(intArrayOf(2544, 0, 3008, 1440), slotEdges(1, 2f))
+    fun appTakesTheWidgetColumnWhole() {
+        assertArrayEquals(intArrayOf(1040, 0, 1504, 720), columnEdges(1f))
+        // Density 2 doubles it: same rect on a 320 dpi display, not the unit's own dp.
+        assertArrayEquals(intArrayOf(2080, 0, 3008, 1440), columnEdges(2f))
+        // 240 dpi: 1040 * 1.5 = 1560, 1504 * 1.5 = 2256.
+        assertArrayEquals(intArrayOf(1560, 0, 2256, 1080), columnEdges(1.5f))
     }
 }

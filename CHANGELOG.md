@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Pressing a tile now opens the app on the **whole right-hand widget column** instead of a 232 dp
+  half-slot: the clock, media and calendar cards step aside while the window is up and come back when
+  it closes (`columnTaken`, driven by window focus), and the column keeps its width so the right rail
+  never jumps. `columnEdges()` replaces `slotEdges()`, so the window lands on `[1040,24][1504,720]`
+  measured on the emulator - the same rect the cards occupied - and the car pane and speed cluster
+  stay fully visible. Long press is deleted: with the column taken whole it did exactly what a tap
+  does, so the second path and its `onTileWindow` plumbing are gone. The remembered app moved from
+  `slot_0`/`slot_1` to one `pane_app` pref. Tests 74 / 13 / 0; emulator frames and screenshots in
+  `docs/windows.md`. arm64 `app-release.apk` 9,509,565 B, sha256
+  `ec28bf9269b01660a17edd7d690f8dc60607472be192ba7ea4351735bf4d83cd`.
+
 - The posted limit is now a **real Vietnamese P.127 sign**, not a line of text: `SignRow` above the
   car draws the bundled 330×330 PNG for the number a source returned (104 dp) and throws away the
   small "Giới hạn 30" line — 30 on a 20 sp row was unreadable from the driver's seat. Speeds the
