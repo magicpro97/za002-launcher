@@ -20,6 +20,9 @@ android {
     androidResources {
         // Keep the 4.2 MB model stored as-is: no inflate pass on every cold start.
         noCompress += "tflite"
+        // Only the two locales the launcher actually shows; drops the other ~80 locale
+        // tables that appcompat/material3 otherwise carry in resources.arsc.
+        localeFilters += listOf("en", "vi")
     }
 
     buildFeatures {
