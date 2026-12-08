@@ -172,6 +172,22 @@ internal fun paneBounds(density: Float): Rect =
     paneEdges(density).let { Rect(it[0], it[1], it[2], it[3]) }
 
 /**
+ * Window [slot] (0 until `Home.SLOTS`) in physical pixels: the space right of the grid pane is cut
+ * into equal columns, so the launcher stays whole on the left and two apps fit side by side.
+ * Same density scaling as [paneEdges].
+ */
+internal fun slotEdges(slot: Int, density: Float): IntArray = intArrayOf(
+    ((Home.RAIL + Home.GRID + slot * Home.SLOT) * density).roundToInt(),
+    0,
+    ((Home.RAIL + Home.GRID + (slot + 1) * Home.SLOT) * density).roundToInt(),
+    (Home.H * density).roundToInt(),
+)
+
+/** [slotEdges] as the Rect `setLaunchBounds` takes. */
+internal fun slotBounds(slot: Int, density: Float): Rect =
+    slotEdges(slot, density).let { Rect(it[0], it[1], it[2], it[3]) }
+
+/**
  * A pane-sized window onto another app. Compose draws nothing here when the platform refuses; it
  * prints the refusal and leaves the grid underneath intact.
  */

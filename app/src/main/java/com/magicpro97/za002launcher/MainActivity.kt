@@ -165,6 +165,11 @@ internal object Home {
     /** The full panel height; the pane runs edge to edge, y = 0..[H]. */
     const val H = 720
 
+    /** Panel width. Right of the grid live [SLOTS] freeform windows, [SLOT] wide each. */
+    const val W = 1600
+    const val SLOTS = 2
+    const val SLOT = (W - RAIL - GRID) / SLOTS
+
     /** Status strip above the light app card, inside the grid pane. */
     const val STATUS = 60
     const val CARD_INSET = 4
@@ -334,6 +339,7 @@ class MainActivity : AppCompatActivity() {
                 onExitPane = { hostedTile = null },
                 onRail = ::rail,
                 onTile = ::openTile,
+                onTileWindow = ::openTileWindow,
                 onMedia = ::mediaKey,
                 onVolume = ::volume,
                 onToggleMedia = ::toggleMedia,
@@ -346,6 +352,9 @@ class MainActivity : AppCompatActivity() {
                 onOpen360 = ::open360,
             )
         }
+        // Fresh start (boot or cold start) reopens the remembered right-hand windows; a config change
+        // supplies a saved state and leaves the windows that are already up alone.
+        if (savedInstanceState == null) window.decorView.post { restoreWindows() }
     }
 
     override fun onDestroy() {
@@ -418,6 +427,7 @@ class MainActivity : AppCompatActivity() {
         onExitPane: () -> Unit,
         onRail: (Rail) -> Unit,
         onTile: (AppEntry) -> Unit,
+        onTileWindow: (AppEntry) -> Unit,
         onMedia: (Int) -> Unit,
         onVolume: (Int) -> Unit,
         onToggleMedia: () -> Unit,
@@ -437,7 +447,7 @@ class MainActivity : AppCompatActivity() {
             Row(Modifier.fillMaxSize()) {
                 LeftRail(onRail, Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-left"))
                 GridPane(
-                    now, weather, tiles, onTile, hosted, onExitPane, palette,
+                    now, weather, tiles, onTile, onTileWindow, hosted, onExitPane, palette,
                     Modifier.width(Home.GRID.dp).fillMaxHeight().pane("grid"),
                 )
                 CarStatus(
@@ -562,6 +572,7 @@ class MainActivity : AppCompatActivity() {
         weather: Weather?,
         tiles: List<AppEntry>,
         onTile: (AppEntry) -> Unit,
+        onTileWindow: (AppEntry) -> Unit,
         hosted: AppEntry?,
         onExitPane: () -> Unit,
         palette: LauncherPalette,
@@ -580,7 +591,7 @@ class MainActivity : AppCompatActivity() {
                     .background(card)
             ) {
                 HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { index ->
-                    AppPage(tiles.drop(index * PER_PAGE).take(PER_PAGE), card, onTile)
+                    AppPage(tiles.drop(index * PER_PAGE).take(PER_PAGE), card, onTile, onTileWindow)
                 }
                 Row(
                     Modifier.align(Alignment.BottomCenter).offset(y = (-16).dp),
@@ -611,19 +622,35 @@ class MainActivity : AppCompatActivity() {
 
     /** One page of the list: up to 16 cells, four to a row, at fixed positions. No scrolling. */
     @Composable
-    private fun AppPage(pageTiles: List<AppEntry>, card: Color, onTile: (AppEntry) -> Unit) {
+    private fun AppPage(
+        pageTiles: List<AppEntry>,
+        card: Color,
+        onTile: (AppEntry) -> Unit,
+        onTileWindow: (AppEntry) -> Unit,
+    ) {
         Column(Modifier.fillMaxSize().padding(start = 14.dp, top = Home.PAGE_TOP.dp)) {
             pageTiles.chunked(Home.COLS).forEach { row ->
-                Row { row.forEach { entry -> AppCell(entry, card, onTile) } }
+                Row { row.forEach { entry -> AppCell(entry, card, onTile, onTileWindow) } }
             }
         }
     }
 
+    @OptIn(ExperimentalFoundationApi::class)
     @Composable
-    private fun AppCell(entry: AppEntry, card: Color, onTile: (AppEntry) -> Unit) {
+    private fun AppCell(
+        entry: AppEntry,
+        card: Color,
+        onTile: (AppEntry) -> Unit,
+        onTileWindow: (AppEntry) -> Unit,
+    ) {
         Column(
             Modifier.width(Home.CELL_W.dp).height(Home.CELL_H.dp)
-                .clickable { onTile(entry) },
+                // Tap: the tile's app over the grid pane. Long press: a window right of the
+                // launcher, so the grid stays usable and a second app can sit beside it.
+                .combinedClickable(
+                    onClick = { onTile(entry) },
+                    onLongClick = { onTileWindow(entry) },
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val bitmap = remember(entry) { entry.icon?.toBitmap()?.asImageBitmap() }
@@ -1257,7 +1284,7 @@ class MainActivity : AppCompatActivity() {
         }
         when {
             paneRefusal() == null -> hostedTile = entry
-            freeformEnabled() -> launchInPane(component)
+            freeformAvailable() -> launchInPane(component, paneBounds(resources.displayMetrics.density))
             else -> {
                 if (!warnedFreeform) {
                     warnedFreeform = true
@@ -1268,24 +1295,89 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Long press: open the tile's app as a window **right of the launcher** instead of over the grid,
+     * so the grid stays usable and a second long press puts a second app beside the first
+     * (launcher + 2 apps on one screen). The arrangement is kept in [WINDOW_PREFS] and reopened by
+     * [restoreWindows] when the launcher starts again after a reboot.
+     *
+     * The first free slot takes the app; when both are taken, slot 0 is replaced - no window close
+     * exists on this ROM, so a rule has to choose. No freeform (off, or an image without the hidden
+     * windowing mode setter): full screen as before plus one toast, never a crash.
+     */
+    private fun openTileWindow(entry: AppEntry) {
+        val component = entry.component
+        if (component == null) {
+            toast("Chưa cài ${entry.label}")
+            return
+        }
+        if (!freeformAvailable()) {
+            toast("Máy không bật freeform: mở toàn màn hình")
+            launch(component)
+            return
+        }
+        val flat = component.flattenToString()
+        val prefs = windowPrefs()
+        val used = (0 until Home.SLOTS).map { prefs.getString(slotKey(it), null) }
+        // An app keeps the slot it already owns (re-pressing it only raises that window); otherwise
+        // the first free slot, and when both are taken, slot 0 is replaced. Never two slots, one app.
+        val slot = used.indexOf(flat).takeIf { it >= 0 }
+            ?: used.indexOfFirst { it == null }.takeIf { it >= 0 } ?: 0
+        prefs.edit().putString(slotKey(slot), flat).apply()
+        launchInPane(component, slotBounds(slot, resources.displayMetrics.density))
+    }
+
     /** Freeform is a global switch the owner turns on over adb (tools/car-freeform.sh). */
     private fun freeformEnabled(): Boolean = runCatching {
         Settings.Global.getInt(contentResolver, "enable_freeform_support", 0) != 0
     }.getOrDefault(false)
 
     /**
-     * Opens [component] as a freeform window on the grid pane's own rect. The window is drawn and
-     * positioned by the system, so its bounds are a one-shot hint: change the pane and the app has
-     * to be opened again.
+     * Freeform is usable: the owner's switch is on and this image still has the @hide
+     * `setLaunchWindowingMode`. Newer images drop it (NoSuchMethodException on TE1A.240213.009 /
+     * BE2A.250530.026.F3), and bounds without it land full screen, so the caller can say so.
+     */
+    private fun freeformAvailable(): Boolean = freeformEnabled() && runCatching {
+        ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
+    }.isSuccess
+
+    private fun windowPrefs() = getSharedPreferences(WINDOW_PREFS, MODE_PRIVATE)
+
+    private fun slotKey(slot: Int) = "slot_$slot"
+
+    /**
+     * Reopens the remembered slot windows after the launcher starts (boot, or a cold start). The
+     * launcher is the home activity, so it is the thing that starts on boot; a saved instance state
+     * means a config change, not a boot, and keeps the windows that are already up.
+     */
+    private fun restoreWindows() {
+        if (!freeformAvailable()) return
+        val prefs = windowPrefs()
+        val density = resources.displayMetrics.density
+        for (slot in 0 until Home.SLOTS) {
+            val component = prefs.getString(slotKey(slot), null)
+                ?.let { ComponentName.unflattenFromString(it) } ?: continue
+            // Uninstalled since last run: drop the memory instead of throwing a toast at boot.
+            if (packageManager.getLaunchIntentForPackage(component.packageName) == null) {
+                prefs.edit().remove(slotKey(slot)).apply()
+                continue
+            }
+            launchInPane(component, slotBounds(slot, density))
+        }
+    }
+
+    /**
+     * Opens [component] as a freeform window on [bounds]. The window is drawn and positioned by the
+     * system, so its bounds are a one-shot hint: change the pane and the app has to be opened again.
      *
      * `setLaunchBounds` alone is not enough - a launch that does not name a windowing mode lands in
      * the fullscreen root task, bounds and all ignored (measured: Chrome came up 0,0-1600,720).
      * `setLaunchWindowingMode` is @hide, not @SystemApi, so it is reached by reflection like
      * ActivityView; if a build ever drops it, the launch still happens, just full-screen.
      */
-    private fun launchInPane(component: ComponentName) {
+    private fun launchInPane(component: ComponentName, bounds: Rect) {
         val options = ActivityOptions.makeBasic().apply {
-            setLaunchBounds(paneBounds(resources.displayMetrics.density))
+            setLaunchBounds(bounds)
             runCatching {
                 javaClass.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
                     .invoke(this, 5) // WindowConfiguration.WINDOWING_MODE_FREEFORM
@@ -1413,6 +1505,7 @@ class MainActivity : AppCompatActivity() {
             onExitPane = {},
             onRail = {},
             onTile = {},
+            onTileWindow = {},
             onMedia = {},
             onVolume = {},
             onToggleMedia = {},
@@ -2001,6 +2094,8 @@ private const val KEY_LAST = "last"
 
 /** Card visibility lives in its own small prefs file, read once at start and written on each tap. */
 private const val WIDGET_PREFS = "widgets"
+/** Which app sits in each right-hand window slot, so a reboot reopens the same two windows. */
+private const val WINDOW_PREFS = "windows"
 private const val KEY_SHOW_MEDIA = "show_media"
 private const val KEY_SHOW_CALENDAR = "show_calendar"
 
