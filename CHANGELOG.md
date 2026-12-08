@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- One speed, resolved once: CAN (`car_speed_value`) wins, GPS (`Location.getSpeed()*3.6f`, only when
+  `hasSpeed()`) is the fallback, and the GPS listener is only registered while the bus is silent. Both
+  the 96sp tile and the 34sp row read the same resolved number via `SpeedHold` (`ModelImport.kt`); with
+  both sources gone the last reading holds for at most 10 s then shows `—`, never a fabricated 0. The
+  model-name chips under the car are gone; the 360 chip and the five paint dots are unchanged.
+- Import a car model from an image: the "Nhập model" chip opens `ActivityResultContracts.OpenDocument`
+  (`image/*`, no new permission), copies the bytes into `filesDir/models/<id>.img` under an 8 MB cap,
+  and decodes it at a bounds-derived `inSampleSize` so a large photo cannot OOM the 4 GB unit. The
+  image renders fit-centre in the existing slot (no crop, no stretch); imports are listed, reselectable
+  after reboot, and deletable from the same sheet. A file over 8 MB or one that does not decode keeps
+  the current model and toasts once instead of crashing. Evidence: `docs/model-import.md`,
+  `docs/model-import-before.png`/`docs/model-import-after.png`/`docs/model-import-restart.png`,
+  `52 tests / 10 suites green` (`ModelImportTest` 8), release `app-release.apk` 9,292,569 B,
+  sha256 `31d501ff290746c0781f38a710a7980a5b769130cf62727b0d494173b4ae7da1`.
 - The centre car pane now fills the room the half-size VF3 left empty: plate (38sp) and speed
   (34sp, same `speedKmh` source, `—` when neither CAN nor GPS answers) above the model, lane-keeping
   state (32sp) and an obstacle warning (30sp, shown only when `DetectionBus` has a live frame) below

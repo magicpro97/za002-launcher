@@ -8,12 +8,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Drawable
 import android.location.Location
 import android.location.LocationManager
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
@@ -54,8 +59,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -66,6 +73,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -89,17 +97,20 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.detect.OverlayRenderer
 import com.magicpro97.za002launcher.detect.WarnLevel
 import com.magicpro97.za002launcher.detect.Warning
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.LocalDate
@@ -108,6 +119,7 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
@@ -244,6 +256,7 @@ class MainActivity : AppCompatActivity() {
 
     /** The centre pane's own choices: car model, paint, plate text and the 360 bubble. All persisted. */
     private var carModelId by mutableStateOf(CAR_MODELS.first().id)
+    private var importedModels by mutableStateOf<List<ImportedModel>>(emptyList())
     private var carColorId by mutableStateOf(CarColor.YELLOW.id)
     private var plate by mutableStateOf(DEFAULT_PLATE)
     private var showBubble by mutableStateOf(true)
@@ -306,6 +319,11 @@ class MainActivity : AppCompatActivity() {
             val battery by carSignals.battery.collectAsState()
             val canSpeed by carSignals.canSpeed.collectAsState()
             val gear by carSignals.gear.collectAsState()
+            // The selected model is either an imported image or the built-in render; the pane draws
+            // whichever it resolves to and both speed tiles read one resolved number.
+            val selectedImported = importedModels.firstOrNull { it.id == carModelId }
+            val baseModel = carModel(carModelId)
+            val carPaint = carColor(carColorId)
             Screen(
                 now = now,
                 weather = weather,
@@ -314,8 +332,13 @@ class MainActivity : AppCompatActivity() {
                 battery = battery,
                 canSpeed = canSpeed,
                 gear = gear,
-                carModel = carModel(carModelId),
-                carColor = carColor(carColorId),
+                carModel = baseModel,
+                carColor = carPaint,
+                modelPhoto = if (selectedImported == null) baseModel.photo?.let { carDrawable(carPaint) } else null,
+                importedModel = selectedImported,
+                importedFile = selectedImported?.let { importedFile(modelsDir(), it) },
+                selectedModelId = carModelId,
+                importedModels = importedModels,
                 plate = plate,
                 showBubble = showBubble,
                 bubbleX = bubbleX,
@@ -336,6 +359,8 @@ class MainActivity : AppCompatActivity() {
                 onToggleBubble = ::toggleBubble,
                 onBubbleMove = ::moveBubble,
                 onOpen360 = ::open360,
+                onImportModel = ::importModel,
+                onDeleteModel = ::deleteImportedModel,
             )
         }
     }
@@ -400,6 +425,11 @@ class MainActivity : AppCompatActivity() {
         gear: String?,
         carModel: CarModel,
         carColor: CarColor,
+        modelPhoto: Int?,
+        importedModel: ImportedModel?,
+        importedFile: File?,
+        selectedModelId: String,
+        importedModels: List<ImportedModel>,
         plate: String,
         showBubble: Boolean,
         bubbleX: Float,
@@ -420,6 +450,8 @@ class MainActivity : AppCompatActivity() {
         onToggleBubble: () -> Unit,
         onBubbleMove: (Float, Float) -> Unit,
         onOpen360: () -> Unit,
+        onImportModel: (Uri) -> Unit,
+        onDeleteModel: (ImportedModel) -> Unit,
     ) {
         var editingPlate by remember { mutableStateOf(false) }
         // The active theme is a resource qualifier; the palette belongs to the launcher, so neither
@@ -439,12 +471,19 @@ class MainActivity : AppCompatActivity() {
                     gear,
                     carModel,
                     carColor,
+                    modelPhoto,
+                    importedModel,
+                    importedFile,
+                    selectedModelId,
+                    importedModels,
                     plate,
                     showBubble,
                     onModel = onModel,
                     onColor = onColor,
                     onEditPlate = { editingPlate = true },
                     onToggleBubble = onToggleBubble,
+                    onImportModel = onImportModel,
+                    onDeleteModel = onDeleteModel,
                     modifier = Modifier.width(Home.CAR.dp).fillMaxHeight().pane("car-status"),
                 )
                 WidgetColumn(
@@ -676,12 +715,19 @@ class MainActivity : AppCompatActivity() {
         gear: String?,
         model: CarModel,
         color: CarColor,
+        modelPhoto: Int?,
+        importedModel: ImportedModel?,
+        importedFile: File?,
+        selectedModelId: String,
+        importedModels: List<ImportedModel>,
         plate: String,
         showBubble: Boolean,
         onModel: (String) -> Unit,
         onColor: (String) -> Unit,
         onEditPlate: () -> Unit,
         onToggleBubble: () -> Unit,
+        onImportModel: (Uri) -> Unit,
+        onDeleteModel: (ImportedModel) -> Unit,
         modifier: Modifier,
     ) {
         val context = LocalContext.current
@@ -689,10 +735,36 @@ class MainActivity : AppCompatActivity() {
         val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
             located = it
         }
-        // Nothing to show until the user grants the permission the speed tile asks for.
-        val speed by produceState<Int?>(null, located) {
-            if (!located) return@produceState
+        // One speed for both tiles. CAN wins; GPS is only subscribed while the bus is silent, so no
+        // location updates run when the car already answers.
+        val hasCan = canSpeed != null
+        val gps by produceState<Int?>(null, located, hasCan) {
+            if (!located || hasCan) {
+                value = null
+                return@produceState
+            }
             context.gpsSpeed().collect { value = it }
+        }
+        // Hold the last reading up to 10 s of silence, then show a dash - never a fabricated 0.
+        val speedHold = remember { SpeedHold() }
+        var speedClock by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(canSpeed, gps) {
+            speedHold.sample(canSpeed, gps, SystemClock.elapsedRealtime())
+            speedClock = SystemClock.elapsedRealtime()
+        }
+        val speed = speedHold.display(speedClock)
+        LaunchedEffect(speed) {
+            if (speed == null) return@LaunchedEffect
+            while (true) {
+                delay(500)
+                speedClock = SystemClock.elapsedRealtime()
+                if (speedHold.display(speedClock) == null) break
+            }
+        }
+        // The model row: an import action in place of the old model names, the 360 chip and paints.
+        var showModelDialog by remember { mutableStateOf(false) }
+        val pickModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) onImportModel(uri)
         }
 
         Box(modifier) {
@@ -731,10 +803,10 @@ class MainActivity : AppCompatActivity() {
             }
             CarIcon(Modifier.at(413, 15, 44, 44)) { snowGlyph(Home.snow) }
 
-            // Speed number and its unit. AutoCan's CAN value wins; GPS is only the fallback, so the
-            // tile asks for fine location only while no CAN speed has arrived.
+            // Speed number and its unit. One resolved value for both tiles: CAN wins, GPS is the
+            // fallback, and the tile asks for fine location only while no CAN speed has arrived.
             Text(
-                (canSpeed ?: speed)?.toString() ?: DASH, color = Color.White, fontSize = 96.sp,
+                speed?.toString() ?: DASH, color = Color.White, fontSize = 96.sp,
                 fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center,
                 modifier = Modifier.at(0, 67, Home.CAR, 90)
                     .clickable(enabled = !located && canSpeed == null) {
@@ -763,13 +835,15 @@ class MainActivity : AppCompatActivity() {
                 IconChip(44, 44, chipH = 22, iconH = 22) { batteryGlyph() }
             }
 
-            // The car itself: lane lines converging up the pane, then the model. The photo is the
-            // selected paint's drawable; a model with no photo keeps its vector drawing.
+            // The car itself: lane lines converging up the pane, then the model. An imported image
+            // fills the slot fit-centre; a built-in model draws its photo or its vector.
             CarScreen(
-                model,
-                photo = model.photo?.let { carDrawable(color) },
+                label = importedModel?.name ?: model.label,
+                photo = modelPhoto,
+                importedFile = importedFile,
+                vector = model,
                 plate = plate,
-                speedKmh = canSpeed ?: speed,
+                speedKmh = speed,
                 // Only a live detector frame can raise a warning; no frame, no row.
                 warning = DetectionBus.latest?.warnings
                     ?.maxByOrNull { it.level.ordinal }
@@ -778,20 +852,19 @@ class MainActivity : AppCompatActivity() {
                 modifier = Modifier.at(0, 255, Home.CAR, 380),
             )
 
-            // Model picker and the 360 on/off chip, centred under the car.
+            // The model names are gone; importing an image takes their place. The 360 chip and the
+            // paint dots are untouched.
             Row(
                 Modifier.at(0, 640, Home.CAR, 24),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CAR_MODELS.forEach { candidate ->
-                    CarChip(
-                        label = candidate.label,
-                        on = candidate.id == model.id,
-                        description = "mẫu ${candidate.label}",
-                        onClick = { onModel(candidate.id) },
-                    )
-                }
+                CarChip(
+                    label = "Nhập model",
+                    on = importedModel != null,
+                    description = "nhập mẫu xe từ ảnh",
+                    onClick = { showModelDialog = true },
+                )
                 CarChip(
                     label = "360",
                     on = showBubble,
@@ -806,8 +879,65 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            if (showModelDialog) {
+                ModelDialog(
+                    models = importedModels,
+                    selectedId = selectedModelId,
+                    onSelect = { onModel(it); showModelDialog = false },
+                    onDelete = onDeleteModel,
+                    onPick = {
+                        showModelDialog = false
+                        pickModel.launch(arrayOf("image/*"))
+                    },
+                    onDismiss = { showModelDialog = false },
+                )
+            }
+
             // The plate now rides on the car screen itself (see CarScreen), above the lane lines.
         }
+    }
+
+    /**
+     * The model sheet: the imported images with select and delete, and the import action. One dialog,
+     * no new screen; selecting resists reboot because the id is kept in the car prefs.
+     */
+    @Composable
+    private fun ModelDialog(
+        models: List<ImportedModel>,
+        selectedId: String,
+        onSelect: (String) -> Unit,
+        onDelete: (ImportedModel) -> Unit,
+        onPick: () -> Unit,
+        onDismiss: () -> Unit,
+    ) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Mẫu xe") },
+            text = {
+                Column {
+                    if (models.isEmpty()) {
+                        Text("Chưa nhập mẫu nào. Thêm ảnh xe để hiện ở giữa.")
+                    } else {
+                        models.forEach { m ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { onSelect(m.id) }.padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    (if (m.id == selectedId) "● " else "○ ") + m.name,
+                                    color = if (m.id == selectedId) Home.green else Home.fg,
+                                    fontSize = 16.sp, maxLines = 1,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { onDelete(m) }) { Text("Xoá") }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = onPick) { Text("Nhập từ ảnh…") } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("Đóng") } },
+        )
     }
 
     /** A small selectable chip: filled when active, outlined otherwise. Used for model and 360. */
@@ -1273,7 +1403,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadCarPrefs() {
         val prefs = carPrefs()
-        carModelId = carModel(prefs.getString(KEY_MODEL, null) ?: "").id
+        // Only keep imports whose file still exists, so a wiped filesDir cannot select a dead id.
+        val dir = modelsDir()
+        importedModels = decodeImportedModels(prefs.getString(KEY_IMPORTED, null))
+            .filter { importedFile(dir, it).exists() }
+        carModelId = resolveModelId(prefs.getString(KEY_MODEL, null), importedModels)
         carColorId = carColor(prefs.getString(KEY_CAR_COLOR, null) ?: "").id
         plate = prefs.getString(KEY_PLATE, null)?.let { sanitizePlate(it) } ?: DEFAULT_PLATE
         showBubble = prefs.getBoolean(KEY_BUBBLE, true)
@@ -1281,9 +1415,88 @@ class MainActivity : AppCompatActivity() {
         bubbleY = prefs.getFloat(KEY_BUBBLE_Y, 10f)
     }
 
+    /** Where imported car images live: the app's private storage, no permission needed. */
+    private fun modelsDir() = File(filesDir, "models").apply { mkdirs() }
+
     private fun selectModel(id: String) {
-        carModelId = carModel(id).id
+        carModelId = resolveModelId(id, importedModels)
         carPrefs().edit().putString(KEY_MODEL, carModelId).apply()
+    }
+
+    /**
+     * Copy the picked image into private storage and select it. Runs off the UI thread; a file over
+     * 8 MB or one that does not decode leaves the current model untouched and toasts once.
+     */
+    private fun importModel(uri: Uri) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val result = runCatching { copyImport(uri) }
+            withContext(Dispatchers.Main) {
+                result.onSuccess { model ->
+                    importedModels = importedModels + model
+                    carPrefs().edit()
+                        .putString(KEY_IMPORTED, encodeImportedModels(importedModels))
+                        .putString(KEY_MODEL, model.id)
+                        .apply()
+                    carModelId = model.id
+                    toast("Đã nhập ${model.name}")
+                }.onFailure { toast(it.message ?: "Không đọc được ảnh") }
+            }
+        }
+    }
+
+    /** Stream the URI into filesDir/models with the 8 MB cap, then confirm it decodes as an image. */
+    private fun copyImport(uri: Uri): ImportedModel {
+        val name = queryName(uri) ?: "model"
+        val id = UUID.randomUUID().toString()
+        val target = File(modelsDir(), importedFileName(id))
+        var total = 0L
+        try {
+            val input = contentResolver.openInputStream(uri) ?: error("Không mở được ảnh")
+            input.use { ins ->
+                target.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (!modelSizeOk(total)) error("Ảnh quá lớn (tối đa 8 MB)")
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+            if (!modelSizeOk(total)) error("Ảnh quá lớn (tối đa 8 MB)")
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(target.path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("Tệp không phải ảnh")
+            return ImportedModel(id, name)
+        } catch (t: Throwable) {
+            target.delete()
+            throw t
+        }
+    }
+
+    /** The picked file's display name, for the model sheet; falls back to the URI's last segment. */
+    private fun queryName(uri: Uri): String? {
+        val proj = arrayOf(OpenableColumns.DISPLAY_NAME)
+        contentResolver.query(uri, proj, null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (i >= 0) c.getString(i)?.takeIf { it.isNotBlank() }?.let { return it }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+    }
+
+    /** Delete an imported image; when it was selected, fall back to the built-in model. */
+    private fun deleteImportedModel(model: ImportedModel) {
+        importedFile(modelsDir(), model).delete()
+        importedModels = importedModels - model
+        val edit = carPrefs().edit().putString(KEY_IMPORTED, encodeImportedModels(importedModels))
+        if (carModelId == model.id) {
+            carModelId = CAR_MODELS.first().id
+            edit.putString(KEY_MODEL, carModelId)
+        }
+        edit.apply()
     }
 
     private fun selectColor(id: String) {
@@ -1339,6 +1552,11 @@ class MainActivity : AppCompatActivity() {
             gear = "P",
             carModel = CAR_MODELS.first(),
             carColor = CarColor.YELLOW,
+            modelPhoto = carModel("vf3").photo?.let { carDrawable(CarColor.YELLOW) },
+            importedModel = null,
+            importedFile = null,
+            selectedModelId = CAR_MODELS.first().id,
+            importedModels = emptyList(),
             plate = DEFAULT_PLATE,
             showBubble = true,
             bubbleX = 1538f,
@@ -1359,6 +1577,8 @@ class MainActivity : AppCompatActivity() {
             onToggleBubble = {},
             onBubbleMove = { _, _ -> },
             onOpen360 = {},
+            onImportModel = {},
+            onDeleteModel = {},
         )
     }
 
@@ -1765,8 +1985,10 @@ private const val CAR_PHOTO_SCALE = 0.5f
  */
 @Composable
 private fun CarScreen(
-    model: CarModel,
+    label: String,
     photo: Int?,
+    importedFile: File?,
+    vector: CarModel,
     plate: String,
     speedKmh: Int?,
     warning: Warning?,
@@ -1774,6 +1996,13 @@ private fun CarScreen(
     modifier: Modifier,
 ) {
     val mid = CAR_BOX_H / 2f
+    // Decode the imported image off the UI thread, subsampled so a big photo cannot OOM the unit.
+    val importedBitmap by produceState<ImageBitmap?>(null, importedFile) {
+        val file = importedFile
+        value = if (file == null) null else withContext(Dispatchers.IO) {
+            decodeModelFile(file)?.asImageBitmap()
+        }
+    }
     // The car sits centred in the box, so its own row is the box's middle row.
     val state = laneStatus(
         carCx = CAR_BOX_W / 2f,
@@ -1786,19 +2015,28 @@ private fun CarScreen(
             lane(LANE_LEFT_BOTTOM, LANE_LEFT_TOP, state.color)
             lane(LANE_RIGHT_BOTTOM, LANE_RIGHT_TOP, state.color)
         }
-        // The model first, so the rows above and below it stay readable.
-        if (photo != null) {
-            Image(
-                painterResource(photo),
-                contentDescription = "xe ${model.label}",
+        // The model first, so the rows above and below it stay readable. An imported image fits the
+        // slot centred (no crop, no stretch); otherwise the built-in photo, then the vector.
+        val bitmap = importedBitmap
+        when {
+            bitmap != null -> Image(
+                bitmap,
+                contentDescription = "xe $label",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(CAR_PHOTO_SCALE).align(Alignment.Center),
             )
-        } else {
-            // Half size about the box centre, so the vector keeps its proportions and its place.
-            Canvas(Modifier.fillMaxSize()) {
-                scale(CAR_PHOTO_SCALE, CAR_PHOTO_SCALE, pivot = center) {
-                    drawCar(model, cx = 240f, top = 30f, bottom = 30f + model.length)
+            photo != null -> Image(
+                painterResource(photo),
+                contentDescription = "xe $label",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(CAR_PHOTO_SCALE).align(Alignment.Center),
+            )
+            else -> {
+                // Half size about the box centre, so the vector keeps its proportions and its place.
+                Canvas(Modifier.fillMaxSize()) {
+                    scale(CAR_PHOTO_SCALE, CAR_PHOTO_SCALE, pivot = center) {
+                        drawCar(vector, cx = 240f, top = 30f, bottom = 30f + vector.length)
+                    }
                 }
             }
         }
@@ -1837,6 +2075,21 @@ private fun DrawScope.lane(bottomX: Float, topX: Float, color: Color) {
     val top = Offset(topX, LANE_TOP_Y)
     drawLine(color.copy(alpha = 0.2f), bottom, top, 7f)
     drawLine(color, bottom, top, 2.5f)
+}
+
+/**
+ * Decode an imported model at bounds-derived subsampling, so a huge photo lands at the slot's scale
+ * instead of OOM-killing the 4 GB unit. Null when the file is gone or is not a decodable image.
+ */
+private fun decodeModelFile(file: File): Bitmap? {
+    if (!file.exists()) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = inSampleSizeFor(bounds.outWidth, bounds.outHeight)
+    }
+    return BitmapFactory.decodeFile(file.path, opts)
 }
 
 /**
@@ -1943,6 +2196,7 @@ private const val KEY_SHOW_CALENDAR = "show_calendar"
 /** The centre pane's own prefs: car model, paint, plate text, and the 360 bubble's state and corner. */
 private const val CAR_PREFS = "car"
 private const val KEY_MODEL = "model_id"
+private const val KEY_IMPORTED = "imported_models"
 private const val KEY_CAR_COLOR = "car_color"
 private const val KEY_PLATE = "plate"
 private const val KEY_BUBBLE = "show_bubble"
