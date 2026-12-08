@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Integration APK for the car (item 13 + item 22 merged into one build): arm64 `app-release.apk`
+  9,292,737 B, sha256 `65aca5ff1b7a9abd418dbca63fd9dd9859a6211e78316830c2494dd1667b716f`,
+  56 tests / 0 failures. Home screen on `emulator-5554` (arm64+x86_64 variant of the same commit):
+  `docs/integration-7010163.png` — `Nhập model` chip, media card and the Nominatim street line all
+  present in one frame.
 - One speed, resolved once: CAN (`car_speed_value`) wins, GPS (`Location.getSpeed()*3.6f`, only when
   `hasSpeed()`) is the fallback, and the GPS listener is only registered while the bus is silent. Both
   the 96sp tile and the 34sp row read the same resolved number via `SpeedHold` (`ModelImport.kt`); with
