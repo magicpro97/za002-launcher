@@ -41,6 +41,32 @@
   `speedText()` and `pickSession()`). Evidence and limits (Bluetooth and PiP on the car still
   unmeasured): `docs/media-address-pip.md`, `docs/media-address-pip.png`, `docs/media-granted.png`.
 
+- **Long press a tile and its app opens as a freeform window right of the launcher**, so the grid
+  stays usable and one screen holds three apps (launcher + 2 windows). Two 520x720 slots fill the
+  1040 px right of the grid: `slotEdges(0)` = `Rect(560, 0 - 1080, 720)`, `slotEdges(1)` =
+  `Rect(1080, 0 - 1600, 720)`, same `setLaunchBounds` + hidden `setLaunchWindowingMode(5)` path as the
+  pane route. Tap keeps its old behaviour (pane → freeform over the grid → full screen). The
+  arrangement lives in `SharedPreferences` (`windows`, `slot_0`/`slot_1`) and a cold start reopens it;
+  no freeform on the image means full screen plus one toast, no crash. Measured on emulator-5554
+  (1600x720, density 160, launcher set as HOME): both windows `mode=freeform` at their slots with the
+  launcher visible behind, and one gesture per third of the screen changed 60,212 px (launcher swipe),
+  228,577 px (Chrome swipe), 78,608 px (Contacts FAB) - 0 px in either neighbouring region.
+  Evidence: `docs/windows-three-apps.png`, `docs/windows-touch-*`, `docs/windows-slots-dumpsys.txt`,
+  `docs/windows-freeform-off-toast.png`; method and limits in `docs/windows.md`. 47 unit tests green
+  (46 before, 1 new for `slotEdges`).
+
+- A grid tile's app now really runs over the grid pane: `openTile` keeps the embedded
+  `ActivityView` as route 1, opens the app as a **freeform window on the pane's own rect**
+  (`ActivityOptions.setLaunchBounds(paneBounds(density))` + hidden `setLaunchWindowingMode(5)`) as
+  route 2, and only falls back to full screen - with one toast - when the global
+  `enable_freeform_support` is off. No new permission, no `sharedUserId`, manifest untouched;
+  `tools/car-freeform.sh` turns the two global settings on over adb. Measured on emulator-5554
+  (1600x720, density 160): `mode=freeform`, `mBounds=Rect(96, 0 - 560, 720)` = rail 96 → rail+grid
+  560, and a swipe inside the window changed 98,031 pixels inside x 96..560 and 0 outside, so the
+  app takes touch and the launcher around it does not. Evidence: `docs/pane-freeform.png`,
+  `docs/pane-freeform-touch.png`, `docs/pane-freeform-dumpsys.txt`; mechanism and limits in
+  `docs/pane-freeform.md`. 44 unit tests green (2 new for `paneEdges`).
+
 - The centre car pane now fills the room the half-size VF3 left empty: plate (38sp) and speed
   (34sp, same `speedKmh` source, `—` when neither CAN nor GPS answers) above the model, lane-keeping
   state (32sp) and an obstacle warning (30sp, shown only when `DetectionBus` has a live frame) below

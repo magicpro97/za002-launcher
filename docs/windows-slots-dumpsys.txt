@@ -1,0 +1,16 @@
+# emulator-5554, 1600x720 density 160, com.magicpro97.za002launcher set as HOME activity;
+# after long-press Chrome -> slot 0, long-press Contacts -> slot 1 (truncated dumpsys activity activities).
+Display #0 (activities from top to bottom):
+  * Task{6285630 #1903 type=standard I=com.google.android.contacts/com.android.contacts.activities.PeopleActivity U=0 visible=true visibleRequested=true mode=freeform translucent=false sz=1}
+    mBounds=Rect(1080, 0 - 1600, 720)
+  * Task{a6578df #1902 type=standard A=10150:com.android.chrome U=0 visible=true visibleRequested=true mode=freeform translucent=false sz=1}
+    mBounds=Rect(560, 0 - 1080, 720)
+    * Task{8d6cad4 #1901 type=home A=10247:com.magicpro97.za002launcher nonResizable U=0 rootTaskId=1 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+
+Application tokens in top down Z order:
+      * Task{6285630 #1903 type=standard I=com.google.android.contacts/com.android.contacts.activities.PeopleActivity U=0 visible=true visibleRequested=true mode=freeform translucent=false sz=1}
+        bounds=[1080,24][1600,744]
+      * Task{a6578df #1902 type=standard A=10150:com.android.chrome U=0 visible=true visibleRequested=true mode=freeform translucent=false sz=1}
+        bounds=[560,24][1080,744]
+      * Task{26df69a #1 type=home U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=2}
+        bounds=[0,0][1600,720]

@@ -1,0 +1,11 @@
+Display #0 (activities from top to bottom):
+  * Task{6dcc2d6 #1869 type=standard A=10150:com.android.chrome U=0 visible=true visibleRequested=true mode=freeform translucent=false sz=1}
+    mBounds=Rect(96, 0 - 560, 720)
+    mLastNonFullscreenBounds=Rect(96, 0 - 560, 720)
+    mNonOccludedFreeformAreaRatio=96
+--
+      Application tokens in top down Z order:
+      * Task{6dcc2d6 #1869 type=standard A=10150:com.android.chrome U=0 visible=true visibleRequested=true mode=freeform translucent=false sz=1}
+        bounds=[96,24][560,744]
+        * ActivityRecord{152106737 u0 com.android.chrome/com.google.android.apps.chrome.Main t1869}
+      * Task{6df0cc3 #1868 type=standard A=10247:com.magicpro97.za002launcher U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}

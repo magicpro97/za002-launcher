@@ -63,3 +63,12 @@ The build deliberately does **not** set `sharedUserId="android.uid.system"` (see
 `docs/vehicle-signals.md`), so it takes route 2's constraints today. Note the unit's own
 `ActivityView` presence and `createVirtualDisplay` permission are unverified: the unit was not
 reachable over adb while this was written, and the emulator can only prove the class-missing path.
+
+## What actually happens now: freeform
+
+A tile tap no longer stops at the grid: when `ActivityView` is refused the launcher opens the app as
+a freeform window placed on the pane's own rect, and only falls back to full screen when freeform is
+off. Order, bounds, the two global settings and the measured evidence are in
+`docs/pane-freeform.md`. A **long press** instead opens the app in one of the two windows right of the
+grid (launcher + 2 apps on one screen), remembered across a cold start: `docs/windows.md`.
+
