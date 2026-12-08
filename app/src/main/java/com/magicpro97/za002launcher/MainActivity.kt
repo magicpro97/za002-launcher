@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -90,6 +91,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.magicpro97.za002launcher.detect.DetectionBus
+import com.magicpro97.za002launcher.detect.OverlayRenderer
+import com.magicpro97.za002launcher.detect.WarnLevel
+import com.magicpro97.za002launcher.detect.Warning
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -771,7 +776,14 @@ class MainActivity : AppCompatActivity() {
             CarScreen(
                 model,
                 photo = model.photo?.let { carDrawable(color) },
-                Modifier.at(0, 255, Home.CAR, 380),
+                plate = plate,
+                speedKmh = canSpeed ?: speed,
+                // Only a live detector frame can raise a warning; no frame, no row.
+                warning = DetectionBus.latest?.warnings
+                    ?.maxByOrNull { it.level.ordinal }
+                    ?.takeIf { it.level != WarnLevel.NONE },
+                onEditPlate = onEditPlate,
+                modifier = Modifier.at(0, 255, Home.CAR, 380),
             )
 
             // Model picker and the 360 on/off chip, centred under the car.
@@ -802,14 +814,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // The plate: long-press opens the name/plate editor.
-            Text(
-                plate, color = Home.plateText, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                maxLines = 1, textAlign = TextAlign.Center,
-                modifier = Modifier.at(0, 668, Home.CAR, 30)
-                    .combinedClickable(onClick = {}, onLongClick = onEditPlate)
-                    .semantics { contentDescription = "biển tên xe" },
-            )
+            // The plate now rides on the car screen itself (see CarScreen), above the lane lines.
         }
     }
 
@@ -1807,40 +1812,95 @@ private fun DrawScope.nextGlyph(color: Color) {
     )
 }
 
+/** Fraction of the car box the photograph fills: half, so the car sits between the lane lines. */
+private const val CAR_PHOTO_SCALE = 0.5f
+
 /**
  * The car screen inside a 480x380 box: two lane lines converging toward the top, then the model.
  * A model with a photograph (VF3) shows it scaled to fit — no stretch, no square backing; a model
  * without one (VF5) is drawn as vectors. Lane lines are shared by both. Absolute pixels are safe
  * because the panel is fixed at density 160, so 1 px = 1 dp.
+ *
+ * The photograph is drawn at [CAR_PHOTO_SCALE] of the box, centred: 393x380 px at full box size
+ * reads as a billboard in a 480x380 pane, half of that sits between the lane lines. The room that
+ * leaves above and below the car carries the plate, the speed and the lane state — all three bound
+ * to sources the pane already has, and the lane colour comes from the same geometry that draws the
+ * lines.
  */
 @Composable
-private fun CarScreen(model: CarModel, photo: Int?, modifier: Modifier) {
+private fun CarScreen(
+    model: CarModel,
+    photo: Int?,
+    plate: String,
+    speedKmh: Int?,
+    warning: Warning?,
+    onEditPlate: () -> Unit,
+    modifier: Modifier,
+) {
+    val mid = CAR_BOX_H / 2f
+    // The car sits centred in the box, so its own row is the box's middle row.
+    val state = laneStatus(
+        carCx = CAR_BOX_W / 2f,
+        laneLeft = laneX(mid),
+        laneRight = laneX(mid, LANE_RIGHT_BOTTOM, LANE_RIGHT_TOP),
+        carW = CAR_BOX_H * CAR_PHOTO_SCALE * VF3_ASPECT,
+    )
     Box(modifier) {
         Canvas(Modifier.fillMaxSize()) {
-            lane(bottomX = 52f, topX = 150f)
-            lane(bottomX = 428f, topX = 330f)
+            lane(LANE_LEFT_BOTTOM, LANE_LEFT_TOP, state.color)
+            lane(LANE_RIGHT_BOTTOM, LANE_RIGHT_TOP, state.color)
         }
+        // The model first, so the rows above and below it stay readable.
         if (photo != null) {
             Image(
                 painterResource(photo),
                 contentDescription = "xe ${model.label}",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize(CAR_PHOTO_SCALE).align(Alignment.Center),
             )
         } else {
+            // Half size about the box centre, so the vector keeps its proportions and its place.
             Canvas(Modifier.fillMaxSize()) {
-                drawCar(model, cx = 240f, top = 30f, bottom = 30f + model.length)
+                scale(CAR_PHOTO_SCALE, CAR_PHOTO_SCALE, pivot = center) {
+                    drawCar(model, cx = 240f, top = 30f, bottom = 30f + model.length)
+                }
             }
+        }
+        // The plate on top, at 34sp so it reads from the driver's seat; long-press still edits it.
+        Text(
+            plate, color = Home.plateText, fontSize = 38.sp, fontWeight = FontWeight.Bold,
+            maxLines = 1, textAlign = TextAlign.Center,
+            modifier = Modifier.offset(0.dp, 0.dp).size(Home.CAR.dp, 44.dp)
+                .combinedClickable(onClick = {}, onLongClick = onEditPlate)
+                .semantics { contentDescription = "biển tên xe" },
+        )
+        // Speed straight from the pane's own source; a dash when neither CAN nor GPS answers.
+        Text(
+            "${speedKmh?.toString() ?: DASH} Km/h", color = Home.fg, fontSize = 34.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center,
+            modifier = Modifier.offset(0.dp, 46.dp).size(Home.CAR.dp, 36.dp),
+        )
+        Text(
+            state.text, color = state.color, fontSize = 32.sp, fontWeight = FontWeight.Bold,
+            maxLines = 1, textAlign = TextAlign.Center,
+            modifier = Modifier.offset(0.dp, 294.dp).size(Home.CAR.dp, 36.dp),
+        )
+        if (warning != null) {
+            Text(
+                warning.label, color = Color(OverlayRenderer.colorFor(warning.level)),
+                fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                textAlign = TextAlign.Center, modifier = Modifier.offset(0.dp, 332.dp).size(Home.CAR.dp, 32.dp),
+            )
         }
     }
 }
 
-/** One lane line: a wide soft stroke under a thin bright core, so it reads as an edge, not a bar. */
-private fun DrawScope.lane(bottomX: Float, topX: Float) {
-    val bottom = Offset(bottomX, 372f)
-    val top = Offset(topX, 20f)
-    drawLine(Color(0x332E6FA8), bottom, top, 7f)
-    drawLine(Color(0xFF3E82C4), bottom, top, 2.5f)
+/** One lane line: a wide soft stroke under a thin bright core, coloured by the lane state. */
+private fun DrawScope.lane(bottomX: Float, topX: Float, color: Color) {
+    val bottom = Offset(bottomX, LANE_BOTTOM_Y)
+    val top = Offset(topX, LANE_TOP_Y)
+    drawLine(color.copy(alpha = 0.2f), bottom, top, 7f)
+    drawLine(color, bottom, top, 2.5f)
 }
 
 /**

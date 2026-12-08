@@ -71,4 +71,32 @@ class CarLayoutTest {
         assertEquals(CarColor.YELLOW, carColor("no-such-colour"))
         assertEquals(CarColor.YELLOW, carColor(""))
     }
+
+    @Test
+    fun laneStatusFollowsTheGaps() {
+        // The car the pane draws: 196.5 px wide, centred in the box, lanes where laneX puts them.
+        val mid = CAR_BOX_H / 2f
+        val left = laneX(mid)
+        val right = laneX(mid, LANE_RIGHT_BOTTOM, LANE_RIGHT_TOP)
+        val carW = CAR_BOX_H * 0.5f * VF3_ASPECT
+        assertEquals(LaneState.HOLDING, laneStatus(CAR_BOX_W / 2f, left, right, carW))
+
+        // Same lanes, body pushed onto each line: 30 px left is over the left line, not the right.
+        assertEquals(LaneState.OVER_LEFT, laneStatus(CAR_BOX_W / 2f - 55f, left, right, carW))
+        assertEquals(LaneState.OVER_RIGHT, laneStatus(CAR_BOX_W / 2f + 55f, left, right, carW))
+        // Touching without crossing, and past the line.
+        assertEquals(LaneState.NEAR_LEFT, laneStatus(CAR_BOX_W / 2f - 35f, left, right, carW))
+        assertEquals(LaneState.NEAR_RIGHT, laneStatus(CAR_BOX_W / 2f + 35f, left, right, carW))
+        assertEquals(LaneState.DEEP_LEFT, laneStatus(CAR_BOX_W / 2f - 80f, left, right, carW))
+        assertEquals(LaneState.DEEP_RIGHT, laneStatus(CAR_BOX_W / 2f + 80f, left, right, carW))
+    }
+
+    @Test
+    fun laneLinesAreStraightFromBottomToHorizon() {
+        // The status and the drawing share this interpolation, so pin its ends and its midpoint.
+        assertEquals(LANE_LEFT_BOTTOM, laneX(LANE_BOTTOM_Y), 0.01f)
+        assertEquals(LANE_LEFT_TOP, laneX(LANE_TOP_Y), 0.01f)
+        assertEquals(101f, laneX(LANE_BOTTOM_Y - 176f), 1f)
+        assertTrue("the corridor narrows toward the top", laneX(100f) > laneX(300f))
+    }
 }
