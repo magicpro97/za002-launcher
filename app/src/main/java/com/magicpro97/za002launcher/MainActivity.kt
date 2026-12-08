@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher
 
 import android.Manifest
+import android.app.ActivityOptions
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -8,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.location.Location
 import android.location.LocationManager
@@ -155,6 +157,9 @@ internal object Home {
     const val CAR = 480
     const val COL = 464
 
+    /** The full panel height; the pane runs edge to edge, y = 0..[H]. */
+    const val H = 720
+
     /** Status strip above the light app card, inside the grid pane. */
     const val STATUS = 60
     const val CARD_INSET = 4
@@ -247,6 +252,9 @@ class MainActivity : AppCompatActivity() {
 
     /** The tile whose app is running inside the grid pane, null when the grid itself is shown. */
     private var hostedTile by mutableStateOf<AppEntry?>(null)
+
+    /** The freeform hint is said once per launch of the launcher, not on every tap. */
+    private var warnedFreeform = false
 
     private val carSignals by lazy { CarSignals(this) }
 
@@ -589,7 +597,7 @@ class MainActivity : AppCompatActivity() {
             hosted?.component?.let { component ->
                 AppPane(
                     component = component,
-                    modifier = Modifier.at(0, 0, Home.GRID, 720).pane("app-pane"),
+                    modifier = Modifier.at(0, 0, Home.GRID, Home.H).pane("app-pane"),
                     onExit = onExitPane,
                 )
             }
@@ -1224,16 +1232,72 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * A grid tile runs its app inside the grid pane: the pane hosts it, the launcher never opens a
-     * full-screen activity over the home. Tiles whose app is not installed are dropped when the grid
-     * is built, so a component is always present; the toast is only a safety net.
+     * A grid tile runs its app inside the grid pane, in this order:
+     *
+     * 1. the platform's [AppHost] (ActivityView) - works on a unit where the launcher holds system
+     *    privileges, and is the only path that lets the launcher draw over the app;
+     * 2. a freeform window placed exactly on the pane - works on any unit with
+     *    `enable_freeform_support`, no permission needed, but the system draws the window, so the
+     *    launcher cannot clip or cover it;
+     * 3. full-screen, as before, when freeform is off (with one toast saying how to turn it on).
+     *
+     * Tiles whose app is not installed are dropped when the grid is built, so a component is almost
+     * always present; the toast is only a safety net.
      */
     private fun openTile(entry: AppEntry) {
-        if (entry.component == null) {
+        val component = entry.component
+        if (component == null) {
             toast("Chưa cài ${entry.label}")
             return
         }
-        hostedTile = entry
+        when {
+            paneRefusal() == null -> hostedTile = entry
+            freeformEnabled() -> launchInPane(component)
+            else -> {
+                if (!warnedFreeform) {
+                    warnedFreeform = true
+                    toast("Bật freeform để app chạy trong pane")
+                }
+                launch(component)
+            }
+        }
+    }
+
+    /** Freeform is a global switch the owner turns on over adb (tools/car-freeform.sh). */
+    private fun freeformEnabled(): Boolean = runCatching {
+        Settings.Global.getInt(contentResolver, "enable_freeform_support", 0) != 0
+    }.getOrDefault(false)
+
+    /**
+     * Opens [component] as a freeform window on the grid pane's own rect. The window is drawn and
+     * positioned by the system, so its bounds are a one-shot hint: change the pane and the app has
+     * to be opened again.
+     *
+     * `setLaunchBounds` alone is not enough - a launch that does not name a windowing mode lands in
+     * the fullscreen root task, bounds and all ignored (measured: Chrome came up 0,0-1600,720).
+     * `setLaunchWindowingMode` is @hide, not @SystemApi, so it is reached by reflection like
+     * ActivityView; if a build ever drops it, the launch still happens, just full-screen.
+     */
+    private fun launchInPane(component: ComponentName) {
+        val options = ActivityOptions.makeBasic().apply {
+            setLaunchBounds(paneBounds(resources.displayMetrics.density))
+            runCatching {
+                javaClass.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
+                    .invoke(this, 5) // WindowConfiguration.WINDOWING_MODE_FREEFORM
+            }.onFailure { Log.w(CAR_LOG, "no freeform windowing mode: $it") }
+        }.toBundle()
+        try {
+            startActivity(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setComponent(component)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                options,
+            )
+        } catch (e: ActivityNotFoundException) {
+            toast("Không mở được ${component.packageName}")
+        } catch (e: SecurityException) {
+            toast("Không có quyền mở ${component.packageName}")
+        }
     }
 
     private fun launch(component: ComponentName) {

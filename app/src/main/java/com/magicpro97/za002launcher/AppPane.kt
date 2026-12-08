@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.util.Log
 import android.view.View
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.lang.reflect.Proxy
+import kotlin.math.roundToInt
 
 /**
  * One app running inside the launcher pane.
@@ -78,7 +80,7 @@ internal sealed interface PaneState {
  * later inside the framework's surface callback.
  */
 internal fun Context.startAppHost(component: ComponentName): PaneState {
-    blockedReason()?.let { reason ->
+    paneRefusal()?.let { reason ->
         Log.w(CAR_LOG, "app pane unavailable: $reason")
         return PaneState.Refused(reason)
     }
@@ -114,12 +116,24 @@ internal fun Context.startAppHost(component: ComponentName): PaneState {
 }
 
 /**
- * The permission gate ActivityView hits when it creates its display: DisplayManager refuses a
- * projection-less public virtual display to an app without CAPTURE_VIDEO_OUTPUT, and the throw
- * happens inside a surface callback the app cannot catch. Probing it here returns that exception as
- * a value instead.
+ * Why this app cannot host another app in [AppPane], or null when it can. Two gates:
+ *
+ * - the platform class: `android.app.ActivityView` is @SystemApi, and some images (the API 36
+ *   emulator) do not ship it at all;
+ * - the permission gate it hits when it creates its display: DisplayManager refuses a
+ *   projection-less public virtual display to an app without CAPTURE_VIDEO_OUTPUT, and that throw
+ *   happens inside a surface callback the app cannot catch, so it is probed here as a value.
  */
-private fun Context.blockedReason(): String? = try {
+internal fun Context.paneRefusal(): String? {
+    try {
+        Class.forName("android.app.ActivityView")
+    } catch (e: Throwable) {
+        return "${e.javaClass.name}: ${e.message}"
+    }
+    return probeRefusal()
+}
+
+private fun Context.probeRefusal(): String? = try {
     val manager = getSystemService(DisplayManager::class.java)
     when {
         manager == null -> "no DisplayManager"
@@ -136,6 +150,26 @@ private fun Context.blockedReason(): String? = try {
 } catch (e: Throwable) {
     "${e.javaClass.name}: ${e.message}"
 }
+
+/**
+ * The grid pane in physical pixels, for a freeform launch. [Home] geometry is in dp at the panel's
+ * density (160 on the unit), and `setLaunchBounds` wants real pixels, so scale by the running
+ * display's density rather than assuming the unit's.
+ *
+ * x from the rail's right edge to the grid's, y over the whole panel height: the same rect the
+ * Compose pane occupies, so the window lands exactly on the empty column and the rail/chrome stay
+ * visible around it.
+ */
+internal fun paneEdges(density: Float): IntArray = intArrayOf(
+    (Home.RAIL * density).roundToInt(),
+    0,
+    ((Home.RAIL + Home.GRID) * density).roundToInt(),
+    (Home.H * density).roundToInt(),
+)
+
+/** [paneEdges] as the Rect `setLaunchBounds` takes. */
+internal fun paneBounds(density: Float): Rect =
+    paneEdges(density).let { Rect(it[0], it[1], it[2], it[3]) }
 
 /**
  * A pane-sized window onto another app. Compose draws nothing here when the platform refuses; it

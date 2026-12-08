@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- A grid tile's app now really runs over the grid pane: `openTile` keeps the embedded
+  `ActivityView` as route 1, opens the app as a **freeform window on the pane's own rect**
+  (`ActivityOptions.setLaunchBounds(paneBounds(density))` + hidden `setLaunchWindowingMode(5)`) as
+  route 2, and only falls back to full screen - with one toast - when the global
+  `enable_freeform_support` is off. No new permission, no `sharedUserId`, manifest untouched;
+  `tools/car-freeform.sh` turns the two global settings on over adb. Measured on emulator-5554
+  (1600x720, density 160): `mode=freeform`, `mBounds=Rect(96, 0 - 560, 720)` = rail 96 → rail+grid
+  560, and a swipe inside the window changed 98,031 pixels inside x 96..560 and 0 outside, so the
+  app takes touch and the launcher around it does not. Evidence: `docs/pane-freeform.png`,
+  `docs/pane-freeform-touch.png`, `docs/pane-freeform-dumpsys.txt`; mechanism and limits in
+  `docs/pane-freeform.md`. 44 unit tests green (2 new for `paneEdges`).
+
 - The owner can repaint the VF3: five 14dp dots under the model chips (yellow, white, black, red,
   blue, ~10dp apart, selected one ringed white) swap the centre-pane render instantly, and the pick
   is kept in `SharedPreferences` (`car`, key `car_color`) so a restart opens on it. All five
