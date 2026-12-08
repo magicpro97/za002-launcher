@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Street address now comes from VietMap reverse geocoding (`maps.vietmap.vn/api/reverse/v3`), with
+  Nominatim kept as the fallback on non-2xx, timeout, empty body or a blank `display`. `display` is
+  tidied into one line by starting each `boundaries[].full_name` on a new `, ` part. The key is read
+  from `local.properties` (`vietmap.apikey`) into `BuildConfig.VIETMAP_APIKEY`; a missing key compiles
+  to an empty field and silently keeps the Nominatim path. The ~100 m grid cache and the 1 req/s
+  pacing stay, keyed per provider (`vietmap:<cell>` / `nominatim:<cell>`); 5 s per request, ~6 s per
+  refresh, off the main thread. `:app:testDebugUnitTest` 63 tests / 12 suites / 0 failures (59 / 12
+  before), arm64 `app-release.apk` 9,292,737 B, sha256
+  `4a5e717da49c02ac4e82b653138c826a64d165d94aa30467809a81d3612c5f88`. Emulator evidence:
+  `docs/address-vietmap.md`, `docs/address-vietmap-emulator.png` (VietMap street),
+  `docs/address-vietmap-fallback-emulator.png` (key removed → Nominatim).
+
 - Integration APK for the car, now with the freeform slot route (item 15: pane-freeform `a9815e3`
   merged into integration as `b507dd0`): arm64 `app-release.apk` 9,292,737 B, sha256
   `8ea94aa54d851ad1368f57f75010b8c5aa9b945b6f9fdb85794a5b8ab21bdd12`, `:app:testDebugUnitTest`
