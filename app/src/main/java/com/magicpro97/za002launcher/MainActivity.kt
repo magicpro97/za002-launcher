@@ -267,6 +267,8 @@ class MainActivity : AppCompatActivity() {
     private var hostedTile by mutableStateOf<AppEntry?>(null)
 
     private val carSignals by lazy { CarSignals(this) }
+    private val media by lazy { MediaWatcher(this) }
+    private val address by lazy { AddressProvider(this) }
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -295,6 +297,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         carSignals.start()
+        logPipCapability(this)
 
         setContent {
             // The weather card needs a coarse fix; the system dialog is asked for once, here.
@@ -324,6 +327,8 @@ class MainActivity : AppCompatActivity() {
             val selectedImported = importedModels.firstOrNull { it.id == carModelId }
             val baseModel = carModel(carModelId)
             val carPaint = carColor(carColorId)
+            val mediaNow by media.now.collectAsState()
+            val addressText by address.address.collectAsState()
             Screen(
                 now = now,
                 weather = weather,
@@ -339,6 +344,8 @@ class MainActivity : AppCompatActivity() {
                 importedFile = selectedImported?.let { importedFile(modelsDir(), it) },
                 selectedModelId = carModelId,
                 importedModels = importedModels,
+                mediaNow = mediaNow,
+                address = addressText,
                 plate = plate,
                 showBubble = showBubble,
                 bubbleX = bubbleX,
@@ -351,6 +358,7 @@ class MainActivity : AppCompatActivity() {
                 onTile = ::openTile,
                 onMedia = ::mediaKey,
                 onVolume = ::volume,
+                onGrantMedia = ::openNotificationSettings,
                 onToggleMedia = ::toggleMedia,
                 onToggleCalendar = ::toggleCalendar,
                 onModel = ::selectModel,
@@ -374,6 +382,20 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         applyStatusBar()
+    }
+
+    // The media grant is asked for on the system screen; re-check on return, and never hold the
+    // location listener or the session callbacks while the home is not visible.
+    override fun onStart() {
+        super.onStart()
+        media.start()
+        address.start()
+    }
+
+    override fun onStop() {
+        media.stop()
+        address.stop()
+        super.onStop()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -423,6 +445,8 @@ class MainActivity : AppCompatActivity() {
         battery: Int?,
         canSpeed: Int?,
         gear: String?,
+        mediaNow: NowPlaying,
+        address: String?,
         carModel: CarModel,
         carColor: CarColor,
         modelPhoto: Int?,
@@ -442,6 +466,7 @@ class MainActivity : AppCompatActivity() {
         onTile: (AppEntry) -> Unit,
         onMedia: (Int) -> Unit,
         onVolume: (Int) -> Unit,
+        onGrantMedia: () -> Unit,
         onToggleMedia: () -> Unit,
         onToggleCalendar: () -> Unit,
         onModel: (String) -> Unit,
@@ -469,6 +494,7 @@ class MainActivity : AppCompatActivity() {
                     battery,
                     canSpeed,
                     gear,
+                    address,
                     carModel,
                     carColor,
                     modelPhoto,
@@ -487,7 +513,8 @@ class MainActivity : AppCompatActivity() {
                     modifier = Modifier.width(Home.CAR.dp).fillMaxHeight().pane("car-status"),
                 )
                 WidgetColumn(
-                    now, weather, onMedia, showMedia, showCalendar, onToggleMedia, onToggleCalendar,
+                    now, weather, mediaNow, onMedia, onGrantMedia, showMedia, showCalendar,
+                    onToggleMedia, onToggleCalendar,
                     Modifier.width(Home.COL.dp).fillMaxHeight().pane("widgets"),
                 )
                 RightRail(onRail, onVolume, Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-right"))
@@ -713,6 +740,7 @@ class MainActivity : AppCompatActivity() {
         battery: Int?,
         canSpeed: Int?,
         gear: String?,
+        address: String?,
         model: CarModel,
         color: CarColor,
         modelPhoto: Int?,
@@ -894,6 +922,13 @@ class MainActivity : AppCompatActivity() {
             }
 
             // The plate now rides on the car screen itself (see CarScreen), above the lane lines.
+            // Current street address, from GPS + Nominatim; a dash until a fix and a cached or
+            // fetched name exist, so a moving car never shows the previous cell's street.
+            Text(
+                address ?: DASH, color = Home.dim, fontSize = 16.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                modifier = Modifier.at(0, 668, Home.CAR, 24),
+            )
         }
     }
 
@@ -1034,7 +1069,9 @@ class MainActivity : AppCompatActivity() {
     private fun WidgetColumn(
         now: Now,
         weather: Weather?,
+        mediaNow: NowPlaying,
         onMedia: (Int) -> Unit,
+        onGrantMedia: () -> Unit,
         showMedia: Boolean,
         showCalendar: Boolean,
         onToggleMedia: () -> Unit,
@@ -1047,7 +1084,12 @@ class MainActivity : AppCompatActivity() {
             Column(Modifier.fillMaxSize()) {
                 ClockCard(now, weather, Modifier.fillMaxWidth().height(heights.clock.dp).pane("card-time"))
                 if (showMedia) {
-                    MediaCard(onMedia, Modifier.fillMaxWidth().height(heights.media.dp).pane("card-media"))
+                    MediaCard(
+                        mediaNow,
+                        onMedia,
+                        onGrantMedia,
+                        Modifier.fillMaxWidth().height(heights.media.dp).pane("card-media"),
+                    )
                 }
                 if (showCalendar) {
                     CalendarCard(
@@ -1136,25 +1178,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * BaseMediaCard's controls as the screenshot draws them, and the three buttons dispatch media
-     * keys through AudioManager like BaseMediaCard does, so the vendor player reacts without us
-     * reading its session.
-     *
-     * ponytail: a track title needs MediaSessionManager plus a notification-listener grant the
-     * owner will not give, so the card says "Chưa có nhạc" instead of "--"; swap in
-     * getActiveSessions(ComponentName(this, MediaListener::class.java)) once that grant exists.
+     * The active MediaSession's app and track, with TransportControls on the three buttons. Without
+     * the notification-listener grant the card offers the one screen that grants it and prints
+     * dashes; the buttons still fall back to AudioManager's media keys in [mediaKey].
      */
     @Composable
-    private fun MediaCard(onMedia: (Int) -> Unit, modifier: Modifier) {
+    private fun MediaCard(
+        now: NowPlaying,
+        onMedia: (Int) -> Unit,
+        onGrant: () -> Unit,
+        modifier: Modifier,
+    ) {
         Box(modifier) {
             Text(
-                "Music", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
-                maxLines = 1, modifier = Modifier.at(26, 20, 200, 28),
+                now.app ?: DASH, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.at(26, 20, 340, 28),
             )
             Text(
-                "Chưa có nhạc", color = Home.dim, fontSize = 18.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.at(26, 58, 300, 24),
+                now.title ?: DASH, color = Home.dim, fontSize = 18.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.at(26, 58, 400, 24),
             )
+            if (now.needsGrant) {
+                Text(
+                    "Cấp quyền đọc nhạc", color = Home.plateText, fontSize = 13.sp,
+                    maxLines = 1, modifier = Modifier.at(26, 86, 240, 18)
+                        .clickable(onClick = onGrant)
+                        .semantics { contentDescription = "mở cài đặt quyền đọc nhạc" },
+                )
+            }
             MediaButton(Modifier.at(46, 108, 29, 29), onMedia, KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
                 prevGlyph(Color.White)
             }
@@ -1286,9 +1337,20 @@ class MainActivity : AppCompatActivity() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     private fun mediaKey(code: Int) {
+        // A live session takes the key through TransportControls; without one, the stock dispatch.
+        if (media.control(code)) return
         val am = getSystemService(AudioManager::class.java) ?: return
         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+    }
+
+    /** The system screen where the owner grants notification access (the media-session grant). */
+    private fun openNotificationSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        } catch (e: ActivityNotFoundException) {
+            toast("Không mở được cài đặt quyền đọc nhạc")
+        }
     }
 
     /** Utils.startNavigation: prefer the Amap auto, then any map app. */
@@ -1550,6 +1612,8 @@ class MainActivity : AppCompatActivity() {
             battery = 88,
             canSpeed = 0,
             gear = "P",
+            mediaNow = NowPlaying(app = "YouTube Music", title = "Bài hát mẫu", playing = true),
+            address = "Đường Bạch Đằng, Hải Châu, Đà Nẵng",
             carModel = CAR_MODELS.first(),
             carColor = CarColor.YELLOW,
             modelPhoto = carModel("vf3").photo?.let { carDrawable(CarColor.YELLOW) },
@@ -1569,6 +1633,7 @@ class MainActivity : AppCompatActivity() {
             onTile = {},
             onMedia = {},
             onVolume = {},
+            onGrantMedia = {},
             onToggleMedia = {},
             onToggleCalendar = {},
             onModel = {},
@@ -2050,7 +2115,7 @@ private fun CarScreen(
         )
         // Speed straight from the pane's own source; a dash when neither CAN nor GPS answers.
         Text(
-            "${speedKmh?.toString() ?: DASH} Km/h", color = Home.fg, fontSize = 34.sp,
+            speedText(speedKmh), color = Home.fg, fontSize = 34.sp,
             fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center,
             modifier = Modifier.offset(0.dp, 46.dp).size(Home.CAR.dp, 36.dp),
         )
