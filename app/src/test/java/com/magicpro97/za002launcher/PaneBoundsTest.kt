@@ -25,15 +25,15 @@ class PaneBoundsTest {
     }
 
     /**
-     * The long-press windows: two equal columns in the 1040 px right of the grid (1600 - 96 - 464),
-     * 520 each, so the launcher keeps its full grid and both apps still fit side by side.
+     * The windows: two equal columns inside the 464 px widget column right of the car pane, 232
+     * each, so the launcher, the car pane and the right rail all stay visible beside the apps.
      */
     @Test
-    fun windowsSitSideBySideRightOfTheGrid() {
-        assertArrayEquals(intArrayOf(560, 0, 1080, 720), slotEdges(0, 1f))
-        assertArrayEquals(intArrayOf(1080, 0, 1600, 720), slotEdges(1, 1f))
-        // Last edge is the panel width and no slot overlaps the grid pane.
-        assertArrayEquals(intArrayOf(1120, 0, 2160, 1440), slotEdges(0, 2f))
-        assertArrayEquals(intArrayOf(2160, 0, 3200, 1440), slotEdges(1, 2f))
+    fun windowsSitSideBySideRightOfTheCarPane() {
+        assertArrayEquals(intArrayOf(1040, 0, 1272, 720), slotEdges(0, 1f))
+        assertArrayEquals(intArrayOf(1272, 0, 1504, 720), slotEdges(1, 1f))
+        // Same rects at density 2: they scale with the running display, not with the unit's own dp.
+        assertArrayEquals(intArrayOf(2080, 0, 2544, 1440), slotEdges(0, 2f))
+        assertArrayEquals(intArrayOf(2544, 0, 3008, 1440), slotEdges(1, 2f))
     }
 }

@@ -41,13 +41,6 @@ class AddressTest {
     }
 
     @Test
-    fun speedTextIsEmptyRatherThanADash() {
-        assertEquals("0 Km/h", speedText(0))
-        assertEquals("88 Km/h", speedText(88))
-        assertEquals("", speedText(null))
-    }
-
-    @Test
     fun sessionPickPrefersThePlayingOne() {
         assertNull(pickSession(emptyList()))
         val only = SessionInfo(0, "Spotify", "Track", playing = false, lastActive = 5)
@@ -321,8 +314,9 @@ class AddressTest {
     }
 
     @Test
-    fun speedLimitLineIsEmptyRatherThanADash() {
-        assertEquals("Giới hạn 50", speedLimitText(50))
-        assertEquals("", speedLimitText(null))
+    fun signArtCoversOnlyTheBundledSpeeds() {
+        assertEquals(R.drawable.p127_30, p127Drawable(30))
+        assertEquals(null, p127Drawable(35))
+        assertEquals(null, p127Drawable(null))
     }
 }

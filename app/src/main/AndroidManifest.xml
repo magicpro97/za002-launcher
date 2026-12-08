@@ -12,6 +12,9 @@
     <!-- Detection pane mirrors the screen (the stock 360 view) instead of opening the camera. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- Freeform: the launcher flips enable_freeform_support itself (system uid only; a normal
+         install is refused and falls back to a full-screen launch). -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
 
     <application
         android:allowBackup="false"

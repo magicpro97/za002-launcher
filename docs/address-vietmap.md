@@ -142,10 +142,12 @@ error, so it just falls through.
    has not been granted Speed Limit yet, so one toast says `Goong chưa bật Speed Limit` (per-message
    gate, 60 s) and the chain ends at "no number".
 
-When nothing returns a number the pane **draws nothing**: the limit row and the address line render
-an empty string instead of `—`, so the reserved row keeps the layout still and no dash is drawn. The
-same rule covers the 96sp GPS speed tile: `SpeedHold` keeps the last reading for 10 s, then the tile
-is blank.
+When a source returns a number the pane draws the Vietnamese **P.127 sign** for it, 104 dp high, in
+the scrollable row above the car (`SignRow` in `MainActivity.kt`; artwork and licences in
+`docs/road-signs.md`). When nothing returns a number the row has no limit sign at all and the address
+line renders an empty string instead of `—` — no dash anywhere, and the car keeps its place so
+nothing jumps. The same rule covers the 96sp GPS speed tile: `SpeedHold` keeps the last reading for
+10 s, then the tile is blank.
 
 A provider's own 4xx/5xx does not toast. One `Chưa lấy được giới hạn tốc độ` toast (60 s gate) is
 raised only when **every** source failed outright — no source answered 2xx. Goong's 401/403 keeps its

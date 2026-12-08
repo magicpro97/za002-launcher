@@ -60,11 +60,32 @@ internal fun carModel(id: String): CarModel = CAR_MODELS.firstOrNull { it.id == 
 internal fun sanitizePlate(raw: String): String =
     raw.replace('\n', ' ').replace('\r', ' ').trim().take(PLATE_MAX).ifEmpty { DEFAULT_PLATE }
 
-/** The pane's speed line; empty when no source answered, so the pane draws nothing, not a dash. */
-internal fun speedText(kmh: Int?): String = kmh?.let { "$it Km/h" } ?: ""
+/**
+ * One sign in the row above the car: the bundled P.127 artwork, or the number to draw when the set
+ * carries no art for that speed. [label] is the content description.
+ */
+internal data class CarSign(val art: Int? = null, val kmh: Int? = null, val label: String)
 
-/** The posted limit, empty while no source has a number — the row keeps its height, no glyph. */
-internal fun speedLimitText(kmh: Int?): String = kmh?.let { "Giới hạn $it" } ?: ""
+/**
+ * The bundled P.127 sign for a posted speed, null when no source answered or the set carries no art
+ * for that value (35, 55 …) — those draw the same disc in Compose instead.
+ */
+internal fun p127Drawable(kmh: Int?): Int? = when (kmh) {
+    5 -> R.drawable.p127_5
+    20 -> R.drawable.p127_20
+    30 -> R.drawable.p127_30
+    40 -> R.drawable.p127_40
+    45 -> R.drawable.p127_45
+    50 -> R.drawable.p127_50
+    60 -> R.drawable.p127_60
+    70 -> R.drawable.p127_70
+    80 -> R.drawable.p127_80
+    90 -> R.drawable.p127_90
+    100 -> R.drawable.p127_100
+    110 -> R.drawable.p127_110
+    120 -> R.drawable.p127_120
+    else -> null
+}
 
 /** Keep the draggable 360 bubble fully on the panel: clamp its top-left corner to the bounds. */
 internal fun clampBubble(

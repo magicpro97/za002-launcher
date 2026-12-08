@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- The posted limit is now a **real Vietnamese P.127 sign**, not a line of text: `SignRow` above the
+  car draws the bundled 330×330 PNG for the number a source returned (104 dp) and throws away the
+  small "Giới hạn 30" line — 30 on a 20 sp row was unreadable from the driver's seat. Speeds the
+  artwork set does not carry (35, 55 …) draw the same disc in Compose; no number draws nothing, and
+  the row scrolls sideways when more signs arrive instead of wrapping or shrinking. P.130, P.131a,
+  I.407a/b and W.203b are bundled for the same row (`docs/road-signs.md` has file ↔ Commons URL ↔
+  public-domain licence). Every `—`/`--` placeholder is gone from the pane — fan, AC set points,
+  gear, battery, weather, media rows, range slot — and the value is simply blank (fixed slots, so
+  nothing moves); the vendor `airFlow` field is labelled **Quạt** now that it is not mistaken for
+  outside wind. `-PfakeSignals=true` compiles a stand-in CAN feed (`BuildConfig.FAKE_SIGNALS`) so one
+  emulator shot shows every field with three signs; the release APK is built with it off
+  (`docs/fake-signals-emulator.png`, `docs/app-in-slot-emulator.png`). Freeform slots moved out from
+  under the car pane: they are the two halves of the widget column (1040–1272, 1272–1504), and a
+  plain tap now opens the app there — the launcher and the car pane stay visible. `freeformEnabled()`
+  flips `enable_freeform_support` itself (the write needs WRITE_SECURE_SETTINGS; a normal install
+  falls back to full screen with one toast), so the car no longer needs adb. Tests: 74 / 13 / 0
+  (`speedText` went with the old text row); arm64 `app-release.apk` 9,509,565 B, sha256
+  `7c0ec15888af4c7e7c3a7667092e8d5a6761cad5ae6f66c992311758aac9fbf9`.
+
 - Posted limit is no longer Goong-first: the chain is **TomTom → Valhalla → Goong**, first number
   wins. TomTom Snap to Roads runs when `local.properties` has `tomtom.apikey` (→
   `BuildConfig.TOMTOM_APIKEY`); it needs two points (one point is `400 INVALID_REQUEST`), so the

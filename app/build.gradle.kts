@@ -15,6 +15,8 @@ val localProps: Properties = Properties().apply {
 val vietmapApiKey: String = localProps.getProperty("vietmap.apikey", "").trim()
 val goongApiKey: String = localProps.getProperty("goong.apikey", "").trim()
 val tomtomApiKey: String = localProps.getProperty("tomtom.apikey", "").trim()
+// Screenshot-only stand-in for the CAN bus on an emulator: -PfakeSignals=true, off by default.
+val fakeSignals: Boolean = (project.findProperty("fakeSignals") as String?)?.toBoolean() ?: false
 
 android {
     namespace = "com.magicpro97.za002launcher"
@@ -30,6 +32,7 @@ android {
         buildConfigField("String", "VIETMAP_APIKEY", "\"$vietmapApiKey\"")
         buildConfigField("String", "GOONG_APIKEY", "\"$goongApiKey\"")
         buildConfigField("String", "TOMTOM_APIKEY", "\"$tomtomApiKey\"")
+        buildConfigField("boolean", "FAKE_SIGNALS", "$fakeSignals")
     }
 
     androidResources {

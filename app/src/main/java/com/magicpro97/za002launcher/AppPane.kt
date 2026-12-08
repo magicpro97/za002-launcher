@@ -177,9 +177,9 @@ internal fun paneBounds(density: Float): Rect =
  * Same density scaling as [paneEdges].
  */
 internal fun slotEdges(slot: Int, density: Float): IntArray = intArrayOf(
-    ((Home.RAIL + Home.GRID + slot * Home.SLOT) * density).roundToInt(),
+    ((Home.RAIL + Home.GRID + Home.CAR + slot * Home.SLOT) * density).roundToInt(),
     0,
-    ((Home.RAIL + Home.GRID + (slot + 1) * Home.SLOT) * density).roundToInt(),
+    ((Home.RAIL + Home.GRID + Home.CAR + (slot + 1) * Home.SLOT) * density).roundToInt(),
     (Home.H * density).roundToInt(),
 )
 

@@ -39,6 +39,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +54,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -125,9 +127,6 @@ import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
-/** What a value prints when the unit gives no verified reading. */
-private const val DASH = "\u2014"
-
 /**
  * One grid tile: a package, the component that launches it (null when it is only pinned, not
  * installed) and its icon when we have one.
@@ -177,10 +176,10 @@ internal object Home {
     /** The full panel height; the pane runs edge to edge, y = 0..[H]. */
     const val H = 720
 
-    /** Panel width. Right of the grid live [SLOTS] freeform windows, [SLOT] wide each. */
+    /** Panel width. Right of the car pane live [SLOTS] freeform windows, [SLOT] wide each. */
     const val W = 1600
     const val SLOTS = 2
-    const val SLOT = (W - RAIL - GRID) / SLOTS
+    const val SLOT = COL / SLOTS
 
     /** Status strip above the light app card, inside the grid pane. */
     const val STATUS = 60
@@ -343,14 +342,17 @@ class MainActivity : AppCompatActivity() {
             val mediaNow by media.now.collectAsState()
             val addressText by address.address.collectAsState()
             val speedLimit by address.speedLimit.collectAsState()
+            // ponytail: stand-in signals for the emulator screenshot build (-PfakeSignals=true); the
+            // release APK is compiled with FAKE_SIGNALS=false and reads the CAN bus instead.
+            val fake = BuildConfig.FAKE_SIGNALS
             Screen(
                 now = now,
                 weather = weather,
                 tiles = tiles,
-                climate = climate,
-                battery = battery,
-                canSpeed = canSpeed,
-                gear = gear,
+                climate = if (fake) FakeSignals.climate else climate,
+                battery = if (fake) FakeSignals.battery else battery,
+                canSpeed = if (fake) FakeSignals.speed else canSpeed,
+                gear = if (fake) FakeSignals.gear else gear,
                 carModel = baseModel,
                 carColor = carPaint,
                 modelPhoto = if (selectedImported == null) baseModel.photo?.let { carDrawable(carPaint) } else null,
@@ -359,8 +361,9 @@ class MainActivity : AppCompatActivity() {
                 selectedModelId = carModelId,
                 importedModels = importedModels,
                 mediaNow = mediaNow,
-                address = addressText,
-                speedLimit = speedLimit,
+                address = if (fake) FakeSignals.address else addressText,
+                speedLimit = if (fake) FakeSignals.speedLimit else speedLimit,
+                signs = if (fake) FakeSignals.signs else emptyList(),
                 plate = plate,
                 showBubble = showBubble,
                 bubbleX = bubbleX,
@@ -467,6 +470,7 @@ class MainActivity : AppCompatActivity() {
         mediaNow: NowPlaying,
         address: String?,
         speedLimit: Int?,
+        signs: List<CarSign>,
         carModel: CarModel,
         carColor: CarColor,
         modelPhoto: Int?,
@@ -517,6 +521,7 @@ class MainActivity : AppCompatActivity() {
                     gear,
                     address,
                     speedLimit,
+                    signs,
                     carModel,
                     carColor,
                     modelPhoto,
@@ -752,7 +757,7 @@ class MainActivity : AppCompatActivity() {
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.at(6, 20, 104, 20),
             )
             Text(
-                weather?.temp ?: "-- °C", color = Home.dim, fontSize = 16.sp, maxLines = 1,
+                weather?.temp ?: "", color = Home.dim, fontSize = 16.sp, maxLines = 1,
                 modifier = Modifier.at(114, 20, 68, 20),
             )
             Text(now.time, color = Home.fg, fontSize = 16.sp, maxLines = 1, modifier = Modifier.at(213, 20, 70, 20))
@@ -769,8 +774,8 @@ class MainActivity : AppCompatActivity() {
      * lines drawn as vectors, the plate and model chosen by the owner.
      *
      * ponytail: range, odometer and the red telltales have no source on this unit (they live inside
-     * AutoCan's own XZM_TMAS_Decoder and android.car does not exist here), so those slots print an
-     * em dash. Add a source here when one is found.
+     * AutoCan's own XZM_TMAS_Decoder and android.car does not exist here), so those slots draw
+     * nothing at all — no glyph, no dash. Add a source here when one is found.
      */
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
@@ -781,6 +786,7 @@ class MainActivity : AppCompatActivity() {
         gear: String?,
         address: String?,
         speedLimit: Int?,
+        signs: List<CarSign>,
         model: CarModel,
         color: CarColor,
         modelPhoto: Int?,
@@ -834,6 +840,10 @@ class MainActivity : AppCompatActivity() {
         val pickModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) onImportModel(uri)
         }
+        // One row of signs above the car: the posted limit first, then anything else a source has.
+        val signRow = listOfNotNull(
+            speedLimit?.let { CarSign(p127Drawable(it), it, "biển giới hạn $it km/h") },
+        ) + signs
 
         Box(modifier) {
             IconChip(40, 36, modifier = Modifier.at(8, 17, 40, 40)) { parkingGlyph(Home.red) }
@@ -846,8 +856,8 @@ class MainActivity : AppCompatActivity() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
             ) {
-                Text("L ${climate.leftTemp ?: DASH}", color = Home.fg, fontSize = 15.sp, maxLines = 1)
-                Text("R ${climate.rightTemp ?: DASH}", color = Home.fg, fontSize = 15.sp, maxLines = 1)
+                Text(climate.leftTemp?.let { "L $it" } ?: "", color = Home.fg, fontSize = 15.sp, maxLines = 1)
+                Text(climate.rightTemp?.let { "R $it" } ?: "", color = Home.fg, fontSize = 15.sp, maxLines = 1)
                 Text(
                     "AC",
                     color = if (climate.acOn == true) Home.green else Home.dim,
@@ -864,8 +874,9 @@ class MainActivity : AppCompatActivity() {
                 ) {
                     IconChip(24, 24) { fanGlyph(Color.White) }
                     Text(
-                        climate.fanLevel?.toString() ?: DASH,
+                        climate.fanLevel?.toString() ?: "",
                         color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center, modifier = Modifier.width(20.dp),
                     )
                 }
             }
@@ -885,20 +896,22 @@ class MainActivity : AppCompatActivity() {
                 "Km/h", color = Home.fg, fontSize = 26.sp, maxLines = 1, textAlign = TextAlign.Center,
                 modifier = Modifier.at(0, 166, Home.CAR, 32),
             )
+            // The posted limit is one of the signs in the row above the car (CarScreen).
             // Air path from the same AIR callback (the vendor's windMode code, 0..7), right of the unit.
             Text(
-                "Gió ${climate.airFlow?.toString() ?: DASH}", color = Home.dim, fontSize = 16.sp,
+                climate.airFlow?.let { "Quạt $it" } ?: "", color = Home.dim, fontSize = 16.sp,
                 maxLines = 1, textAlign = TextAlign.End, modifier = Modifier.at(330, 172, 140, 22),
             )
             // Gear, exactly where the reference prints its green letter (Util.setGear's own letters).
             Text(
-                gear ?: DASH, color = Home.green, fontSize = 50.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                gear ?: "", color = Home.green, fontSize = 50.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                 textAlign = TextAlign.Center, modifier = Modifier.at(0, 200, Home.CAR, 52),
             )
             Row(Modifier.at(298, 222, 172, 22), verticalAlignment = Alignment.CenterVertically) {
-                Text("$DASH Km", color = Home.fg, fontSize = 18.sp, maxLines = 1)
+                // No range source on this unit: the slot keeps its width so the battery stays put.
+                Spacer(Modifier.width(44.dp))
                 Spacer(Modifier.width(10.dp))
-                Text("${battery?.toString() ?: DASH}%", color = Home.fg, fontSize = 18.sp, maxLines = 1)
+                Text(battery?.let { "$it%" } ?: "", color = Home.fg, fontSize = 18.sp, maxLines = 1)
                 Spacer(Modifier.width(8.dp))
                 IconChip(44, 44, chipH = 22, iconH = 22) { batteryGlyph() }
             }
@@ -911,8 +924,7 @@ class MainActivity : AppCompatActivity() {
                 importedFile = importedFile,
                 vector = model,
                 plate = plate,
-                speedKmh = speed,
-                speedLimit = speedLimit,
+                signs = signRow,
                 // Only a live detector frame can raise a warning; no frame, no row.
                 warning = DetectionBus.latest?.warnings
                     ?.maxByOrNull { it.level.ordinal }
@@ -1181,7 +1193,7 @@ class MainActivity : AppCompatActivity() {
      * ponytail: values come from Open-Meteo over HTTPS, not the vendor's
      * com.hcn.common.WeatherInfo broadcast. City is picked from the unit's timezone (no location
      * permission); add a geo lookup when the real unit ships one. The last good reading is cached,
-     * so a failed fetch keeps showing numbers instead of returning to "--".
+     * so a failed fetch keeps showing numbers instead of going blank.
      */
     @Composable
     private fun ClockCard(now: Now, weather: Weather?, modifier: Modifier) {
@@ -1191,11 +1203,11 @@ class MainActivity : AppCompatActivity() {
                 maxLines = 1, modifier = Modifier.at(37, 14, 200, 40),
             )
             Text(
-                weather?.city ?: "--", color = Home.fg, fontSize = 20.sp, maxLines = 1,
+                weather?.city ?: "", color = Home.fg, fontSize = 20.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.at(34, 74, 120, 26),
             )
             Text(
-                weather?.sky ?: "--", color = Home.fg, fontSize = 20.sp, maxLines = 1,
+                weather?.sky ?: "", color = Home.fg, fontSize = 20.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.at(34, 118, 120, 30),
             )
             Canvas(Modifier.at(160, 112, 36, 37)) { sunCloudGlyph() }
@@ -1212,7 +1224,7 @@ class MainActivity : AppCompatActivity() {
         Box(Modifier.at(294, y - 6, 150, 30)) {
             Canvas(Modifier.at(0, 0, 26, 26)) { draw(tint) }
             Text(
-                value ?: "--", color = Home.dim, fontSize = 18.sp, maxLines = 1,
+                value ?: "", color = Home.dim, fontSize = 18.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.at(34, 3, 110, 24),
             )
         }
@@ -1220,8 +1232,8 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * The active MediaSession's app and track, with TransportControls on the three buttons. Without
-     * the notification-listener grant the card offers the one screen that grants it and prints
-     * dashes; the buttons still fall back to AudioManager's media keys in [mediaKey].
+     * the notification-listener grant the card offers the one screen that grants it and leaves the
+     * two text rows empty; the buttons still fall back to AudioManager's media keys in [mediaKey].
      */
     @Composable
     private fun MediaCard(
@@ -1232,11 +1244,11 @@ class MainActivity : AppCompatActivity() {
     ) {
         Box(modifier) {
             Text(
-                now.app ?: DASH, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                now.app ?: "", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.at(26, 20, 340, 28),
             )
             Text(
-                now.title ?: DASH, color = Home.dim, fontSize = 18.sp, maxLines = 1,
+                now.title ?: "", color = Home.dim, fontSize = 18.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.at(26, 58, 400, 24),
             )
             if (now.needsGrant) {
@@ -1482,7 +1494,7 @@ class MainActivity : AppCompatActivity() {
         }
         when {
             paneRefusal() == null -> hostedTile = entry
-            freeformAvailable() -> launchInPane(component, paneBounds(resources.displayMetrics.density))
+            freeformAvailable() -> launchInPane(component, slotBounds(slotFor(component), resources.displayMetrics.density))
             else -> {
                 if (!warnedFreeform) {
                     warnedFreeform = true
@@ -1491,6 +1503,21 @@ class MainActivity : AppCompatActivity() {
                 launch(component)
             }
         }
+    }
+
+    /**
+     * The slot [component] belongs in: the one it already owns (re-pressing raises that window),
+     * otherwise the first free slot, and when both are taken, slot 0 is replaced — no window close
+     * exists on this ROM, so a rule has to choose. Never two slots, one app.
+     */
+    private fun slotFor(component: ComponentName): Int {
+        val flat = component.flattenToString()
+        val prefs = windowPrefs()
+        val used = (0 until Home.SLOTS).map { prefs.getString(slotKey(it), null) }
+        val slot = used.indexOf(flat).takeIf { it >= 0 }
+            ?: used.indexOfFirst { it == null }.takeIf { it >= 0 } ?: 0
+        prefs.edit().putString(slotKey(slot), flat).apply()
+        return slot
     }
 
     /**
@@ -1514,19 +1541,21 @@ class MainActivity : AppCompatActivity() {
             launch(component)
             return
         }
-        val flat = component.flattenToString()
-        val prefs = windowPrefs()
-        val used = (0 until Home.SLOTS).map { prefs.getString(slotKey(it), null) }
-        // An app keeps the slot it already owns (re-pressing it only raises that window); otherwise
-        // the first free slot, and when both are taken, slot 0 is replaced. Never two slots, one app.
-        val slot = used.indexOf(flat).takeIf { it >= 0 }
-            ?: used.indexOfFirst { it == null }.takeIf { it >= 0 } ?: 0
-        prefs.edit().putString(slotKey(slot), flat).apply()
+        val slot = slotFor(component)
         launchInPane(component, slotBounds(slot, resources.displayMetrics.density))
     }
 
-    /** Freeform is a global switch the owner turns on over adb (tools/car-freeform.sh). */
+    /**
+     * Freeform is a global switch. The launcher shares android.uid.system, so it flips the switch
+     * itself (WRITE_SECURE_SETTINGS) instead of asking the owner for adb — the car has no adb.
+     *
+     * ponytail: runtime write, no recovery if a ROM drops freeform from config_freeformWindows; that
+     * case still reads back 0 and the caller falls back to a full-screen launch with one toast.
+     */
     private fun freeformEnabled(): Boolean = runCatching {
+        if (Settings.Global.getInt(contentResolver, "enable_freeform_support", 0) == 0) {
+            Settings.Global.putInt(contentResolver, "enable_freeform_support", 1)
+        }
         Settings.Global.getInt(contentResolver, "enable_freeform_support", 0) != 0
     }.getOrDefault(false)
 
@@ -1777,6 +1806,7 @@ class MainActivity : AppCompatActivity() {
             mediaNow = NowPlaying(app = "YouTube Music", title = "Bài hát mẫu", playing = true),
             address = "Đường Bạch Đằng, Hải Châu, Đà Nẵng",
             speedLimit = 50,
+            signs = emptyList(),
             carModel = CAR_MODELS.first(),
             carColor = CarColor.YELLOW,
             modelPhoto = carModel("vf3").photo?.let { carDrawable(CarColor.YELLOW) },
@@ -1808,6 +1838,24 @@ class MainActivity : AppCompatActivity() {
             onOpen360 = {},
             onImportModel = {},
             onDeleteModel = {},
+        )
+    }
+
+    /**
+     * ponytail: emulator-only stand-in for the CAN bus, compiled in with `-PfakeSignals=true` so one
+     * screenshot can show every field. The release APK has FAKE_SIGNALS=false and never reads this.
+     */
+    private object FakeSignals {
+        val climate = ClimateState(acOn = true, fanLevel = 3, airFlow = 2, leftTemp = "22", rightTemp = "24")
+        const val battery = 73
+        const val speed = 47
+        const val gear = "D"
+        const val address = "495 Nguyễn Khang, Phường Quan Hoa, Quận Cầu Giấy, Thành Phố Hà Nội"
+        // 47 is not in the bundled artwork set, so the limit sign is drawn in Compose.
+        const val speedLimit = 47
+        val signs = listOf(
+            CarSign(art = R.drawable.p130, label = "biển cấm dừng"),
+            CarSign(art = R.drawable.i407a, label = "biển đường một chiều"),
         )
     }
 
@@ -2219,8 +2267,7 @@ private fun CarScreen(
     importedFile: File?,
     vector: CarModel,
     plate: String,
-    speedKmh: Int?,
-    speedLimit: Int?,
+    signs: List<CarSign>,
     warning: Warning?,
     onEditPlate: () -> Unit,
     modifier: Modifier,
@@ -2253,17 +2300,17 @@ private fun CarScreen(
                 bitmap,
                 contentDescription = "xe $label",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(CAR_PHOTO_SCALE).align(Alignment.Center),
+                modifier = Modifier.fillMaxSize(CAR_PHOTO_SCALE).align(Alignment.Center).offset(0.dp, 30.dp),
             )
             photo != null -> Image(
                 painterResource(photo),
                 contentDescription = "xe $label",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(CAR_PHOTO_SCALE).align(Alignment.Center),
+                modifier = Modifier.fillMaxSize(CAR_PHOTO_SCALE).align(Alignment.Center).offset(0.dp, 30.dp),
             )
             else -> {
                 // Half size about the box centre, so the vector keeps its proportions and its place.
-                Canvas(Modifier.fillMaxSize()) {
+                Canvas(Modifier.fillMaxSize().offset(0.dp, 30.dp)) {
                     scale(CAR_PHOTO_SCALE, CAR_PHOTO_SCALE, pivot = center) {
                         drawCar(vector, cx = 240f, top = 30f, bottom = 30f + vector.length)
                     }
@@ -2278,19 +2325,9 @@ private fun CarScreen(
                 .combinedClickable(onClick = {}, onLongClick = onEditPlate)
                 .semantics { contentDescription = "biển tên xe" },
         )
-        // Speed straight from the pane's own source; blank when neither CAN nor GPS answers.
-        Text(
-            speedText(speedKmh), color = Home.fg, fontSize = 34.sp,
-            fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center,
-            modifier = Modifier.offset(0.dp, 46.dp).size(Home.CAR.dp, 36.dp),
-        )
-        // The posted limit; empty until a source has a number, so the row keeps its height and no
-        // glyph is drawn.
-        Text(
-            speedLimitText(speedLimit), color = Home.dim, fontSize = 20.sp,
-            maxLines = 1, textAlign = TextAlign.Center,
-            modifier = Modifier.offset(0.dp, 82.dp).size(Home.CAR.dp, 24.dp),
-        )
+        // The row of road signs, right under the speed cluster and above the car's head. No sign,
+        // no row (the car keeps its place, nothing jumps).
+        SignRow(signs, Modifier.offset(0.dp, 44.dp).size(Home.CAR.dp, 104.dp))
         Text(
             state.text, color = state.color, fontSize = 32.sp, fontWeight = FontWeight.Bold,
             maxLines = 1, textAlign = TextAlign.Center,
@@ -2302,6 +2339,46 @@ private fun CarScreen(
                 fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                 textAlign = TextAlign.Center, modifier = Modifier.offset(0.dp, 332.dp).size(Home.CAR.dp, 32.dp),
             )
+        }
+    }
+}
+
+/**
+ * The row of road signs above the car: the posted limit first, then whatever else a source has.
+ * Only signs with real data are in it, so no data means no row at all; more than fits scrolls
+ * sideways instead of wrapping or shrinking.
+ */
+@Composable
+private fun SignRow(signs: List<CarSign>, modifier: Modifier) {
+    if (signs.isEmpty()) return
+    Row(
+        modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        signs.forEach { sign ->
+            // The limit sign is the biggest thing in the row; the others are placeholders for the
+            // Goong-only signs (no stopping, one way) that have no source yet.
+            val side = if (sign.kmh != null) 104.dp else 76.dp
+            Box(Modifier.size(side), contentAlignment = Alignment.Center) {
+                val art = sign.art
+                if (art != null) {
+                    Image(
+                        painterResource(art), contentDescription = sign.label,
+                        contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val r = size.minDimension / 2f
+                        drawCircle(Color.White, r)
+                        drawCircle(Color(0xFFD32F2F), r * 0.86f, style = Stroke(r * 0.28f))
+                    }
+                    Text(
+                        sign.kmh?.toString() ?: "", color = Color.Black,
+                        fontSize = 52.sp, fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
         }
     }
 }
@@ -2627,7 +2704,7 @@ private suspend fun Context.fetchWeather(): Weather? = try {
     null
 }
 
-/** The last good reading, so a failed fetch keeps numbers instead of falling back to "--". */
+/** The last good reading, so a failed fetch keeps numbers instead of going blank. */
 private fun Context.cachedWeather(): Weather? {
     val raw = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LAST, null) ?: return null
     return runCatching {
