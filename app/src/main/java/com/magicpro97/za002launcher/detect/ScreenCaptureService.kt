@@ -35,7 +35,32 @@ const val CAPTURE_H = 144
 /** One heartbeat line every this many ms: proves the model runs on real frames, not on a blank bus. */
 const val DETECT_HEARTBEAT_MS = 10_000L
 
-data class Frame(val bitmap: Bitmap, val warnings: List<Warning>, val detectMs: Long)
+/** The model runs at most 3x a second; the reader feeds faster than the unit can cool. */
+const val DETECT_INTERVAL_MS = 334L
+
+/**
+ * Set by [com.magicpro97.za002launcher.MainActivity]: true while the launcher window is the visible
+ * one. Its centre pane draws a still VF3, and a detector pointed at that drawing answers "Xe 4 bánh
+ * ~5 m" forever - the bug the owner reported from the car.
+ */
+object LauncherWindow {
+    @Volatile var visible = false
+}
+
+/**
+ * One analysed frame. The badge on the launcher reads [warnings] only; ghosts, trails and lane are
+ * for the camera overlay.
+ */
+data class Frame(
+    val bitmap: Bitmap,
+    val tracks: List<Track>,
+    val ghosts: List<Ghost>,
+    val lane: LaneFit?,
+    val detectMs: Long,
+) {
+    val warnings: List<Warning> get() = tracks.map { it.warning }
+    val scene: Scene get() = Scene(tracks, ghosts)
+}
 
 /** Newest detected frame, read straight from Compose as snapshot state. */
 object DetectionBus {
@@ -44,7 +69,9 @@ object DetectionBus {
 
 /**
  * Takes screen frames with MediaProjection so the stock 360 view (whatever app draws it) is captured
- * without touching the camera. One Allow tap in [DetectTestActivity] starts it.
+ * without touching the camera. One Allow tap grants the session; it then lives for the whole process,
+ * because the launcher is paused exactly when the 360 view is on screen - stopping on pause was why
+ * the car never saw a single detection.
  */
 class ScreenCaptureService : Service() {
 
@@ -59,6 +86,10 @@ class ScreenCaptureService : Service() {
         private const val CHANNEL = "detect"
         private const val NOTIF_ID = 42
         private const val TAG = "Detect"
+
+        /** Skip reasons, echoed into `detect skip=`. */
+        private const val WHY_LAUNCHER = "launcher-visible"
+        private const val WHY_STATIC = "static"
     }
 
     /** The same 15-minute probe log the launcher writes, so cap/detect lines land beside the rest. */
@@ -71,15 +102,28 @@ class ScreenCaptureService : Service() {
     private var thread: HandlerThread? = null
     private lateinit var handler: Handler
 
-    /** Heartbeat counters: frames since the session started, and the best hit on the last one. */
+    private val tracker = Tracker()
+    private val lanes = LaneStabilizer()
+
+    /** Heartbeat counters: model runs, decision skips, boxes and ids on the last run, lane state. */
     private var frames = 0
-    private var lastLabel = "none"
-    private var lastConf = 0f
+    private var skipped = 0
+    private var lastObjs = 0
+    private var laneShown = false
     private var stopLogged = false
+
+    /** 3 fps cap, and the luma hash of the last analysed frame to skip a frozen picture. */
+    private var lastDetectMs = 0L
+    private var lastSignature = 0L
+    private var skipWhy: String? = null
+    private var gray = IntArray(0)
 
     private val heartbeat = object : Runnable {
         override fun run() {
-            log("detect frames=$frames last=$lastLabel conf=${"%.2f".format(lastConf)}")
+            log(
+                "detect frames=$frames skipped=$skipped objs=$lastObjs ids=${tracker.issuedIds} " +
+                    "lane=${if (laneShown) "ok" else "off"} calib=none",
+            )
             handler.postDelayed(this, DETECT_HEARTBEAT_MS)
         }
     }
@@ -144,16 +188,46 @@ class ScreenCaptureService : Service() {
     private fun onFrame(reader: ImageReader) {
         val image = reader.acquireLatestImage() ?: return
         try {
+            val now = SystemClock.elapsedRealtime()
+            // 3 fps cap, checked before any pixel work: the reader itself fires at screen rate.
+            if (now - lastDetectMs < DETECT_INTERVAL_MS) return
+            if (LauncherWindow.visible) {
+                skipped++
+                if (skipWhy != WHY_LAUNCHER) {
+                    skipWhy = WHY_LAUNCHER
+                    log("detect skip=$WHY_LAUNCHER")
+                }
+                // The launcher's own VF3 drawing is not traffic: drop the badge with the frame.
+                if (DetectionBus.latest != null) DetectionBus.latest = null
+                return
+            }
             val bitmap = image.toBitmap()
+            val luma = luma(bitmap)
+            val signature = signature(luma, bitmap.width, bitmap.height)
+            if (signature == lastSignature) {
+                skipped++
+                if (skipWhy != WHY_STATIC) {
+                    skipWhy = WHY_STATIC
+                    log("detect skip=$WHY_STATIC")
+                }
+                return
+            }
+            lastSignature = signature
+            lastDetectMs = now
+            skipWhy = null
+
             val started = SystemClock.elapsedRealtime()
             val warnings = detector?.detect(bitmap).orEmpty()
-            DetectionBus.latest = Frame(bitmap, warnings, SystemClock.elapsedRealtime() - started)
+            val scene = tracker.update(warnings, now)
+            val lane = lanes.update(findLane(luma, bitmap.width, bitmap.height))
+            DetectionBus.latest = Frame(
+                bitmap, scene.tracks, scene.ghosts, lane, SystemClock.elapsedRealtime() - started,
+            )
             frames++
-            val best = warnings.maxByOrNull { it.confidence }
-            lastLabel = best?.label ?: "none"
-            lastConf = best?.confidence ?: 0f
+            lastObjs = scene.tracks.size
+            laneShown = lane != null
         } catch (e: IllegalStateException) {
-            // Image too long in flight / closed under us: drop this frame, the next one is 100 ms away.
+            // Image too long in flight / closed under us: drop this frame, the next one is 333 ms away.
             Log.w(TAG, "frame dropped: ${e.message}")
         } finally {
             image.close()
@@ -166,6 +240,32 @@ class ScreenCaptureService : Service() {
         val padded = Bitmap.createBitmap(rowStridePx, height, Bitmap.Config.ARGB_8888)
         padded.copyPixelsFromBuffer(plane.buffer)
         return if (rowStridePx == width) padded else Bitmap.createBitmap(padded, 0, 0, width, height)
+    }
+
+    /** 8-bit luma in the reused buffer: lane detection and the frozen-frame hash share one pass. */
+    private fun luma(bitmap: Bitmap): IntArray {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (gray.size != w * h) gray = IntArray(w * h)
+        bitmap.getPixels(gray, 0, w, 0, 0, w, h)
+        for (i in gray.indices) {
+            val c = gray[i]
+            gray[i] = ((c shr 16 and 0xFF) * 299 + (c shr 8 and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+        }
+        return gray
+    }
+
+    /** 16x8 sampled luma, quantised to 16 levels: a frozen screen repeats this exactly. */
+    private fun signature(luma: IntArray, w: Int, h: Int): Long {
+        var hash = 7L
+        for (gy in 0 until 8) {
+            val y = gy * (h - 1) / 7
+            for (gx in 0 until 16) {
+                val x = gx * (w - 1) / 15
+                hash = hash * 31 + luma[y * w + x] / 16
+            }
+        }
+        return hash
     }
 
     private fun notification(): Notification {

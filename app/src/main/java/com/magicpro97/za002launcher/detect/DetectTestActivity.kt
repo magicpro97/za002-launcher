@@ -90,7 +90,7 @@ private fun DetectScreen(onStart: () -> Unit, onStop: () -> Unit) {
                 val native = canvas.nativeCanvas
                 val save = native.save()
                 native.scale(size.width / f.bitmap.width, size.height / f.bitmap.height)
-                OverlayRenderer.draw(native, f.warnings, f.bitmap.width, f.bitmap.height)
+                OverlayRenderer.draw(native, f.scene, f.lane, f.bitmap.width, f.bitmap.height)
                 native.restoreToCount(save)
             }
         }
