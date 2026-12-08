@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- The media card is bound to the real `MediaSession` instead of a fixed "Music" label: app label
+  and track title from the active controller, three buttons on `TransportControls`, `—` when
+  nothing is playing. Access comes through a new `MediaListener` notification-listener (the
+  signature `MEDIA_CONTENT_CONTROL` cannot be requested); without the grant the card shows a single
+  "Cấp quyền đọc nhạc" link and dashes, and the old AudioManager media-key dispatch stays as the
+  no-session fallback. Session choice is a pure, tested `pickSession()` (playing first, else most
+  recently active).
+- The car column now prints the current street from GPS + Nominatim on one line under the model
+  chips: reverse geocode on a new ~100 m grid cell, one disk-cached address per cell, at most one
+  request/second process-wide with 5 s/15 s backoff on 429/503, a policy User-Agent, and `—` with
+  no fix/network/cache — never a stale cell's or an invented address. Endpoint is one constant for
+  a future self-host.
+- PiP: the main activity declares `supportsPictureInPicture` and the matching `configChanges`, and
+  every launch appends `pip=<bool> smallestWidthDp=… densityDpi=…` to `files/launcher.log` and
+  logcat, so the next install on the car records whether this ROM really has PiP.
+- `./gradlew testDebugUnitTest` 48 tests / 0 failures (up from 44; new `AddressTest` covers the
+  address grid + cache, `speedText()` and `pickSession()`). Release arm64 APK 9,292,737 B,
+  sha256 `de1b5100…164d4`. Evidence and limits (Bluetooth and PiP on the car still unmeasured):
+  `docs/media-address-pip.md`, `docs/media-address-pip.png`, `docs/media-granted.png`.
+
 - The centre car pane now fills the room the half-size VF3 left empty: plate (38sp) and speed
   (34sp, same `speedKmh` source, `—` when neither CAN nor GPS answers) above the model, lane-keeping
   state (32sp) and an obstacle warning (30sp, shown only when `DetectionBus` has a live frame) below
