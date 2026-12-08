@@ -115,6 +115,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.magicpro97.za002launcher.detect.DetectionBus
+import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.OverlayRenderer
 import com.magicpro97.za002launcher.detect.WarnLevel
 import com.magicpro97.za002launcher.detect.Warning
@@ -495,6 +496,9 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         applyStatusBar()
+        // The detector must never read this window: its centre pane is a still VF3 drawing, and the
+        // model reported that drawing as "Xe 4 bánh ~5 m" on every frame.
+        LauncherWindow.visible = true
         // The 360 warning needs screen capture; nothing else on the car can grant it, so the one
         // consent dialog is asked on the first resume of this process and reused afterwards.
         if (!capRequested) {
@@ -515,11 +519,18 @@ class MainActivity : AppCompatActivity() {
         address.start()
     }
 
+    /**
+     * The launcher leaves the window: capture stays alive on purpose. The 360 view that replaces it
+     * is the only thing worth detecting, and stopping here is why the car never saw a detection.
+     */
+    override fun onPause() {
+        LauncherWindow.visible = false
+        super.onPause()
+    }
+
     override fun onStop() {
         media.stop()
         address.stop()
-        // Frames cost a model run each: capture only while the launcher is on screen (heat).
-        stopCapture("launcher not visible")
         super.onStop()
     }
 
