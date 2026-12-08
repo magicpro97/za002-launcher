@@ -58,7 +58,13 @@ class AppLogTest {
             val written = dir.listFiles()!!.first { it.name != old.name && it.length() > 0 }
             val line = written.readLines().single()
             // One line, the fields in order, coordinates at 3 decimals, no URL and no key.
-            assertTrue(line, line.contains(" WARN goong 401 12ms 16.050,108.200 401 unauthorized"))
+            assertTrue(
+                line,
+                line.contains(
+                    " WARN provider=goong status=401 latencyMs=12 lat=16.050 lon=108.200" +
+                        " result=401 unauthorized",
+                ),
+            )
             assertEquals(1, written.readLines().size)
             assertFalse("a 31-day-old chunk is pruned", old.exists())
         } finally {

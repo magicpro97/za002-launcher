@@ -57,8 +57,9 @@ internal class AppLog(private val dir: File) {
                 lastChunk = name
                 prune(now)
             }
-            val line = "${DateTimeFormatter.ISO_INSTANT.format(now)} $level $provider $status " +
-                "${latencyMs}ms ${"%.3f,%.3f".format(lat, lon)} ${result.take(LOG_RESULT_MAX)}\n"
+            val line = "${DateTimeFormatter.ISO_INSTANT.format(now)} $level provider=$provider " +
+                "status=$status latencyMs=$latencyMs lat=${"%.3f".format(lat)} " +
+                "lon=${"%.3f".format(lon)} result=${result.take(LOG_RESULT_MAX)}\n"
             File(dir, name).appendText(line)
         }.onFailure { Log.w(ADDRESS_LOG, "log write failed: ${it.message}") }
     }

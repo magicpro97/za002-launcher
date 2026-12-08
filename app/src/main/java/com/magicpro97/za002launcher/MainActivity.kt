@@ -874,7 +874,7 @@ class MainActivity : AppCompatActivity() {
             // Speed number and its unit. One resolved value for both tiles: CAN wins, GPS is the
             // fallback, and the tile asks for fine location only while no CAN speed has arrived.
             Text(
-                speed?.toString() ?: DASH, color = Color.White, fontSize = 96.sp,
+                speed?.toString() ?: "", color = Color.White, fontSize = 96.sp,
                 fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center,
                 modifier = Modifier.at(0, 67, Home.CAR, 90)
                     .clickable(enabled = !located && canSpeed == null) {
@@ -963,10 +963,10 @@ class MainActivity : AppCompatActivity() {
             }
 
             // The plate now rides on the car screen itself (see CarScreen), above the lane lines.
-            // Current street address, from GPS + VietMap/Nominatim; a dash until a fix and a cached
-            // or fetched name exist, and a failed refresh keeps the last one on screen.
+            // Current street address, from GPS + VietMap/Nominatim; blank until a fix and a cached or
+            // fetched name exist, and a failed refresh keeps the last one on screen.
             Text(
-                address ?: DASH, color = Home.dim, fontSize = 16.sp, maxLines = 1,
+                address ?: "", color = Home.dim, fontSize = 16.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 modifier = Modifier.at(0, 668, Home.CAR, 24),
             )
@@ -2278,13 +2278,14 @@ private fun CarScreen(
                 .combinedClickable(onClick = {}, onLongClick = onEditPlate)
                 .semantics { contentDescription = "biển tên xe" },
         )
-        // Speed straight from the pane's own source; a dash when neither CAN nor GPS answers.
+        // Speed straight from the pane's own source; blank when neither CAN nor GPS answers.
         Text(
             speedText(speedKmh), color = Home.fg, fontSize = 34.sp,
             fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center,
             modifier = Modifier.offset(0.dp, 46.dp).size(Home.CAR.dp, 36.dp),
         )
-        // The posted limit from Goong; "Giới hạn —" until it answers, so no number is invented.
+        // The posted limit; empty until a source has a number, so the row keeps its height and no
+        // glyph is drawn.
         Text(
             speedLimitText(speedLimit), color = Home.dim, fontSize = 20.sp,
             maxLines = 1, textAlign = TextAlign.Center,

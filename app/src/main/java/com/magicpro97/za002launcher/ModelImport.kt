@@ -66,7 +66,7 @@ private fun b64d(s: String): String? = try {
 
 /**
  * The one speed both tiles read: CAN wins, GPS is only the fallback, and the last number stays for
- * [holdMs] after both sources go quiet, then the tiles show a dash - never a fabricated 0.
+ * [holdMs] after both sources go quiet, then the tiles draw nothing - never a fabricated 0.
  *
  * Pure: the caller passes the clock, so the hold rule is unit-tested without an Android runtime.
  */

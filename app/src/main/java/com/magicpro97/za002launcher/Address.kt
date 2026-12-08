@@ -190,7 +190,7 @@ internal class AddressToastGate(private val intervalMs: Long = ADDRESS_TOAST_INT
  *
  * Only a fix that changes the ~100 m cell triggers a request. At most one request a second
  * process-wide, queued behind a mutex; the whole refresh gets ~6 s. With no network and no cached
- * cell the address is null, which the pane prints as "—". API failures raise one toast each, through
+ * cell the address is null, which hides the pane's address line. API failures raise one toast each, through
  * [onToast] so the owning activity shows it with its own context.
  *
  * ponytail: location comes from LocationManager, not FusedLocationProvider (no Play Services on the
@@ -211,14 +211,16 @@ internal class AddressProvider(
     private val gate = Mutex()
     private val toastGate = AddressToastGate()
     private val goongToastGate = AddressToastGate()
+    private val speedToastGate = AddressToastGate()
     private val main = Handler(Looper.getMainLooper())
     private var lastRequestAt = 0L
     private var listener: LocationListener? = null
     private var lastCell: String? = null
+    private var previousFix: LatLng? = null
 
     private val _speedLimit = MutableStateFlow<Int?>(null)
 
-    /** The posted limit from Goong, null while it has not answered — the pane prints "—". */
+    /** The posted limit, null while no source has a number — the pane draws no limit at all. */
     val speedLimit: StateFlow<Int?> = _speedLimit.asStateFlow()
 
     fun start() {
@@ -265,7 +267,15 @@ internal class AddressProvider(
                 if (lastCell == cell) _address.value = hit.address
             }
             addressErrorText(outcome)?.let { notifyOnce(toastGate, it) }
-            fetchSpeedLimit(lat, lon, cell)
+            val fix = LatLng(lat, lon)
+            // The previous fix is a shape point only while it is close enough to be the same road.
+            val trace = previousFix?.takeIf { metersBetween(it, fix) in 5.0..300.0 }?.let { listOf(it) }
+                ?: emptyList()
+            previousFix = fix
+            fetchSpeedLimit(
+                lat, lon, cell,
+                location.bearing.toDouble().takeIf { location.hasBearing() }, trace,
+            )
         }
     }
 
@@ -275,19 +285,42 @@ internal class AddressProvider(
         resolveAddress(BuildConfig.VIETMAP_APIKEY) { provider -> request(provider, lat, lon, deadline) }
     }
 
-    private val speedSources by lazy { speedLimitSources(BuildConfig.GOONG_APIKEY, appLog) }
+    private val speedSources by lazy {
+        speedLimitSources(BuildConfig.GOONG_APIKEY, BuildConfig.TOMTOM_APIKEY, appLog)
+    }
 
     /**
-     * The posted limit for the same fix, from the first source that answers. Goong's 401/403 means the
-     * key has not been granted Speed Limit yet: the pane shows "—" and one toast says so, so turning
-     * the service on needs no new build. A source that fails falls through to the next one.
+     * The posted limit for the same fix, from the first source that answers: TomTom when its key is
+     * set, else free Valhalla, then Goong. One failure toast at most, and only when every source
+     * failed outright — a source that answered "no limit here" is not an error. Goong's 401/403 keeps
+     * its own line, so turning that service on later needs no new build.
      */
-    private fun fetchSpeedLimit(lat: Double, lon: Double, cell: String) {
+    private suspend fun fetchSpeedLimit(
+        lat: Double,
+        lon: Double,
+        cell: String,
+        bearing: Double?,
+        trace: List<LatLng>,
+    ) {
+        var answered = false
+        var limit: SpeedLimit? = null
+        var goongToast: String? = null
         for (source in speedSources) {
-            val limit = source.limit(lat, lon)
-            if (lastCell == cell) _speedLimit.value = limit?.maxSpeed
-            if (limit != null) return
-            if (source.id == GOONG) goongErrorText(source.lastStatus)?.let { notifyOnce(goongToastGate, it) }
+            val found = source.speedLimit(lat, lon, bearing, trace)
+            if (source.lastStatus in 200..299) answered = true
+            if (source.id == GOONG) {
+                goongErrorText(source.lastStatus)?.let { goongToast = it }
+            }
+            if (found != null) {
+                limit = found
+                break
+            }
+        }
+        if (lastCell == cell) _speedLimit.value = limit?.maxSpeed
+        limit?.let { Log.i(ADDRESS_LOG, "speed limit ${it.maxSpeed} from ${it.source}") }
+        goongToast?.let { notifyOnce(goongToastGate, it) }
+        if (limit == null && !answered && speedSources.isNotEmpty() && goongToast == null) {
+            notifyOnce(speedToastGate, "Chưa lấy được giới hạn tốc độ")
         }
     }
 

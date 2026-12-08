@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Posted limit is no longer Goong-first: the chain is **TomTom → Valhalla → Goong**, first number
+  wins. TomTom Snap to Roads runs when `local.properties` has `tomtom.apikey` (→
+  `BuildConfig.TOMTOM_APIKEY`); it needs two points (one point is `400 INVALID_REQUEST`), so the
+  second point is the previous fix within 300 m, else 20 m behind the GPS bearing, and TomTom is
+  skipped when neither exists; `route` is an array, the limits live in `properties.speedLimits`, the
+  last non-null entry wins, `Maximum` beats `Recommended` (`source=tomtom-recommended`) and only
+  `unit=kmph` is used. Without a TomTom key the free public OSM Valhalla
+  (`valhalla1.openstreetmap.de/trace_attributes`) answers instead — keyless, `shape_match=map_snap`
+  with the same two points, `edges[].speed_limit` from the last edge. Goong stays as the final source
+  with its 401/403 `Goong chưa bật Speed Limit` toast. Placeholders are gone: no number → the limit
+  row, the address line and the 96sp GPS speed (after `SpeedHold`'s 10 s) render an empty string, no
+  `—`. A provider's own 4xx/5xx is silent; the single `Chưa lấy được giới hạn tốc độ` toast (60 s
+  gate) fires only when every source failed. Log lines are now `provider= status= latencyMs= lat= lon=
+  maxspeed=` in the same 15-minute chunks kept 30 days. `:app:testDebugUnitTest` 75 tests / 13 suites /
+  0 failures (71 / 13 before); arm64 `app-release.apk` 9,309,121 B, sha256
+  `7a92d8be325b2390d0e00e1c87fe64e411a77534365dee99a290bb9b55aa15c7`. Emulator evidence, real replies:
+  `docs/speedlimit-tomtom-emulator.png` (`Giới hạn 30`, Quan Hoa HN, logcat `speed limit 30 from
+  tomtom`) and `docs/speedlimit-empty-emulator.png` (no number → the limit row is blank, no dash).
+
 - Address failures now raise one short toast, and the phone-keyed API attempts land in a 15-minute
   chunked log kept 30 days. Address chain: `VietMap lỗi (401) — dùng Nominatim` when only VietMap
   fails, `Không lấy được địa chỉ (kiểm tra mạng hoặc API key)` when VietMap and Nominatim both fail.

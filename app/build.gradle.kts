@@ -14,6 +14,7 @@ val localProps: Properties = Properties().apply {
 }
 val vietmapApiKey: String = localProps.getProperty("vietmap.apikey", "").trim()
 val goongApiKey: String = localProps.getProperty("goong.apikey", "").trim()
+val tomtomApiKey: String = localProps.getProperty("tomtom.apikey", "").trim()
 
 android {
     namespace = "com.magicpro97.za002launcher"
@@ -28,6 +29,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "VIETMAP_APIKEY", "\"$vietmapApiKey\"")
         buildConfigField("String", "GOONG_APIKEY", "\"$goongApiKey\"")
+        buildConfigField("String", "TOMTOM_APIKEY", "\"$tomtomApiKey\"")
     }
 
     androidResources {

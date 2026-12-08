@@ -41,10 +41,10 @@ class AddressTest {
     }
 
     @Test
-    fun speedTextPrintsADashNotAZero() {
+    fun speedTextIsEmptyRatherThanADash() {
         assertEquals("0 Km/h", speedText(0))
         assertEquals("88 Km/h", speedText(88))
-        assertEquals("\u2014 Km/h", speedText(null))
+        assertEquals("", speedText(null))
     }
 
     @Test
@@ -180,15 +180,14 @@ class AddressTest {
     @Test
     fun goongLimitIsANumberOrNothing() {
         assertEquals(
-            SpeedLimit(50, null, GOONG),
+            SpeedLimit(50, GOONG),
             parseGoongSpeedLimit("""{"max_speed":50,"name":"Trần Phú","distance":12}"""),
         )
-        // The reverse figure rides along only when the reply carries one.
         assertEquals(
-            SpeedLimit(60, 50, GOONG),
+            SpeedLimit(60, GOONG),
             parseGoongSpeedLimit("""{"max_speed":60,"re_speed":50}"""),
         )
-        // No limit, zero limit, and a 401 body are all "no number" — the pane prints a dash.
+        // No limit, zero limit, and a 401 body are all "no number" — the pane draws nothing.
         assertNull(parseGoongSpeedLimit("{}"))
         assertNull(parseGoongSpeedLimit("""{"max_speed":0}"""))
         assertNull(parseGoongSpeedLimit("""{"errors":{"message":["Unauthorized access!"]}}"""))
@@ -204,9 +203,126 @@ class AddressTest {
         assertEquals("Goong lỗi — chưa có giới hạn tốc độ", goongErrorText(500))
     }
 
+    /** A real Valhalla trace_attributes reply, trimmed to the fields the app asks for. */
     @Test
-    fun speedLimitLineIsADashNotAZero() {
+    fun valhallaTakesTheEdgeUnderTheFix() {
+        val reply = """
+            {"units":"kilometers","edges":[
+              {"speed_limit":50,"names":["Phố Thượng Đình"]},
+              {"speed_limit":60,"names":["Đường Cầu Giấy"]}]}
+        """.trimIndent()
+        // The last edge is the one under the fix.
+        assertEquals(SpeedLimit(60, VALHALLA), parseValhallaSpeedLimit(reply))
+        // A null limit on the last edge falls back to the edge before it.
+        assertEquals(
+            SpeedLimit(40, VALHALLA),
+            parseValhallaSpeedLimit("""{"edges":[{"speed_limit":40},{"speed_limit":null}]}"""),
+        )
+        // No edge, all-null edges and junk are all "no number".
+        assertNull(parseValhallaSpeedLimit("""{"edges":[]}"""))
+        assertNull(parseValhallaSpeedLimit("""{"edges":[{"speed_limit":null}]}"""))
+        assertNull(parseValhallaSpeedLimit("""{"error_code":444,"error":"snap failed"}"""))
+        assertNull(parseValhallaSpeedLimit("not json"))
+        assertEquals(2, valhallaEdgeCount(reply))
+        assertEquals(0, valhallaEdgeCount("""{"error_code":444}"""))
+    }
+
+    @Test
+    fun tomtomTakesTheLastLimitAndKeepsRecommendedLabelled() {
+        // Real reply shape, captured from api.tomtom.com/snapToRoads/1 for Quan Hoa, Hanoi.
+        assertEquals(
+            SpeedLimit(30, TOMTOM),
+            parseTomTomSpeedLimit(
+                """{"route":[{"properties":{"id":"x","speedLimits":
+                   {"value":30,"unit":"kmph","type":"Maximum"},
+                   "address":{"roadName":"Phố Quan Hoa"}}}]}""",
+            ),
+        )
+        // Two elements (Đinh Tiên Hoàng then Trần Nguyên Hãn): the road under the fix is the last one.
+        assertEquals(
+            SpeedLimit(30, TOMTOM),
+            parseTomTomSpeedLimit(
+                """{"route":[
+                   {"properties":{"speedLimits":{"value":50,"unit":"kmph","type":"Maximum"}}},
+                   {"properties":{"speedLimits":{"value":30,"unit":"kmph","type":"Maximum"}}}]}""",
+            ),
+        )
+        // A null limit on the last element falls back to the one before it.
+        assertEquals(
+            SpeedLimit(50, TOMTOM),
+            parseTomTomSpeedLimit(
+                """{"route":[
+                   {"properties":{"speedLimits":{"value":50,"unit":"kmph","type":"Maximum"}}},
+                   {"properties":{"speedLimits":null}}]}""",
+            ),
+        )
+        // Only a Recommended limit: shown, but labelled so the log says which kind it is.
+        assertEquals(
+            SpeedLimit(70, TOMTOM_RECOMMENDED),
+            parseTomTomSpeedLimit(
+                """{"route":[{"properties":{"speedLimits":
+                   {"value":70,"unit":"kmph","type":"Recommended"}}}]}""",
+            ),
+        )
+        // No route, no limit, an mph value and junk are all "no number".
+        assertNull(parseTomTomSpeedLimit("""{"route":[]}"""))
+        assertNull(parseTomTomSpeedLimit("""{"route":[{"properties":{"speedLimits":null}}]}"""))
+        assertNull(parseTomTomSpeedLimit("""{"route":[{"properties":{}}]}"""))
+        assertNull(
+            parseTomTomSpeedLimit(
+                """{"route":[{"properties":{"speedLimits":{"value":45,"unit":"mph","type":"Maximum"}}}]}""",
+            ),
+        )
+        assertNull(parseTomTomSpeedLimit("""{"detailedError":{"code":"INVALID_REQUEST"}}"""))
+        assertNull(parseTomTomSpeedLimit("not json"))
+    }
+
+    /** TomTom leads the chain only when its key exists; otherwise free Valhalla does. */
+    @Test
+    fun sourceOrderFollowsTheAvailableKeys() {
+        val directory = Files.createTempDirectory("speed-order").toFile()
+        try {
+            val log = AppLog(directory)
+            assertEquals(
+                listOf(TOMTOM, VALHALLA),
+                speedLimitSources(goongKey = "", tomtomKey = "key", log = log).map { it.id },
+            )
+            assertEquals(
+                listOf(VALHALLA, GOONG),
+                speedLimitSources(goongKey = "key", tomtomKey = "", log = log).map { it.id },
+            )
+            assertEquals(
+                listOf(TOMTOM, VALHALLA, GOONG),
+                speedLimitSources(goongKey = "key", tomtomKey = "key", log = log).map { it.id },
+            )
+            assertEquals(
+                listOf(VALHALLA),
+                speedLimitSources(goongKey = "", tomtomKey = "", log = log).map { it.id },
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun shapeIsTwoPointsAboutTwentyMetresApart() {
+        // No trace, no bearing: a point 20 m south of the fix, then the fix itself.
+        val shape = traceShape(21.0305, 105.8010, null, emptyList())
+        assertEquals(2, shape.size)
+        assertEquals(21.0305, shape[1].lat, 0.000001)
+        assertEquals(105.8010, shape[1].lon, 0.000001)
+        assertEquals(20.0, metersBetween(shape[0], shape[1]), 0.5)
+        // A live previous fix is used as-is, oldest first.
+        val previous = LatLng(21.0300, 105.8005)
+        assertEquals(listOf(previous, LatLng(21.0305, 105.8010)), traceShape(21.0305, 105.8010, 90.0, listOf(previous)))
+        // Without one, the synthetic point follows the bearing's reverse.
+        val east = traceShape(21.0305, 105.8010, 90.0, emptyList())
+        assertTrue("heading east, the earlier point is to the west", east[0].lon < east[1].lon)
+    }
+
+    @Test
+    fun speedLimitLineIsEmptyRatherThanADash() {
         assertEquals("Giới hạn 50", speedLimitText(50))
-        assertEquals("Giới hạn \u2014", speedLimitText(null))
+        assertEquals("", speedLimitText(null))
     }
 }

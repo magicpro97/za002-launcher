@@ -60,11 +60,11 @@ internal fun carModel(id: String): CarModel = CAR_MODELS.firstOrNull { it.id == 
 internal fun sanitizePlate(raw: String): String =
     raw.replace('\n', ' ').replace('\r', ' ').trim().take(PLATE_MAX).ifEmpty { DEFAULT_PLATE }
 
-/** The pane's speed line: the number the signal gave, or a dash — never a made-up zero. */
-internal fun speedText(kmh: Int?): String = "${kmh?.toString() ?: "\u2014"} Km/h"
+/** The pane's speed line; empty when no source answered, so the pane draws nothing, not a dash. */
+internal fun speedText(kmh: Int?): String = kmh?.let { "$it Km/h" } ?: ""
 
-/** The posted limit from Goong, or a dash while it has not answered — never a made-up number. */
-internal fun speedLimitText(kmh: Int?): String = "Giới hạn ${kmh?.toString() ?: "\u2014"}"
+/** The posted limit, empty while no source has a number — the row keeps its height, no glyph. */
+internal fun speedLimitText(kmh: Int?): String = kmh?.let { "Giới hạn $it" } ?: ""
 
 /** Keep the draggable 360 bubble fully on the panel: clamp its top-left corner to the bounds. */
 internal fun clampBubble(
