@@ -339,7 +339,9 @@ class MainActivity : AppCompatActivity() {
                 if (!coarse) askCoarse.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                 while (true) {
                     withContext(Dispatchers.IO) { fetchWeather() }?.let { value = it }
-                    delay(REFRESH_MS)
+                    // An empty card (fresh install, no network yet after boot) retries soon, so a
+                    // first failed fetch does not leave the card blank for a whole refresh period.
+                    delay(if (value == null) RETRY_MS else REFRESH_MS)
                 }
             }
             val climate by carSignals.climate.collectAsState()
@@ -1879,6 +1881,10 @@ class MainActivity : AppCompatActivity() {
 
         /** Open-Meteo allows this; the card keeps the cached reading between calls. */
         const val REFRESH_MS = 15 * 60 * 1000L
+
+        /** Nothing on the card yet: retry soon instead of waiting out a full refresh period.
+         *  ponytail: fixed 20 s while empty (~180/h worst case), back off if the API ever complains. */
+        const val RETRY_MS = 20 * 1000L
     }
 }
 

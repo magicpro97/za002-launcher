@@ -100,6 +100,18 @@
   `51ea3eba220e30c5357adbf5de361fb81553ca66c4060e1fe26872a3a148a8ca`. Emulator evidence:
   `docs/address-toast-emulator.png` (`VietMap lỗi (401) — dùng Nominatim`),
   `docs/goong-toast-emulator.png` (`Goong chưa bật Speed Limit`); details in `docs/address-vietmap.md`.
+- An empty weather card recovers in 20 s instead of 15 min: the `produceState` loop now sleeps
+  `RETRY_MS` (20 s) while `weather == null` and keeps `REFRESH_MS` (15 min) once a reading exists, so a
+  first fetch that fails (fresh install, no data after boot, no location fix yet) no longer leaves the
+  clock-plus-icons card blank for a whole refresh period. No placeholder was added and a failed fetch
+  still keeps the cached reading. Skipped an `ON_RESUME` refetch: the home activity stays alive and
+  the short retry already covers the cold-start case. `:app:testDebugUnitTest` 63 tests / 12 suites /
+  0 failures, arm64 `app-release.apk` 9,292,737 B, sha256
+  `b32551e8820c2d3e7f8e23de8d3917fb86f5ded5bad88338ffd6983643cd982d`. Emulator evidence
+  (`emulator-5554`, wifi off then on, cache wiped with `pm clear`): logcat `Za002Weather` shows
+  `15:21:00` attempt, `fetch failed: UnknownHostException`, next attempt `15:21:26` — 20 s later —
+  then `15:22:11 weather from 21.045,105.791: 30°C Ít mây`; frame in
+  `docs/weather-card-emulator.png` (`15:22`, `Đà Nẵng`, `30°C`, `Ít mây`, `62,0%`, `5,8 km/h`).
 
 - Street address now comes from VietMap reverse geocoding (`maps.vietmap.vn/api/reverse/v3`), with
   Nominatim kept as the fallback on non-2xx, timeout, empty body or a blank `display`. `display` is
