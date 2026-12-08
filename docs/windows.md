@@ -82,3 +82,7 @@ applies to images without the method.
 - **Not verified on the car**: the ZA002 is offline. All numbers are emulator-5554 (API 36); the unit
   is Android 12 and its `setLaunchWindowingMode` presence is still unproven. The fallback path is what
   the unit gets if it lacks the method.
+- With the app open the window is `[1040,24][1504,718]`: the caption strip sits above it (rows 0..23)
+  and the app's bottom is row 717, level with the last card content. The system bars come back for a
+  focused foreign window - `policy_control=immersive.full=*` is a measured no-op on API 36, so the
+  panel only looks edge-to-edge while the launcher itself has focus.

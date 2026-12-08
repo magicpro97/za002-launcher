@@ -142,7 +142,7 @@ error, so it just falls through.
    has not been granted Speed Limit yet, so one toast says `Goong chưa bật Speed Limit` (per-message
    gate, 60 s) and the chain ends at "no number".
 
-When a source returns a number the pane draws the Vietnamese **P.127 sign** for it, 104 dp high, in
+When a source returns a number the pane draws the Vietnamese **P.127 sign** for it, 52 dp high, in
 the scrollable row above the car (`SignRow` in `MainActivity.kt`; artwork and licences in
 `docs/road-signs.md`). When nothing returns a number the row has no limit sign at all and the address
 line renders an empty string instead of `—` — no dash anywhere, and the car keeps its place so

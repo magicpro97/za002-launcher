@@ -17,6 +17,8 @@ val goongApiKey: String = localProps.getProperty("goong.apikey", "").trim()
 val tomtomApiKey: String = localProps.getProperty("tomtom.apikey", "").trim()
 // Screenshot-only stand-in for the CAN bus on an emulator: -PfakeSignals=true, off by default.
 val fakeSignals: Boolean = (project.findProperty("fakeSignals") as String?)?.toBoolean() ?: false
+// Speed the fake signals report, so two screenshots can show the streaks at two speeds.
+val fakeSpeed: Int = (project.findProperty("fakeSpeed") as String?)?.toIntOrNull() ?: 47
 
 android {
     namespace = "com.magicpro97.za002launcher"
@@ -33,6 +35,7 @@ android {
         buildConfigField("String", "GOONG_APIKEY", "\"$goongApiKey\"")
         buildConfigField("String", "TOMTOM_APIKEY", "\"$tomtomApiKey\"")
         buildConfigField("boolean", "FAKE_SIGNALS", "$fakeSignals")
+        buildConfigField("int", "FAKE_SPEED", "$fakeSpeed")
     }
 
     androidResources {

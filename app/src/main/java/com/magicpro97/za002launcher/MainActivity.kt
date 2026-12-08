@@ -30,6 +30,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -66,11 +71,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -99,6 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
@@ -457,12 +465,26 @@ class MainActivity : AppCompatActivity() {
      * under the bar during the swipe-down transient, which re-hides itself.
      */
     private fun applyStatusBar() {
+        // Edge-to-edge for real: the board is 1600x720 and must start at y=0, not under a bar the
+        // system keeps reserved (API 36 marks the insets FORCE_CONSUMING, so a fitted window would be
+        // inset and the board cropped at the bottom).
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             // Light icons: the launcher's background is dark.
             isAppearanceLightStatusBars = false
             // Same navigation bar handling as before: hidden, swipe shows it transiently.
+            isAppearanceLightNavigationBars = false
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
+        }
+        // A freeform app in the column is another window and shows the bars again on its own; the
+        // global policy covers the Android 12 unit for that case. ponytail: measured no-op on the
+        // API 36 emulator (insets still visible=true) - SystemUI there only honours the controller,
+        // and a foreign window's insets cannot be hidden from here.
+        runCatching {
+            if (Settings.Global.getString(contentResolver, POLICY_CONTROL) != IMMERSIVE_ALL) {
+                Settings.Global.putString(contentResolver, POLICY_CONTROL, IMMERSIVE_ALL)
+            }
         }
         // The platform would otherwise paint its own scrim behind the transparent bar.
         window.isStatusBarContrastEnforced = false
@@ -935,6 +957,7 @@ class MainActivity : AppCompatActivity() {
                 importedFile = importedFile,
                 vector = model,
                 plate = plate,
+                speed = speed,
                 signs = signRow,
                 // Only a live detector frame can raise a warning; no frame, no row.
                 warning = DetectionBus.latest?.warnings
@@ -1839,7 +1862,7 @@ class MainActivity : AppCompatActivity() {
     private object FakeSignals {
         val climate = ClimateState(acOn = true, fanLevel = 3, airFlow = 2, leftTemp = "22", rightTemp = "24")
         const val battery = 73
-        const val speed = 47
+        const val speed = BuildConfig.FAKE_SPEED
         const val gear = "D"
         const val address = "495 Nguyễn Khang, Phường Quan Hoa, Quận Cầu Giấy, Thành Phố Hà Nội"
         // 47 is not in the bundled artwork set, so the limit sign is drawn in Compose.
@@ -2258,6 +2281,7 @@ private fun CarScreen(
     importedFile: File?,
     vector: CarModel,
     plate: String,
+    speed: Int?,
     signs: List<CarSign>,
     warning: Warning?,
     onEditPlate: () -> Unit,
@@ -2278,10 +2302,32 @@ private fun CarScreen(
         laneRight = laneX(mid, LANE_RIGHT_BOTTOM, LANE_RIGHT_TOP),
         carW = CAR_BOX_H * CAR_PHOTO_SCALE * VF3_ASPECT,
     )
+    // One clock for both lane streak strips: the phase drives them all, so no per-streak animation
+    // objects. Driving it from the frame clock keeps it exact and independent of the transition
+    // machinery; `rememberInfiniteTransition` measured stuck at 1.0f on this API 36 build.
+    // ponytail: parked = streaks hidden, not frozen streaks; a parked car has no motion to show.
+    val streakMs = streakDurationMs(speed)
+    var phase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(streakMs) {
+        val ms = streakMs ?: return@LaunchedEffect
+        Log.i("Za002Address", "streaks window=${ms}ms speed=$speed")
+        var last = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (last == 0L) last = now
+                phase = ((now - last) / 1_000_000f % ms) / ms
+            }
+        }
+    }
     Box(modifier) {
         Canvas(Modifier.fillMaxSize()) {
             lane(LANE_LEFT_BOTTOM, LANE_LEFT_TOP, state.color)
             lane(LANE_RIGHT_BOTTOM, LANE_RIGHT_TOP, state.color)
+            // Short dashes running down each lane line, the road sliding past a moving car.
+            if (streakMs != null) {
+                streaks(LANE_LEFT_BOTTOM, LANE_LEFT_TOP, phase)
+                streaks(LANE_RIGHT_BOTTOM, LANE_RIGHT_TOP, phase)
+            }
         }
         // The model first, so the rows above and below it stay readable. An imported image fits the
         // slot centred (no crop, no stretch); otherwise the built-in photo, then the vector.
@@ -2318,7 +2364,7 @@ private fun CarScreen(
         )
         // The row of road signs, right under the speed cluster and above the car's head. No sign,
         // no row (the car keeps its place, nothing jumps).
-        SignRow(signs, Modifier.offset(0.dp, 44.dp).size(Home.CAR.dp, 104.dp))
+        SignRow(signs, Modifier.offset(0.dp, 44.dp).size(Home.CAR.dp, 52.dp))
         Text(
             state.text, color = state.color, fontSize = 32.sp, fontWeight = FontWeight.Bold,
             maxLines = 1, textAlign = TextAlign.Center,
@@ -2344,13 +2390,13 @@ private fun SignRow(signs: List<CarSign>, modifier: Modifier) {
     if (signs.isEmpty()) return
     Row(
         modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
         signs.forEach { sign ->
-            // The limit sign is the biggest thing in the row; the others are placeholders for the
-            // Goong-only signs (no stopping, one way) that have no source yet.
-            val side = if (sign.kmh != null) 104.dp else 76.dp
+            // Half the row it used to be: the owner asked for the signs at half size, so the limit
+            // sign is 52 dp (was 104) and the others 38 dp (was 76), gap 4 dp (was 8).
+            val side = if (sign.kmh != null) 52.dp else 38.dp
             Box(Modifier.size(side), contentAlignment = Alignment.Center) {
                 val art = sign.art
                 if (art != null) {
@@ -2366,7 +2412,7 @@ private fun SignRow(signs: List<CarSign>, modifier: Modifier) {
                     }
                     Text(
                         sign.kmh?.toString() ?: "", color = Color.Black,
-                        fontSize = 52.sp, fontWeight = FontWeight.Bold,
+                        fontSize = 26.sp, fontWeight = FontWeight.Bold,
                     )
                 }
             }
@@ -2380,6 +2426,30 @@ private fun DrawScope.lane(bottomX: Float, topX: Float, color: Color) {
     val top = Offset(topX, LANE_TOP_Y)
     drawLine(color.copy(alpha = 0.2f), bottom, top, 7f)
     drawLine(color, bottom, top, 2.5f)
+}
+
+/** Dashes per lane line: enough to read as motion, few enough to stay off the sign row. */
+private const val STREAKS = 7
+
+/**
+ * The speed streaks: [STREAKS] short dashes sliding down one lane line toward the car, spaced by
+ * [phase] so one clock moves them all. They grow and brighten as they come closer (the same
+ * perspective the lane line itself has) and fade out at the horizon, so nothing pops at the top.
+ */
+private fun DrawScope.streaks(bottomX: Float, topX: Float, phase: Float) {
+    for (i in 0 until STREAKS) {
+        // 0 at the horizon, 1 at the bumper: the road slides backwards past a car going forwards.
+        val t = ((i / STREAKS.toFloat()) + phase) % 1f
+        val y = LANE_TOP_Y + t * (LANE_BOTTOM_Y - LANE_TOP_Y)
+        val y2 = (y + 6f + 26f * t).coerceAtMost(LANE_BOTTOM_Y)
+        if (y2 <= y) continue
+        drawLine(
+            Color.White.copy(alpha = 0.10f + 0.45f * t),
+            Offset(laneX(y, bottomX, topX), y),
+            Offset(laneX(y2, bottomX, topX), y2),
+            2.5f,
+        )
+    }
 }
 
 /**
@@ -2495,8 +2565,12 @@ private const val KEY_LAST = "last"
 
 /** Card visibility lives in its own small prefs file, read once at start and written on each tap. */
 private const val WIDGET_PREFS = "widgets"
-/** The app that took the widget column, as `ComponentName.flattenToString()`. */
+/** Where the column app is remembered. */
 private const val WINDOW_PREFS = "windows"
+
+/** Global immersive policy: every window on the panel hides the bars until a swipe. */
+private const val POLICY_CONTROL = "policy_control"
+private const val IMMERSIVE_ALL = "immersive.full=*"
 
 /** The app that took the widget column, as `ComponentName.flattenToString()`. */
 private const val PANE_APP = "pane_app"

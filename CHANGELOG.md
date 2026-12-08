@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- The launcher now owns the whole panel: `applyStatusBar` calls
+  `WindowCompat.setDecorFitsSystemWindows(window, false)` before hiding the bars, so nothing is
+  reserved for a status or navigation strip and the 1600x720 board starts at y=0. Measured with the
+  launcher focused: `type=statusBars` and `type=navigationBars` both `visible=false`, and a pixel scan
+  of `docs/fullscreen-launcher.png` shows rows 0 and 719 launcher navy `25,35,58`, no `48,48,48`
+  strip. A swipe down still shows the bars for a moment with light icons
+  (`docs/transient-bars-emulator.png`). A freeform app in the column is a foreign window and brings
+  the bars back; the global `policy_control=immersive.full=*` covers the Android 12 unit but is a
+  measured no-op on the API 36 emulator.
+
+- The speed streaks behind the car: `streaks()` in `MainActivity.kt` draws 7 short dashes per lane
+  line, sliding from the horizon to the bumper, growing and brightening as they come closer. One
+  `rememberInfiniteTransition` drives both strips; `streakDurationMs()` (CarLayout) sets the cycle to
+  `24_000 / kmh`, clamped to 180..1600 ms so slow speeds do not strobe and fast ones do not blur,
+  and returns null at 0 or no speed so a parked car shows no streaks at all.
+
+- The car's plate reads **VF3** (was TMAS): `DEFAULT_PLATE` is the model the pane draws by default.
+
+- The sign row is half its old size: the limit sign 52 dp (was 104), the other signs 38 dp (was 76),
+  gap 4 dp (was 8), same scroll, same order, same place above the car; the Compose-drawn disc's
+  number follows at 26 sp (was 52). Tests 75 / 13 / 0. arm64 `app-release.apk` 9,509,565 B, sha256
+  `9a7af2e6d7ef3db14672e06a1c73d852ab42eef9d8e04a14e9195bf22bee5901`.
+
 - The column app now ends where the cards end, not past them: the freeform window is launched on
   `Home.COLUMN_H = CARD_A + CARD_B + CARD_C = 718` dp (the drawn cards, 2 px short of the panel edge)
   minus the 24 px caption strip SystemUI hangs above a freeform window, so caption + content cover

@@ -56,6 +56,7 @@ Tốc độ không có trong bộ ảnh (35, 55 …) vẫn hiện: `SignRow` v�
 ## Cách hiện trên màn hình
 
 `SignRow` trong `MainActivity.kt` là một `Row` cuộn ngang (`horizontalScroll`) nằm ngay trên đầu xe,
-dưới cụm số tốc độ: biển giới hạn 104 dp đứng đầu, các biển khác 76 dp, cách nhau 8 dp. Nhiều hơn
+dưới cụm số tốc độ: biển giới hạn 52 dp đứng đầu, các biển khác 38 dp, cách nhau 4 dp (nửa kích thước
+cũ 104 / 76 / 8 theo yêu cầu của chủ). Nhiều hơn
 3 biển thì tràn sang phải, không xuống dòng và không co nhỏ. Hàng chỉ chứa biển có dữ liệu thật —
 không có biển nào thì hàng biến mất, xe giữ nguyên chỗ nên layout không nhảy.

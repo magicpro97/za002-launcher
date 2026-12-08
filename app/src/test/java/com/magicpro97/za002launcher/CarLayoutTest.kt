@@ -27,6 +27,20 @@ class CarLayoutTest {
     }
 
     @Test
+    fun streakDurationFallsWithSpeedAndStaysOnScreen() {
+        // No speed, no streaks; a parked car does not slide.
+        assertNull(streakDurationMs(null))
+        assertNull(streakDurationMs(0))
+        // Faster = shorter cycle, and the clamps hold at both ends.
+        val at20 = streakDurationMs(20)!!
+        val at60 = streakDurationMs(60)!!
+        assertTrue(at60 < at20)
+        assertEquals(STREAK_MS_PER_KMH / 20, at20)
+        assertEquals(STREAK_MS_MIN, streakDurationMs(400))
+        assertEquals(STREAK_MS_MAX, streakDurationMs(1))
+    }
+
+    @Test
     fun bubbleClampsToPanelBounds() {
         val size = 56f
         // top-left corner of each edge stays on the panel

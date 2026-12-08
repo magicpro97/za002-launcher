@@ -6,7 +6,7 @@ import androidx.compose.ui.graphics.Color
 internal const val PLATE_MAX = 12
 
 /** What the plate shows before the owner renames it. */
-internal const val DEFAULT_PLATE = "TMAS"
+internal const val DEFAULT_PLATE = "VF3"
 
 /**
  * A paint the VF3 render can wear. All five drawables share one geometry and differ only in colour,
@@ -110,6 +110,21 @@ internal const val LANE_RIGHT_TOP = 330f
 
 /** The VF3 render's own 512:495, so the fitted photo and its width agree. */
 internal const val VF3_ASPECT = 512f / 495f
+
+/**
+ * How long one speed streak takes to travel the lane, in ms: fixed distance, so time falls as speed
+ * rises. Clamped at both ends - below [STREAK_MS_MIN] the streaks strobe into a grey blur, above
+ * [STREAK_MS_MAX] a crawling car looks stuck. Null means nothing to animate (no speed, or parked).
+ */
+internal fun streakDurationMs(kmh: Int?): Int? {
+    val speed = kmh ?: return null
+    if (speed <= 0) return null
+    return (STREAK_MS_PER_KMH / speed).coerceIn(STREAK_MS_MIN, STREAK_MS_MAX)
+}
+
+internal const val STREAK_MS_PER_KMH = 24_000
+internal const val STREAK_MS_MIN = 180
+internal const val STREAK_MS_MAX = 1_600
 
 /** A lane line's x at [y]. One interpolation serves both the drawing and the status. */
 internal fun laneX(
