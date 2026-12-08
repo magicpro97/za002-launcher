@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.database.ContentObserver
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
@@ -21,6 +23,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.net.HttpURLConnection
+import java.net.URL
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 
@@ -69,6 +73,61 @@ internal fun hexFrame(bytes: ByteArray): String {
     }
     return if (bytes.size > keep) "$hex..." else hex
 }
+
+/** The transport the app's own process sees; no active network at all is `none`. */
+internal fun appNetLine(wifi: Boolean, cellular: Boolean): String =
+    "app net=" + when {
+        wifi -> "wifi"
+        cellular -> "mobile"
+        else -> "none"
+    }
+
+/** One real HTTP attempt from inside the app, so the card's own path is what gets measured. */
+internal fun appHttpLine(status: Int, latencyMs: Long): String =
+    "app http status=$status latencyMs=$latencyMs"
+
+/** The failed attempt: exception class, message and the URL it asked, cut at 120 chars. */
+internal fun appHttpFailLine(error: Throwable, url: String): String =
+    "app http failed ${error.javaClass.name}: ${error.message} url=${url.take(120)}"
+
+/** What the location manager actually offered, written before any fix is attempted. */
+internal fun weatherPermLine(
+    coarse: Boolean,
+    fine: Boolean,
+    providers: String,
+    locationEnabled: Boolean,
+): String =
+    "weather perm coarse=$coarse fine=$fine providersAllowed=$providers " +
+        "locationEnabled=${if (locationEnabled) 1 else 0}"
+
+/** One good fetch: which source the coordinates came from and how long the whole call took. */
+internal fun weatherOkLine(city: String, temp: String, source: String, latencyMs: Long): String =
+    "weather ok city=$city temp=$temp source=$source latencyMs=$latencyMs"
+
+/** The failed fetch: exception class, message and the URL it asked, cut at 120 chars. */
+internal fun weatherFailLine(error: Throwable, url: String): String =
+    "weather failed ${error.javaClass.name}: ${error.message} url=${url.take(120)}"
+
+/** What this build can do with windows, measured once at start instead of assumed. */
+internal fun paneFeatureLine(freeform: Boolean, secondaryDisplays: Boolean, embedRefusal: String?): String =
+    "pane features freeform=$freeform secondaryDisplays=$secondaryDisplays embed=${embedRefusal == null}" +
+        (embedRefusal?.let { " refusal=$it" } ?: "")
+
+/** Attempt A, the stock launcher's own path: bounds + FLAG_ACTIVITY_NEW_TASK|LAUNCH_ADJACENT. */
+internal fun paneStockLine(l: Int, t: Int, r: Int, b: Int): String =
+    "pane A stock bounds=$l,$t,$r,$b flags=10001000"
+
+/** Attempt B: the old path, which also names the @hide freeform windowing mode. */
+internal fun paneLaunchLine(l: Int, t: Int, r: Int, b: Int, reflection: String, reason: String?): String =
+    "pane B freeform-mode bounds=$l,$t,$r,$b reflection=$reflection" +
+        (reason?.let { " reason=$it" } ?: "")
+
+/** 1.5 s after an attempt: still focused means the app sits in a window, not full screen. */
+internal fun paneAttemptLine(stage: String, focused: Boolean): String =
+    "pane $stage ${if (focused) "ok" else "fullscreen"}"
+
+/** The full-screen launch, with the reason it could not be a pane on this unit. */
+internal fun paneFallbackLine(why: String): String = "pane fallback fullscreen why=$why"
 
 /** One property line as `key=value`, from either `key=value` or `getprop`'s `[key]: [value]`. */
 internal fun propLine(raw: String): String? {
@@ -120,6 +179,7 @@ internal class CarProbe(
 
     private var chunk: String? = null
     private var started = false
+    private var appLinkProbed = false
     private var propError: String? = null
     private var dataBound = false
     private var dataService: ICustomDataServices? = null
@@ -229,8 +289,46 @@ internal class CarProbe(
         chunk = name
         val boot = Instant.ofEpochMilli(System.currentTimeMillis() - SystemClock.elapsedRealtime())
         log(probeHeaderLine(BuildConfig.VERSION_NAME, DateTimeFormatter.ISO_INSTANT.format(boot)))
+        if (!appLinkProbed) {
+            appLinkProbed = true
+            probeAppLink()
+        }
         PROBE_NAMESPACES.forEach { dumpAll(it) }
         dumpProps()
+    }
+
+    /**
+     * Once per process, into the first chunk: which transport the app sees and one real request
+     * through its own HTTP stack (the weather card's own endpoint). The request runs on [scope]
+     * with an 8 s timeout, so a hung DNS never delays the start.
+     */
+    private fun probeAppLink() {
+        val caps = runCatching {
+            val manager = context.getSystemService(ConnectivityManager::class.java)
+            manager?.getNetworkCapabilities(manager.activeNetwork)
+        }.getOrNull()
+        log(
+            appNetLine(
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true,
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true,
+            ),
+        )
+        scope.launch {
+            val started = SystemClock.elapsedRealtime()
+            try {
+                val connection = URL(APP_PROBE_URL).openConnection() as HttpURLConnection
+                connection.connectTimeout = 8000
+                connection.readTimeout = 8000
+                val status = try {
+                    connection.responseCode
+                } finally {
+                    connection.disconnect()
+                }
+                log(appHttpLine(status, SystemClock.elapsedRealtime() - started))
+            } catch (e: Exception) {
+                log(appHttpFailLine(e, APP_PROBE_URL))
+            }
+        }
     }
 
     /** Write every key/value of one namespace and remember it as the diff base. */
@@ -336,3 +434,7 @@ internal const val CAR_PROBE = "Za002Probe"
 
 /** CanService.onBind hands back the data binder only for this action. */
 private const val DATA_CTRL_ACTION = "com.hcn.autocan.action.DATA_CTRL_SERVICE"
+
+/** The weather card's own endpoint, asked once at start from the app process itself. */
+private const val APP_PROBE_URL =
+    "https://api.open-meteo.com/v1/forecast?latitude=16.0544&longitude=108.2022&current=temperature_2m"

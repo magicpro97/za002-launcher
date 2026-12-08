@@ -79,6 +79,32 @@ Trong app, file gốc nằm ở `files/logs/`. Mỗi file mở đầu bằng
 `chunk begin version=... boot=...`; dòng `settings ns=... key=... value=...` là thay đổi,
 `frame kind=byte|string len=... sinceMs=...` là frame AutoCan. File quá 30 ngày tự xoá.
 
+### 13b. Lấy log chẩn đoán thời tiết / điều hòa / pane
+Làm đúng trình tự này trên xe rồi gửi lại log, không cần adb:
+
+1. Mở launcher (bấm Home), đợi card thời tiết vẽ xong.
+2. Bật điện xe (IGN/ON) — để AutoCan đẩy frame CAN.
+3. Mở rồi đóng cửa tài (và một cửa khác).
+4. Bật/tắt điều hòa.
+5. Đổi nhiệt độ (tăng rồi giảm).
+6. Đổi tốc độ gió (qua lại 2 nấc).
+7. Đổi hướng gió / đổi bản nhạc trên card Đài.
+8. Bấm thử 1 app trong lưới (để ghi dòng `pane ...`) rồi bấm Home quay lại.
+9. Đợi **ít nhất 2 phút**, sau đó lấy toàn bộ file:
+```sh
+adb pull /sdcard/Download/za002-log/     # hoặc copy bằng trình quản lý file
+```
+Gửi lại tất cả `*.log` vừa lấy. Các dòng cần có, theo thứ tự:
+- `weather perm coarse=... fine=... providersAllowed=... locationEnabled=...`
+- `fix gps|network|last ...` hoặc `no fix from ... within 6s` / `refused ...`
+- `weather ok city=... temp=... source=... latencyMs=...` hoặc `weather failed <Exception>: <msg> url=...`
+- `app net=wifi|mobile|none` và `app http status=... latencyMs=...` (hoặc `app http failed ...`)
+- `air bound, callback registered` / `air no CanService on this build` / `air bind refused ...`,
+  rồi `air first callback ac=... left=... right=... fan=... flow=...`
+- `pane features freeform=... secondaryDisplays=... embed=...`, `pane A stock bounds=...`,
+  `pane A ok|fullscreen`, `pane B freeform-mode bounds=... reflection=...`, `pane B ok|fullscreen`,
+  và `pane both failed` + `pane fallback fullscreen why=...` nếu cả hai cách đều ra toàn màn hình
+
 ## 12. Nhớ lựa chọn sau khi reboot
 Khởi động lại đầu (`adb reboot` rồi chờ lên), kiểm 5 thứ còn nguyên: màu xe đã chọn,
 model VF3/VF5, biển tên (giữ biển để sửa: nhấn giữ), card Lịch/Đài đang ẩn hay hiện,

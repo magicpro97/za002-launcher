@@ -67,4 +67,62 @@ class CarProbeTest {
         )
         assertTrue(selectProps(null).isEmpty())
     }
+
+    @Test
+    fun probeLinesNameTheSourceAndCutTheUrl() {
+        assertEquals("app net=wifi", appNetLine(wifi = true, cellular = false))
+        assertEquals("app net=mobile", appNetLine(wifi = false, cellular = true))
+        assertEquals("app net=none", appNetLine(wifi = false, cellular = false))
+        assertEquals("app http status=200 latencyMs=630", appHttpLine(200, 630))
+        assertEquals(
+            "weather perm coarse=true fine=false providersAllowed=gps,network locationEnabled=1",
+            weatherPermLine(coarse = true, fine = false, providers = "gps,network", locationEnabled = true),
+        )
+        assertEquals(
+            "weather ok city=Đà Nẵng temp=27°C source=network latencyMs=812",
+            weatherOkLine("Đà Nẵng", "27°C", "network", 812),
+        )
+    }
+
+    @Test
+    fun failuresCarryTheExceptionAndTheCutUrl() {
+        val url = "https://api.open-meteo.com/v1/forecast?" + "x".repeat(200)
+        val weather = weatherFailLine(java.net.UnknownHostException("api.open-meteo.com"), url)
+        assertTrue(weather.startsWith("weather failed java.net.UnknownHostException: api.open-meteo.com url="))
+        assertEquals(
+            "weather failed java.net.UnknownHostException: api.open-meteo.com url=".length + 120,
+            weather.length,
+        )
+        val http = appHttpFailLine(java.net.SocketTimeoutException("timeout"), url)
+        assertTrue(http.startsWith("app http failed java.net.SocketTimeoutException: timeout url="))
+        assertEquals("app http failed java.net.SocketTimeoutException: timeout url=".length + 120, http.length)
+    }
+
+    @Test
+    fun paneLinesSayWhatTheBuildAllows() {
+        assertEquals(
+            "pane features freeform=false secondaryDisplays=true embed=true",
+            paneFeatureLine(freeform = false, secondaryDisplays = true, embedRefusal = null),
+        )
+        assertEquals(
+            "pane features freeform=false secondaryDisplays=false embed=false " +
+                "refusal=java.lang.ClassNotFoundException: android.app.ActivityView",
+            paneFeatureLine(false, false, "java.lang.ClassNotFoundException: android.app.ActivityView"),
+        )
+        assertEquals("pane A stock bounds=96,0,560,720 flags=10001000", paneStockLine(96, 0, 560, 720))
+        assertEquals(
+            "pane B freeform-mode bounds=96,0,560,720 reflection=ok",
+            paneLaunchLine(96, 0, 560, 720, "ok", null),
+        )
+        assertTrue(
+            paneLaunchLine(96, 0, 560, 720, "missing", "java.lang.NoSuchMethodException: setLaunchWindowingMode")
+                .endsWith("reflection=missing reason=java.lang.NoSuchMethodException: setLaunchWindowingMode"),
+        )
+        assertEquals("pane A ok", paneAttemptLine("A", true))
+        assertEquals("pane B fullscreen", paneAttemptLine("B", false))
+        assertEquals(
+            "pane fallback fullscreen why=both pane attempts full screen",
+            paneFallbackLine("both pane attempts full screen"),
+        )
+    }
 }

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Probe now says why weather, climate and pane launches fail, in the file the owner can pull.**
+  Weather: `weather perm coarse=.. fine=.. providersAllowed=gps,network|none locationEnabled=0|1`
+  at every fetch, `fix gps|network|last <lat>,<lon>`, `no fix from <provider> within 6s`,
+  `refused <provider> <Exception>: <msg>`, and `weather ok city=.. temp=.. source=.. latencyMs=..`
+  or `weather failed <Exception>: <msg> url=<first 120 chars>`. AutoCan air bind:
+  `air bound, callback registered` / `air no CanService on this build` / `air bind refused ...`
+  and one `air first callback ac=.. left=.. right=.. fan=.. flow=..`. First chunk after start also
+  carries `app net=wifi|mobile|none` and one real `app http status=<code> latencyMs=<n>` request
+  from the app's own process (8 s timeout, background, never blocks start). Pane: one
+  `pane features freeform=.. secondaryDisplays=.. embed=..` at start; two logged launch attempts -
+  A copies the stock HLauncher (`pane A stock bounds=l,t,r,b flags=10001000`, bounds only, ROM
+  places the window) and B keeps the @hide windowing mode (`pane B freeform-mode bounds=..
+  reflection=ok|missing`) - each checked 1.5 s later with `pane A|B ok|fullscreen`; both failing
+  writes `pane both failed` and `pane fallback fullscreen why=..`. Screens and behaviour unchanged
+  otherwise; the weather URL still is Open-Meteo, and nothing here writes to the car.
+
 - **Every readable car signal in one chunk.** The launcher now logs, into the same
   `files/logs/app-yyyyMMdd-HHmm.log` chunk it already writes:
   a full dump of `system`, `global` and `secure` Settings (read straight from the provider's

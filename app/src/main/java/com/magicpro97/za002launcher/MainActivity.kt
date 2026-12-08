@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -290,7 +291,7 @@ class MainActivity : AppCompatActivity() {
     /** True while another window (the column app) has focus, so the widgets step aside. */
     private var columnTaken by mutableStateOf(false)
 
-    private val carSignals by lazy { CarSignals(this) }
+    private val carSignals by lazy { CarSignals(this, appLog::writeProbe) }
 
     /** The probe's log: 15-minute chunks under files/logs, mirrored to Downloads/za002-log. */
     private val appLog by lazy { AppLog(File(filesDir, "logs"), LogMirror(this)::mirror) }
@@ -328,6 +329,13 @@ class MainActivity : AppCompatActivity() {
 
         carSignals.start()
         carProbe.start()
+        appLog.writeProbe(
+            paneFeatureLine(
+                packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT),
+                packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS),
+                paneRefusal(),
+            ),
+        )
         logPipCapability(this)
 
         setContent {
@@ -345,7 +353,7 @@ class MainActivity : AppCompatActivity() {
             val weather by produceState(cachedWeather(), coarse) {
                 if (!coarse) askCoarse.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                 while (true) {
-                    withContext(Dispatchers.IO) { fetchWeather() }?.let { value = it }
+                    withContext(Dispatchers.IO) { fetchWeather(appLog::writeProbe) }?.let { value = it }
                     // An empty card (fresh install, no network yet after boot) retries soon, so a
                     // first failed fetch does not leave the card blank for a whole refresh period.
                     delay(if (value == null) RETRY_MS else REFRESH_MS)
@@ -1536,15 +1544,17 @@ class MainActivity : AppCompatActivity() {
             toast("Chưa cài ${entry.label}")
             return
         }
+        // Probed once here and reused: the refusal is what the fallback line reports.
+        val refusal = paneRefusal()
         when {
-            paneRefusal() == null -> hostedTile = entry
+            refusal == null -> hostedTile = entry
             freeformAvailable() -> launchInColumn(component)
             else -> {
                 if (!warnedFreeform) {
                     warnedFreeform = true
                     toast("Bật freeform để app chạy trong pane")
                 }
-                launch(component)
+                launch(component, refusal)
             }
         }
     }
@@ -1621,34 +1631,94 @@ class MainActivity : AppCompatActivity() {
      * Opens [component] as a freeform window on [bounds]. The window is drawn and positioned by the
      * system, so its bounds are a one-shot hint: change the pane and the app has to be opened again.
      *
-     * `setLaunchBounds` alone is not enough - a launch that does not name a windowing mode lands in
-     * the fullscreen root task, bounds and all ignored (measured: Chrome came up 0,0-1600,720).
-     * `setLaunchWindowingMode` is @hide, not @SystemApi, so it is reached by reflection like
-     * ActivityView; if a build ever drops it, the launch still happens, just full-screen.
+     * The stock HLauncher places the window itself (prop `ro.auto.homefreeform`, its own
+     * `action.hcn.launcher.freeform.*` broadcasts), so attempt A copies it and attempt B keeps the
+     * old `setLaunchWindowingMode` path for images that need it explicitly.
      */
     private fun launchInPane(component: ComponentName, bounds: Rect) {
+        appLog.writeProbe(paneStockLine(bounds.left, bounds.top, bounds.right, bounds.bottom))
+        if (!startPane(component, bounds, freeformMode = false)) return
+        window.decorView.postDelayed(
+            {
+                val focused = hasWindowFocus()
+                appLog.writeProbe(paneAttemptLine("A", focused))
+                if (!focused) launchInFreeformMode(component, bounds)
+            },
+            1_500L,
+        )
+    }
+
+    /** Attempt B, then the full-screen fallback when that also loses focus. */
+    private fun launchInFreeformMode(component: ComponentName, bounds: Rect) {
+        var reflection = "ok"
+        var reason: String? = null
         val options = ActivityOptions.makeBasic().apply {
             setLaunchBounds(bounds)
             runCatching {
                 javaClass.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
                     .invoke(this, 5) // WindowConfiguration.WINDOWING_MODE_FREEFORM
-            }.onFailure { Log.w(CAR_LOG, "no freeform windowing mode: $it") }
+            }.onFailure {
+                reflection = "missing"
+                reason = "${it.javaClass.name}: ${it.message}"
+                Log.w(CAR_LOG, "no freeform windowing mode: $it")
+            }
         }.toBundle()
+        appLog.writeProbe(
+            paneLaunchLine(bounds.left, bounds.top, bounds.right, bounds.bottom, reflection, reason),
+        )
         try {
-            startActivity(
-                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                    .setComponent(component)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                options,
-            )
+            startActivity(paneIntent(component, stockFlags = false), options)
         } catch (e: ActivityNotFoundException) {
             toast("Không mở được ${component.packageName}")
+            return
         } catch (e: SecurityException) {
             toast("Không có quyền mở ${component.packageName}")
+            return
         }
+        window.decorView.postDelayed(
+            {
+                val focused = hasWindowFocus()
+                appLog.writeProbe(paneAttemptLine("B", focused))
+                if (!focused) {
+                    appLog.writeProbe("pane both failed")
+                    launch(component, "both pane attempts full screen")
+                }
+            },
+            1_500L,
+        )
     }
 
-    private fun launch(component: ComponentName) {
+    /** The pane intent; [stockFlags] is the stock launcher's 0x10001000, else plain NEW_TASK. */
+    private fun paneIntent(component: ComponentName, stockFlags: Boolean): Intent {
+        val flags = if (stockFlags) {
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
+        } else {
+            Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        return Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            .setComponent(component)
+            .addFlags(flags)
+    }
+
+    /** One pane launch; false when the activity could not be started at all (toast already shown). */
+    private fun startPane(component: ComponentName, bounds: Rect, freeformMode: Boolean): Boolean = try {
+        val options = if (freeformMode) {
+            ActivityOptions.makeBasic().apply { setLaunchBounds(bounds) }.toBundle()
+        } else {
+            ActivityOptions.makeCustomAnimation(this, 0, 0).apply { setLaunchBounds(bounds) }.toBundle()
+        }
+        startActivity(paneIntent(component, stockFlags = !freeformMode), options)
+        true
+    } catch (e: ActivityNotFoundException) {
+        toast("Không mở được ${component.packageName}")
+        false
+    } catch (e: SecurityException) {
+        toast("Không có quyền mở ${component.packageName}")
+        false
+    }
+
+    private fun launch(component: ComponentName, why: String = "full screen requested") {
+        appLog.writeProbe(paneFallbackLine(why))
         try {
             startActivity(
                 Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -2709,13 +2779,30 @@ private fun zoneCity(): String = when (TimeZone.getDefault().id) {
  * A location for the weather card: one fresh fix from the network provider (or GPS if that fails),
  * then whatever the system last cached. Coarse permission is enough - a city block is plenty for a
  * weather card. Every refusal is logged and the caller falls back to Đà Nẵng's own coordinates.
+ *
+ * Returns the fix and where it came from (`gps`, `network`, `last`, `danang`), so a probe line can
+ * say which source was used; [probe] is the app's own file log, since another uid (Termux) cannot
+ * read this app's logcat.
  */
-private suspend fun Context.weatherFix(): Location? {
-    if (!hasCoarseLocation()) {
+private suspend fun Context.weatherFix(probe: (String) -> Unit): Pair<Location?, String> {
+    val manager = getSystemService(LocationManager::class.java)
+    val coarse = hasCoarseLocation()
+    val allowed = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        .filter { provider -> runCatching { manager?.isProviderEnabled(provider) == true }.getOrDefault(false) }
+        .joinToString(",")
+    probe(
+        weatherPermLine(
+            coarse,
+            hasFineLocation(),
+            allowed.ifEmpty { "none" },
+            runCatching { manager?.isLocationEnabled == true }.getOrDefault(false),
+        ),
+    )
+    if (!coarse) {
         Log.w(WEATHER_LOG, "no ACCESS_COARSE_LOCATION, so the card uses Đà Nẵng's coordinates")
-        return null
+        return null to "danang"
     }
-    val manager = getSystemService(LocationManager::class.java) ?: return null
+    if (manager == null) return null to "danang"
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         val executor = ContextCompat.getMainExecutor(this)
         for (provider in listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)) {
@@ -2729,61 +2816,74 @@ private suspend fun Context.weatherFix(): Location? {
                 }
             } catch (e: SecurityException) {
                 Log.w(WEATHER_LOG, "location fix refused on $provider", e)
+                probe("refused $provider ${e.javaClass.name}: ${e.message}")
                 null
             } catch (e: IllegalArgumentException) {
                 null // The provider does not exist on this build; try the next one.
             }
-            if (fix != null) return fix
+            if (fix != null) {
+                val latLon = "${"%.3f".format(fix.latitude)},${"%.3f".format(fix.longitude)}"
+                probe("fix $provider $latLon")
+                return fix to provider
+            }
             Log.w(WEATHER_LOG, "no fix from $provider within 6s")
+            probe("no fix from $provider within 6s")
         }
     }
-    return try {
+    val last = try {
         manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
             ?: manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
     } catch (e: SecurityException) {
+        probe("refused lastKnown ${e.javaClass.name}: ${e.message}")
         null
     }
+    if (last != null) probe("fix last ${"%.3f".format(last.latitude)},${"%.3f".format(last.longitude)}")
+    return last to if (last == null) "danang" else "last"
 }
 
 /** One Open-Meteo reading, formatted for the card; null when the call fails, cache stays. */
-private suspend fun Context.fetchWeather(): Weather? = try {
-    val city = zoneCity()
-    val fix = weatherFix()
-    val lat = fix?.latitude ?: DANANG.first
-    val lon = fix?.longitude ?: DANANG.second
-    val url = URL(
-        "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+private suspend fun Context.fetchWeather(probe: (String) -> Unit): Weather? {
+    var url = ""
+    val started = SystemClock.elapsedRealtime()
+    return try {
+        val city = zoneCity()
+        val (fix, source) = weatherFix(probe)
+        val lat = fix?.latitude ?: DANANG.first
+        val lon = fix?.longitude ?: DANANG.second
+        url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
             "&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code"
-    )
-    val body = (url.openConnection() as HttpURLConnection).run {
-        connectTimeout = 8000
-        readTimeout = 8000
-        try {
-            inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            disconnect()
+        val body = (URL(url).openConnection() as HttpURLConnection).run {
+            connectTimeout = 8000
+            readTimeout = 8000
+            try {
+                inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                disconnect()
+            }
         }
+        val current = JSONObject(body).getJSONObject("current")
+        val vi = Locale("vi", "VN")
+        val weather = Weather(
+            city,
+            sky(current.getInt("weather_code")),
+            String.format(Locale.US, "%.0f°C", current.getDouble("temperature_2m")),
+            String.format(vi, "%.1f%%", current.getDouble("relative_humidity_2m")),
+            String.format(vi, "%.1f km/h", current.getDouble("wind_speed_10m")),
+        )
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(
+            KEY_LAST,
+            JSONArray().put(city).put(weather.sky).put(weather.temp)
+                .put(weather.humidity).put(weather.wind).toString(),
+        ).apply()
+        Log.i(WEATHER_LOG, "weather from $source ${"%.3f".format(lat)},${"%.3f".format(lon)}: ${weather.temp} ${weather.sky}")
+        probe(weatherOkLine(city, weather.temp, source, SystemClock.elapsedRealtime() - started))
+        weather
+    } catch (e: Exception) {
+        // The reason a card keeps its cache, in the log: no network, DNS, a 4xx, malformed JSON.
+        Log.w(WEATHER_LOG, "fetch failed: ${e.javaClass.name}: ${e.message}")
+        probe(weatherFailLine(e, url))
+        null
     }
-    val current = JSONObject(body).getJSONObject("current")
-    val vi = Locale("vi", "VN")
-    val weather = Weather(
-        city,
-        sky(current.getInt("weather_code")),
-        String.format(Locale.US, "%.0f°C", current.getDouble("temperature_2m")),
-        String.format(vi, "%.1f%%", current.getDouble("relative_humidity_2m")),
-        String.format(vi, "%.1f km/h", current.getDouble("wind_speed_10m")),
-    )
-    getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(
-        KEY_LAST,
-        JSONArray().put(city).put(weather.sky).put(weather.temp)
-            .put(weather.humidity).put(weather.wind).toString(),
-    ).apply()
-    Log.i(WEATHER_LOG, "weather from ${"%.3f".format(lat)},${"%.3f".format(lon)}: ${weather.temp} ${weather.sky}")
-    weather
-} catch (e: Exception) {
-    // The reason a card keeps its cache, in the log: no network, DNS, a 4xx, malformed JSON.
-    Log.w(WEATHER_LOG, "fetch failed: ${e.javaClass.name}: ${e.message}")
-    null
 }
 
 /** The last good reading, so a failed fetch keeps numbers instead of going blank. */

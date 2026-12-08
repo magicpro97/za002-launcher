@@ -65,7 +65,11 @@ private const val POLL_MS = 1_000L
  * broadcast, provider or AIDL on this unit - they live only inside AutoCan's own CAN decoder - so
  * they are not modelled here.
  */
-internal class CarSignals(private val context: Context) {
+internal class CarSignals(
+    private val context: Context,
+    /** Same file probe as [CarProbe]: a bind that never delivers must be visible off-device. */
+    private val probe: (String) -> Unit = {},
+) {
 
     private val _climate = MutableStateFlow(ClimateState())
     val climate: StateFlow<ClimateState> = _climate.asStateFlow()
@@ -87,6 +91,7 @@ internal class CarSignals(private val context: Context) {
     private var retryMs = RETRY_MIN_MS
     private var service: IAirCtrlServices? = null
     private var lastLogged: ClimateState? = null
+    private var airReported = false
 
     // The vendor MCU battery service. Bound best-effort; a normal app's call fails (uid system is
     // required), and the emulator has no such service, so both paths fall back to the settings key.
@@ -101,6 +106,13 @@ internal class CarSignals(private val context: Context) {
             val next = air.climate()
             // One line per real change: logcat on the unit is where climate can actually be checked.
             if (next != lastLogged) Log.i(CAR_LOG, "air $next")
+            if (!airReported) {
+                airReported = true
+                probe(
+                    "air first callback ac=${next.acOn} left=${next.leftTemp} right=${next.rightTemp} " +
+                        "fan=${next.fanLevel} flow=${next.airFlow}",
+                )
+            }
             lastLogged = next
             _climate.value = next
         }
@@ -114,6 +126,7 @@ internal class CarSignals(private val context: Context) {
             val remote = IAirCtrlServices.Stub.asInterface(binder)
             if (remote == null) {
                 Log.w(CAR_LOG, "AutoCan bound but returned no IAirCtrlServices binder")
+                probe("air bound but no IAirCtrlServices binder")
                 retryLater()
                 return
             }
@@ -122,8 +135,10 @@ internal class CarSignals(private val context: Context) {
                 service = remote
                 retryMs = RETRY_MIN_MS
                 Log.i(CAR_LOG, "AutoCan bound, air callback registered")
+                probe("air bound, callback registered")
             } catch (e: RemoteException) {
                 Log.w(CAR_LOG, "AutoCan registerCallBack failed", e)
+                probe("air bind refused ${e.javaClass.name}: ${e.message}")
                 retryLater()
             }
         }
@@ -172,12 +187,14 @@ internal class CarSignals(private val context: Context) {
         val intent = Intent(AUTOCAN_ACTION).setComponent(ComponentName(AUTOCAN_PACKAGE, AUTOCAN_SERVICE))
         if (context.packageManager.resolveService(intent, 0) == null) {
             Log.i(CAR_LOG, "no AutoCan CanService on this build")
+            probe("air no CanService on this build")
             return
         }
         bound = try {
             context.applicationContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
         } catch (e: SecurityException) {
             Log.w(CAR_LOG, "bindService refused", e)
+            probe("air bind refused ${e.javaClass.name}: ${e.message}")
             false
         }
         if (!bound) retryLater()
