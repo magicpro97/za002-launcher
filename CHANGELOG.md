@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Integration APK for the car, now with the freeform slot route (item 15: pane-freeform `a9815e3`
+  merged into integration as `b507dd0`): arm64 `app-release.apk` 9,292,737 B, sha256
+  `8ea94aa54d851ad1368f57f75010b8c5aa9b945b6f9fdb85794a5b8ab21bdd12`, `:app:testDebugUnitTest`
+  59 tests / 12 suites / 0 failures (56 / 11 before the merge, +3 from `PaneBoundsTest`). Served at
+  `http://127.0.0.1:8901/za002-launcher-integration-b507dd0.apk` (download-back sha256 matches).
+  Both features confirmed in one frame on `emulator-5554` (arm64+x86_64 variant of the same commit):
+  `docs/integration-b507dd0.png` — `Nhập model` chip, media card, Nominatim street line — and
+  `docs/integration-b507dd0-windows.png` — launcher plus two freeform window slots.
 - Integration APK for the car (item 13 + item 22 merged into one build): arm64 `app-release.apk`
   9,292,737 B, sha256 `65aca5ff1b7a9abd418dbca63fd9dd9859a6211e78316830c2494dd1667b716f`,
   56 tests / 0 failures. Home screen on `emulator-5554` (arm64+x86_64 variant of the same commit):
