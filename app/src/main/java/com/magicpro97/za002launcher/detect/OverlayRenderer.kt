@@ -21,6 +21,12 @@ object OverlayRenderer {
     const val GREY = 0xFF9E9E9E.toInt()
     const val GREEN = 0xFF4CAF50.toInt()
 
+    // The lane ladder is deliberately cool: boxes are warm (grey/yellow/orange/red), so a lane
+    // warning can never be read as a collision warning at a glance.
+    const val LANE_HOLD = 0xFF00BCD4.toInt()
+    const val LANE_DRIFT = 0xFF7C4DFF.toInt()
+    const val LANE_OVER = 0xFFD500F9.toInt()
+
     /** Below this the arrow is model jitter, not motion. */
     const val ARROW_MIN_PX_PER_S = 25f
 
@@ -32,9 +38,9 @@ object OverlayRenderer {
     }
 
     fun colorFor(level: LaneLevel): Int = when (level) {
-        LaneLevel.GREEN -> GREEN
-        LaneLevel.YELLOW -> YELLOW
-        LaneLevel.ORANGE -> ORANGE
+        LaneLevel.GREEN -> LANE_HOLD
+        LaneLevel.YELLOW -> LANE_DRIFT
+        LaneLevel.ORANGE -> LANE_OVER
     }
 
     /** Plain warnings, no tracking: the evidence harness and the soak test still call this. */
@@ -61,6 +67,8 @@ object OverlayRenderer {
         val box = RectF()
         for (t in scene.tracks) {
             val w = t.warning
+            // Badge chip: blind spot / collision first, then the box + distance label.
+            val label = w.badge?.let { "$it · ${w.label}" } ?: w.label
             // Trail: the same box as it was, older = fainter, so the eye reads where it came from.
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = stroke
@@ -75,7 +83,6 @@ object OverlayRenderer {
 
             paint.style = Paint.Style.FILL
             paint.textSize = textSize
-            val label = w.label
             val tw = paint.measureText(label)
             // Above the box when it fits, inside its top edge otherwise.
             val baseline = if (w.top - stroke - textSize / 3f > textSize) w.top - stroke - textSize / 3f else w.top + textSize + stroke
@@ -141,5 +148,25 @@ object OverlayRenderer {
         paint.alpha = 90
         canvas.drawLine(frameWidth / 2f, top, frameWidth / 2f, bottom, paint)
         paint.alpha = 255
+
+        // Named warning, in the lane's own cool colour: "the line moved colour" is not enough for a
+        // driver to tell lane drift from a collision box.
+        if (lane.level != LaneLevel.GREEN) {
+            val text = "LỆCH LÀN ${"%.2f".format(kotlin.math.abs(lane.offset))}"
+            val size = (frameHeight / 24f).coerceAtLeast(14f)
+            paint.style = Paint.Style.FILL
+            paint.textSize = size
+            val w = paint.measureText(text)
+            val baseline = bottom - stroke * 6f
+            canvas.drawRect(
+                frameWidth * 0.02f, baseline - size, frameWidth * 0.02f + w + size * 0.4f,
+                baseline + size * 0.25f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = paint.color },
+            )
+            canvas.drawText(
+                text, frameWidth * 0.02f + size * 0.2f, baseline,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK },
+            )
+        }
     }
 }

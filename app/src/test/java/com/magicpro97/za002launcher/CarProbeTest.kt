@@ -123,6 +123,36 @@ class CarProbeTest {
     }
 
     @Test
+    fun paneAndNetworkLinesNameTheAttempt() {
+        assertEquals("pane bcast start", paneBcastLine("start"))
+        assertEquals("pane nofocus try=2 from=list", paneNofocusLine("list", 2))
+        assertEquals(
+            "net api active=123 caps=wifi+INTERNET bindok=true",
+            netApiLine("123", "wifi+INTERNET", bindOk = true),
+        )
+        assertEquals("net req onUnavailable", netReqLine(null))
+        assertEquals("net req onAvailable=99", netReqLine(99L))
+        assertEquals("net info nets=1:wifi:CONNECTED uidRxBytes=42", netInfoLine("1:wifi:CONNECTED", 42L))
+        assertEquals(
+            "net settings restrict_network_type0=unset net_uidfw=0 mobile_data=1 " +
+                "hcn_AirplaneMode=unset data_saver_mode=unset",
+            netSettingsLine(mapOf("net_uidfw" to "0", "mobile_data" to "1")),
+        )
+        assertEquals("weather via=bind ok=27°C", weatherViaLine("bind", "27°C"))
+        assertEquals(
+            "weather via=direct failed java.net.SocketException: socket failed: EPERM",
+            weatherViaFailLine("direct", java.net.SocketException("socket failed: EPERM")),
+        )
+    }
+
+    @Test
+    fun canDecoderFollowsTheUnitsOwnType() {
+        assertEquals("com.hcn.autocan.XZM.VF3.XZM_VF3_Decoder", vendorDecoder("20:Others->VF3->VF3_X1"))
+        assertEquals(null, vendorDecoder("20:Others->Unknown->X"))
+        assertEquals("car_speed_value", CAR_SYS_KEYS.first())
+    }
+
+    @Test
     fun netDiagSaysWhoDeniedTheSocket() {
         assertEquals(
             "netdiag uid=10123 inet=denied net=none dns=ok " +

@@ -10,15 +10,13 @@ import java.security.MessageDigest
 class DetectLogicTest {
 
     @Test
-    fun cocoHeadIndicesFoldIntoThreeClasses() {
+    fun cocoHeadIndicesFoldIntoFourClasses() {
         assertEquals(ObjectClass.PEDESTRIAN, ObjectClass.COCO_INDEX[0]) // person
-        assertEquals(ObjectClass.TWO_WHEEL, ObjectClass.COCO_INDEX[1]) // bicycle
-        assertEquals(ObjectClass.FOUR_WHEEL, ObjectClass.COCO_INDEX[2]) // car
-        assertEquals(ObjectClass.TWO_WHEEL, ObjectClass.COCO_INDEX[3]) // motorcycle
-        assertEquals(ObjectClass.FOUR_WHEEL, ObjectClass.COCO_INDEX[5]) // bus
-        assertEquals(ObjectClass.FOUR_WHEEL, ObjectClass.COCO_INDEX[7]) // truck
-        // Everything else in the 90-class head is noise for this pane.
-        val used = setOf(0, 1, 2, 3, 5, 7)
+        assertEquals(ObjectClass.CAR, ObjectClass.COCO_INDEX[2]) // car
+        assertEquals(ObjectClass.MOTORCYCLE, ObjectClass.COCO_INDEX[3]) // motorcycle
+        assertEquals(ObjectClass.TRUCK, ObjectClass.COCO_INDEX[7]) // truck
+        // Everything else in the 90-class head is noise for this pane (bicycle and bus included).
+        val used = setOf(0, 2, 3, 7)
         for (index in 0..89) {
             if (index !in used) assertTrue("index $index must be dropped", index !in ObjectClass.COCO_INDEX)
         }
@@ -65,11 +63,11 @@ class DetectLogicTest {
 
     @Test
     fun labelCarriesClassAndRoundedMetres() {
-        val warning = Warning(ObjectClass.TWO_WHEEL, 0.8f, 0f, 0f, 10f, 10f, 12.4f, WarnLevel.ORANGE)
-        assertEquals("Xe 2 bánh 12 m", warning.label)
+        val warning = Warning(ObjectClass.MOTORCYCLE, 0.8f, 0f, 0f, 10f, 10f, 12.4f, WarnLevel.ORANGE)
+        assertEquals("Xe máy 12 m", warning.label)
         // An unplaceable box still gets a class label rather than "2147483647 m".
         val unplaced = warning.copy(distanceM = Float.POSITIVE_INFINITY)
-        assertEquals("Xe 2 bánh", unplaced.label)
+        assertEquals("Xe máy", unplaced.label)
     }
 
     /**

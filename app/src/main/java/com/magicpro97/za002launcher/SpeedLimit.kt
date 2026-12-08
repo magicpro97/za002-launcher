@@ -3,8 +3,6 @@ package com.magicpro97.za002launcher
 import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -186,41 +184,10 @@ internal fun goongErrorText(code: Int): String? = when {
     else -> "Goong lỗi — chưa có giới hạn tốc độ"
 }
 
-/** One HTTP round trip's outcome. Never throws: a dead network is a status of 0 and a class name. */
-internal class HttpReply(val status: Int, val body: String?, val failure: String?)
-
-/**
- * One HTTPS call with the 5 s speed-limit timeout. A body makes it a POST; the key travels in the
- * caller's URL and is never logged.
- */
-internal fun httpCall(url: String, body: String? = null): HttpReply {
-    var status = 0
-    var text: String? = null
-    var failure: String? = null
-    runCatching {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        try {
-            connection.connectTimeout = SPEED_LIMIT_TIMEOUT_MS
-            connection.readTimeout = SPEED_LIMIT_TIMEOUT_MS
-            connection.setRequestProperty("Accept", "application/json")
-            if (body != null) {
-                connection.requestMethod = "POST"
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
-                connection.outputStream.use { it.write(body.toByteArray()) }
-            }
-            status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            text = stream?.bufferedReader()?.use { it.readText() }
-        } finally {
-            connection.disconnect()
-        }
-    }.onFailure {
-        failure = it.javaClass.simpleName
-        status = 0
-    }
-    return HttpReply(status, text, failure)
-}
+/** One HTTPS call with the 5 s speed-limit timeout. A body makes it a POST; the key travels in the
+ * caller's URL and is never logged. */
+internal fun httpCall(url: String, body: String? = null): HttpReply =
+    Http.callBlocking(url, body = body, timeoutMs = SPEED_LIMIT_TIMEOUT_MS.toLong())
 
 /**
  * Logs one attempt as `provider= status= latencyMs= maxspeed=` (plus the fix) and returns the parsed

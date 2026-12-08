@@ -112,6 +112,13 @@ internal const val LANE_RIGHT_TOP = 330f
 internal const val VF3_ASPECT = 512f / 495f
 
 /**
+ * Everything drawn inside the car screen - the model and its lane - shrinks by this about the car's
+ * bottom centre. The owner asked for a third: the photograph at half the box read as a billboard,
+ * and the lane lines filled the pane.
+ */
+internal const val OVERLAY_SCALE = 1f / 3f
+
+/**
  * How long one speed streak takes to travel the lane, in ms: fixed distance, so time falls as speed
  * rises. Clamped at both ends - below [STREAK_MS_MIN] the streaks strobe into a grey blur, above
  * [STREAK_MS_MAX] a crawling car looks stuck. Null means nothing to animate (no speed, or parked).

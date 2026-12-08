@@ -21,8 +21,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import kotlin.math.floor
 
 internal const val ADDRESS_LOG = "Za002Address"
@@ -339,47 +337,43 @@ internal class AddressProvider(
         val timeout = minOf(ADDRESS_TIMEOUT_MS, deadline - SystemClock.elapsedRealtime())
         if (timeout <= 0) return 0 to null
         val url = when (provider) {
-            VIETMAP -> URL("$VIETMAP_ENDPOINT?apikey=${BuildConfig.VIETMAP_APIKEY}&lat=$lat&lng=$lon")
-            else -> URL("$NOMINATIM_ENDPOINT/reverse?format=jsonv2&lat=$lat&lon=$lon&zoom=18&accept-language=vi")
+            VIETMAP -> "$VIETMAP_ENDPOINT?apikey=${BuildConfig.VIETMAP_APIKEY}&lat=$lat&lng=$lon"
+            else -> "$NOMINATIM_ENDPOINT/reverse?format=jsonv2&lat=$lat&lon=$lon&zoom=18&accept-language=vi"
         }
         val started = SystemClock.elapsedRealtime()
-        val connection = url.openConnection() as HttpURLConnection
-        return try {
-            connection.connectTimeout = timeout.toInt()
-            connection.readTimeout = timeout.toInt()
-            if (provider != VIETMAP) connection.setRequestProperty("User-Agent", NOMINATIM_USER_AGENT)
-            connection.setRequestProperty("Accept", "application/json")
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }
-            appLog.write(
-                level = if (code in 200..299) "INFO" else "WARN",
-                provider = provider,
-                status = code.toString(),
-                latencyMs = SystemClock.elapsedRealtime() - started,
-                lat = lat,
-                lon = lon,
-                result = when {
-                    code !in 200..299 -> "$code failed"
-                    body.isNullOrBlank() -> "empty body"
-                    else -> "address ok"
-                },
-            )
-            code to body
-        } catch (e: IOException) {
-            Log.w(ADDRESS_LOG, "$provider failed: ${e.javaClass.simpleName}: ${e.message}")
+        val reply = Http.callBlocking(
+            url,
+            headers = if (provider != VIETMAP) mapOf("User-Agent" to NOMINATIM_USER_AGENT) else emptyMap(),
+            timeoutMs = timeout,
+        )
+        if (reply.failure != null) {
+            Log.w(ADDRESS_LOG, "$provider failed: ${reply.failure}")
             appLog.write(
                 level = "ERROR",
                 provider = provider,
-                status = e.javaClass.simpleName,
+                status = reply.failure.substringBefore(':'),
                 latencyMs = SystemClock.elapsedRealtime() - started,
                 lat = lat,
                 lon = lon,
                 result = "network error",
             )
-            0 to null
-        } finally {
-            connection.disconnect()
+            return 0 to null
         }
+        val code = reply.status
+        val body = reply.body
+        appLog.write(
+            level = if (code in 200..299) "INFO" else "WARN",
+            provider = provider,
+            status = code.toString(),
+            latencyMs = SystemClock.elapsedRealtime() - started,
+            lat = lat,
+            lon = lon,
+            result = when {
+                code !in 200..299 -> "$code failed"
+                body.isNullOrBlank() -> "empty body"
+                else -> "address ok"
+            },
+        )
+        return code to body
     }
 }

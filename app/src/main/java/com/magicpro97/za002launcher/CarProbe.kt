@@ -8,7 +8,10 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.TrafficStats
 import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
@@ -26,8 +29,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import io.ktor.http.HttpMethod
 import java.net.DatagramSocket
-import java.net.HttpURLConnection
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
@@ -173,6 +177,37 @@ internal fun paneAttemptLine(stage: String, focused: Boolean): String =
 /** The full-screen launch, with the reason it could not be a pane on this unit. */
 internal fun paneFallbackLine(why: String): String = "pane fallback fullscreen why=$why"
 
+/**
+ * The vendor window-service broadcast HLauncher's Workspace sends around a pane: `start` before the
+ * activity starts, `move` once it is up, `stop` when the launcher comes back with no pane left.
+ */
+internal fun paneBcastLine(step: String): String = "pane bcast $step"
+
+/** 1.2 s after a pane start the launcher still has focus, so the window never came up. */
+internal fun paneNofocusLine(from: String, attempt: Int): String = "pane nofocus try=$attempt from=$from"
+
+/** The network the app is handed (`active`), its caps, and whether a raw socket binds to it. */
+internal fun netApiLine(active: String, caps: String, bindOk: Boolean): String =
+    "net api active=$active caps=$caps bindok=$bindOk"
+
+/** A requested INTERNET network: the handle handed back, or that none arrived inside the timeout. */
+internal fun netReqLine(handle: Long?): String =
+    if (handle == null) "net req onUnavailable" else "net req onAvailable=$handle"
+
+/** Every network the unit reports (id, type, state) plus the app uid's received bytes. */
+internal fun netInfoLine(nets: String, uidRx: Long): String = "net info nets=$nets uidRxBytes=$uidRx"
+
+/** Read-only dump of the settings a vendor ROM uses to keep one uid off the network. */
+internal fun netSettingsLine(values: Map<String, String>): String =
+    "net settings " + NET_BLOCK_SETTINGS.joinToString(" ") { "$it=${values[it]?.ifEmpty { "unset" } ?: "unset"}" }
+
+/** One weather call over the network it was bound to (`bind`) or the default one (`direct`). */
+internal fun weatherViaLine(via: String, temp: String): String = "weather via=$via ok=$temp"
+
+/** The same call failed: which transport it went over, and the exception verbatim. */
+internal fun weatherViaFailLine(via: String, error: Throwable): String =
+    "weather via=$via failed ${error.javaClass.name}: ${error.message}"
+
 /** One property line as `key=value`, from either `key=value` or `getprop`'s `[key]: [value]`. */
 internal fun propLine(raw: String): String? {
     val line = raw.trim()
@@ -236,6 +271,9 @@ internal class CarProbe(
     private val tick = object : Runnable {
         override fun run() {
             ensureChunk()
+            // Heartbeat once a minute: frames seen and the vendor's own speed mirror, so a silent
+            // bus and an idle bus are told apart without waiting for a change.
+            log("can frames=$frames sys_speed=${readCarSpeed() ?: "unset"}")
             handler.postDelayed(this, TICK_MS)
         }
     }
@@ -258,6 +296,8 @@ internal class CarProbe(
     private val dataCallback = object : ICustomDataCallBack.Stub() {
         override fun CallBackDatatEventByte(value: ByteArray?) {
             val bytes = value ?: return
+            // First eight bytes are the head of the frame; the cadence shows on the `frame` line.
+            log("can cb bytes=${bytes.size} first=${hexFrame(bytes).take(16)}")
             frame("byte", bytes.size, hexFrame(bytes))
         }
 
@@ -269,6 +309,8 @@ internal class CarProbe(
 
     private val dataConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            val descriptor = runCatching { binder?.interfaceDescriptor }.getOrNull() ?: "none"
+            log("can action bind ok descriptor=$descriptor")
             val remote = ICustomDataServices.Stub.asInterface(binder)
             if (remote == null) {
                 log("data service: binder is not ICustomDataServices")
@@ -289,6 +331,19 @@ internal class CarProbe(
         }
     }
 
+    /**
+     * The second source. AutoCan's decoders write the bus values into Settings.System
+     * (`Settings$System.putInt`, e.g. RaiseChery5XDomesticDataDecoder writing `car_speed_value`),
+     * so one observer reports every change without polling and the value is readable by any app.
+     */
+    private val carObserver = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            val key = uri?.lastPathSegment ?: return
+            val value = runCatching { Settings.System.getString(context.contentResolver, key) }.getOrNull()
+            log("can sys $key=${value ?: "unset"}")
+        }
+    }
+
     fun start() {
         if (started) return
         started = true
@@ -302,7 +357,16 @@ internal class CarProbe(
                         observer,
                     )
                 }
+                // One observer per mirrored car key: AutoCan writes them into Settings.System.
+                CAR_SYS_KEYS.forEach { key ->
+                    runCatching {
+                        context.contentResolver.registerContentObserver(
+                            Settings.System.getUriFor(key), false, carObserver,
+                        )
+                    }
+                }
                 bindDataService()
+                logDecoder()
             }.onFailure { log("probe start failed ${it.javaClass.simpleName}: ${it.message}") }
             handler.postDelayed(tick, TICK_MS)
         }
@@ -321,6 +385,7 @@ internal class CarProbe(
     fun stop() {
         scope.cancel()
         runCatching { context.contentResolver.unregisterContentObserver(observer) }
+        runCatching { context.contentResolver.unregisterContentObserver(carObserver) }
         handler.removeCallbacksAndMessages(null)
         runCatching {
             dataService?.unRegisterDataCallBack(dataCallback)
@@ -365,21 +430,17 @@ internal class CarProbe(
         scope.launch {
             log(context.netDiag())
             log(context.netDiag2())
+            log(context.netInfo())
+            log(netSettingsLine(context.netSettings()))
             val started = SystemClock.elapsedRealtime()
-            try {
-                val connection = URL(APP_PROBE_URL).openConnection() as HttpURLConnection
-                connection.connectTimeout = 8000
-                connection.readTimeout = 8000
-                val status = try {
-                    connection.responseCode
-                } finally {
-                    connection.disconnect()
-                }
-                log(appHttpLine(status, SystemClock.elapsedRealtime() - started))
-            } catch (e: Exception) {
-                log(appHttpFailLine(e, APP_PROBE_URL))
+            val reply = Http.call(APP_PROBE_URL, log = ::log)
+            if (reply.failure != null) {
+                // The reason a card keeps its cache, in the log: no network, DNS, a 4xx, malformed JSON.
+                log(appHttpFailLine(IOException(reply.failure), APP_PROBE_URL))
                 log(context.netDiag())
                 log(context.netDiag2())
+            } else {
+                log(appHttpLine(reply.status, SystemClock.elapsedRealtime() - started))
             }
         }
     }
@@ -565,6 +626,28 @@ internal class CarProbe(
         }
     }
 
+    /**
+     * Which vendor decoder this unit's own type selects, so a later log line names it instead of a
+     * guess. `hcnhw/can_type_settings` is what AutoCan's CanApp parses (Settings.System string),
+     * and CanService instantiates `XZM_VF3_Decoder` for the VF3 bus. The class is only looked up in
+     * the vendor's own ClassLoader - never instantiated, never called.
+     */
+    private fun logDecoder() {
+        val type = runCatching {
+            Settings.System.getString(context.contentResolver, "hcnhw/can_type_settings")
+        }.getOrNull().orEmpty()
+        val name = vendorDecoder(type)
+        val present = name != null && runCatching {
+            val loader = context.createPackageContext(AUTOCAN_PACKAGE, 0).classLoader
+            Class.forName(name, false, loader)
+        }.isSuccess
+        log("can decoder=${if (present) name else "none"} type=${type.ifEmpty { "unset" }}")
+    }
+
+    private fun readCarSpeed(): Int? = runCatching {
+        Settings.System.getInt(context.contentResolver, CAR_SYS_KEYS.first(), Int.MIN_VALUE)
+    }.getOrNull()?.takeIf { it != Int.MIN_VALUE }
+
     /** One frame line, with the gap since the previous frame so the idle cadence is visible. */
     private fun frame(kind: String, length: Int, data: String) {
         val now = SystemClock.elapsedRealtime()
@@ -586,6 +669,25 @@ internal const val CAR_PROBE = "Za002Probe"
 
 /** CanService.onBind hands back the data binder only for this action. */
 private const val DATA_CTRL_ACTION = "com.hcn.autocan.action.DATA_CTRL_SERVICE"
+
+/**
+ * Settings.System keys AutoCan's decoders mirror the bus into (`Settings$System.putInt`, see
+ * RaiseChery5XDomesticDataDecoder:8189 and CanService:11906): speed first, then gear and averages.
+ */
+internal val CAR_SYS_KEYS = listOf(
+    "car_speed_value", "key_can_gear", "key_can_average_speed", "key_can_speed_unit",
+)
+
+/**
+ * The decoder the vendor's own CanService picks for a bus type in `hcnhw/can_type_settings`
+ * (`...->VF3...` → `CanService:5477` instantiates XZM_VF3_Decoder). Only VF3 is mapped: it is the
+ * type both the unit's setting and the vendor smali name; anything else logs its type and `none`
+ * instead of guessing a class.
+ */
+internal fun vendorDecoder(type: String): String? = when {
+    type.contains("VF3") -> "com.hcn.autocan.XZM.VF3.XZM_VF3_Decoder"
+    else -> null
+}
 
 /** The weather card's own endpoint, asked once at start from the app process itself. */
 private const val APP_PROBE_URL =
@@ -664,10 +766,10 @@ private fun tcpTo(host: String, port: Int): String = step {
  * The second pass behind a `netdiag` whose TCP fails with EPERM even though `inet=granted` and DNS
  * works - the case the unit logs. It separates a per-uid ROM firewall from a missing network handle:
  * kernel interfaces, the active network and its caps, a UDP socket (needs no route), TCP by name to
- * 443 and 80, a ping (any app may exec it) and one HTTP HEAD through the specific [Network].
+ * 443 and 80, a ping (any app may exec it) and one HTTP HEAD over the default route.
  * Every step reports its own exception; nothing here throws to the caller. Blocking: call from IO.
  */
-internal fun Context.netDiag2(): String {
+internal suspend fun Context.netDiag2(): String {
     val ifaces = runCatching {
         NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
             .filter { n -> runCatching { n.isUp }.getOrDefault(false) }
@@ -708,20 +810,92 @@ internal fun Context.netDiag2(): String {
             "timeout"
         }
     }.getOrElse { "fail:${it.javaClass.simpleName}: ${it.message}" }
-    // ponytail: HEAD through the explicit Network only; a redirecting CDN answer is still an answer.
-    val http = runCatching {
-        val url = network?.openConnection(URL("https://$NETDIAG_HOST/")) as HttpURLConnection
-        try {
-            url.connectTimeout = NETDIAG_TCP_MS
-            url.readTimeout = NETDIAG_TCP_MS
-            url.requestMethod = "HEAD"
-            url.useCaches = false
-            url.responseCode.toString()
-        } finally {
-            url.disconnect()
-        }
-    }.getOrElse { "fail:${it.javaClass.simpleName}: ${it.message}" }
+    // ponytail: HEAD on the default route only; a redirecting CDN answer is still an answer. The
+    // engine has no per-request Network pin, so `netdiag2` reports what the route did, not a bind.
+    val head = Http.call("https://$NETDIAG_HOST/", method = HttpMethod.Head, timeoutMs = NETDIAG_TCP_MS.toLong())
+    val http = head.failure ?: head.status.toString()
 
     return "netdiag2 interfaces=$ifaces active=$active caps=$capList " +
         "udp=$udp tcp443=$tcp443 tcp80=$tcp80 ping=$ping http=$http"
+}
+
+/** Settings a vendor ROM writes to keep one uid off the network. Read only, never written. */
+internal val NET_BLOCK_SETTINGS = listOf(
+    "restrict_network_type0", "net_uidfw", "mobile_data", "hcn_AirplaneMode", "data_saver_mode",
+)
+
+/** One INTERNET request waits this long before reporting `net req onUnavailable`. */
+private const val NET_REQ_MS = 10_000L
+
+/** Transport and the two caps that matter, as one short `wifi+INTERNET+VALIDATED` token list. */
+internal fun capText(caps: NetworkCapabilities?): String {
+    if (caps == null) return "none"
+    val parts = mutableListOf<String>()
+    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) parts += "wifi"
+    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) parts += "mobile"
+    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) parts += "ethernet"
+    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) parts += "vpn"
+    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) parts += "INTERNET"
+    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) parts += "VALIDATED"
+    return parts.joinToString("+").ifEmpty { "none" }
+}
+
+/**
+ * The network a request should go through, and one line on what the app was handed: the active
+ * Network, its caps and whether a socket binds to it; when there is none, one INTERNET request is
+ * made and waited on for up to [NET_REQ_MS]. The unit logs `active=none caps=none` while a Termux
+ * shell on the same ROM pings fine, so the request path is asked, not assumed. Blocking: IO only.
+ */
+internal fun Context.wantedNetwork(log: (String) -> Unit): Network? {
+    val manager = runCatching { getSystemService(ConnectivityManager::class.java) }.getOrNull()
+    val active = runCatching { manager?.activeNetwork }.getOrNull()
+    val caps = runCatching { active?.let { manager?.getNetworkCapabilities(it) } }.getOrNull()
+    val bindOk = active != null && step { active.bindSocket(Socket()) } == "ok"
+    log(netApiLine(active?.networkHandle?.toString() ?: "none", capText(caps), bindOk))
+    if (active != null) return active
+    if (manager == null) return null
+    val latch = CountDownLatch(1)
+    var found: Network? = null
+    val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            found = network
+            latch.countDown()
+        }
+
+        override fun onUnavailable() = latch.countDown()
+    }
+    val asked = runCatching {
+        manager.requestNetwork(
+            NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
+            callback,
+            NET_REQ_MS.toInt(),
+        )
+    }.isSuccess
+    if (!asked) {
+        log(netReqLine(null))
+        return null
+    }
+    latch.await(NET_REQ_MS + 1, TimeUnit.SECONDS)
+    runCatching { manager.unregisterNetworkCallback(callback) }
+    log(netReqLine(found?.networkHandle))
+    return found
+}
+
+/** Every network the unit reports, with its type and state, plus the app uid's received bytes. */
+internal fun Context.netInfo(): String {
+    val manager = runCatching { getSystemService(ConnectivityManager::class.java) }.getOrNull()
+    val nets = runCatching { manager?.allNetworks?.toList().orEmpty() }.getOrDefault(emptyList())
+    val rows = nets.joinToString(",") { network ->
+        val info = runCatching { manager?.getNetworkInfo(network) }.getOrNull()
+        "${network.networkHandle}:${info?.typeName ?: "?"}:${info?.state ?: "?"}"
+    }.ifEmpty { "none" }
+    val rx = runCatching { TrafficStats.getUidRxBytes(Process.myUid()) }.getOrDefault(-1L)
+    return netInfoLine(rows, rx)
+}
+
+/** The blocking-network settings, from Global first and System second; unset reads as empty. */
+internal fun Context.netSettings(): Map<String, String> = NET_BLOCK_SETTINGS.associateWith { key ->
+    runCatching { Settings.Global.getString(contentResolver, key) }.getOrNull()
+        ?: runCatching { Settings.System.getString(contentResolver, key) }.getOrNull()
+        ?: ""
 }

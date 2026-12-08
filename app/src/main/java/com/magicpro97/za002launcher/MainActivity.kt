@@ -128,8 +128,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
@@ -338,6 +336,9 @@ class MainActivity : AppCompatActivity() {
     /** True while another window (the column app) has focus, so the widgets step aside. */
     private var columnTaken by mutableStateOf(false)
 
+    /** True while a pane this launcher started is still up; the home sends `stop` when it is not. */
+    private var paneUp = false
+
     private val carSignals by lazy { CarSignals(this, appLog::writeProbe) }
 
     /** The platform's theme qualifier, resolved once per activity: light is a real light surface. */
@@ -348,6 +349,9 @@ class MainActivity : AppCompatActivity() {
     private var capConsent: Intent? = null
     private var capRequested = false
     private var capLive = false
+
+    /** The overlay grant is asked through Settings once per process; a "later" stays denied. */
+    private var overlayAsked = false
 
     private val capConsentLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -379,6 +383,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         applyStatusBar()
+        // One pooled client, built with this app's cache dir, before the probe makes its first call.
+        Http.install(this)
 
         tiles = homeTiles()
         showMedia = widgetShown(KEY_SHOW_MEDIA)
@@ -404,6 +410,22 @@ class MainActivity : AppCompatActivity() {
             ),
         )
         logPipCapability(this)
+        // The detection overlay needs SYSTEM_ALERT_WINDOW. Asked once per process, right here: the
+        // owner taps "Allow" one time and the 360 warnings then draw over any app.
+        if (!overlayAsked) {
+            overlayAsked = true
+            if (!Settings.canDrawOverlays(this)) {
+                appLog.writeProbe("ovl request")
+                runCatching {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName"),
+                        ),
+                    )
+                }
+            }
+        }
 
         setContent {
             // The weather card needs a fix. Android 12 ignores a FINE request that does not also ask
@@ -500,6 +522,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         applyStatusBar()
+        // The home is in front with no pane up: tell the vendor window service freeform is over.
+        if (!paneUp) vendorFreeform("stop")
         // The detector must never read this window: its centre pane is a still VF3 drawing, and the
         // model reported that drawing as "Xe 4 bánh ~5 m" on every frame.
         LauncherWindow.visible = true
@@ -554,6 +578,8 @@ class MainActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         columnTaken = !hasFocus
+        // Focus back on the home means the pane closed; a later resume then says `stop`.
+        if (hasFocus) paneUp = false
         if (hasFocus) applyStatusBar()
     }
 
@@ -1667,8 +1693,10 @@ class MainActivity : AppCompatActivity() {
      * Every route that opens another app — the rail, the grid list, the widget column — comes here,
      * so one tap is one log line and one pane decision. [from] is `rail`, `list` or `widget`.
      *
-     * The pane is a system freeform window on the pane's own rect (the stock HLauncher's path).
-     * Full screen happens only when freeform is off or the pane visibly failed, never by default.
+     * The pane is a system freeform window on the pane's own rect (the stock HLauncher's path):
+     * the vendor window service is told `start` before the activity starts and `move` once it has,
+     * which is what the stock launcher does and what a bounds-only launch lacks — without it the
+     * window lands full screen. Full screen happens only when freeform is off, never on a timeout.
      */
     private fun launchPane(component: ComponentName, from: String) {
         logTap(component, from)
@@ -1684,17 +1712,45 @@ class MainActivity : AppCompatActivity() {
             else -> paneBounds(density)
         }
         appLog.writeProbe(paneStockLine(bounds.left, bounds.top, bounds.right, bounds.bottom))
-        val launch = startOpen(component, from, bounds, pane = true)
-        if (launch != "ok") return openFullScreen(component, from, launch)
-        window.decorView.postDelayed(
-            {
-                // 1.2 s later the launcher still has focus only when no window came up at all.
-                val focused = hasWindowFocus()
-                appLog.writeProbe("pane focus $from=${if (focused) "launcher" else "app"}")
-                if (focused) openFullScreen(component, from, "pane showed no window")
-            },
-            1_200L,
-        )
+        if (!startPane(component, from, bounds)) {
+            return openFullScreen(component, from, "start failed")
+        }
+        window.decorView.postDelayed({ checkPane(component, from, bounds, 1) }, PANE_FOCUS_MS)
+    }
+
+    /** HLauncher's own order, from Workspace.startFreeform/startFreeformActivity: start, launch, move. */
+    private fun startPane(component: ComponentName, from: String, bounds: Rect): Boolean {
+        vendorFreeform("start")
+        if (startOpen(component, from, bounds, pane = true) != "ok") return false
+        vendorFreeform("move")
+        paneUp = true
+        return true
+    }
+
+    /**
+     * 1.2 s after a pane start the launcher keeps focus only when no window came up: the pane is
+     * tried once more (the vendor window service drops the first start after a boot) and never
+     * replaced by a full-screen launch, which is what the owner saw instead of a pane.
+     */
+    private fun checkPane(component: ComponentName, from: String, bounds: Rect, attempt: Int) {
+        val focused = hasWindowFocus()
+        appLog.writeProbe("pane focus $from=${if (focused) "launcher" else "app"}")
+        if (!focused) return
+        appLog.writeProbe(paneNofocusLine(from, attempt))
+        if (attempt >= PANE_TRIES) return
+        if (startPane(component, from, bounds)) {
+            window.decorView.postDelayed({ checkPane(component, from, bounds, attempt + 1) }, PANE_FOCUS_MS)
+        }
+    }
+
+    /**
+     * The vendor window service's own protocol (`action.hcn.launcher.freeform.*`), the same three
+     * broadcasts HLauncher's Workspace sends: `start` before a pane, `move` once it is up, `stop`
+     * when the home comes back with no pane left.
+     */
+    private fun vendorFreeform(step: String) {
+        appLog.writeProbe(paneBcastLine(step))
+        sendBroadcast(Intent("action.hcn.launcher.freeform.$step"))
     }
 
     /**
@@ -1994,6 +2050,12 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         /** 4 columns x 4 rows: the screenshot's grid. */
         const val PER_PAGE = 16
+
+        /** A pane start is checked this long after: focus still on the home means no window came up. */
+        const val PANE_FOCUS_MS = 1_200L
+
+        /** One retry after a no-show pane, then the home stays as it is (never full screen). */
+        const val PANE_TRIES = 2
 
         /** Open-Meteo allows this; the card keeps the cached reading between calls. */
         const val REFRESH_MS = 15 * 60 * 1000L
@@ -2460,18 +2522,20 @@ private fun CarScreen(
                 bitmap,
                 contentDescription = "xe $label",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(CAR_PHOTO_SCALE).align(Alignment.Center).offset(0.dp, 30.dp),
+                modifier = Modifier.fillMaxSize(CAR_PHOTO_SCALE * OVERLAY_SCALE)
+                    .align(Alignment.Center).offset(0.dp, 30.dp),
             )
             photo != null -> Image(
                 painterResource(photo),
                 contentDescription = "xe $label",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(CAR_PHOTO_SCALE).align(Alignment.Center).offset(0.dp, 30.dp),
+                modifier = Modifier.fillMaxSize(CAR_PHOTO_SCALE * OVERLAY_SCALE)
+                    .align(Alignment.Center).offset(0.dp, 30.dp),
             )
             else -> {
-                // Half size about the box centre, so the vector keeps its proportions and its place.
+                // A third of the box about its centre, so the vector keeps its proportions and place.
                 Canvas(Modifier.fillMaxSize().offset(0.dp, 30.dp)) {
-                    scale(CAR_PHOTO_SCALE, CAR_PHOTO_SCALE, pivot = center) {
+                    scale(CAR_PHOTO_SCALE * OVERLAY_SCALE, CAR_PHOTO_SCALE * OVERLAY_SCALE, pivot = center) {
                         drawCar(vector, cx = 240f, top = 30f, bottom = 30f + vector.length)
                     }
                 }
@@ -2560,11 +2624,17 @@ private fun SignRow(signs: List<CarSign>, modifier: Modifier) {
 
 /** One lane line: a wide soft stroke under a thin bright core, coloured by the lane state. */
 private fun DrawScope.lane(bottomX: Float, topX: Float, color: Color) {
-    val bottom = Offset(bottomX, LANE_BOTTOM_Y)
-    val top = Offset(topX, LANE_TOP_Y)
-    drawLine(color.copy(alpha = 0.2f), bottom, top, 7f)
-    drawLine(color, bottom, top, 2.5f)
+    val bottom = overlayPoint(bottomX, LANE_BOTTOM_Y)
+    val top = overlayPoint(topX, LANE_TOP_Y)
+    drawLine(color.copy(alpha = 0.2f), bottom, top, 7f * OVERLAY_SCALE)
+    drawLine(color, bottom, top, 2.5f * OVERLAY_SCALE)
 }
+
+/** A car-screen point shrunk about the car's bottom centre, so model and lane scale together. */
+private fun overlayPoint(x: Float, y: Float): Offset = Offset(
+    CAR_BOX_W / 2f + (x - CAR_BOX_W / 2f) * OVERLAY_SCALE,
+    LANE_BOTTOM_Y + (y - LANE_BOTTOM_Y) * OVERLAY_SCALE,
+)
 
 /** Dashes per lane line: enough to read as motion, few enough to stay off the sign row. */
 private const val STREAKS = 7
@@ -2583,9 +2653,9 @@ private fun DrawScope.streaks(bottomX: Float, topX: Float, phase: Float, tint: C
         if (y2 <= y) continue
         drawLine(
             tint.copy(alpha = 0.10f + 0.45f * t),
-            Offset(laneX(y, bottomX, topX), y),
-            Offset(laneX(y2, bottomX, topX), y2),
-            2.5f,
+            overlayPoint(laneX(y, bottomX, topX), y),
+            overlayPoint(laneX(y2, bottomX, topX), y2),
+            2.5f * OVERLAY_SCALE,
         )
     }
 }
@@ -2907,6 +2977,7 @@ private suspend fun Context.weatherFix(probe: (String) -> Unit): Pair<Location?,
 /** One Open-Meteo reading, formatted for the card; null when the call fails, cache stays. */
 private suspend fun Context.fetchWeather(probe: (String) -> Unit): Weather? {
     var url = ""
+    var via = "direct"
     val started = SystemClock.elapsedRealtime()
     return try {
         val city = zoneCity()
@@ -2915,15 +2986,15 @@ private suspend fun Context.fetchWeather(probe: (String) -> Unit): Weather? {
         val lon = fix?.longitude ?: DANANG.second
         url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
             "&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code"
-        val body = (URL(url).openConnection() as HttpURLConnection).run {
-            connectTimeout = 8000
-            readTimeout = 8000
-            try {
-                inputStream.bufferedReader().use { it.readText() }
-            } finally {
-                disconnect()
-            }
-        }
+        // The unit's rom hands this uid no active network (netdiag: active=none, tcp EPERM) while a
+        // Termux shell on the same box reaches the API: ask for one and keep the answer in the log
+        // (`net api`/`net req`). Ktor's engine hides Network.openConnection, so the request itself
+        // goes over the default route - the probe is what says whether that route exists at all.
+        wantedNetwork(probe)
+        via = "ktor"
+        val reply = Http.call(url, log = probe)
+        val body = reply.body?.takeIf { reply.status in 200..299 }
+            ?: error("http status=${reply.status} failure=${reply.failure}")
         val current = JSONObject(body).getJSONObject("current")
         val vi = Locale("vi", "VN")
         val weather = Weather(
@@ -2938,15 +3009,19 @@ private suspend fun Context.fetchWeather(probe: (String) -> Unit): Weather? {
             JSONArray().put(city).put(weather.sky).put(weather.temp)
                 .put(weather.humidity).put(weather.wind).toString(),
         ).apply()
-        Log.i(WEATHER_LOG, "weather from $source ${"%.3f".format(lat)},${"%.3f".format(lon)}: ${weather.temp} ${weather.sky}")
+        Log.i(WEATHER_LOG, "weather from $source $via $lat,$lon: ${weather.temp} ${weather.sky}")
         probe(weatherOkLine(city, weather.temp, source, SystemClock.elapsedRealtime() - started))
+        probe(weatherViaLine(via, weather.temp))
         weather
     } catch (e: Exception) {
         // The reason a card keeps its cache, in the log: no network, DNS, a 4xx, malformed JSON.
         Log.w(WEATHER_LOG, "fetch failed: ${e.javaClass.name}: ${e.message}")
         probe(weatherFailLine(e, url))
+        probe(weatherViaFailLine(via, e))
         probe(netDiag())
         probe(netDiag2())
+        probe(netInfo())
+        probe(netSettingsLine(netSettings()))
         null
     }
 }

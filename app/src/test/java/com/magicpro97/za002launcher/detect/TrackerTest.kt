@@ -12,7 +12,7 @@ class TrackerTest {
         top: Float,
         right: Float,
         bottom: Float,
-        objectClass: ObjectClass = ObjectClass.FOUR_WHEEL,
+        objectClass: ObjectClass = ObjectClass.CAR,
     ) = Warning(objectClass, 0.8f, left, top, right, bottom, 12f, WarnLevel.YELLOW)
 
     @Test

@@ -49,7 +49,7 @@ private const val SPEED_CORRECTION = "speed_correction_value"
 private const val SPEED_UNIT = "preferred_speed_unit"
 private const val MCU_ACTION = "android.carsource.IMcuManager"
 private const val BATTERY_KEY = "car_battery_volume"
-private const val CAN_SPEED_KEY = "car_speed_value"
+internal const val CAN_SPEED_KEY = "car_speed_value"
 private const val GEAR_KEY = "key_can_gear"
 private const val POLL_MS = 1_000L
 

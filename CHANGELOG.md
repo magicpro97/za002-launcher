@@ -2,6 +2,71 @@
 
 ## Unreleased
 
+- **The 360 warning layer now sees out to the legal safe distance for the current speed, has three
+  warnings, and draws a third of its old size.** (1) The detector fed the whole 1600x720 frame through
+  one square, shrinking by 0.2: a 1.5 m car at 50 m is 20 px on the frame but 4 px in the model, far
+  under SSD300's 21 px floor (its smallest default box is 0.07 of the input, Liu et al. ECCV 2016
+  §3.4), so distant traffic was invisible. The far tile is now one square native crop whose width
+  follows the legal minimum following distance - Thông tư 31/2019/TT-BGTVT Điều 11: V ≤ 60 → 35 m,
+  60..80 → 55, 80..100 → 70, 100..120 → 100 - with `cropW = 14400 / d` (computed, no table), clamped
+  to 140..600 px and scaled into the 300 input: 411 px at 35 m (zoom 0.73), 261 at 55, 205 at 70
+  (zoom 1.46), 144 at 100 (zoom 2.08). Truncated, not rounded, because 262 puts a 55 m car at 20.98
+  px. Speed comes from AutoCan's own `car_speed_value` mirror, averaged over one second with 3 km/h
+  hysteresis at 60/80/100 so the crop does not flap; no speed at all keeps the 55 m band and logs
+  `range speed=none band=55`. Each band change logs `range speed=64 band=55 crop=261 zoom=1.15`.
+  The old 1000x420 near crop at scale 0.3 stays on every frame for 0..25 m, both kerbs, blind spots
+  and lane offset. Two inferences per frame; past 150 ms the far tile runs every second frame
+  (`far every=2`). The service logs `cap started ... detect max=50m model=ssd300`. (2) Classes:
+  person / motorcycle / car / truck (COCO 0/3/2/7) with Vietnamese labels, bicycle and bus dropped.
+  (3) Warnings: blind spot (nearer than 6 m and beyond 0.6 of the half-width, chip `ĐIỂM MÙ`),
+  forward collision from TTC = distance / closing speed, closing measured per track
+  (`warn bs dist=`, `warn fc dist= ttc=`, `warn lane off=`), and the lane offset line. (4) The car
+  model and its lane shrink to a third about the car's bottom centre (`OVERLAY_SCALE = 1/3`).
+- **The 360 warnings draw in a system overlay window, and the five HTTP calls share one Ktor
+  client.** (1) The warning drawing lived in the launcher's Compose tree, so while the stock
+  360 view was in front there was nothing on screen but the camera image - the lane line and the
+  ghost never appeared. `ScreenCaptureService` now adds a `TYPE_APPLICATION_OVERLAY` view
+  (`FLAG_NOT_FOCUSABLE|FLAG_NOT_TOUCHABLE`, full screen) whose `onDraw` calls the same
+  `OverlayRenderer.draw`, and invalidates it on every detected frame; the launcher's own screen
+  still gets nothing because the service keeps dropping frames while it is visible. That Compose
+  preview canvas is deleted (`DetectTestActivity` keeps its start/stop buttons and one status
+  line): one drawing path, not two. `SYSTEM_ALERT_WINDOW` is declared and asked once per process
+  from `onCreate` (`ovl request`), the service logs `ovl perm=<bool>`, `ovl add ok|fail=<...>`,
+  `ovl draw objs=<n> lane=<ok|off>` each minute and `ovl remove`. (2) Weather, reverse geocoding,
+  speed limits and both probes used `HttpURLConnection` - a new connection per call, no pool. They
+  now go through `Http` (Ktor 3.6.2 with the OkHttp engine): one client, HTTP/2 multiplexing,
+  transparent gzip, 4 MB disk cache in `cacheDir/http`, 8 s connect / 10 s read, one line per call `http code=<n>
+  bytes=<n> url=<host>`, per-call timeouts preserved (speed limits 5 s, weather 10 s).
+  `Http.install(this)` runs in `onCreate` before the first probe call; the probe's own HEAD now runs
+  on the default route (the engine has no per-request `Network` pin) and still logs its code or
+  failure. Parsing, retries, timeouts and cache logic are untouched.
+- **The pane never went full screen because three vendor broadcasts were missing, and the weather
+  card was blind because the uid had no network.** (1) The pane path only set bounds; HLauncher's
+  `Workspace.startFreeform`/`startFreeformActivity` also tell the vendor window service
+  `action.hcn.launcher.freeform.start` before the activity and `...freeform.move` right after, and
+  `Launcher` listens for `...freeform.stop`. `launchPane` now sends the same three (`pane bcast
+  start|move|stop`), keeps the bounds and `NEW_TASK|LAUNCH_ADJACENT`, and the automatic
+  full-screen fallback is gone: a pane that has not taken focus after 1.2 s logs `pane nofocus
+  try=<n>` and is retried exactly once, never replaced by full screen. `onResume` with no pane up
+  sends `stop`. (2) `netdiag`/`netdiag2` on the unit show `inet=granted net=none tcp=fail:
+  SocketException: socket failed: EPERM` while Termux on the same box pings 1.1.1.1 and reaches
+  Open-Meteo, so the app now asks `ConnectivityManager` for a network instead of assuming the
+  default one: `net api active=<handle|none> caps=<...> bindok=<bool>`, one `requestNetwork`
+  waited on for 10 s (`net req onAvailable=<id>` / `onUnavailable`), `net info` with every
+  network's type/state and `TrafficStats.getUidRxBytes`, a read-only `net settings` dump of
+  `restrict_network_type0`, `net_uidfw`, `mobile_data`, `hcn_AirplaneMode`, `data_saver_mode`, and
+  the weather request goes over that `Network` (`Network.openConnection`) logging `weather
+  via=bind|direct ok=<temp>` or `weather via=<via> failed <Exception>: <msg>`. Needs
+  `ACCESS_NETWORK_STATE`. (3) CAN: the data binder is bound by `DATA_CTRL_SERVICE` explicitly
+  (`com.hcn.autocan/com.hcn.autocan.service.CanService`, `BIND_AUTO_CREATE`), and the log now says
+  `can action bind ok descriptor=<...>`, `can cb bytes=<n> first=<16 hex>`, `can decoder=<class>
+  type=<can_type_settings>`, `can sys <key>=<value>` per `Settings.System` change
+  (`car_speed_value`, `key_can_gear`, `key_can_average_speed`, `key_can_speed_unit` - keys the
+  vendor's own decoders `putInt`, e.g. `RaiseChery5XDomesticDataDecoder:8189`) and a
+  `can frames=<n> sys_speed=<v>` heartbeat each minute. The unit's type `...->VF3->...` maps to
+  `com.hcn.autocan.XZM.VF3.XZM_VF3_Decoder`, which `CanService:5477` instantiates; the class is
+  only looked up in AutoCan's own ClassLoader, never run. Displayed speed already reads
+  `car_speed_value` first, GPS is the fallback.
 - **Light-mode glyphs, the pane crash, and the silent CAN bus.** (1) Weather, telltale and calendar
   glyphs were drawn with dark-theme literals (`#D8DCE3` cloud, `#D6D8DC` snowflake, `#B9BEC6`
   battery, `#8D929D` chevrons, `#4A5568`-ish), i.e. white on the light surface at 1.0-1.6:1. They

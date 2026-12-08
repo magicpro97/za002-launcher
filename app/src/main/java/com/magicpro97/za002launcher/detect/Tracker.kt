@@ -20,6 +20,8 @@ data class Track(
     val vyPxPerS: Float,
     /** Older boxes, oldest first; the newest is [warning] itself. */
     val trail: List<Warning>,
+    /** Closing speed in m/s, positive when the object gets nearer. */
+    val closingMps: Float = 0f,
 )
 
 /** A box that just left the scene; [alpha] falls 1 -> 0 over [GHOST_MS]. */
@@ -55,6 +57,7 @@ class Tracker(
         val trail = ArrayList<Warning>()
         var vx = 0f
         var vy = 0f
+        var closing = 0f
     }
 
     private class Lost(val warning: Warning, val deathMs: Long)
@@ -66,7 +69,7 @@ class Tracker(
     /** Ids handed out since construction: the heartbeat's `ids=` counter. */
     val issuedIds: Int get() = nextId - 1
 
-    fun update(warnings: List<Warning>, nowMs: Long): Scene {
+    fun update(warnings: List<Warning>, nowMs: Long, frameWidth: Float = 0f): Scene {
         val matched = HashSet<Int>()
         val next = ArrayList<Live>(warnings.size)
         for (w in warnings) {
@@ -82,7 +85,7 @@ class Tracker(
                 }
             }
             if (best < 0) {
-                next += Live(nextId++, w, nowMs)
+                next += Live(nextId++, annotate(w, 0f, frameWidth), nowMs)
                 continue
             }
             matched += best
@@ -93,9 +96,12 @@ class Tracker(
             // Half old half new: one noisy frame otherwise flips the arrow a full 180 degrees.
             l.vx = if (l.trail.isEmpty()) vx else (l.vx + vx) / 2f
             l.vy = if (l.trail.isEmpty()) vy else (l.vy + vy) / 2f
+            // Same smoothing for the closing speed: the depth formula jitters by metres per frame.
+            val closing = (l.warning.distanceM - w.distanceM) / dt
+            l.closing = if (l.trail.isEmpty()) closing else (l.closing + closing) / 2f
             l.trail += l.warning
             while (l.trail.size > trailLen) l.trail.removeAt(0)
-            l.warning = w
+            l.warning = annotate(w, l.closing, frameWidth)
             l.lastMs = nowMs
             next += l
         }
@@ -106,9 +112,16 @@ class Tracker(
         live += next
         lost.removeAll { it.deathMs <= nowMs }
         return Scene(
-            tracks = live.map { Track(it.id, it.warning, it.vx, it.vy, it.trail.toList()) },
+            tracks = live.map { Track(it.id, it.warning, it.vx, it.vy, it.trail.toList(), it.closing) },
             ghosts = lost.map { Ghost(it.warning, ((it.deathMs - nowMs).toFloat() / ghostMs).coerceIn(0f, 1f)) }
         )
+    }
+
+    /** Adds the two derived warnings: TTC (from closing speed) and the blind corner flag. */
+    private fun annotate(w: Warning, closingMps: Float, frameWidth: Float): Warning {
+        val ttc = ttcSeconds(w.distanceM, closingMps)
+        val blind = frameWidth > 0f && w.distanceM <= BLIND_M && inBlindSpot(centerX(w), frameWidth)
+        return w.copy(ttcS = ttc, blind = blind, level = warnLevel(w.distanceM, ttc))
     }
 
     private fun centerX(w: Warning) = (w.left + w.right) / 2f

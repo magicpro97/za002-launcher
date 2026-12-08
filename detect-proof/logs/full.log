@@ -1,0 +1,7 @@
+--------- beginning of main
+proof path=/data/data/com.magicpro97.za002launcher/k2.jpg speed=none band=55 crop=261 zoom=1.15 objs=1 ms=2892
+proof obj=Ô tô con conf=0.52 dist=7 box=881,567,1143,711
+proof path=/data/data/com.magicpro97.za002launcher/k2a.jpg speed=none band=55 crop=261 zoom=1.15 objs=1 ms=1419
+proof obj=Ô tô con conf=0.57 dist=5 box=802,520,1240,710
+detect frames=2 objs=1 ids=1 lane=off calib=none
+warn level=RED badge=VA CHẠM label=Ô tô con 5 m dist=5.1 ttc=0.62

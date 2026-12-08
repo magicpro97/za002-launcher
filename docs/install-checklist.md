@@ -101,9 +101,23 @@ Gửi lại tất cả `*.log` vừa lấy. Các dòng cần có, theo thứ t�
 - `app net=wifi|mobile|none` và `app http status=... latencyMs=...` (hoặc `app http failed ...`)
 - `air bound, callback registered` / `air no CanService on this build` / `air bind refused ...`,
   rồi `air first callback ac=... left=... right=... fan=... flow=...`
-- `pane features freeform=... secondaryDisplays=... embed=...`, `pane A stock bounds=...`,
-  `pane A ok|fullscreen`, `pane B freeform-mode bounds=... reflection=...`, `pane B ok|fullscreen`,
-  và `pane both failed` + `pane fallback fullscreen why=...` nếu cả hai cách đều ra toàn màn hình
+- `pane features freeform=... secondaryDisplays=... embed=...`, `pane tap <pkg>/<class> path=...`,
+  `pane A stock bounds=...`, `pane bcast start|move`, `open <pkg>/<class> ... launch=ok`,
+  `pane focus <from>=app|launcher` (app = pane đã lên), `pane nofocus try=1` nếu phải thử lại,
+  và `pane bcast stop` khi bấm Home quay lại. Không còn nhánh nhảy sang toàn màn hình.
+- `net api active=... caps=... bindok=...`, `net req onAvailable=<id>|onUnavailable`,
+  `net info nets=... uidRxBytes=...`, `net settings restrict_network_type0=... net_uidfw=...
+  mobile_data=... hcn_AirplaneMode=... data_saver_mode=...`, `weather via=ktor ok=<temp>`
+  (hoặc `weather via=ktor failed ...`), và `http code=... bytes=... url=<host>` cho từng lần gọi mạng
+- `can action bind ok descriptor=...`, `can cb bytes=... first=...`, `can decoder=<class>
+  type=<can_type_settings>`, `can sys car_speed_value=...`, `can frames=<n> sys_speed=<v>`
+- khi 360 đang mở: `ovl perm=true`, `ovl add ok`, rồi mỗi phút `ovl draw objs=<n> lane=ok|off`; lúc
+  tắt `ovl remove`. Nếu `ovl perm=false` thì cấp quyền "Hiển thị trên ứng dụng khác" cho launcher rồi
+  khởi động lại app (chỉ hỏi một lần mỗi lần mở tiến trình).
+- dải xa đổi theo tốc độ (Thông tư 31/2019 Điều 11): mỗi lần đổi dải một dòng
+  `range speed=64 band=55 crop=261 zoom=1.15`; không có tốc độ thì `range speed=none band=55`; quá
+  120 km/h thì thêm `range clamped=140`. `cap started ... detect max=50m model=ssd300` cho biết trần
+  của model, và `detect frames=... objs=... lane=...` mỗi phút.
 
 ## 12. Nhớ lựa chọn sau khi reboot
 Khởi động lại đầu (`adb reboot` rồi chờ lên), kiểm 5 thứ còn nguyên: màu xe đã chọn,

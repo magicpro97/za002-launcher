@@ -21,12 +21,17 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
+import android.view.View
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.magicpro97.za002launcher.AppLog
+import com.magicpro97.za002launcher.CAN_SPEED_KEY
 import com.magicpro97.za002launcher.LogMirror
+import com.magicpro97.za002launcher.readSettingsInt
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** Mirror is the screen at 1/5 scale; the detector stretches it to the model's own 320x320. */
 const val CAPTURE_W = 320
@@ -37,6 +42,9 @@ const val DETECT_HEARTBEAT_MS = 10_000L
 
 /** The model runs at most 3x a second; the reader feeds faster than the unit can cool. */
 const val DETECT_INTERVAL_MS = 334L
+
+/** Past this per-frame cost the two far tiles drop to every 2nd frame; the near tile always runs. */
+const val DETECT_BUDGET_MS = 150L
 
 /**
  * Set by [com.magicpro97.za002launcher.MainActivity]: true while the launcher window is the visible
@@ -111,12 +119,33 @@ class ScreenCaptureService : Service() {
     private var lastObjs = 0
     private var laneShown = false
     private var stopLogged = false
+    private var overlay: View? = null
 
-    /** 3 fps cap, and the luma hash of the last analysed frame to skip a frozen picture. */
-    private var lastDetectMs = 0L
-    private var lastSignature = 0L
-    private var skipWhy: String? = null
-    private var gray = IntArray(0)
+    /** Set when a frame costs more than [DETECT_BUDGET_MS]: the far tile then runs every 2nd frame. */
+    private var farEvery2 = false
+
+    /** Last warn level logged per track id, so a steady object logs once, not 3x a second. */
+    private val warned = HashMap<Int, WarnLevel>()
+    private var lastLaneOffset = Float.NaN
+
+    /** One-second average speed folded into a legal band; 55 m until the car reports a speed. */
+    private val speedBand = SpeedBand()
+    private var loggedBandM = Float.NaN
+
+    /** `range speed=64 band=55 crop=262 zoom=1.14`, once per band change (and never per frame). */
+    private fun logRange(speedKmh: Float?, crop: FarCrop) {
+        if (crop.distanceM == loggedBandM) return
+        loggedBandM = crop.distanceM
+        if (speedKmh == null) {
+            log("range speed=none band=${crop.distanceM.toInt()}")
+        } else {
+            log(
+                "range speed=${speedKmh.toInt()} band=${crop.distanceM.toInt()} crop=${crop.widthPx} " +
+                    "zoom=${"%.2f".format(crop.scale)}",
+            )
+        }
+        if (crop.clamped) log("range clamped=140")
+    }
 
     private val heartbeat = object : Runnable {
         override fun run() {
@@ -124,9 +153,18 @@ class ScreenCaptureService : Service() {
                 "detect frames=$frames skipped=$skipped objs=$lastObjs ids=${tracker.issuedIds} " +
                     "lane=${if (laneShown) "ok" else "off"} calib=none",
             )
+            if (overlay != null) {
+                log("ovl draw objs=$lastObjs lane=${if (laneShown) "ok" else "off"}")
+            }
             handler.postDelayed(this, DETECT_HEARTBEAT_MS)
         }
     }
+
+    /** 3 fps cap, and the luma hash of the last analysed frame to skip a frozen picture. */
+    private var lastDetectMs = 0L
+    private var lastSignature = 0L
+    private var skipWhy: String? = null
+    private var gray = IntArray(0)
 
     override fun onCreate() {
         super.onCreate()
@@ -181,8 +219,30 @@ class ScreenCaptureService : Service() {
         detector = FrameDetector(applicationContext)
         reader.setOnImageAvailableListener({ r -> onFrame(r) }, handler)
         val metrics = resources.displayMetrics
-        log("cap started display=${metrics.widthPixels}x${metrics.heightPixels}")
+        log("cap started display=${metrics.widthPixels}x${metrics.heightPixels} detect max=50m model=ssd300")
+        overlay = OverlayWindow.add(this, ::log)
         handler.postDelayed(heartbeat, DETECT_HEARTBEAT_MS)
+    }
+
+    private fun logWarnings(scene: Scene, lane: LaneFit?) {
+        for (t in scene.tracks) {
+            val w = t.warning
+            if (warned[t.id] == w.level) continue
+            warned[t.id] = w.level
+            when {
+                w.blind -> log("warn bs dist=${w.distanceM.roundToInt()}")
+                w.ttcS != null -> log(
+                    "warn fc dist=${w.distanceM.roundToInt()} ttc=${"%.1f".format(w.ttcS)}",
+                )
+            }
+        }
+        lane?.let { fit ->
+            val off = "%.2f".format(fit.offset)
+            if (lastLaneOffset.isNaN() || abs(fit.offset - lastLaneOffset) > 0.05f) {
+                lastLaneOffset = fit.offset
+                log("warn lane off=$off")
+            }
+        }
     }
 
     private fun onFrame(reader: ImageReader) {
@@ -199,6 +259,7 @@ class ScreenCaptureService : Service() {
                 }
                 // The launcher's own VF3 drawing is not traffic: drop the badge with the frame.
                 if (DetectionBus.latest != null) DetectionBus.latest = null
+                overlay?.post { overlay?.invalidate() }
                 return
             }
             val bitmap = image.toBitmap()
@@ -217,15 +278,33 @@ class ScreenCaptureService : Service() {
             skipWhy = null
 
             val started = SystemClock.elapsedRealtime()
-            val warnings = detector?.detect(bitmap).orEmpty()
-            val scene = tracker.update(warnings, now)
+            // Speed comes from AutoCan's own settings mirror, the same key the speed tile reads.
+            val speedKmh = readSettingsInt(CAN_SPEED_KEY)?.takeIf { it >= 0 }?.toFloat()
+            val bandM = speedBand.update(speedKmh, now)
+            val crop = farCropForBand(bandM)
+            val warnings = detector?.detect(
+                bitmap,
+                crop = crop,
+                includeFar = !(farEvery2 && frames % 2 == 1),
+            ).orEmpty()
+            val scene = tracker.update(warnings, now, bitmap.width.toFloat())
             val lane = lanes.update(findLane(luma, bitmap.width, bitmap.height))
+            val detectMs = SystemClock.elapsedRealtime() - started
+            logRange(speedKmh, crop)
             DetectionBus.latest = Frame(
-                bitmap, scene.tracks, scene.ghosts, lane, SystemClock.elapsedRealtime() - started,
+                bitmap, scene.tracks, scene.ghosts, lane, detectMs,
             )
+            // Two inferences per frame; past 120 ms the far tile runs every other frame instead.
+            if (detectMs > DETECT_BUDGET_MS && !farEvery2) {
+                farEvery2 = true
+                log("far every=2")
+            }
+            logWarnings(scene, lane)
             frames++
             lastObjs = scene.tracks.size
             laneShown = lane != null
+            // The overlay lives in the window manager, so it has to be told a frame is ready.
+            overlay?.post { overlay?.invalidate() }
         } catch (e: IllegalStateException) {
             // Image too long in flight / closed under us: drop this frame, the next one is 333 ms away.
             Log.w(TAG, "frame dropped: ${e.message}")
@@ -285,6 +364,11 @@ class ScreenCaptureService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(heartbeat)
+        overlay?.let { view ->
+            OverlayWindow.remove(this, view)
+            overlay = null
+            log("ovl remove")
+        }
         // A session the system ended (consent revoked, projection stopped) still gets its line.
         if (!stopLogged) log("cap stopped why=projection ended")
         stopLogged = true

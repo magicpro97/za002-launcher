@@ -1,0 +1,66 @@
+package com.magicpro97.za002launcher.detect
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.provider.Settings
+
+/**
+ * The one place warnings are drawn: a `TYPE_APPLICATION_OVERLAY` view over every app. It is not in
+ * the launcher's Compose tree because that tree is not on screen while the stock 360 view is - the
+ * owner saw the camera image and no lane line at all.
+ */
+object OverlayWindow {
+
+    /**
+     * Adds the overlay when the owner granted it. [log] gets `ovl perm=`, `ovl add ok|fail=`.
+     * [showSource] paints the analysed frame underneath the boxes: the emulator evidence harness has
+     * no 360 app behind it, so without it the screen would be black.
+     */
+    fun add(context: Context, log: (String) -> Unit, showSource: Boolean = false): View? {
+        val canDraw = Settings.canDrawOverlays(context)
+        log("ovl perm=$canDraw")
+        if (!canDraw) return null
+        val view = SceneView(context, showSource)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        return try {
+            context.getSystemService(WindowManager::class.java).addView(view, params)
+            log("ovl add ok")
+            view
+        } catch (e: Throwable) {
+            log("ovl add fail=${e.javaClass.name}: ${e.message}")
+            null
+        }
+    }
+
+    fun remove(context: Context, view: View) {
+        runCatching { context.getSystemService(WindowManager::class.java).removeView(view) }
+    }
+
+    /** Draws the last [DetectionBus] frame in its own coordinates, scaled to the screen. */
+    class SceneView(context: Context, private val showSource: Boolean = false) : View(context) {
+        override fun onDraw(canvas: Canvas) {
+            val f = DetectionBus.latest ?: return
+            val save = canvas.save()
+            canvas.scale(width.toFloat() / f.bitmap.width, height.toFloat() / f.bitmap.height)
+            if (showSource) {
+                canvas.drawBitmap(f.bitmap, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+            }
+            OverlayRenderer.draw(canvas, f.scene, f.lane, f.bitmap.width, f.bitmap.height)
+            canvas.restoreToCount(save)
+        }
+    }
+}

@@ -1,0 +1,25 @@
+--------- beginning of main
+proof path=/data/data/com.magicpro97.za002launcher/blind-h.jpg speed=none band=55 crop=261 zoom=1.15 objs=10 ms=4167
+proof obj=Ô tô con conf=0.70 dist=3 box=468,427,1065,720
+proof obj=Ô tô con conf=0.59 dist=6 box=1110,485,1295,651
+proof obj=Người đi bộ conf=0.56 dist=9 box=571,332,613,460
+proof obj=Ô tô con conf=0.55 dist=11 box=672,441,922,530
+proof obj=Ô tô con conf=0.54 dist=19 box=748,419,930,470
+proof obj=Người đi bộ conf=0.51 dist=9 box=615,338,650,459
+proof obj=Ô tô con conf=0.48 dist=25 box=850,370,931,408
+proof obj=Người đi bộ conf=0.44 dist=8 box=817,271,867,410
+proof obj=Ô tô con conf=0.37 dist=10 box=789,430,928,531
+proof obj=Người đi bộ conf=0.34 dist=8 box=787,270,843,407
+detect frames=1 objs=10 ids=10 lane=level=GREEN off=-0.12 rows=69 calib=none
+warn level=RED badge=none label=Ô tô con 3 m dist=3.2 ttc=none
+warn level=ORANGE badge=ĐIỂM MÙ label=Ô tô con 6 m dist=5.9 ttc=none
+warn level=ORANGE badge=none label=Người đi bộ 9 m dist=8.9 ttc=none
+warn level=YELLOW badge=none label=Ô tô con 11 m dist=11.0 ttc=none
+warn level=YELLOW badge=none label=Ô tô con 19 m dist=19.3 ttc=none
+warn level=ORANGE badge=none label=Người đi bộ 9 m dist=9.5 ttc=none
+warn level=NONE badge=none label=Ô tô con 25 m dist=25.5 ttc=none
+warn level=ORANGE badge=none label=Người đi bộ 8 m dist=8.2 ttc=none
+warn level=ORANGE badge=none label=Ô tô con 10 m dist=9.7 ttc=none
+warn level=ORANGE badge=none label=Người đi bộ 8 m dist=8.4 ttc=none
+ovl perm=true
+ovl add ok

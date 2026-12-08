@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- The weather card reads Open-Meteo over HTTPS. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The card asks ConnectivityManager which network this uid was handed, and requests one. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- The speed readout falls back to GPS, like the stock car card; asked for at runtime. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- The weather card asks Open-Meteo for the unit's own position; coarse is enough. -->
@@ -12,6 +14,8 @@
     <!-- Detection pane mirrors the screen (the stock 360 view) instead of opening the camera. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- The warnings are drawn over whatever app is in front (the 360 view), not inside this one. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Freeform: the launcher flips enable_freeform_support itself (system uid only; a normal
          install is refused and falls back to a full-screen launch). -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />

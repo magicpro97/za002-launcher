@@ -1,0 +1,34 @@
+VIEC 6 xong: ROI xa thich ung toc do, 2 inference/frame, 116 test xanh.
+
+Cong thuc (mot ham, khong bang tra):
+  legalSafeM: V<=60 -> 35 m, 60..80 -> 55, 80..100 -> 70, 100..120 -> 100 (TT 31/2019 Dieu 11)
+  cropW = 14400 / distM, clamp 140..600, scale = 300/cropW
+  V<=60  -> 35 m -> crop 411 -> zoom 0.73
+  61..80 -> 55 m -> crop 261 -> zoom 1.15
+  81..100-> 70 m -> crop 205 -> zoom 1.46
+  >100   -> 100m -> crop 144 -> zoom 2.08
+  Lech 1 px so voi con so trong brief: 261/205 chu khong phai 262/206, vi 14400/55 = 261.8 phai CAT XUONG
+  (cropW <= 14400/d). Lam tron len 262 thi xe o 55 m con 20.98 px, tut duoi nguong 21 px cua SSD300.
+
+Nguon toc do: Settings.System car_speed_value (dung mirror AutoCan ma o toc do trong app da doc, khong them nguon moi).
+Trung binh 1 s, tre 3 km/h o moc 60/80/100 (test co ca: 58 km/h van o dai 55). Khong co toc do -> dai 55 m, log range speed=none band=55.
+ROI gan 1000x420 scale 0.3 giu nguyen moi frame.
+
+Log moi lan doi dai: range speed=64 band=55 crop=261 zoom=1.15 ; qua 120 km/h them range clamped=140.
+
+Anh chung minh (cung 1 anh duong cao toc, camera ao tren emulator):
+  range 30km/h -> 35m : range-30kmh-35m.png  (log: speed=30.0 band=35 crop=411 zoom=0.73)
+  range 100km/h -> 70m: range-100kmh-70m.png (log: speed=100.0 band=70 crop=205 zoom=1.46)
+  roi-3tile-50m.png: ban truoc (2 tile 300 native) tren cung anh, 9 doi tuong 34..107 m
+  roi-3tile-bus.png: anh gan, 5 doi tuong
+
+Test: 116 tests, 0 failures, 0 errors (./gradlew testDebugUnitTest). Test moi: RangeTest (4 moc legalSafeM, 4 moc cropW + clamp, 1 ca doi dai co tre), RoiTest (upscale 300/261, nguong 21 px cho 4 toc do, tile vuong tam 800/400).
+
+Build: ./gradlew assembleRelease -PabiFilters=arm64-v8a
+APK: za002-launcher-2516a61-speed-roi-arm64-release-debugsigned.apk
+sha256: ff2081d112f0ca4637d8eb2fecffb40be1f1456a81fa12375ce7e361ca718e4f
+size: 9819445 bytes
+
+Chua lam / chua do duoc:
+  - detect ms tren emulator 1.8-2.1 s/frame (khong co NNAPI), tren xe chua do; far every=2 chi kich hoat khi > 150 ms.
+  - 100 m cua bang luat la 144 px crop -> zoom 2.08 nhung model chi thay xe >= 21 px, tuc ~48 m; khong hua 100 m.

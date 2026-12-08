@@ -120,6 +120,10 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     // Object detection: plain TFLite interpreter (no Play Services on the car unit).
     implementation("org.tensorflow:tensorflow-lite:2.16.1")
+    // One pooled client for the five HTTP calls (weather, address, speed limits, probe): Ktor with
+    // the OkHttp engine - connection pool, HTTP/2, gzip, disk cache. No ContentNegotiation plugin.
+    implementation("io.ktor:ktor-client-core:3.6.2")
+    implementation("io.ktor:ktor-client-okhttp:3.6.2")
 
     testImplementation("junit:junit:4.13.2")
     // Real org.json for the JVM tests: android.jar's copy is a stub there, so parsing tests need it.
