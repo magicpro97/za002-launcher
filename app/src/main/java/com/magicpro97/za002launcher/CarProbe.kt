@@ -1,9 +1,11 @@
 package com.magicpro97.za002launcher
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -11,6 +13,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Process
 import android.os.RemoteException
 import android.os.SystemClock
 import android.provider.Settings
@@ -24,6 +27,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URL
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -85,6 +91,19 @@ internal fun appNetLine(wifi: Boolean, cellular: Boolean): String =
 /** One real HTTP attempt from inside the app, so the card's own path is what gets measured. */
 internal fun appHttpLine(status: Int, latencyMs: Long): String =
     "app http status=$status latencyMs=$latencyMs"
+
+/**
+ * The app's own network standing: its uid, whether the INTERNET permission is granted to it, the
+ * active transport, one DNS lookup and one TCP connect. `inet=denied` means the kernel kept the uid
+ * out of AID_INET (Android paranoid network); `inet=granted` with a failed tcp means a firewall or
+ * SELinux, not this code.
+ */
+internal fun netDiagLine(uid: Int, inet: Boolean, net: String, dns: String, tcp: String): String =
+    "netdiag uid=$uid inet=${if (inet) "granted" else "denied"} net=$net dns=$dns tcp=$tcp"
+
+/** One tap that can open another app: the component and the route inside the launcher. */
+internal fun paneTapLine(pkg: String?, act: String?, path: String): String =
+    "pane tap ${if (pkg == null) "none" else "$pkg/$act"} path=$path"
 
 /** The failed attempt: exception class, message and the URL it asked, cut at 120 chars. */
 internal fun appHttpFailLine(error: Throwable, url: String): String =
@@ -314,6 +333,7 @@ internal class CarProbe(
             ),
         )
         scope.launch {
+            log(context.netDiag())
             val started = SystemClock.elapsedRealtime()
             try {
                 val connection = URL(APP_PROBE_URL).openConnection() as HttpURLConnection
@@ -327,6 +347,7 @@ internal class CarProbe(
                 log(appHttpLine(status, SystemClock.elapsedRealtime() - started))
             } catch (e: Exception) {
                 log(appHttpFailLine(e, APP_PROBE_URL))
+                log(context.netDiag())
             }
         }
     }
@@ -438,3 +459,41 @@ private const val DATA_CTRL_ACTION = "com.hcn.autocan.action.DATA_CTRL_SERVICE"
 /** The weather card's own endpoint, asked once at start from the app process itself. */
 private const val APP_PROBE_URL =
     "https://api.open-meteo.com/v1/forecast?latitude=16.0544&longitude=108.2022&current=temperature_2m"
+
+/** The name `netdiag` resolves, and the address it opens a TCP handshake to. */
+private const val NETDIAG_HOST = "api.open-meteo.com"
+private const val NETDIAG_TCP_HOST = "1.1.1.1"
+private const val NETDIAG_TCP_MS = 4_000
+
+/**
+ * Measures why this process can or cannot reach the network, for one `netdiag` line: the INTERNET
+ * grant held by the app's own uid, the active transport, one DNS lookup and one TCP connect (opened
+ * and closed at once, no data). Every step catches its own exception and reports class + message.
+ *
+ * Blocking: DNS and the connect take up to [NETDIAG_TCP_MS], so call it from an IO coroutine.
+ */
+internal fun Context.netDiag(): String {
+    val uid = Process.myUid()
+    val inet = checkPermission(Manifest.permission.INTERNET, Process.myPid(), uid) ==
+        PackageManager.PERMISSION_GRANTED
+    val caps = runCatching {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        manager?.getNetworkCapabilities(manager.activeNetwork)
+    }.getOrNull()
+    val net = when {
+        caps == null -> "none"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+        else -> "other"
+    }
+    val dns = runCatching {
+        InetAddress.getByName(NETDIAG_HOST)
+        "ok"
+    }.getOrElse { "fail:${it.javaClass.simpleName}: ${it.message}" }
+    val tcp = runCatching {
+        Socket().use { it.connect(InetSocketAddress(NETDIAG_TCP_HOST, 443), NETDIAG_TCP_MS) }
+        "ok"
+    }.getOrElse { "fail:${it.javaClass.simpleName}: ${it.message}" }
+    return netDiagLine(uid, inet, net, dns, tcp)
+}

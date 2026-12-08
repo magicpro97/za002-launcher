@@ -86,6 +86,42 @@ class ContrastTest {
         assertTrue(oldInk.contrastOn(launcherPalette(night = true).appCard) < 4.5)
     }
 
+    /**
+     * The light theme the owner asked for: a light surface with dark chrome ink, not navy with one
+     * white card on it. Text on the surface and on the card must clear AA; the accent is large text.
+     */
+    @Test
+    fun lightThemeIsLightAndItsChromeClearsAa() {
+        val day = launcherPalette(night = false)
+        assertTrue(
+            "light background must be a light surface, not navy",
+            relativeLuminance(day.background.rgb()) > 0.6,
+        )
+        val checks = listOf(
+            Pair("ink on light background", day.ink, day.background, text),
+            Pair("dim ink on light background", day.inkDim, day.background, text),
+            Pair("ink on a light panel", day.ink, day.panel, text),
+            Pair("label on the light card", day.onCard, day.appCard, text),
+            Pair("gear / AC green on light background", day.green, day.background, large),
+        )
+        val failures = checks.mapNotNull { p ->
+            val ratio = p.fg.contrastOn(p.bg)
+            if (ratio >= p.min) null else "${p.what}: ${"%.2f".format(ratio)}:1 < ${p.min}:1"
+        }
+        assertTrue(failures.joinToString("\n", prefix = "\n"), failures.isEmpty())
+    }
+
+    /** The night theme keeps the chrome it had before the palette grew fields. */
+    @Test
+    fun nightThemeKeepsTheOldChrome() {
+        val night = launcherPalette(night = true)
+        assertEquals(Home.navy, night.background)
+        assertEquals(Home.fg, night.ink)
+        assertEquals(Home.dim, night.inkDim)
+        assertEquals(Home.green, night.green)
+        assertEquals(Home.pill, night.panel)
+    }
+
     /** [fg] at its own alpha painted over [bg], i.e. what the screen really shows. */
     private fun blended(fg: Color, bg: Color): Color {
         val a = fg.alpha

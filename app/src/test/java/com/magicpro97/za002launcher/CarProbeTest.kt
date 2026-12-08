@@ -125,4 +125,31 @@ class CarProbeTest {
             paneFallbackLine("both pane attempts full screen"),
         )
     }
+
+    @Test
+    fun netDiagSaysWhoDeniedTheSocket() {
+        assertEquals(
+            "netdiag uid=10123 inet=denied net=none dns=ok " +
+                "tcp=fail:SocketException: socket failed: EPERM (Operation not permitted)",
+            netDiagLine(
+                10123, false, "none", "ok",
+                "fail:SocketException: socket failed: EPERM (Operation not permitted)",
+            ),
+        )
+        assertEquals(
+            "netdiag uid=10123 inet=granted net=wifi dns=fail:UnknownHostException: api.open-meteo.com tcp=ok",
+            netDiagLine(10123, true, "wifi", "fail:UnknownHostException: api.open-meteo.com", "ok"),
+        )
+    }
+
+    @Test
+    fun everyTapPathNamesItsRoute() {
+        assertEquals(
+            "pane tap com.google.android.youtube/com.google.android.youtube.HomeActivity path=openTile",
+            paneTapLine("com.google.android.youtube", "com.google.android.youtube.HomeActivity", "openTile"),
+        )
+        assertEquals("pane tap none path=widget", paneTapLine(null, null, "widget"))
+        assertEquals("pane tap com.hcn.autoradio/.Main path=other", paneTapLine("com.hcn.autoradio", ".Main", "other"))
+        assertEquals("pane tap com.android.chrome/.Main path=column", paneTapLine("com.android.chrome", ".Main", "column"))
+    }
 }

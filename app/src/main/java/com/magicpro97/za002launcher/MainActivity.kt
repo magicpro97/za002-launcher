@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher
 
 import android.Manifest
+import android.app.Activity
 import android.app.ActivityOptions
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -17,6 +18,7 @@ import android.graphics.drawable.Drawable
 import android.location.Location
 import android.location.LocationManager
 import android.media.AudioManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -31,6 +33,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import com.magicpro97.za002launcher.detect.ScreenCaptureService
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -247,15 +250,51 @@ internal object Home {
  * Which theme is active comes from the platform's `launcher_night` resource qualifier
  * (values / values-night), not from MaterialTheme and not by reading Configuration.uiMode.
  */
-internal class LauncherPalette(val background: Color, val appCard: Color)
+internal class LauncherPalette(
+    /** The launcher surface behind the rails, the car pane and the widget cards. */
+    val background: Color,
+    /** The app-list card that sits on [background]. */
+    val appCard: Color,
+    /** Text and glyphs drawn on [background] (speed, clock, plate). */
+    val ink: Color,
+    /** Secondary text on [background] (labels, units, hints). */
+    val inkDim: Color,
+    /** The live accent: gear letter, selected chip, A/C on. AA on [background]. */
+    val green: Color,
+    /** Chip and bubble fills on [background]; [ink] reads on this. */
+    val panel: Color,
+) {
+    /** Ink for the app card, picked by its luminance instead of guessed per theme. */
+    val onCard: Color = inkOn(appCard)
+
+    /** Ink for a fixed accent fill (the blue climate pill), which both themes keep. */
+    val onAccent: Color = Color.White
+}
 
 internal fun launcherPalette(night: Boolean): LauncherPalette = if (night) NIGHT else DAY
 
-/** Light: the list is the app's white surface; the chrome keeps its navy, as before. */
-private val DAY = LauncherPalette(background = Home.navy, appCard = Color.White)
+/**
+ * Light: a real light surface with dark ink, not the navy chrome with one white card on top. Every
+ * chrome colour is a field here, so nothing is left white-on-white by a hardcoded literal.
+ */
+private val DAY = LauncherPalette(
+    background = Color(0xFFEDF1F7),
+    appCard = Color.White,
+    ink = inkOn(Color(0xFFEDF1F7)),
+    inkDim = Color(0xFF4A5568),
+    green = Color(0xFF11702F),
+    panel = Color(0xFFD9E1EC),
+)
 
-/** Dark: the list is the launcher's own background colour, so the pane merges with the chrome. */
-private val NIGHT = LauncherPalette(background = Home.navy, appCard = Home.navy)
+/** Dark: the previous navy chrome, unchanged. */
+private val NIGHT = LauncherPalette(
+    background = Home.navy,
+    appCard = Home.navy,
+    ink = Home.fg,
+    inkDim = Home.dim,
+    green = Home.green,
+    panel = Home.pill,
+)
 
 /**
  * Home screen for the TMAS ZA002 unit (1600x720, density 160), Compose only.
@@ -292,6 +331,27 @@ class MainActivity : AppCompatActivity() {
     private var columnTaken by mutableStateOf(false)
 
     private val carSignals by lazy { CarSignals(this, appLog::writeProbe) }
+
+    /** The platform's theme qualifier, resolved once per activity: light is a real light surface. */
+    private val palette by lazy { launcherPalette(resources.getBoolean(R.bool.launcher_night)) }
+
+    /** MediaProjection: the consent is per process, the session only while the launcher is visible. */
+    private val projectionManager by lazy { getSystemService(MediaProjectionManager::class.java) }
+    private var capConsent: Intent? = null
+    private var capRequested = false
+    private var capLive = false
+
+    private val capConsentLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val data = result.data
+            if (result.resultCode == Activity.RESULT_OK && data != null) {
+                appLog.writeProbe("cap granted")
+                capConsent = data
+                startCapture()
+            } else {
+                appLog.writeProbe("cap denied resultCode=${result.resultCode}")
+            }
+        }
 
     /** The probe's log: 15-minute chunks under files/logs, mirrored to Downloads/za002-log. */
     private val appLog by lazy { AppLog(File(filesDir, "logs"), LogMirror(this)::mirror) }
@@ -339,8 +399,9 @@ class MainActivity : AppCompatActivity() {
         logPipCapability(this)
 
         setContent {
-            // The weather card needs a coarse fix; the system dialog is asked for once, here.
-            val askCoarse = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+            // The weather card needs a fix. Android 12 ignores a FINE request that does not also ask
+            // for COARSE, so both go in one request; the dialog is asked for once, here.
+            val askFix = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
             val now by produceState(now(), this) {
                 while (true) {
                     value = this@MainActivity.now()
@@ -351,7 +412,7 @@ class MainActivity : AppCompatActivity() {
             // Keyed on the permission so granting location re-runs the first fetch.
             val coarse = hasCoarseLocation()
             val weather by produceState(cachedWeather(), coarse) {
-                if (!coarse) askCoarse.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                if (!coarse) askFix.launch(LOCATION_PERMISSIONS)
                 while (true) {
                     withContext(Dispatchers.IO) { fetchWeather(appLog::writeProbe) }?.let { value = it }
                     // An empty card (fresh install, no network yet after boot) retries soon, so a
@@ -434,6 +495,16 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         applyStatusBar()
+        // The 360 warning needs screen capture; nothing else on the car can grant it, so the one
+        // consent dialog is asked on the first resume of this process and reused afterwards.
+        if (!capRequested) {
+            capRequested = true
+            appLog.writeProbe("cap request")
+            runCatching { capConsentLauncher.launch(projectionManager.createScreenCaptureIntent()) }
+                .onFailure { appLog.writeProbe("cap denied ${it.javaClass.name}: ${it.message}") }
+        } else if (capConsent != null && !capLive) {
+            startCapture()
+        }
     }
 
     // The media grant is asked for on the system screen; re-check on return, and never hold the
@@ -447,6 +518,8 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         media.stop()
         address.stop()
+        // Frames cost a model run each: capture only while the launcher is on screen (heat).
+        stopCapture("launcher not visible")
         super.onStop()
     }
 
@@ -556,9 +629,8 @@ class MainActivity : AppCompatActivity() {
         onDeleteModel: (ImportedModel) -> Unit,
     ) {
         var editingPlate by remember { mutableStateOf(false) }
-        // The active theme is a resource qualifier; the palette belongs to the launcher, so neither
-        // the card nor the chrome reads MaterialTheme or Configuration.uiMode directly.
-        val palette = launcherPalette(LocalContext.current.resources.getBoolean(R.bool.launcher_night))
+        // Palette is the activity's own field: resolved once from the `launcher_night` qualifier, so
+        // neither the card nor the chrome reads MaterialTheme or Configuration.uiMode directly.
         Box(Modifier.fillMaxSize().background(palette.background)) {
             Row(Modifier.fillMaxSize()) {
                 LeftRail(onRail, Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-left"))
@@ -671,7 +743,7 @@ class MainActivity : AppCompatActivity() {
             )
             // One 66x200 pill holds both volume steps, as in the screenshot.
             Column(
-                Modifier.at(14, 418, 66, 200).background(Home.pill, RoundedCornerShape(33.dp)),
+                Modifier.at(14, 418, 66, 200).background(palette.panel, RoundedCornerShape(33.dp)),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(Modifier.height(24.dp))
@@ -690,7 +762,7 @@ class MainActivity : AppCompatActivity() {
 
     @Composable
     private fun RailButton(item: Rail, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
-        val tint = if (active) Color.White else Home.dim
+        val tint = if (active) palette.ink else palette.inkDim
         Box(modifier.clickable(onClick = onClick), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) { glyph(item, tint) }
         }
@@ -804,16 +876,16 @@ class MainActivity : AppCompatActivity() {
     private fun StatusStrip(now: Now, weather: Weather?, modifier: Modifier) {
         Box(modifier) {
             Text(
-                now.status, color = Home.dim, fontSize = 16.sp, maxLines = 1,
+                now.status, color = palette.inkDim, fontSize = 16.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.at(6, 20, 104, 20),
             )
             Text(
-                weather?.temp ?: "", color = Home.dim, fontSize = 16.sp, maxLines = 1,
+                weather?.temp ?: "", color = palette.inkDim, fontSize = 16.sp, maxLines = 1,
                 modifier = Modifier.at(114, 20, 68, 20),
             )
-            Text(now.time, color = Home.fg, fontSize = 16.sp, maxLines = 1, modifier = Modifier.at(213, 20, 70, 20))
-            Canvas(Modifier.at(377, 18, 24, 20)) { signalGlyph(Home.dim) }
-            Canvas(Modifier.at(423, 17, 24, 22)) { wifiGlyph(Home.dim) }
+            Text(now.time, color = palette.ink, fontSize = 16.sp, maxLines = 1, modifier = Modifier.at(213, 20, 70, 20))
+            Canvas(Modifier.at(377, 18, 24, 20)) { signalGlyph(palette.inkDim) }
+            Canvas(Modifier.at(423, 17, 24, 22)) { wifiGlyph(palette.inkDim) }
         }
     }
 
@@ -857,8 +929,8 @@ class MainActivity : AppCompatActivity() {
     ) {
         val context = LocalContext.current
         var located by remember { mutableStateOf(context.hasFineLocation()) }
-        val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-            located = it
+        val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            located = it[Manifest.permission.ACCESS_FINE_LOCATION] == true
         }
         // One speed for both tiles. CAN wins; GPS is only subscribed while the bus is silent, so no
         // location updates run when the car already answers.
@@ -907,11 +979,11 @@ class MainActivity : AppCompatActivity() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
             ) {
-                Text(climate.leftTemp?.let { "L $it" } ?: "", color = Home.fg, fontSize = 15.sp, maxLines = 1)
-                Text(climate.rightTemp?.let { "R $it" } ?: "", color = Home.fg, fontSize = 15.sp, maxLines = 1)
+                Text(climate.leftTemp?.let { "L $it" } ?: "", color = palette.ink, fontSize = 15.sp, maxLines = 1)
+                Text(climate.rightTemp?.let { "R $it" } ?: "", color = palette.ink, fontSize = 15.sp, maxLines = 1)
                 Text(
                     "AC",
-                    color = if (climate.acOn == true) Home.green else Home.dim,
+                    color = if (climate.acOn == true) palette.green else palette.inkDim,
                     fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                 )
             }
@@ -923,10 +995,10 @@ class MainActivity : AppCompatActivity() {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    IconChip(24, 24) { fanGlyph(Color.White) }
+                    IconChip(24, 24) { fanGlyph(palette.onAccent) }
                     Text(
                         climate.fanLevel?.toString() ?: "",
-                        color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                        color = palette.onAccent, fontSize = 24.sp, fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center, modifier = Modifier.width(20.dp),
                     )
                 }
@@ -936,33 +1008,33 @@ class MainActivity : AppCompatActivity() {
             // Speed number and its unit. One resolved value for both tiles: CAN wins, GPS is the
             // fallback, and the tile asks for fine location only while no CAN speed has arrived.
             Text(
-                speed?.toString() ?: "", color = Color.White, fontSize = 96.sp,
+                speed?.toString() ?: "", color = palette.ink, fontSize = 96.sp,
                 fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center,
                 modifier = Modifier.at(0, 67, Home.CAR, 90)
                     .clickable(enabled = !located && canSpeed == null) {
-                        askLocation.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                        askLocation.launch(LOCATION_PERMISSIONS)
                     },
             )
             Text(
-                "Km/h", color = Home.fg, fontSize = 26.sp, maxLines = 1, textAlign = TextAlign.Center,
+                "Km/h", color = palette.ink, fontSize = 26.sp, maxLines = 1, textAlign = TextAlign.Center,
                 modifier = Modifier.at(0, 166, Home.CAR, 32),
             )
             // The posted limit is one of the signs in the row above the car (CarScreen).
             // Air path from the same AIR callback (the vendor's windMode code, 0..7), right of the unit.
             Text(
-                climate.airFlow?.let { "Quạt $it" } ?: "", color = Home.dim, fontSize = 16.sp,
+                climate.airFlow?.let { "Quạt $it" } ?: "", color = palette.inkDim, fontSize = 16.sp,
                 maxLines = 1, textAlign = TextAlign.End, modifier = Modifier.at(330, 172, 140, 22),
             )
             // Gear, exactly where the reference prints its green letter (Util.setGear's own letters).
             Text(
-                gear ?: "", color = Home.green, fontSize = 50.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                gear ?: "", color = palette.green, fontSize = 50.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                 textAlign = TextAlign.Center, modifier = Modifier.at(0, 200, Home.CAR, 52),
             )
             Row(Modifier.at(298, 222, 172, 22), verticalAlignment = Alignment.CenterVertically) {
                 // No range source on this unit: the slot keeps its width so the battery stays put.
                 Spacer(Modifier.width(44.dp))
                 Spacer(Modifier.width(10.dp))
-                Text(battery?.let { "$it%" } ?: "", color = Home.fg, fontSize = 18.sp, maxLines = 1)
+                Text(battery?.let { "$it%" } ?: "", color = palette.ink, fontSize = 18.sp, maxLines = 1)
                 Spacer(Modifier.width(8.dp))
                 IconChip(44, 44, chipH = 22, iconH = 22) { batteryGlyph() }
             }
@@ -975,6 +1047,7 @@ class MainActivity : AppCompatActivity() {
                 importedFile = importedFile,
                 vector = model,
                 plate = plate,
+                plateInk = palette.ink,
                 speed = speed,
                 signs = signRow,
                 // Only a live detector frame can raise a warning; no frame, no row.
@@ -1030,7 +1103,7 @@ class MainActivity : AppCompatActivity() {
             // Current street address, from GPS + VietMap/Nominatim; blank until a fix and a cached or
             // fetched name exist, and a failed refresh keeps the last one on screen.
             Text(
-                address ?: "", color = Home.dim, fontSize = 16.sp, maxLines = 1,
+                address ?: "", color = palette.inkDim, fontSize = 16.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 modifier = Modifier.at(0, 668, Home.CAR, 24),
             )
@@ -1065,7 +1138,7 @@ class MainActivity : AppCompatActivity() {
                             ) {
                                 Text(
                                     (if (m.id == selectedId) "● " else "○ ") + m.name,
-                                    color = if (m.id == selectedId) Home.green else Home.fg,
+                                    color = if (m.id == selectedId) palette.green else palette.ink,
                                     fontSize = 16.sp, maxLines = 1,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -1083,11 +1156,11 @@ class MainActivity : AppCompatActivity() {
     /** A small selectable chip: filled when active, outlined otherwise. Used for model and 360. */
     @Composable
     private fun CarChip(label: String, on: Boolean, description: String, onClick: () -> Unit) {
-        val tint = if (on) Color.White else Home.dim
+        val tint = if (on) palette.ink else palette.inkDim
         Box(
             Modifier.height(24.dp)
-                .background(if (on) Home.pill else Color.Transparent, RoundedCornerShape(7.dp))
-                .border(1.dp, if (on) Home.pill else Color(0x556F7686), RoundedCornerShape(7.dp))
+                .background(if (on) palette.panel else Color.Transparent, RoundedCornerShape(7.dp))
+                .border(1.dp, if (on) palette.panel else Color(0x556F7686), RoundedCornerShape(7.dp))
                 .clickable(onClick = onClick)
                 .semantics { contentDescription = description }
                 .padding(horizontal = 10.dp),
@@ -1106,7 +1179,7 @@ class MainActivity : AppCompatActivity() {
         Box(
             Modifier.size(14.dp)
                 .background(color.swatch, CircleShape)
-                .border(if (on) 2.dp else 1.dp, if (on) Color.White else Color(0x556F7686), CircleShape)
+                .border(if (on) 2.dp else 1.dp, if (on) palette.ink else Color(0x556F7686), CircleShape)
                 .clickable(onClick = onClick)
                 .semantics { contentDescription = "màu ${color.label}" },
         )
@@ -1125,7 +1198,7 @@ class MainActivity : AppCompatActivity() {
             Modifier
                 .offset { IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }
                 .size(BUBBLE.dp)
-                .background(Home.pill.copy(alpha = 0.90f), CircleShape)
+                .background(palette.panel.copy(alpha = 0.90f), CircleShape)
                 .border(1.5.dp, Color(0xFF7FB2E5), CircleShape)
                 .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
                 .pointerInput(Unit) {
@@ -1140,7 +1213,7 @@ class MainActivity : AppCompatActivity() {
                 .semantics { contentDescription = "360" },
             contentAlignment = Alignment.Center,
         ) {
-            Text("360", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text("360", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }
 
@@ -1221,11 +1294,11 @@ class MainActivity : AppCompatActivity() {
      */
     @Composable
     private fun WidgetChip(label: String, on: Boolean, onToggle: () -> Unit) {
-        val tint = if (on) Color.White else Home.dim
+        val tint = if (on) palette.ink else palette.inkDim
         Row(
             Modifier.height(24.dp)
-                .background(if (on) Home.pill else Color.Transparent, RoundedCornerShape(7.dp))
-                .border(1.dp, if (on) Home.pill else Color(0x556F7686), RoundedCornerShape(7.dp))
+                .background(if (on) palette.panel else Color.Transparent, RoundedCornerShape(7.dp))
+                .border(1.dp, if (on) palette.panel else Color(0x556F7686), RoundedCornerShape(7.dp))
                 .clickable(onClick = onToggle)
                 .semantics { contentDescription = if (on) "Ẩn thẻ $label" else "Hiện thẻ $label" }
                 .padding(horizontal = 10.dp),
@@ -1251,22 +1324,22 @@ class MainActivity : AppCompatActivity() {
     private fun ClockCard(now: Now, weather: Weather?, modifier: Modifier) {
         Box(modifier.clickable { openTimeSettings() }) {
             Text(
-                now.time, color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Bold,
+                now.time, color = palette.ink, fontSize = 40.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, modifier = Modifier.at(37, 14, 200, 40),
             )
             Text(
-                weather?.city ?: "", color = Home.fg, fontSize = 20.sp, maxLines = 1,
+                weather?.city ?: "", color = palette.ink, fontSize = 20.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.at(34, 74, 120, 26),
             )
             Text(
-                weather?.sky ?: "", color = Home.fg, fontSize = 20.sp, maxLines = 1,
+                weather?.sky ?: "", color = palette.ink, fontSize = 20.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.at(34, 118, 120, 30),
             )
             Canvas(Modifier.at(160, 112, 36, 37)) { sunCloudGlyph() }
 
             Metric(28, Home.red, weather?.temp) { thermoGlyph(it) }
             Metric(85, Home.humidity, weather?.humidity) { dropGlyph(it) }
-            Metric(135, Home.dim, weather?.wind) { windGlyph(it) }
+            Metric(135, palette.inkDim, weather?.wind) { windGlyph(it) }
         }
     }
 
@@ -1276,7 +1349,7 @@ class MainActivity : AppCompatActivity() {
         Box(Modifier.at(294, y - 6, 150, 30)) {
             Canvas(Modifier.at(0, 0, 26, 26)) { draw(tint) }
             Text(
-                value ?: "", color = Home.dim, fontSize = 18.sp, maxLines = 1,
+                value ?: "", color = palette.inkDim, fontSize = 18.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.at(34, 3, 110, 24),
             )
         }
@@ -1296,29 +1369,29 @@ class MainActivity : AppCompatActivity() {
     ) {
         Box(modifier) {
             Text(
-                now.app ?: "", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                now.app ?: "", color = palette.ink, fontSize = 24.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.at(26, 20, 340, 28),
             )
             Text(
-                now.title ?: "", color = Home.dim, fontSize = 18.sp, maxLines = 1,
+                now.title ?: "", color = palette.inkDim, fontSize = 18.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.at(26, 58, 400, 24),
             )
             if (now.needsGrant) {
                 Text(
-                    "Cấp quyền đọc nhạc", color = Home.plateText, fontSize = 13.sp,
+                    "Cấp quyền đọc nhạc", color = palette.ink, fontSize = 13.sp,
                     maxLines = 1, modifier = Modifier.at(26, 86, 240, 18)
                         .clickable(onClick = onGrant)
                         .semantics { contentDescription = "mở cài đặt quyền đọc nhạc" },
                 )
             }
             MediaButton(Modifier.at(46, 108, 29, 29), onMedia, KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
-                prevGlyph(Color.White)
+                prevGlyph(palette.ink)
             }
             MediaButton(Modifier.at(217, 104, 36, 44), onMedia, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
-                playGlyph(Color.White)
+                playGlyph(palette.ink)
             }
             MediaButton(Modifier.at(387, 108, 29, 29), onMedia, KeyEvent.KEYCODE_MEDIA_NEXT) {
-                nextGlyph(Color.White)
+                nextGlyph(palette.ink)
             }
         }
     }
@@ -1348,14 +1421,14 @@ class MainActivity : AppCompatActivity() {
             CarIcon(Modifier.at(27, 18, 12, 26)) { chevron(false, Home.chevron) }
             CarIcon(Modifier.at(424, 18, 12, 26)) { chevron(true, Home.chevron) }
             Text(
-                month.title, color = Color.White, fontSize = 30.sp, maxLines = 1,
+                month.title, color = palette.ink, fontSize = 30.sp, maxLines = 1,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.at(0, 20, Home.COL, 36).clickable { openCalendar() },
             )
 
             Home.CAL_HEADER.forEachIndexed { index, label ->
                 Text(
-                    label, color = Home.dim, fontSize = 20.sp, maxLines = 1, textAlign = TextAlign.Center,
+                    label, color = palette.inkDim, fontSize = 20.sp, maxLines = 1, textAlign = TextAlign.Center,
                     modifier = Modifier.at(18 + index * 61, 73, 61, 24),
                 )
             }
@@ -1365,7 +1438,7 @@ class MainActivity : AppCompatActivity() {
                 Box(
                     Modifier.at(18 + (todayIndex % 7) * 61, 103 + (todayIndex / 7) * 48, 52, 52)
                         .background(Color(0x332E7BD6), RoundedCornerShape(8.dp))
-                        .border(1.dp, Home.pill, RoundedCornerShape(8.dp))
+                        .border(1.dp, palette.panel, RoundedCornerShape(8.dp))
                 )
             }
 
@@ -1376,7 +1449,7 @@ class MainActivity : AppCompatActivity() {
                 val today = index == todayIndex
                 Text(
                     "${date.dayOfMonth}",
-                    color = if (today) Color.White else Home.fg,
+                    color = palette.ink,
                     fontSize = 17.sp,
                     maxLines = 1,
                     textAlign = TextAlign.Center,
@@ -1386,7 +1459,7 @@ class MainActivity : AppCompatActivity() {
                 // "1/tháng" on the first so a month boundary is readable without counting.
                 Text(
                     date.lunarLabel(),
-                    color = if (today) Home.fg else Home.dim,
+                    color = if (today) palette.ink else palette.inkDim,
                     fontSize = 11.sp,
                     maxLines = 1,
                     textAlign = TextAlign.Center,
@@ -1482,12 +1555,18 @@ class MainActivity : AppCompatActivity() {
 
     /** Utils.startCalendar: the calendar app, falling back to the date/time settings. */
     private fun openCalendar() {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR)
+        logTap(intent.resolveActivity(packageManager), "widget")
         try {
-            startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR))
+            startActivity(intent)
         } catch (e: ActivityNotFoundException) {
             openTimeSettings()
         }
     }
+
+    /** One tap that opens another app: which route took it, before the pane attempts write theirs. */
+    private fun logTap(component: ComponentName?, path: String) =
+        appLog.writeProbe(paneTapLine(component?.packageName, component?.className, path))
 
     private fun openPackage(pkg: String, label: String) {
         val info = mainActivity(pkg)
@@ -1544,6 +1623,7 @@ class MainActivity : AppCompatActivity() {
             toast("Chưa cài ${entry.label}")
             return
         }
+        logTap(component, "openTile")
         // Probed once here and reused: the refusal is what the fallback line reports.
         val refusal = paneRefusal()
         when {
@@ -1571,6 +1651,7 @@ class MainActivity : AppCompatActivity() {
      * runs past the cards into the strip under them.
      */
     private fun launchInColumn(component: ComponentName) {
+        logTap(component, "column")
         windowPrefs().edit().putString(PANE_APP, component.flattenToString()).apply()
         val caption = captionPx()
         val column = columnBounds(resources.displayMetrics.density)
@@ -1718,6 +1799,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launch(component: ComponentName, why: String = "full screen requested") {
+        logTap(component, "other")
         appLog.writeProbe(paneFallbackLine(why))
         try {
             startActivity(
@@ -1732,6 +1814,35 @@ class MainActivity : AppCompatActivity() {
         } catch (e: SecurityException) {
             toast("Không có quyền mở ${component.packageName}")
         }
+    }
+
+    /** Hands the one granted consent to the capture service; false when the start was refused. */
+    private fun startCapture() {
+        val data = capConsent ?: return
+        capLive = runCatching {
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, ScreenCaptureService::class.java)
+                    .setAction(ScreenCaptureService.ACTION_START)
+                    .putExtra(ScreenCaptureService.EXTRA_RESULT, data)
+                    .putExtra(ScreenCaptureService.EXTRA_CODE, Activity.RESULT_OK),
+            )
+            true
+        }.getOrElse {
+            appLog.writeProbe("cap denied ${it.javaClass.name}: ${it.message}")
+            false
+        }
+    }
+
+    /** Stops the session with a reason; the service writes the matching `cap stopped` line. */
+    private fun stopCapture(why: String) {
+        if (!capLive) return
+        startService(
+            Intent(this, ScreenCaptureService::class.java)
+                .setAction(ScreenCaptureService.ACTION_STOP)
+                .putExtra(ScreenCaptureService.EXTRA_WHY, why),
+        )
+        capLive = false
     }
 
     private fun toggleMedia() {
@@ -2365,6 +2476,7 @@ private fun CarScreen(
     importedFile: File?,
     vector: CarModel,
     plate: String,
+    plateInk: Color,
     speed: Int?,
     signs: List<CarSign>,
     warning: Warning?,
@@ -2440,7 +2552,7 @@ private fun CarScreen(
         }
         // The plate on top, at 34sp so it reads from the driver's seat; long-press still edits it.
         Text(
-            plate, color = Home.plateText, fontSize = 38.sp, fontWeight = FontWeight.Bold,
+            plate, color = plateInk, fontSize = 38.sp, fontWeight = FontWeight.Bold,
             maxLines = 1, textAlign = TextAlign.Center,
             modifier = Modifier.offset(0.dp, 0.dp).size(Home.CAR.dp, 44.dp)
                 .combinedClickable(onClick = {}, onLongClick = onEditPlate)
@@ -2672,6 +2784,12 @@ private const val KEY_BUBBLE_X = "bubble_x"
 private const val KEY_BUBBLE_Y = "bubble_y"
 private const val BUBBLE = 56
 
+/** Asked in one request: FINE alone is ignored on Android 12 unless COARSE is asked with it. */
+private val LOCATION_PERMISSIONS = arrayOf(
+    Manifest.permission.ACCESS_FINE_LOCATION,
+    Manifest.permission.ACCESS_COARSE_LOCATION,
+)
+
 /** The 360 camera app on the unit; opened from the bubble, never assumed to be installed. */
 private const val CAM360 = "ivicar.cn.ivicaravm"
 
@@ -2882,6 +3000,7 @@ private suspend fun Context.fetchWeather(probe: (String) -> Unit): Weather? {
         // The reason a card keeps its cache, in the log: no network, DNS, a 4xx, malformed JSON.
         Log.w(WEATHER_LOG, "fetch failed: ${e.javaClass.name}: ${e.message}")
         probe(weatherFailLine(e, url))
+        probe(netDiag())
         null
     }
 }

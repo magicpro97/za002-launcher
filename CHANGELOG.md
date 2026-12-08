@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+- **Light theme is a light theme, and the 360 warning can finally see the screen.** The chrome used
+  to keep its navy (one white card on a navy surface with `Color.White` text); every chrome colour
+  is now a field of `LauncherPalette` - `ink`, `inkDim`, `green`, `panel`, `onCard` (picked by
+  `Contrast.inkOn(card)`), `onAccent` - so `values/` draws near-black ink on `#EDF1F7` with light
+  panels while `values-night/` keeps the exact navy set it had. Contrast is asserted, not eyeballed:
+  `ContrastTest.lightThemeIsLightAndItsChromeClearsAa` holds ink, dim ink, panel ink, card label and
+  the green accent to WCAG AA, and `nightThemeKeepsTheOldChrome` pins the night palette. Model art
+  (wheels, glass, speed-sign face, streaks, the YouTube triangle) keeps its own literals. The
+  MediaProjection consent the 360 detector needs is now asked by the launcher itself on the first
+  resume of each process (the car has no adb), and `ScreenCaptureService` holds the session while
+  the launcher is visible, stopping on `onStop` so the model is not run off-screen. The probe file
+  gets `cap request`, `cap granted`, `cap denied <Exception>: <msg>|resultCode=<n>`,
+  `cap started display=<w>x<h>`, `cap stopped why=<launcher not visible|projection ended|...>` and a
+  `detect frames=<n> last=<label> conf=<0..1>` heartbeat every 10 s.
+
+- **The three failures the owner's log showed now name their cause.** (1) Network: the app's own
+  socket was refused with `EPERM` although the manifest holds INTERNET, so every start and every
+  failed weather fetch writes one `netdiag uid=<uid> inet=granted|denied net=<wifi|mobile|ethernet|
+  none> dns=ok|fail:<Exception>: <msg> tcp=ok|fail:<Exception>: <msg>` line (INTERNET checked for the
+  app's own uid, one `InetAddress.getByName("api.open-meteo.com")`, one connect to `1.1.1.1:443`
+  closed at once, 4 s cap): `inet=denied` is the ROM/kernel keeping the uid out of AID_INET,
+  `inet=granted` with a failed tcp is a firewall/SELinux, not this code. (2) Location: Android 12
+  ignores a FINE request that does not also ask COARSE, so both the weather card and the speed tile
+  now ask `ACCESS_FINE_LOCATION` + `ACCESS_COARSE_LOCATION` in one request (the speed tile used to
+  ask FINE alone). (3) Taps: every route that can open another app writes
+  `pane tap <pkg>/<class> path=openTile|column|widget|other` before the pane attempts, so a tap that
+  misses `launchInPane` shows which path it took. UI, package and launch behaviour unchanged.
+
 - **Probe now says why weather, climate and pane launches fail, in the file the owner can pull.**
   Weather: `weather perm coarse=.. fine=.. providersAllowed=gps,network|none locationEnabled=0|1`
   at every fetch, `fix gps|network|last <lat>,<lon>`, `no fix from <provider> within 6s`,
