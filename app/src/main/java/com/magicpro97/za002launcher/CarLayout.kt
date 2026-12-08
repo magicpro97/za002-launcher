@@ -63,6 +63,9 @@ internal fun sanitizePlate(raw: String): String =
 /** The pane's speed line: the number the signal gave, or a dash — never a made-up zero. */
 internal fun speedText(kmh: Int?): String = "${kmh?.toString() ?: "\u2014"} Km/h"
 
+/** The posted limit from Goong, or a dash while it has not answered — never a made-up number. */
+internal fun speedLimitText(kmh: Int?): String = "Giới hạn ${kmh?.toString() ?: "\u2014"}"
+
 /** Keep the draggable 360 bubble fully on the panel: clamp its top-left corner to the bounds. */
 internal fun clampBubble(
     x: Float,

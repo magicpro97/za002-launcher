@@ -4,6 +4,7 @@ import android.content.Context
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
@@ -48,6 +49,9 @@ internal const val ADDRESS_TIMEOUT_MS = 5_000L
 
 /** One address refresh (VietMap then its Nominatim fallback) gets about 6 s in total. */
 internal const val ADDRESS_BUDGET_MS = 6_000L
+
+/** At most one toast per distinct failure message per minute, so driving does not flash them. */
+internal const val ADDRESS_TOAST_INTERVAL_MS = 60_000L
 
 /** The cache cell a fix falls in. Pure, so the grid is pinned by a test instead of by driving. */
 internal fun gridCell(lat: Double, lon: Double): String =
@@ -118,42 +122,104 @@ internal fun parseVietMapAddress(json: String): String? = runCatching {
 internal data class AddressHit(val provider: String, val address: String)
 
 /**
+ * One refresh: the hit if any provider answered, plus every provider that failed and why (0 = no
+ * reply / timeout, an HTTP code = that reply, 2xx = answered with nothing usable).
+ */
+internal data class AddressOutcome(val hit: AddressHit?, val failures: Map<String, Int>)
+
+/**
  * Try each provider in order; the first 2xx reply with a non-blank address wins. A provider that
  * throws or answers empty falls through to the next, so a dead VietMap key still shows a Nominatim
- * address and a null result only means "nothing replied in time". Pure for the fallback tests.
+ * address and a null hit only means "nothing replied in time". Pure for the fallback tests.
  */
-internal fun resolveAddress(apiKey: String, fetch: (String) -> Pair<Int, String?>?): AddressHit? {
+internal fun resolveAddress(apiKey: String, fetch: (String) -> Pair<Int, String?>?): AddressOutcome {
+    val failures = LinkedHashMap<String, Int>()
     for (provider in providerOrder(apiKey)) {
-        val (code, body) = runCatching { fetch(provider) }.getOrNull() ?: continue
-        if (code !in 200..299) continue
-        val address = if (provider == VIETMAP) body?.let(::parseVietMapAddress) else body?.let(::parseAddress)
-        if (!address.isNullOrBlank()) return AddressHit(provider, address)
+        val reply = runCatching { fetch(provider) }.getOrNull()
+        if (reply == null) {
+            failures[provider] = 0
+            continue
+        }
+        val (code, body) = reply
+        val address = if (code in 200..299) {
+            if (provider == VIETMAP) body?.let(::parseVietMapAddress) else body?.let(::parseAddress)
+        } else {
+            null
+        }
+        if (!address.isNullOrBlank()) return AddressOutcome(AddressHit(provider, address), failures)
+        failures[provider] = code
     }
-    return null
+    return AddressOutcome(null, failures)
+}
+
+/** VietMap / Nominatim, the way a toast says them. */
+private fun sourceLabel(provider: String) = if (provider == VIETMAP) "VietMap" else "Nominatim"
+
+/**
+ * The toast line for a refresh that had a failure, or null when nothing failed. One source down
+ * still shows the other's address, so it names the culprit and says what answered instead; both
+ * down gets the plain network/key hint. No raw error body, only the HTTP status.
+ * Pure, so the wording and the "no toast on success" rule are pinned by a test.
+ */
+internal fun addressErrorText(outcome: AddressOutcome): String? {
+    val (provider, code) = outcome.failures.entries.firstOrNull() ?: return null
+    val hit = outcome.hit ?: return "Không lấy được địa chỉ (kiểm tra mạng hoặc API key)"
+    // 0 = no reply, 2xx = answered empty; neither has a status worth printing.
+    val status = if (code in 200..299 || code == 0) "" else " ($code)"
+    return "${sourceLabel(provider)} lỗi$status — dùng ${sourceLabel(hit.provider)}"
+}
+
+/**
+ * At most one toast per distinct message per `intervalMs`: each message keeps its own window, so two
+ * different failures cannot alternate and flash either. Pure.
+ */
+internal class AddressToastGate(private val intervalMs: Long = ADDRESS_TOAST_INTERVAL_MS) {
+    private val lastAt = HashMap<String, Long>()
+
+    fun shouldShow(text: String, now: Long): Boolean {
+        val shownAt = lastAt[text]
+        if (shownAt != null && now - shownAt < intervalMs) return false
+        lastAt[text] = now
+        return true
+    }
 }
 
 /**
  * The current street address from the unit's own location: VietMap reverse geocoding, Nominatim as
- * the fallback.
+ * the fallback, and Goong for the posted limit.
  *
  * Only a fix that changes the ~100 m cell triggers a request. At most one request a second
  * process-wide, queued behind a mutex; the whole refresh gets ~6 s. With no network and no cached
- * cell the address is null, which the pane prints as "—".
+ * cell the address is null, which the pane prints as "—". API failures raise one toast each, through
+ * [onToast] so the owning activity shows it with its own context.
  *
  * ponytail: location comes from LocationManager, not FusedLocationProvider (no Play Services on the
  * unit); a fix is only as fresh as the 5 s / 100 m request allows.
  */
-internal class AddressProvider(private val context: Context) {
+internal class AddressProvider(
+    private val context: Context,
+    /** Shows one error line on the UI thread; the activity passes its own `Toast` helper. */
+    private val onToast: (String) -> Unit = {},
+) {
 
     private val _address = MutableStateFlow<String?>(null)
     val address: StateFlow<String?> = _address.asStateFlow()
 
     private val cache = AddressCache(File(context.filesDir, "address-cache"))
+    private val appLog = AppLog(File(context.filesDir, "logs"))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gate = Mutex()
+    private val toastGate = AddressToastGate()
+    private val goongToastGate = AddressToastGate()
+    private val main = Handler(Looper.getMainLooper())
     private var lastRequestAt = 0L
     private var listener: LocationListener? = null
     private var lastCell: String? = null
+
+    private val _speedLimit = MutableStateFlow<Int?>(null)
+
+    /** The posted limit from Goong, null while it has not answered — the pane prints "—". */
+    val speedLimit: StateFlow<Int?> = _speedLimit.asStateFlow()
 
     fun start() {
         if (listener != null) return
@@ -185,24 +251,51 @@ internal class AddressProvider(private val context: Context) {
         val cell = gridCell(location.latitude, location.longitude)
         if (cell == lastCell) return
         lastCell = cell
-        // New cell: show a cached name from either provider or a dash, never the previous cell's.
-        val cached = cache.get("$VIETMAP:$cell") ?: cache.get("$NOMINATIM:$cell")
-        _address.value = cached
-        if (cached != null) return
         val lat = location.latitude
         val lon = location.longitude
+        // A cached name from either provider shows at once; without one the last shown address stays
+        // until the new cell answers, so a failed refresh never blanks the line.
+        cache.get("$VIETMAP:$cell")?.let { _address.value = it }
+            ?: cache.get("$NOMINATIM:$cell")?.let { _address.value = it }
         scope.launch {
-            val hit = reverseGeocode(lat, lon) ?: return@launch
-            cache.put("${hit.provider}:$cell", hit.address)
-            Log.i(ADDRESS_LOG, "address from ${hit.provider} at $cell: ${hit.address}")
-            if (lastCell == cell) _address.value = hit.address
+            val outcome = reverseGeocode(lat, lon)
+            outcome.hit?.let { hit ->
+                cache.put("${hit.provider}:$cell", hit.address)
+                Log.i(ADDRESS_LOG, "address from ${hit.provider} at $cell: ${hit.address}")
+                if (lastCell == cell) _address.value = hit.address
+            }
+            addressErrorText(outcome)?.let { notifyOnce(toastGate, it) }
+            fetchSpeedLimit(lat, lon, cell)
         }
     }
 
     /** One request a second process-wide across both providers; one refresh gets ~6 s in total. */
-    private suspend fun reverseGeocode(lat: Double, lon: Double): AddressHit? = gate.withLock {
+    private suspend fun reverseGeocode(lat: Double, lon: Double): AddressOutcome = gate.withLock {
         val deadline = SystemClock.elapsedRealtime() + ADDRESS_BUDGET_MS
         resolveAddress(BuildConfig.VIETMAP_APIKEY) { provider -> request(provider, lat, lon, deadline) }
+    }
+
+    private val speedSources by lazy { speedLimitSources(BuildConfig.GOONG_APIKEY, appLog) }
+
+    /**
+     * The posted limit for the same fix, from the first source that answers. Goong's 401/403 means the
+     * key has not been granted Speed Limit yet: the pane shows "—" and one toast says so, so turning
+     * the service on needs no new build. A source that fails falls through to the next one.
+     */
+    private fun fetchSpeedLimit(lat: Double, lon: Double, cell: String) {
+        for (source in speedSources) {
+            val limit = source.limit(lat, lon)
+            if (lastCell == cell) _speedLimit.value = limit?.maxSpeed
+            if (limit != null) return
+            if (source.id == GOONG) goongErrorText(source.lastStatus)?.let { notifyOnce(goongToastGate, it) }
+        }
+    }
+
+    /** One toast per distinct message per minute, on the UI thread; never on the caller's. */
+    private fun notifyOnce(gate: AddressToastGate, text: String) {
+        if (!gate.shouldShow(text, SystemClock.elapsedRealtime())) return
+        Log.i(ADDRESS_LOG, "toast: $text")
+        main.post { onToast(text) }
     }
 
     /** Non-2xx, timeout and failures all come back as code 0/null so the caller falls through. */
@@ -216,6 +309,7 @@ internal class AddressProvider(private val context: Context) {
             VIETMAP -> URL("$VIETMAP_ENDPOINT?apikey=${BuildConfig.VIETMAP_APIKEY}&lat=$lat&lng=$lon")
             else -> URL("$NOMINATIM_ENDPOINT/reverse?format=jsonv2&lat=$lat&lon=$lon&zoom=18&accept-language=vi")
         }
+        val started = SystemClock.elapsedRealtime()
         val connection = url.openConnection() as HttpURLConnection
         return try {
             connection.connectTimeout = timeout.toInt()
@@ -224,9 +318,32 @@ internal class AddressProvider(private val context: Context) {
             connection.setRequestProperty("Accept", "application/json")
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            code to stream?.bufferedReader()?.use { it.readText() }
+            val body = stream?.bufferedReader()?.use { it.readText() }
+            appLog.write(
+                level = if (code in 200..299) "INFO" else "WARN",
+                provider = provider,
+                status = code.toString(),
+                latencyMs = SystemClock.elapsedRealtime() - started,
+                lat = lat,
+                lon = lon,
+                result = when {
+                    code !in 200..299 -> "$code failed"
+                    body.isNullOrBlank() -> "empty body"
+                    else -> "address ok"
+                },
+            )
+            code to body
         } catch (e: IOException) {
             Log.w(ADDRESS_LOG, "$provider failed: ${e.javaClass.simpleName}: ${e.message}")
+            appLog.write(
+                level = "ERROR",
+                provider = provider,
+                status = e.javaClass.simpleName,
+                latencyMs = SystemClock.elapsedRealtime() - started,
+                lat = lat,
+                lon = lon,
+                result = "network error",
+            )
             0 to null
         } finally {
             connection.disconnect()

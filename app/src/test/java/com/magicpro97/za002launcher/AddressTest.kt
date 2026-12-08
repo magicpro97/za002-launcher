@@ -1,8 +1,10 @@
 package com.magicpro97.za002launcher
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.nio.file.Files
@@ -78,7 +80,7 @@ class AddressTest {
             "17 Trần Nguyên Hãn, Phường Lý Thái Tổ, Quận Hoàn Kiếm, Thành Phố Hà Nội",
             parseVietMapAddress(vietMapReply),
         )
-        assertEquals(VIETMAP, resolveAddress("fake-key") { 200 to vietMapReply }?.provider)
+        assertEquals(VIETMAP, resolveAddress("fake-key") { 200 to vietMapReply }.hit?.provider)
         // An empty array or a missing display is a miss, not a crash and not a blank line.
         assertNull(parseVietMapAddress("[]"))
         assertNull(parseVietMapAddress("""[{"display":""}]"""))
@@ -93,7 +95,7 @@ class AddressTest {
             asked += provider
             if (provider == VIETMAP) throw IOException("connection reset") else 200 to """{"display_name":"Đường Bạch Đằng, Hải Châu, Đà Nẵng"}"""
         }
-        assertEquals(AddressHit(NOMINATIM, "Đường Bạch Đằng, Hải Châu, Đà Nẵng"), hit)
+        assertEquals(AddressHit(NOMINATIM, "Đường Bạch Đằng, Hải Châu, Đà Nẵng"), hit.hit)
         assertEquals(listOf(VIETMAP, NOMINATIM), asked)
 
         // 200 with an empty array: empty display, so Nominatim answers.
@@ -102,11 +104,11 @@ class AddressTest {
             asked += provider
             if (provider == VIETMAP) 200 to "[]" else 200 to """{"display_name":"12 Lê Lợi, Hải Châu"}"""
         }
-        assertEquals(NOMINATIM, empty?.provider)
-        assertEquals("12 Lê Lợi, Hải Châu", empty?.address)
+        assertEquals(NOMINATIM, empty.hit?.provider)
+        assertEquals("12 Lê Lợi, Hải Châu", empty.hit?.address)
 
         // Both down: no address, which the pane prints as a dash.
-        assertNull(resolveAddress("fake-key") { 0 to null })
+        assertNull(resolveAddress("fake-key") { 0 to null }.hit)
     }
 
     @Test
@@ -121,7 +123,7 @@ class AddressTest {
             200 to """{"display_name":"Đường Bạch Đằng, Hải Châu, Đà Nẵng"}"""
         }
         assertEquals(listOf(NOMINATIM), asked)
-        assertEquals(AddressHit(NOMINATIM, "Đường Bạch Đằng, Hải Châu, Đà Nẵng"), hit)
+        assertEquals(AddressHit(NOMINATIM, "Đường Bạch Đằng, Hải Châu, Đà Nẵng"), hit.hit)
     }
 
     @Test
@@ -137,5 +139,74 @@ class AddressTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun failureMessageNamesTheSourceThatFailed() {
+        // One source down: say which, and what answered instead — the status when there is one.
+        assertEquals(
+            "VietMap lỗi (401) — dùng Nominatim",
+            addressErrorText(AddressOutcome(AddressHit(NOMINATIM, "12 Lê Lợi"), mapOf(VIETMAP to 401))),
+        )
+        // Timeout (0) and an empty 200 have no status worth printing.
+        assertEquals(
+            "VietMap lỗi — dùng Nominatim",
+            addressErrorText(AddressOutcome(AddressHit(NOMINATIM, "12 Lê Lợi"), mapOf(VIETMAP to 0))),
+        )
+        assertEquals(
+            "VietMap lỗi — dùng Nominatim",
+            addressErrorText(AddressOutcome(AddressHit(NOMINATIM, "12 Lê Lợi"), mapOf(VIETMAP to 200))),
+        )
+        // Both down: one plain hint, no provider noise.
+        assertEquals(
+            "Không lấy được địa chỉ (kiểm tra mạng hoặc API key)",
+            addressErrorText(AddressOutcome(null, mapOf(VIETMAP to 0, NOMINATIM to 0))),
+        )
+        // Everything worked: no toast, which is the common case while driving.
+        assertNull(addressErrorText(AddressOutcome(AddressHit(VIETMAP, "12 Lê Lợi"), emptyMap())))
+    }
+
+    @Test
+    fun toastGateAllowsOnePerMessagePerMinute() {
+        val gate = AddressToastGate()
+        assertTrue("first time shows", gate.shouldShow("a", 0))
+        assertFalse("same message inside the window is dropped", gate.shouldShow("a", 59_999))
+        assertTrue("the window is per message, not global", gate.shouldShow("b", 30_000))
+        assertFalse("the alternating message cannot flash either", gate.shouldShow("b", 60_000))
+        assertTrue("a minute later the same message speaks again", gate.shouldShow("a", 60_000))
+        assertTrue("and the other one as well", gate.shouldShow("b", 90_001))
+    }
+
+    @Test
+    fun goongLimitIsANumberOrNothing() {
+        assertEquals(
+            SpeedLimit(50, null, GOONG),
+            parseGoongSpeedLimit("""{"max_speed":50,"name":"Trần Phú","distance":12}"""),
+        )
+        // The reverse figure rides along only when the reply carries one.
+        assertEquals(
+            SpeedLimit(60, 50, GOONG),
+            parseGoongSpeedLimit("""{"max_speed":60,"re_speed":50}"""),
+        )
+        // No limit, zero limit, and a 401 body are all "no number" — the pane prints a dash.
+        assertNull(parseGoongSpeedLimit("{}"))
+        assertNull(parseGoongSpeedLimit("""{"max_speed":0}"""))
+        assertNull(parseGoongSpeedLimit("""{"errors":{"message":["Unauthorized access!"]}}"""))
+        assertNull(parseGoongSpeedLimit("not json"))
+    }
+
+    @Test
+    fun goongOnlyToastsOnFailure() {
+        assertNull(goongErrorText(200))
+        assertEquals("Goong chưa bật Speed Limit", goongErrorText(401))
+        assertEquals("Goong chưa bật Speed Limit", goongErrorText(403))
+        assertEquals("Goong lỗi — chưa có giới hạn tốc độ", goongErrorText(0))
+        assertEquals("Goong lỗi — chưa có giới hạn tốc độ", goongErrorText(500))
+    }
+
+    @Test
+    fun speedLimitLineIsADashNotAZero() {
+        assertEquals("Giới hạn 50", speedLimitText(50))
+        assertEquals("Giới hạn \u2014", speedLimitText(null))
     }
 }

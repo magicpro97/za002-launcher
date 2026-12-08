@@ -114,3 +114,60 @@ Key restored after the run; `local.properties` is back to having `vietmap.apikey
 ```
 
 `lib/arm64-v8a/` only. The key sits in `classes.dex` (as intended) and nowhere in git.
+
+## Posted limit from Goong
+
+`GET https://speedlimit.goong.io/api/v1/speedlimit?lat=…&lon=…&api_key=…` → `max_speed` (limit for
+this direction) plus `re_speed` when no `bearing` is sent. `parseGoongSpeedLimit` keeps only a
+positive `max_speed`; a missing/zero/401 body is `null`, and the pane then shows `Giới hạn —`, never
+an invented number. Key: `local.properties` → `goong.apikey` → `BuildConfig.GOONG_APIKEY`; blank key
+means the source list is empty and Goong is not called at all.
+
+The seam is `SpeedLimitSource` (`SpeedLimit.kt`), a chain `speedLimitSources(goongKey, log)`. Goong is
+the only implementation today; the `ponytail:` comment on the interface marks where the VietMap Speed
+Alert SDK plugs in — measured on 2026-12-08, its Android artifact is not public (maven
+`vn/vietmap/VietmapSpeedAlertSDK` → 404, jitpack → 401) and `maps.vietmap.vn/api/route/v4` exposes
+`history_speed`, not a posted limit.
+
+Goong's key has not been granted Speed Limit yet, so the live reply is `401` — the expected state.
+The UI shows `—`, and one toast says `Goong chưa bật Speed Limit`; turning the service on for the
+same key needs no new build.
+
+## Toast khi API lỗi
+
+| Tình huống | Toast |
+|---|---|
+| VietMap + Nominatim đều fail/timeout/rỗng | `Không lấy được địa chỉ (kiểm tra mạng hoặc API key)` |
+| Chỉ VietMap fail, Nominatim trả địa chỉ | `VietMap lỗi (401) — dùng Nominatim` (mã chỉ hiện khi là lỗi HTTP thật, không hiện cho timeout/rỗng) |
+| Goong 401/403 | `Goong chưa bật Speed Limit` |
+| Goong lỗi khác / không mạng | `Goong lỗi — chưa có giới hạn tốc độ` |
+
+- `AddressToastGate`: tối đa **1 toast cho mỗi loại lỗi trong 60 s** (`ADDRESS_TOAST_INTERVAL_MS`);
+  mỗi câu giữ cửa sổ riêng nên hai lỗi xen kẽ cũng không nhấp nháy. Xe chạy sang ô ~100 m mới mà API
+  vẫn hỏng thì không toast lại cho tới khi hết 60 s.
+- Toast là `Toast.LENGTH_SHORT`, hiện qua helper `toast()` của activity (context activity, gọi trên main
+  thread từ coroutine IO). Thử bản `applicationContext` trước: trên emulator API 36
+  `NotificationService` báo `Toast already killed` và toast không hiện, nên đường đi là activity —
+  cũng là đường app đã dùng cho các toast khác.
+- Địa chỉ đang hiển thị **không bị xoá khi lỗi**: ô mới không có cache thì dòng giữ địa chỉ cuối,
+  chỉ thay khi có kết quả mới. Giới hạn tốc độ thì ngược lại — lỗi là `—`, không giữ số của ô trước.
+- Cách tắt: bỏ `goong.apikey` khỏi `local.properties` rồi build lại thì nhánh Goong im hẳn. Toast địa
+  chỉ không có công tắc; nó chỉ xuất hiện khi API hỏng và tự hết khi mạng/API ổn.
+
+## Log file để đọc lại
+
+- Thư mục: `filesDir/logs` (thực tế `/data/data/com.magicpro97.za002launcher/files/logs`), không cần
+  quyền ngoài.
+- Chunk 15 phút theo giờ máy: `app-yyyyMMdd-HHmm.log` với phút `00/15/30/45`; sang mốc mới thì tự tạo
+  file mới (`logChunkName`, thuần, có test).
+- Giữ 30 ngày: mỗi lần mở chunk mới, file có mtime cũ hơn `LOG_RETENTION_MS` bị xoá (`logExpired`,
+  thuần, có test).
+- Mỗi dòng: thời gian ISO-8601, mức (`INFO/WARN/ERROR`), provider (`vietmap/nominatim/goong`), HTTP
+  status hoặc tên exception, latency ms, `lat,lon` 3 số lẻ, kết quả tóm tắt (`address ok` /
+  `max_speed=50` / `401 unauthorized-or-failed` / `network error`). Kết quả cắt ở 200 ký tự.
+- **Không** có API key, không có URL đầy đủ, không dump body.
+- Ghi trong coroutine IO (cùng chỗ gọi HTTP), mỗi lần một dòng nối thêm; file lớn nhất là vài chục KB
+  mỗi 15 phút khi chạy liên tục.
+- Lấy ra: bản debug `adb shell run-as com.magicpro97.za002launcher ls files/logs` rồi
+  `adb exec-out run-as com.magicpro97.za002launcher cat files/logs/<tên> > <tên>`; bản release trên
+  máy đã root/eng `adb root && adb pull /data/data/com.magicpro97.za002launcher/files/logs`.

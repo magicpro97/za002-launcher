@@ -281,7 +281,7 @@ class MainActivity : AppCompatActivity() {
 
     private val carSignals by lazy { CarSignals(this) }
     private val media by lazy { MediaWatcher(this) }
-    private val address by lazy { AddressProvider(this) }
+    private val address by lazy { AddressProvider(this) { toast(it) } }
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -342,6 +342,7 @@ class MainActivity : AppCompatActivity() {
             val carPaint = carColor(carColorId)
             val mediaNow by media.now.collectAsState()
             val addressText by address.address.collectAsState()
+            val speedLimit by address.speedLimit.collectAsState()
             Screen(
                 now = now,
                 weather = weather,
@@ -359,6 +360,7 @@ class MainActivity : AppCompatActivity() {
                 importedModels = importedModels,
                 mediaNow = mediaNow,
                 address = addressText,
+                speedLimit = speedLimit,
                 plate = plate,
                 showBubble = showBubble,
                 bubbleX = bubbleX,
@@ -464,6 +466,7 @@ class MainActivity : AppCompatActivity() {
         gear: String?,
         mediaNow: NowPlaying,
         address: String?,
+        speedLimit: Int?,
         carModel: CarModel,
         carColor: CarColor,
         modelPhoto: Int?,
@@ -513,6 +516,7 @@ class MainActivity : AppCompatActivity() {
                     canSpeed,
                     gear,
                     address,
+                    speedLimit,
                     carModel,
                     carColor,
                     modelPhoto,
@@ -776,6 +780,7 @@ class MainActivity : AppCompatActivity() {
         canSpeed: Int?,
         gear: String?,
         address: String?,
+        speedLimit: Int?,
         model: CarModel,
         color: CarColor,
         modelPhoto: Int?,
@@ -907,6 +912,7 @@ class MainActivity : AppCompatActivity() {
                 vector = model,
                 plate = plate,
                 speedKmh = speed,
+                speedLimit = speedLimit,
                 // Only a live detector frame can raise a warning; no frame, no row.
                 warning = DetectionBus.latest?.warnings
                     ?.maxByOrNull { it.level.ordinal }
@@ -957,8 +963,8 @@ class MainActivity : AppCompatActivity() {
             }
 
             // The plate now rides on the car screen itself (see CarScreen), above the lane lines.
-            // Current street address, from GPS + Nominatim; a dash until a fix and a cached or
-            // fetched name exist, so a moving car never shows the previous cell's street.
+            // Current street address, from GPS + VietMap/Nominatim; a dash until a fix and a cached
+            // or fetched name exist, and a failed refresh keeps the last one on screen.
             Text(
                 address ?: DASH, color = Home.dim, fontSize = 16.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
@@ -1770,6 +1776,7 @@ class MainActivity : AppCompatActivity() {
             gear = "P",
             mediaNow = NowPlaying(app = "YouTube Music", title = "Bài hát mẫu", playing = true),
             address = "Đường Bạch Đằng, Hải Châu, Đà Nẵng",
+            speedLimit = 50,
             carModel = CAR_MODELS.first(),
             carColor = CarColor.YELLOW,
             modelPhoto = carModel("vf3").photo?.let { carDrawable(CarColor.YELLOW) },
@@ -2213,6 +2220,7 @@ private fun CarScreen(
     vector: CarModel,
     plate: String,
     speedKmh: Int?,
+    speedLimit: Int?,
     warning: Warning?,
     onEditPlate: () -> Unit,
     modifier: Modifier,
@@ -2275,6 +2283,12 @@ private fun CarScreen(
             speedText(speedKmh), color = Home.fg, fontSize = 34.sp,
             fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center,
             modifier = Modifier.offset(0.dp, 46.dp).size(Home.CAR.dp, 36.dp),
+        )
+        // The posted limit from Goong; "Giới hạn —" until it answers, so no number is invented.
+        Text(
+            speedLimitText(speedLimit), color = Home.dim, fontSize = 20.sp,
+            maxLines = 1, textAlign = TextAlign.Center,
+            modifier = Modifier.offset(0.dp, 82.dp).size(Home.CAR.dp, 24.dp),
         )
         Text(
             state.text, color = state.color, fontSize = 32.sp, fontWeight = FontWeight.Bold,

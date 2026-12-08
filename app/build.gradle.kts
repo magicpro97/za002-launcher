@@ -6,11 +6,14 @@ plugins {
     id("androidx.baselineprofile")
 }
 
-// The VietMap key lives in local.properties (git-ignored). Missing key = empty field, so the app
-// falls back to Nominatim instead of failing to build or shipping an empty address.
-val vietmapApiKey: String = Properties().apply {
+// The VietMap and Goong keys live in local.properties (git-ignored). Missing key = empty field, so
+// a keyless build falls back to Nominatim and simply has no speed limit, instead of failing to
+// build or shipping an empty address.
+val localProps: Properties = Properties().apply {
     rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
-}.getProperty("vietmap.apikey", "").trim()
+}
+val vietmapApiKey: String = localProps.getProperty("vietmap.apikey", "").trim()
+val goongApiKey: String = localProps.getProperty("goong.apikey", "").trim()
 
 android {
     namespace = "com.magicpro97.za002launcher"
@@ -24,6 +27,7 @@ android {
         versionName = "0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "VIETMAP_APIKEY", "\"$vietmapApiKey\"")
+        buildConfigField("String", "GOONG_APIKEY", "\"$goongApiKey\"")
     }
 
     androidResources {

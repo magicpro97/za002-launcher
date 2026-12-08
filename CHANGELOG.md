@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Address failures now raise one short toast, and the phone-keyed API attempts land in a 15-minute
+  chunked log kept 30 days. Address chain: `VietMap lỗi (401) — dùng Nominatim` when only VietMap
+  fails, `Không lấy được địa chỉ (kiểm tra mạng hoặc API key)` when VietMap and Nominatim both fail.
+  Goong speed limit (`speedlimit.goong.io`, `max_speed`) joins as the first `SpeedLimitSource`;
+  401/403 from Goong is the normal "service not enabled" state → `Goong chưa bật Speed Limit` toast
+  and `Giới hạn —` in the pane, so enabling the service needs no new build. Both toasts are gated to
+  one per distinct message per 60 s (`AddressToastGate`) and shown through the activity's own
+  `Toast`. The last address stays on screen while a new ~100 m cell is fetching; a Goong failure
+  shows `—`, never the previous cell's limit. Log: `filesDir/logs/app-yyyyMMdd-HHmm.log`, slots at
+  :00/:15/:30/:45, files older than 30 days pruned on each new chunk, one line per API attempt
+  (ISO time, level, provider, HTTP status or exception class, latency, lat/lon 3 dp, short result),
+  no key, no URL, no body. `:app:testDebugUnitTest` 71 tests / 13 suites / 0 failures (63 / 12 before
+  the merge), arm64 `app-release.apk` 9,309,121 B, sha256
+  `51ea3eba220e30c5357adbf5de361fb81553ca66c4060e1fe26872a3a148a8ca`. Emulator evidence:
+  `docs/address-toast-emulator.png` (`VietMap lỗi (401) — dùng Nominatim`),
+  `docs/goong-toast-emulator.png` (`Goong chưa bật Speed Limit`); details in `docs/address-vietmap.md`.
+
 - Street address now comes from VietMap reverse geocoding (`maps.vietmap.vn/api/reverse/v3`), with
   Nominatim kept as the fallback on non-2xx, timeout, empty body or a blank `display`. `display` is
   tidied into one line by starting each `boundaries[].full_name` on a new `, ` part. The key is read
