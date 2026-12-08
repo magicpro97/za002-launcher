@@ -1,8 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("androidx.baselineprofile")
 }
+
+// The VietMap key lives in local.properties (git-ignored). Missing key = empty field, so the app
+// falls back to Nominatim instead of failing to build or shipping an empty address.
+val vietmapApiKey: String = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+}.getProperty("vietmap.apikey", "").trim()
 
 android {
     namespace = "com.magicpro97.za002launcher"
@@ -15,6 +23,7 @@ android {
         versionCode = 1
         versionName = "0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "VIETMAP_APIKEY", "\"$vietmapApiKey\"")
     }
 
     androidResources {
@@ -27,6 +36,8 @@ android {
 
     buildFeatures {
         compose = true
+        // VIETMAP_APIKEY is a buildConfigField; no key in source.
+        buildConfig = true
         // The AutoCan climate callback is an AIDL interface shipped by the vendor; its stubs are
         // generated from app/src/main/aidl exactly as the APK declares them.
         aidl = true
@@ -99,6 +110,8 @@ dependencies {
     implementation("org.tensorflow:tensorflow-lite:2.16.1")
 
     testImplementation("junit:junit:4.13.2")
+    // Real org.json for the JVM tests: android.jar's copy is a stub there, so parsing tests need it.
+    testImplementation("org.json:json:20240303")
 
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
