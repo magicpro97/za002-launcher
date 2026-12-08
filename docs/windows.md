@@ -8,9 +8,14 @@ the three widget cards step aside while it is up.
 
 - **Tap** a tile: `openTile` tries `ActivityView` in the grid pane first (`docs/pane-freeform.md`);
   when the platform refuses, it opens a freeform window on the widget column.
-- The column is `Home.RAIL + Home.GRID + Home.CAR = 1040` … `+ Home.COL = 1504` dp wide, full 720
-  height. `columnEdges(density)` / `columnBounds(density)` in `AppPane.kt` scale it to pixels, so the
-  window lands exactly where the cards were and the car pane keeps its place.
+- The column is `Home.RAIL + Home.GRID + Home.CAR = 1040` … `+ Home.COL = 1504` dp wide, and
+  `Home.COLUMN_H = CARD_A + CARD_B + CARD_C = 718` dp tall - the three cards as drawn, which stop 2 px
+  above the panel edge. `columnEdges(density)` / `columnBounds(density)` in `AppPane.kt` scale that to
+  pixels, so the window covers the cards' own rectangle and the car pane keeps its place.
+- The system hangs a caption strip above a freeform window (24 px on the unit's density, drawn by
+  SystemUI, not by the app) and the app's content starts under it. `launchInColumn` therefore gives the
+  system `column.bottom - captionPx()`, so caption + content span `0..718` together: measured frame
+  `[1040,24][1504,718]`, first content row 24, last 717, nothing running past the cards.
 - The widgets hide while the window has focus (`columnTaken` in `MainActivity`, set from
   `onWindowFocusChanged`) and come back when it closes. Nothing else in the layout moves: the column
   keeps its width as an empty box, so the right rail does not jump.
@@ -22,14 +27,19 @@ Measured on emulator-5554 (1600x720, density 160), launcher as home activity:
 
 | state | dumpsys frame | screenshot |
 |---|---|---|
-| YouTube Music open | `[1040,24][1504,720]` | `docs/column-app-emulator.png` |
+| cards, no app | cards fill rows 0..717, column ends at 718 | `docs/column-cards-emulator.png` |
+| YouTube Music open | `[1040,24][1504,718]`, caption 0..23, content 24..717 | `docs/column-app-emulator.png` |
 | after BACK | window gone, three cards back | `docs/column-app-closed-emulator.png` |
+
+A pixel scan of the two screenshots (column x=1045..1500) puts the card content at rows `0..717` and
+the app's caption + content at rows `0..717` as well, with rows `718..719` launcher in both - same top,
+same bottom, no overhang.
 
 `enable_freeform_support` went from 0 to 1 by itself when the tile was pressed (`freeformEnabled()`
 writes it; the app needs WRITE_SECURE_SETTINGS for that write, see `docs/pane-freeform.md`).
 
-The window is pulled in by the status bar height at the bottom (`statusBarPx`), because this ROM drops
-a freeform window down by exactly that much - the rect above is the result, not a guess.
+The bottom edge is pulled in by the caption height (`captionPx`), because this ROM places a freeform
+window's content one caption below the top it is handed - the rect above is the result, not a guess.
 
 ## It only works while the launcher is the home activity
 
@@ -67,7 +77,8 @@ applies to images without the method.
   bounds it has, so pressing its tile again only raises the existing window.
 - No close button from the launcher: BACK or the app's own exit closes it, and the next tile press
   replaces it.
-- The system draws the window's own caption strip; the status-bar offset above is the measured part.
+- The system draws the window's own caption strip (24 px); it is counted in the column height, so the
+  block as a whole still ends where the cards end, but the strip is SystemUI's grey, not launcher navy.
 - **Not verified on the car**: the ZA002 is offline. All numbers are emulator-5554 (API 36); the unit
   is Android 12 and its `setLaunchWindowingMode` presence is still unproven. The fallback path is what
   the unit gets if it lacks the method.

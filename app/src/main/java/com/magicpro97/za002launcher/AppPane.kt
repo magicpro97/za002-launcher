@@ -181,7 +181,7 @@ internal fun columnEdges(density: Float): IntArray = intArrayOf(
     ((Home.RAIL + Home.GRID + Home.CAR) * density).roundToInt(),
     0,
     ((Home.RAIL + Home.GRID + Home.CAR + Home.COL) * density).roundToInt(),
-    (Home.H * density).roundToInt(),
+    (Home.COLUMN_H * density).roundToInt(),
 )
 
 /** [columnEdges] as the Rect `setLaunchBounds` takes. */

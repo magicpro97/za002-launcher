@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- The column app now ends where the cards end, not past them: the freeform window is launched on
+  `Home.COLUMN_H = CARD_A + CARD_B + CARD_C = 718` dp (the drawn cards, 2 px short of the panel edge)
+  minus the 24 px caption strip SystemUI hangs above a freeform window, so caption + content cover
+  `0..718` together. Measured frame `[1040,24][1504,718]` (was `[1040,24][1504,720]`, which ran into
+  the strip under the cards); a pixel scan of `docs/column-cards-emulator.png` and
+  `docs/column-app-emulator.png` puts both at rows `0..717` in the column.
+  `PaneBoundsTest.appTakesTheWidgetColumnWhole` now derives its expectation from `Home` instead of
+  literal numbers. Tests 74 / 13 / 0. arm64 `app-release.apk` 9,509,565 B, sha256
+  `381bbe996ee82845d9cc9af935eccf3b932a7d444d3aafd8d319f438996540bd`.
+
 - Pressing a tile now opens the app on the **whole right-hand widget column** instead of a 232 dp
   half-slot: the clock, media and calendar cards step aside while the window is up and come back when
   it closes (`columnTaken`, driven by window focus), and the column keeps its width so the right rail

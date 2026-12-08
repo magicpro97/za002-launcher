@@ -198,6 +198,9 @@ internal object Home {
     const val CARD_B = 179
     const val CARD_C = 360
 
+    /** The drawn card column: the three cards stacked, which is 2 px short of [H] by design. */
+    const val COLUMN_H = CARD_A + CARD_B + CARD_C
+
     /** Rail icon centres, measured from the screenshot. */
     val LEFT_RAIL_Y = intArrayOf(76, 182, 297, 411, 526, 641)
     val RIGHT_RAIL_Y = intArrayOf(126, 285)
@@ -1517,20 +1520,26 @@ class MainActivity : AppCompatActivity() {
      * One app takes the whole widget column: clock, media and calendar give up their space while the
      * app is up ([Screen] hides them while the launcher has no window focus) and come back when it
      * closes. The choice is remembered so [restoreWindows] can put it back after a boot.
+     *
+     * The window is not the same rect as the cards: the system hangs a caption strip above a
+     * freeform window (measured 24 px, the status-bar height, drawn by SystemUI, not by the app), and
+     * the app's own content starts below it. So the caption height is taken off the bottom edge -
+     * caption + content then span the card column 0..[Home.COLUMN_H] exactly, and the app no longer
+     * runs past the cards into the strip under them.
      */
     private fun launchInColumn(component: ComponentName) {
         windowPrefs().edit().putString(PANE_APP, component.flattenToString()).apply()
+        val caption = captionPx()
         val column = columnBounds(resources.displayMetrics.density)
-        // ponytail: this ROM drops a freeform window down by the status bar (measured: bounds
-        // 0..720 came up 24..744), so the bottom is pulled in by that height; another ROM just
-        // loses those few pixels. Upgrading means asking the system for the inset instead of guessing.
-        val bar = runCatching {
-            resources.getDimensionPixelSize(
-                resources.getIdentifier("status_bar_height", "dimen", "android"),
-            )
-        }.getOrDefault(0)
-        launchInPane(component, Rect(column.left, column.top, column.right, column.bottom - bar))
+        launchInPane(component, Rect(column.left, column.top, column.right, column.bottom - caption))
     }
+
+    /** The strip the system draws above a freeform window; 0 when this image has no such dimen. */
+    private fun captionPx(): Int = runCatching {
+        resources.getDimensionPixelSize(
+            resources.getIdentifier("status_bar_height", "dimen", "android"),
+        )
+    }.getOrDefault(0)
 
     /**
      * Freeform is a global switch. The launcher shares android.uid.system, so it flips the switch

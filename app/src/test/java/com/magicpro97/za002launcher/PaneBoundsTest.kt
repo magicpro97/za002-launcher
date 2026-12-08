@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Test
+import kotlin.math.roundToInt
 
 /**
  * Guards the freeform fallback's geometry: the window must land on the Compose pane's own rect
@@ -25,16 +26,25 @@ class PaneBoundsTest {
     }
 
     /**
-     * The column app: the widget column's own rect (rail 96 + grid 464 + car 480 = 1040 on the
-     * left, that + 464 = 1504 on the right), whole panel height, so clock, media and calendar give
-     * up exactly the space the app takes and the car pane keeps its place.
+     * The column app: the widget column's own rect, derived from the same constants the Compose
+     * column uses - left at rail + grid + car, right one [Home.COL] further, whole panel height - so
+     * the window cannot drift away from the cards it replaces.
      */
     @Test
     fun appTakesTheWidgetColumnWhole() {
-        assertArrayEquals(intArrayOf(1040, 0, 1504, 720), columnEdges(1f))
+        val left = Home.RAIL + Home.GRID + Home.CAR
+        val right = left + Home.COL
+        // The cards' own height, not the panel height: the column stops 2 px above the edge.
+        assertArrayEquals(intArrayOf(left, 0, right, Home.COLUMN_H), columnEdges(1f))
         // Density 2 doubles it: same rect on a 320 dpi display, not the unit's own dp.
-        assertArrayEquals(intArrayOf(2080, 0, 3008, 1440), columnEdges(2f))
-        // 240 dpi: 1040 * 1.5 = 1560, 1504 * 1.5 = 2256.
-        assertArrayEquals(intArrayOf(1560, 0, 2256, 1080), columnEdges(1.5f))
+        assertArrayEquals(intArrayOf(left * 2, 0, right * 2, Home.COLUMN_H * 2), columnEdges(2f))
+        // 240 dpi: the same dp rect scaled by 1.5.
+        assertArrayEquals(
+            intArrayOf(
+                (left * 1.5f).roundToInt(), 0,
+                (right * 1.5f).roundToInt(), (Home.COLUMN_H * 1.5f).roundToInt(),
+            ),
+            columnEdges(1.5f),
+        )
     }
 }
