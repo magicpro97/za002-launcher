@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The centre car pane now fills the room the half-size VF3 left empty: plate (38sp) and speed
+  (34sp, same `speedKmh` source, `—` when neither CAN nor GPS answers) above the model, lane-keeping
+  state (32sp) and an obstacle warning (30sp, shown only when `DetectionBus` has a live frame) below
+  it. Lane colour (blue/yellow/orange/red) comes from a new pure function, `laneStatus()` in
+  `CarLayout.kt`, tested at all four thresholds plus the lane-line interpolation (45 tests / 0
+  failures, up from 43). Text sizes and contrast ratios measured on-device via `screencap`, not
+  estimated: 26–30 px tall, 6.2:1–13.6:1 against the `rgb(25,35,58)` background (WCAG AA floor is
+  4.5:1). Evidence: `docs/pane-fill.md`, `docs/pane-fill-{before,after}.png`.
 - The owner can repaint the VF3: five 14dp dots under the model chips (yellow, white, black, red,
   blue, ~10dp apart, selected one ringed white) swap the centre-pane render instantly, and the pick
   is kept in `SharedPreferences` (`car`, key `car_color`) so a restart opens on it. All five

@@ -68,3 +68,61 @@ internal fun clampBubble(
     width: Float = 1600f,
     height: Float = 720f,
 ): Pair<Float, Float> = x.coerceIn(0f, width - size) to y.coerceIn(0f, height - size)
+
+/** The car box the pane draws into, in its own pixels (density 160: 1 px = 1 dp). */
+internal const val CAR_BOX_W = 480f
+internal const val CAR_BOX_H = 380f
+
+/** The two lane lines: a straight run from the bottom edge up to the horizon. */
+internal const val LANE_BOTTOM_Y = 372f
+internal const val LANE_TOP_Y = 20f
+internal const val LANE_LEFT_BOTTOM = 52f
+internal const val LANE_LEFT_TOP = 150f
+internal const val LANE_RIGHT_BOTTOM = 428f
+internal const val LANE_RIGHT_TOP = 330f
+
+/** The VF3 render's own 512:495, so the fitted photo and its width agree. */
+internal const val VF3_ASPECT = 512f / 495f
+
+/** A lane line's x at [y]. One interpolation serves both the drawing and the status. */
+internal fun laneX(
+    y: Float,
+    bottomX: Float = LANE_LEFT_BOTTOM,
+    topX: Float = LANE_LEFT_TOP,
+): Float = bottomX + (LANE_BOTTOM_Y - y) / (LANE_BOTTOM_Y - LANE_TOP_Y) * (topX - bottomX)
+
+/**
+ * Lane keeping on the drawn geometry: text for the pane, colour for the ladder
+ * blue (holding) → yellow (touching) → orange (over the line) → red (past it).
+ */
+internal enum class LaneState(val text: String, val color: Color) {
+    HOLDING("giữ làn", Color(0xFF5EA9E8)),
+    NEAR_LEFT("sát vạch trái", Color(0xFFFFC107)),
+    NEAR_RIGHT("sát vạch phải", Color(0xFFFFC107)),
+    OVER_LEFT("đè vạch trái", Color(0xFFFF9800)),
+    OVER_RIGHT("đè vạch phải", Color(0xFFFF9800)),
+    DEEP_LEFT("lấn làn trái", Color(0xFFFF8672)),
+    DEEP_RIGHT("lấn làn phải", Color(0xFFFF8672)),
+}
+
+/**
+ * Which lane state a [carW]-wide body centred at [carCx] is in, given the lane lines' x on the same
+ * row: a gap under 8 px is touching, a body over a line is over it, 16 px past it is past it.
+ *
+ * ponytail: 8/16 px are screen pixels on the fixed 1600x720 panel (density 160); recalibrate here
+ * if the panel or the drawn car width changes.
+ */
+internal fun laneStatus(carCx: Float, laneLeft: Float, laneRight: Float, carW: Float): LaneState {
+    val half = carW / 2f
+    val leftGap = carCx - half - laneLeft
+    val rightGap = laneRight - carCx - half
+    return when {
+        leftGap < -16f -> LaneState.DEEP_LEFT
+        rightGap < -16f -> LaneState.DEEP_RIGHT
+        leftGap < 0f -> LaneState.OVER_LEFT
+        rightGap < 0f -> LaneState.OVER_RIGHT
+        leftGap < 8f -> LaneState.NEAR_LEFT
+        rightGap < 8f -> LaneState.NEAR_RIGHT
+        else -> LaneState.HOLDING
+    }
+}
