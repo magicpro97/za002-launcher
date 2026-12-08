@@ -1,6 +1,8 @@
 package com.magicpro97.za002launcher
 
 import androidx.compose.ui.graphics.Color
+import com.magicpro97.za002launcher.detect.OverlayRenderer
+import com.magicpro97.za002launcher.detect.WarnLevel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -120,6 +122,55 @@ class ContrastTest {
         assertEquals(Home.dim, night.inkDim)
         assertEquals(Home.green, night.green)
         assertEquals(Home.pill, night.panel)
+        assertEquals(Home.snow, night.glyph)
+    }
+
+    /**
+     * Glyphs (snowflake, battery, chevrons, cloud, sun) are graphics, so AA for graphics is 3:1.
+     * The light cloud literal was #D8DCE3 at 1.21:1 — white on white, the owner's bug.
+     */
+    @Test
+    fun chromeGlyphsClearGraphicsAaInBothThemes() {
+        val checks = launcherPalette(night = false).let { day ->
+            listOf(
+                Pair("ink on light panel", day.ink, day.panel, text),
+                Pair("dim ink on light panel", day.inkDim, day.panel, text),
+                Pair("glyph on light background", day.glyph, day.background, large),
+                Pair("glyph on light panel", day.glyph, day.panel, large),
+                Pair("sun on light background", day.sun, day.background, large),
+            )
+        } + launcherPalette(night = true).let { night ->
+            listOf(
+                Pair("glyph on navy", night.glyph, night.background, large),
+                Pair("sun on navy", night.sun, night.background, large),
+            )
+        }
+        val failures = checks.mapNotNull { p ->
+            val ratio = p.fg.contrastOn(p.bg)
+            if (ratio >= p.min) null else "${p.what}: ${"%.2f".format(ratio)}:1 < ${p.min}:1"
+        }
+        assertTrue(failures.joinToString("\n", prefix = "\n"), failures.isEmpty())
+
+        // A light literal cannot come back as the glyph: the day glyph must be dark, not white-ish.
+        assertTrue("light glyph must be dark ink", relativeLuminance(launcherPalette(false).glyph.rgb()) < 0.4)
+    }
+
+    /**
+     * The lane-state and detector-warning labels ride their own colour as a fill on either theme, so
+     * what has to hold is the ink picked for that fill, not the fill's contrast with the surface.
+     */
+    @Test
+    fun colouredChipLabelsClearAaOnTheirOwnFill() {
+        val fills = LaneState.entries.map { it.color } + listOf(
+            Color(OverlayRenderer.colorFor(WarnLevel.YELLOW)),
+            Color(OverlayRenderer.colorFor(WarnLevel.ORANGE)),
+            Color(OverlayRenderer.colorFor(WarnLevel.RED)),
+        )
+        val failures = fills.mapNotNull { fill ->
+            val ratio = inkOn(fill).contrastOn(fill)
+            if (ratio >= text) null else "${fill.value.toString(16)}: ${"%.2f".format(ratio)}:1 < 4.5:1"
+        }
+        assertTrue(failures.joinToString("\n", prefix = "\n"), failures.isEmpty())
     }
 
     /** [fg] at its own alpha painted over [bg], i.e. what the screen really shows. */

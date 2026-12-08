@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- **Light-mode glyphs, the pane crash, and the silent CAN bus.** (1) Weather, telltale and calendar
+  glyphs were drawn with dark-theme literals (`#D8DCE3` cloud, `#D6D8DC` snowflake, `#B9BEC6`
+  battery, `#8D929D` chevrons, `#4A5568`-ish), i.e. white on the light surface at 1.0-1.6:1. They
+  now take `LauncherPalette.glyph` (inkDim by day, the old snow by night) and `LauncherPalette.sun`
+  (`#B45309` by day, `#F2C94C` by night); the battery fill uses `palette.green` (`#11702F` by day,
+  5.5:1). The lane-state label and the 360 warning label ride their own colour as a chip with
+  `inkOn(fill)` ink, and the lane streaks take `palette.ink` instead of `Color.White`.
+  `ContrastTest.chromeGlyphsClearGraphicsAaInBothThemes` and `colouredChipLabelsClearAaOnTheirOwnFill`
+  assert 3:1 graphics / 4.5:1 text. (2) Opening an app from the grid threw
+  `IllegalArgumentException: ActivityView.StateCallback is not interface` - the embedded
+  `android.app.ActivityView` path built a `Proxy` over an abstract class. That path is deleted;
+  every open (rail, list, widget) goes through one `launchPane(component, from)` that starts a
+  system freeform window on the pane rect (`makeCustomAnimation` + `setLaunchBounds` +
+  `NEW_TASK|LAUNCH_ADJACENT`), logs `open <pkg>/<class> from=rail|list|widget launch=ok|<Exception>:
+  <msg> [resolve=.. exported=..]` for vendor packages, checks `hasWindowFocus()` 1.2 s later
+  (`pane focus <from>=app|launcher`) and falls back to full screen only when that call threw or no
+  window came up. (3) `netdiag2` follows the `EPERM` socket: interfaces, active network + caps, UDP,
+  TCP by name to 443 and 80, one `ping -c 1 8.8.8.8` exit code, one HTTP HEAD through the explicit
+  `Network`. (4) CAN discovery once per start: every service of `com.hcn.*`, `com.tmas.*`,
+  `com.rambo.tmas`, `com.ahzc.*`, `com.autochips.*`, `ivicar.*` is listed and bound 2 s with its
+  `interfaceDescriptor` logged, `car_*`/`hcn_*` Settings keys and `*can*` properties are read, and a
+  minute with zero frames logs `can silent services=<n> bound=<n>`.
+
 - **Light theme is a light theme, and the 360 warning can finally see the screen.** The chrome used
   to keep its navy (one white card on a navy surface with `Color.White` text); every chrome colour
   is now a field of `LauncherPalette` - `ink`, `inkDim`, `green`, `panel`, `onCard` (picked by

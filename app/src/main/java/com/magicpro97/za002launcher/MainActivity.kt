@@ -263,6 +263,10 @@ internal class LauncherPalette(
     val green: Color,
     /** Chip and bubble fills on [background]; [ink] reads on this. */
     val panel: Color,
+    /** Glyph ink on [background]: snowflake, calendar chevrons, battery outline, cloud. */
+    val glyph: Color,
+    /** The weather sun disc, 3:1 on [background]. Dark amber by day, the old yellow by night. */
+    val sun: Color,
 ) {
     /** Ink for the app card, picked by its luminance instead of guessed per theme. */
     val onCard: Color = inkOn(appCard)
@@ -284,6 +288,8 @@ private val DAY = LauncherPalette(
     inkDim = Color(0xFF4A5568),
     green = Color(0xFF11702F),
     panel = Color(0xFFD9E1EC),
+    glyph = Color(0xFF4A5568),
+    sun = Color(0xFFB45309),
 )
 
 /** Dark: the previous navy chrome, unchanged. */
@@ -294,6 +300,8 @@ private val NIGHT = LauncherPalette(
     inkDim = Home.dim,
     green = Home.green,
     panel = Home.pill,
+    glyph = Home.snow,
+    sun = Color(0xFFF2C94C),
 )
 
 /**
@@ -322,7 +330,6 @@ class MainActivity : AppCompatActivity() {
     private var bubbleY by mutableStateOf(10f)
 
     /** The tile whose app is running inside the grid pane, null when the grid itself is shown. */
-    private var hostedTile by mutableStateOf<AppEntry?>(null)
 
     /** The freeform hint is said once per launch of the launcher, not on every tap. */
     private var warnedFreeform = false
@@ -393,7 +400,6 @@ class MainActivity : AppCompatActivity() {
             paneFeatureLine(
                 packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT),
                 packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS),
-                paneRefusal(),
             ),
         )
         logPipCapability(this)
@@ -461,8 +467,6 @@ class MainActivity : AppCompatActivity() {
                 showMedia = showMedia,
                 showCalendar = showCalendar,
                 columnTaken = columnTaken,
-                hosted = hostedTile,
-                onExitPane = { hostedTile = null },
                 onRail = ::rail,
                 onTile = ::openTile,
                 onMedia = ::mediaKey,
@@ -610,8 +614,6 @@ class MainActivity : AppCompatActivity() {
         showMedia: Boolean,
         showCalendar: Boolean,
         columnTaken: Boolean,
-        hosted: AppEntry?,
-        onExitPane: () -> Unit,
         onRail: (Rail) -> Unit,
         onTile: (AppEntry) -> Unit,
         onMedia: (Int) -> Unit,
@@ -635,7 +637,7 @@ class MainActivity : AppCompatActivity() {
             Row(Modifier.fillMaxSize()) {
                 LeftRail(onRail, Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-left"))
                 GridPane(
-                    now, weather, tiles, onTile, hosted, onExitPane, palette,
+                    now, weather, tiles, onTile, palette,
                     Modifier.width(Home.GRID.dp).fillMaxHeight().pane("grid"),
                 )
                 CarStatus(
@@ -776,8 +778,6 @@ class MainActivity : AppCompatActivity() {
         weather: Weather?,
         tiles: List<AppEntry>,
         onTile: (AppEntry) -> Unit,
-        hosted: AppEntry?,
-        onExitPane: () -> Unit,
         palette: LauncherPalette,
         modifier: Modifier,
     ) {
@@ -810,15 +810,6 @@ class MainActivity : AppCompatActivity() {
                         )
                     }
                 }
-            }
-            // A tapped tile's app runs here, over the grid, inside the pane: the pane bounds and the
-            // status strip stay where uiautomator measured them.
-            hosted?.component?.let { component ->
-                AppPane(
-                    component = component,
-                    modifier = Modifier.at(0, 0, Home.GRID, Home.H).pane("app-pane"),
-                    onExit = onExitPane,
-                )
             }
         }
     }
@@ -1003,7 +994,7 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             }
-            CarIcon(Modifier.at(413, 15, 44, 44)) { snowGlyph(Home.snow) }
+            CarIcon(Modifier.at(413, 15, 44, 44)) { snowGlyph(palette.glyph) }
 
             // Speed number and its unit. One resolved value for both tiles: CAN wins, GPS is the
             // fallback, and the tile asks for fine location only while no CAN speed has arrived.
@@ -1036,7 +1027,7 @@ class MainActivity : AppCompatActivity() {
                 Spacer(Modifier.width(10.dp))
                 Text(battery?.let { "$it%" } ?: "", color = palette.ink, fontSize = 18.sp, maxLines = 1)
                 Spacer(Modifier.width(8.dp))
-                IconChip(44, 44, chipH = 22, iconH = 22) { batteryGlyph() }
+                IconChip(44, 44, chipH = 22, iconH = 22) { batteryGlyph(palette.glyph, palette.green) }
             }
 
             // The car itself: lane lines converging up the pane, then the model. An imported image
@@ -1335,7 +1326,7 @@ class MainActivity : AppCompatActivity() {
                 weather?.sky ?: "", color = palette.ink, fontSize = 20.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.at(34, 118, 120, 30),
             )
-            Canvas(Modifier.at(160, 112, 36, 37)) { sunCloudGlyph() }
+            Canvas(Modifier.at(160, 112, 36, 37)) { sunCloudGlyph(palette.sun, palette.glyph) }
 
             Metric(28, Home.red, weather?.temp) { thermoGlyph(it) }
             Metric(85, Home.humidity, weather?.humidity) { dropGlyph(it) }
@@ -1418,8 +1409,8 @@ class MainActivity : AppCompatActivity() {
     @Composable
     private fun CalendarCard(month: MonthCard, modifier: Modifier) {
         Box(modifier) {
-            CarIcon(Modifier.at(27, 18, 12, 26)) { chevron(false, Home.chevron) }
-            CarIcon(Modifier.at(424, 18, 12, 26)) { chevron(true, Home.chevron) }
+            CarIcon(Modifier.at(27, 18, 12, 26)) { chevron(false, palette.glyph) }
+            CarIcon(Modifier.at(424, 18, 12, 26)) { chevron(true, palette.glyph) }
             Text(
                 month.title, color = palette.ink, fontSize = 30.sp, maxLines = 1,
                 textAlign = TextAlign.Center,
@@ -1537,7 +1528,7 @@ class MainActivity : AppCompatActivity() {
             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg)
             val info = packageManager.queryIntentActivities(intent, 0).firstOrNull()?.activityInfo
             if (info != null) {
-                launch(ComponentName(info.packageName, info.name))
+                launchPane(ComponentName(info.packageName, info.name), "rail")
                 return
             }
         }
@@ -1555,18 +1546,25 @@ class MainActivity : AppCompatActivity() {
 
     /** Utils.startCalendar: the calendar app, falling back to the date/time settings. */
     private fun openCalendar() {
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR)
-        logTap(intent.resolveActivity(packageManager), "widget")
-        try {
-            startActivity(intent)
-        } catch (e: ActivityNotFoundException) {
-            openTimeSettings()
-        }
+        val component = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_APP_CALENDAR)
+            .resolveActivity(packageManager)
+        if (component == null) openTimeSettings() else launchPane(component, "widget")
     }
 
     /** One tap that opens another app: which route took it, before the pane attempts write theirs. */
     private fun logTap(component: ComponentName?, path: String) =
         appLog.writeProbe(paneTapLine(component?.packageName, component?.className, path))
+
+    /** A grid tile opens its app in the grid pane; an uninstalled tile is dropped when the list is built. */
+    private fun openTile(entry: AppEntry) {
+        val component = entry.component
+        if (component == null) {
+            toast("Chưa cài ${entry.label}")
+            return
+        }
+        launchPane(component, "list")
+    }
 
     private fun openPackage(pkg: String, label: String) {
         val info = mainActivity(pkg)
@@ -1574,7 +1572,7 @@ class MainActivity : AppCompatActivity() {
             toast("Chưa cài $label")
             return
         }
-        launch(ComponentName(info.packageName, info.name))
+        launchPane(ComponentName(info.packageName, info.name), "rail")
     }
 
     /**
@@ -1589,7 +1587,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         Log.i(CAR_LOG, "radio -> ${info.packageName}/${info.name}")
-        launch(ComponentName(info.packageName, info.name))
+        launchPane(ComponentName(info.packageName, info.name), "rail")
     }
 
     /**
@@ -1604,60 +1602,6 @@ class MainActivity : AppCompatActivity() {
         return all.first { it.name == chosen }
     }
 
-    /**
-     * A grid tile runs its app inside the grid pane, in this order:
-     *
-     * 1. the platform's [AppHost] (ActivityView) - works on a unit where the launcher holds system
-     *    privileges, and is the only path that lets the launcher draw over the app;
-     * 2. a freeform window placed exactly on the pane - works on any unit with
-     *    `enable_freeform_support`, no permission needed, but the system draws the window, so the
-     *    launcher cannot clip or cover it;
-     * 3. full-screen, as before, when freeform is off (with one toast saying how to turn it on).
-     *
-     * Tiles whose app is not installed are dropped when the grid is built, so a component is almost
-     * always present; the toast is only a safety net.
-     */
-    private fun openTile(entry: AppEntry) {
-        val component = entry.component
-        if (component == null) {
-            toast("Chưa cài ${entry.label}")
-            return
-        }
-        logTap(component, "openTile")
-        // Probed once here and reused: the refusal is what the fallback line reports.
-        val refusal = paneRefusal()
-        when {
-            refusal == null -> hostedTile = entry
-            freeformAvailable() -> launchInColumn(component)
-            else -> {
-                if (!warnedFreeform) {
-                    warnedFreeform = true
-                    toast("Bật freeform để app chạy trong pane")
-                }
-                launch(component, refusal)
-            }
-        }
-    }
-
-    /**
-     * One app takes the whole widget column: clock, media and calendar give up their space while the
-     * app is up ([Screen] hides them while the launcher has no window focus) and come back when it
-     * closes. The choice is remembered so [restoreWindows] can put it back after a boot.
-     *
-     * The window is not the same rect as the cards: the system hangs a caption strip above a
-     * freeform window (measured 24 px, the status-bar height, drawn by SystemUI, not by the app), and
-     * the app's own content starts below it. So the caption height is taken off the bottom edge -
-     * caption + content then span the card column 0..[Home.COLUMN_H] exactly, and the app no longer
-     * runs past the cards into the strip under them.
-     */
-    private fun launchInColumn(component: ComponentName) {
-        logTap(component, "column")
-        windowPrefs().edit().putString(PANE_APP, component.flattenToString()).apply()
-        val caption = captionPx()
-        val column = columnBounds(resources.displayMetrics.density)
-        launchInPane(component, Rect(column.left, column.top, column.right, column.bottom - caption))
-    }
-
     /** The strip the system draws above a freeform window; 0 when this image has no such dimen. */
     private fun captionPx(): Int = runCatching {
         resources.getDimensionPixelSize(
@@ -1670,7 +1614,7 @@ class MainActivity : AppCompatActivity() {
      * itself (WRITE_SECURE_SETTINGS) instead of asking the owner for adb — the car has no adb.
      *
      * ponytail: runtime write, no recovery if a ROM drops freeform from config_freeformWindows; that
-     * case still reads back 0 and the caller falls back to a full-screen launch with one toast.
+     * case still reads back 0 and the caller falls back to a full-screen launch.
      */
     private fun freeformEnabled(): Boolean = runCatching {
         if (Settings.Global.getInt(contentResolver, "enable_freeform_support", 0) == 0) {
@@ -1682,7 +1626,7 @@ class MainActivity : AppCompatActivity() {
     /**
      * Freeform is usable: the owner's switch is on and this image still has the @hide
      * `setLaunchWindowingMode`. Newer images drop it (NoSuchMethodException on TE1A.240213.009 /
-     * BE2A.250530.026.F3), and bounds without it land full screen, so the caller can say so.
+     * BE2A.250530.026.F3), and bounds without it land full screen, so [restoreWindows] can say so.
      */
     private fun freeformAvailable(): Boolean = freeformEnabled() && runCatching {
         ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
@@ -1709,112 +1653,86 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Opens [component] as a freeform window on [bounds]. The window is drawn and positioned by the
-     * system, so its bounds are a one-shot hint: change the pane and the app has to be opened again.
+     * Every route that opens another app — the rail, the grid list, the widget column — comes here,
+     * so one tap is one log line and one pane decision. [from] is `rail`, `list` or `widget`.
      *
-     * The stock HLauncher places the window itself (prop `ro.auto.homefreeform`, its own
-     * `action.hcn.launcher.freeform.*` broadcasts), so attempt A copies it and attempt B keeps the
-     * old `setLaunchWindowingMode` path for images that need it explicitly.
+     * The pane is a system freeform window on the pane's own rect (the stock HLauncher's path).
+     * Full screen happens only when freeform is off or the pane visibly failed, never by default.
      */
-    private fun launchInPane(component: ComponentName, bounds: Rect) {
-        appLog.writeProbe(paneStockLine(bounds.left, bounds.top, bounds.right, bounds.bottom))
-        if (!startPane(component, bounds, freeformMode = false)) return
-        window.decorView.postDelayed(
-            {
-                val focused = hasWindowFocus()
-                appLog.writeProbe(paneAttemptLine("A", focused))
-                if (!focused) launchInFreeformMode(component, bounds)
-            },
-            1_500L,
-        )
-    }
-
-    /** Attempt B, then the full-screen fallback when that also loses focus. */
-    private fun launchInFreeformMode(component: ComponentName, bounds: Rect) {
-        var reflection = "ok"
-        var reason: String? = null
-        val options = ActivityOptions.makeBasic().apply {
-            setLaunchBounds(bounds)
-            runCatching {
-                javaClass.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
-                    .invoke(this, 5) // WindowConfiguration.WINDOWING_MODE_FREEFORM
-            }.onFailure {
-                reflection = "missing"
-                reason = "${it.javaClass.name}: ${it.message}"
-                Log.w(CAR_LOG, "no freeform windowing mode: $it")
+    private fun launchPane(component: ComponentName, from: String) {
+        logTap(component, from)
+        if (!freeformEnabled()) return openFullScreen(component, from, "freeform off")
+        val density = resources.displayMetrics.density
+        val bounds = when (from) {
+            "widget" -> {
+                windowPrefs().edit().putString(PANE_APP, component.flattenToString()).apply()
+                val caption = captionPx()
+                val column = columnBounds(density)
+                Rect(column.left, column.top, column.right, column.bottom - caption)
             }
-        }.toBundle()
-        appLog.writeProbe(
-            paneLaunchLine(bounds.left, bounds.top, bounds.right, bounds.bottom, reflection, reason),
-        )
-        try {
-            startActivity(paneIntent(component, stockFlags = false), options)
-        } catch (e: ActivityNotFoundException) {
-            toast("Không mở được ${component.packageName}")
-            return
-        } catch (e: SecurityException) {
-            toast("Không có quyền mở ${component.packageName}")
-            return
+            else -> paneBounds(density)
         }
+        appLog.writeProbe(paneStockLine(bounds.left, bounds.top, bounds.right, bounds.bottom))
+        val launch = startOpen(component, from, bounds, pane = true)
+        if (launch != "ok") return openFullScreen(component, from, launch)
         window.decorView.postDelayed(
             {
+                // 1.2 s later the launcher still has focus only when no window came up at all.
                 val focused = hasWindowFocus()
-                appLog.writeProbe(paneAttemptLine("B", focused))
-                if (!focused) {
-                    appLog.writeProbe("pane both failed")
-                    launch(component, "both pane attempts full screen")
-                }
+                appLog.writeProbe("pane focus $from=${if (focused) "launcher" else "app"}")
+                if (focused) openFullScreen(component, from, "pane showed no window")
             },
-            1_500L,
+            1_200L,
         )
     }
 
-    /** The pane intent; [stockFlags] is the stock launcher's 0x10001000, else plain NEW_TASK. */
-    private fun paneIntent(component: ComponentName, stockFlags: Boolean): Intent {
-        val flags = if (stockFlags) {
-            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
-        } else {
-            Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        return Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            .setComponent(component)
-            .addFlags(flags)
+    /**
+     * One app takes the whole widget column: clock, media and calendar give up their space while the
+     * app is up ([Screen] hides them while the launcher has no window focus) and come back when it
+     * closes. The choice is remembered so [restoreWindows] can put it back after a boot.
+     */
+    private fun launchInColumn(component: ComponentName) = launchPane(component, "widget")
+
+    /** The fallback: full screen, logged with the reason the pane did not stay. */
+    private fun openFullScreen(component: ComponentName, from: String, why: String) {
+        appLog.writeProbe(paneFallbackLine("$from $why"))
+        startOpen(component, from, bounds = null, pane = false)
     }
 
-    /** One pane launch; false when the activity could not be started at all (toast already shown). */
-    private fun startPane(component: ComponentName, bounds: Rect, freeformMode: Boolean): Boolean = try {
-        val options = if (freeformMode) {
-            ActivityOptions.makeBasic().apply { setLaunchBounds(bounds) }.toBundle()
-        } else {
-            ActivityOptions.makeCustomAnimation(this, 0, 0).apply { setLaunchBounds(bounds) }.toBundle()
+    /** One start call: NEW_TASK, plus LAUNCH_ADJACENT and bounds when it is a pane attempt. */
+    private fun startOpen(component: ComponentName, from: String, bounds: Rect?, pane: Boolean): String {
+        val intent = launcherIntent(component).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or (if (pane) Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT else 0),
+        )
+        val options = bounds?.let { b ->
+            runCatching {
+                ActivityOptions.makeCustomAnimation(this, 0, 0).apply { setLaunchBounds(b) }.toBundle()
+            }.getOrNull()
         }
-        startActivity(paneIntent(component, stockFlags = !freeformMode), options)
-        true
-    } catch (e: ActivityNotFoundException) {
-        toast("Không mở được ${component.packageName}")
-        false
-    } catch (e: SecurityException) {
-        toast("Không có quyền mở ${component.packageName}")
-        false
+        val outcome = try {
+            startActivity(intent, options)
+            "ok"
+        } catch (e: Throwable) {
+            // Verbatim, no toast: the probe carries the exception the platform threw.
+            "${e.javaClass.name}: ${e.message}"
+        }
+        val vendor = VENDOR_APP_PREFIXES.any { component.packageName.startsWith(it) }
+        appLog.writeProbe(
+            openLine(
+                component.packageName, component.className, from, outcome,
+                resolve = runCatching {
+                    packageManager.resolveActivity(launcherIntent(component), 0)?.activityInfo?.name
+                }.getOrNull() ?: "none",
+                exported = if (vendor) {
+                    runCatching { packageManager.getActivityInfo(component, 0).exported }.getOrNull()
+                } else null,
+            ),
+        )
+        return outcome
     }
 
-    private fun launch(component: ComponentName, why: String = "full screen requested") {
-        logTap(component, "other")
-        appLog.writeProbe(paneFallbackLine(why))
-        try {
-            startActivity(
-                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                    .setComponent(component)
-                    // New task: the opened app sits above the launcher, and Home/back returns here
-                    // instead of the launcher forcing itself back to the front.
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        } catch (e: ActivityNotFoundException) {
-            toast("Không mở được ${component.packageName}")
-        } catch (e: SecurityException) {
-            toast("Không có quyền mở ${component.packageName}")
-        }
-    }
+    private fun launcherIntent(component: ComponentName) =
+        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(component)
 
     /** Hands the one granted consent to the capture service; false when the start was refused. */
     private fun startCapture() {
@@ -1993,7 +1911,7 @@ class MainActivity : AppCompatActivity() {
             toast("Chưa cài camera 360")
             return
         }
-        launch(ComponentName(info.packageName, info.name))
+        launchPane(ComponentName(info.packageName, info.name), "rail")
     }
 
     /** Compose Preview of the rebuilt screen at the unit's own resolution. */
@@ -2026,8 +1944,6 @@ class MainActivity : AppCompatActivity() {
             showMedia = true,
             showCalendar = true,
             columnTaken = false,
-            hosted = null,
-            onExitPane = {},
             onRail = {},
             onTile = {},
             onMedia = {},
@@ -2351,17 +2267,17 @@ private fun DrawScope.snowGlyph(color: Color) {
     }
 }
 
-private fun DrawScope.batteryGlyph() {
+private fun DrawScope.batteryGlyph(outline: Color, fill: Color) {
     drawRoundRect(
-        Home.battery, Offset(0f, size.height * 0.10f), Size(size.width * 0.88f, size.height * 0.80f),
+        outline, Offset(0f, size.height * 0.10f), Size(size.width * 0.88f, size.height * 0.80f),
         CornerRadius(3f), style = Stroke(size.height * 0.08f),
     )
     drawRoundRect(
-        Home.green, Offset(size.width * 0.05f, size.height * 0.20f), Size(size.width * 0.60f, size.height * 0.60f),
+        fill, Offset(size.width * 0.05f, size.height * 0.20f), Size(size.width * 0.60f, size.height * 0.60f),
         CornerRadius(2f),
     )
     drawRoundRect(
-        Home.battery, Offset(size.width * 0.90f, size.height * 0.38f),
+        outline, Offset(size.width * 0.90f, size.height * 0.38f),
         Size(size.width * 0.10f, size.height * 0.24f), CornerRadius(2f),
     )
 }
@@ -2403,10 +2319,10 @@ private fun DrawScope.windGlyph(color: Color) {
     }
 }
 
-private fun DrawScope.sunCloudGlyph() {
-    drawCircle(Color(0xFFF2C94C), size.minDimension * 0.26f, Offset(size.width * 0.34f, size.height * 0.34f))
+private fun DrawScope.sunCloudGlyph(sun: Color, cloud: Color) {
+    drawCircle(sun, size.minDimension * 0.26f, Offset(size.width * 0.34f, size.height * 0.34f))
     drawRoundRect(
-        Color(0xFFD8DCE3), Offset(size.width * 0.18f, size.height * 0.52f),
+        cloud, Offset(size.width * 0.18f, size.height * 0.52f),
         Size(size.width * 0.72f, size.height * 0.34f), CornerRadius(size.height * 0.17f),
     )
 }
@@ -2521,8 +2437,8 @@ private fun CarScreen(
             lane(LANE_RIGHT_BOTTOM, LANE_RIGHT_TOP, state.color)
             // Short dashes running down each lane line, the road sliding past a moving car.
             if (streakMs != null) {
-                streaks(LANE_LEFT_BOTTOM, LANE_LEFT_TOP, phase)
-                streaks(LANE_RIGHT_BOTTOM, LANE_RIGHT_TOP, phase)
+                streaks(LANE_LEFT_BOTTOM, LANE_LEFT_TOP, phase, plateInk)
+                streaks(LANE_RIGHT_BOTTOM, LANE_RIGHT_TOP, phase, plateInk)
             }
         }
         // The model first, so the rows above and below it stay readable. An imported image fits the
@@ -2561,17 +2477,32 @@ private fun CarScreen(
         // The row of road signs, right under the speed cluster and above the car's head. No sign,
         // no row (the car keeps its place, nothing jumps).
         SignRow(signs, Modifier.offset(0.dp, 44.dp).size(Home.CAR.dp, 52.dp))
-        Text(
-            state.text, color = state.color, fontSize = 32.sp, fontWeight = FontWeight.Bold,
-            maxLines = 1, textAlign = TextAlign.Center,
-            modifier = Modifier.offset(0.dp, 294.dp).size(Home.CAR.dp, 36.dp),
-        )
-        if (warning != null) {
+        // The lane state as a chip in its own colour: the colour is the dark-theme HUD blue, so on a
+        // light surface the label rides the fill (inkOn) instead of the fill riding the surface.
+        Box(Modifier.offset(0.dp, 294.dp).size(Home.CAR.dp, 36.dp), contentAlignment = Alignment.Center) {
             Text(
-                warning.label, color = Color(OverlayRenderer.colorFor(warning.level)),
-                fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                textAlign = TextAlign.Center, modifier = Modifier.offset(0.dp, 332.dp).size(Home.CAR.dp, 32.dp),
+                state.text, color = inkOn(state.color), fontSize = 32.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, textAlign = TextAlign.Center,
+                modifier = Modifier.background(state.color, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp),
             )
+        }
+        if (warning != null) {
+            // Same rule as the lane chip: the detector's colours are for its camera overlay, so on a
+            // light launcher the label sits on its own fill with ink picked by that fill.
+            val warnInk = Color(OverlayRenderer.colorFor(warning.level))
+            Box(
+                Modifier.offset(0.dp, 332.dp).size(Home.CAR.dp, 32.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    warning.label, color = inkOn(warnInk),
+                    fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.background(warnInk, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp),
+                )
+            }
         }
     }
 }
@@ -2632,7 +2563,7 @@ private const val STREAKS = 7
  * [phase] so one clock moves them all. They grow and brighten as they come closer (the same
  * perspective the lane line itself has) and fade out at the horizon, so nothing pops at the top.
  */
-private fun DrawScope.streaks(bottomX: Float, topX: Float, phase: Float) {
+private fun DrawScope.streaks(bottomX: Float, topX: Float, phase: Float, tint: Color) {
     for (i in 0 until STREAKS) {
         // 0 at the horizon, 1 at the bumper: the road slides backwards past a car going forwards.
         val t = ((i / STREAKS.toFloat()) + phase) % 1f
@@ -2640,7 +2571,7 @@ private fun DrawScope.streaks(bottomX: Float, topX: Float, phase: Float) {
         val y2 = (y + 6f + 26f * t).coerceAtMost(LANE_BOTTOM_Y)
         if (y2 <= y) continue
         drawLine(
-            Color.White.copy(alpha = 0.10f + 0.45f * t),
+            tint.copy(alpha = 0.10f + 0.45f * t),
             Offset(laneX(y, bottomX, topX), y),
             Offset(laneX(y2, bottomX, topX), y2),
             2.5f,
@@ -2800,6 +2731,9 @@ private val DANANG = 16.05 to 108.20
 
 /** The FM radio. System app, so its activity is resolved rather than named. */
 private const val RADIO_PACKAGE = "com.hcn.autoradio"
+
+/** Vendor packages whose activity also gets `resolve=` and `exported=` in the open log. */
+private val VENDOR_APP_PREFIXES = listOf("com.hcn.", "com.tmas.", "ivicar.")
 
 /**
  * Activity-name fragments of the radio's skin / widget / config screens. The radio declares more
@@ -3001,6 +2935,7 @@ private suspend fun Context.fetchWeather(probe: (String) -> Unit): Weather? {
         Log.w(WEATHER_LOG, "fetch failed: ${e.javaClass.name}: ${e.message}")
         probe(weatherFailLine(e, url))
         probe(netDiag())
+        probe(netDiag2())
         null
     }
 }

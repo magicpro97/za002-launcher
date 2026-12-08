@@ -26,13 +26,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Socket
 import java.net.URL
 import java.time.Instant
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** A Settings value is cut at this many chars; a long blob is not worth the log line. */
 internal const val PROBE_VALUE_MAX = 64
@@ -128,9 +132,30 @@ internal fun weatherFailLine(error: Throwable, url: String): String =
     "weather failed ${error.javaClass.name}: ${error.message} url=${url.take(120)}"
 
 /** What this build can do with windows, measured once at start instead of assumed. */
-internal fun paneFeatureLine(freeform: Boolean, secondaryDisplays: Boolean, embedRefusal: String?): String =
-    "pane features freeform=$freeform secondaryDisplays=$secondaryDisplays embed=${embedRefusal == null}" +
-        (embedRefusal?.let { " refusal=$it" } ?: "")
+internal fun paneFeatureLine(freeform: Boolean, secondaryDisplays: Boolean): String =
+    "pane features freeform=$freeform secondaryDisplays=$secondaryDisplays embed=removed:" +
+        "ActivityView.StateCallback is an abstract class a Proxy cannot implement"
+
+/**
+ * Every open of another app, one line: which app, which route inside the launcher, whether the
+ * start call threw, and for a vendor package what the activity resolves to and whether it is
+ * exported. A failure carries the exception class and message verbatim.
+ */
+/** After a minute with no CAN frame: how many vendor services exist and how many answered a bind. */
+internal fun canSilentLine(services: Int, bound: Int): String =
+    "can silent services=$services bound=$bound"
+
+internal fun openLine(
+    pkg: String,
+    act: String,
+    from: String,
+    launch: String,
+    resolve: String?,
+    exported: Boolean?,
+): String =
+    "open $pkg/$act from=$from launch=$launch" +
+        (resolve?.let { " resolve=$it" } ?: "") +
+        (exported?.let { " exported=$it" } ?: "")
 
 /** Attempt A, the stock launcher's own path: bounds + FLAG_ACTIVITY_NEW_TASK|LAUNCH_ADJACENT. */
 internal fun paneStockLine(l: Int, t: Int, r: Int, b: Int): String =
@@ -204,6 +229,9 @@ internal class CarProbe(
     private var dataService: ICustomDataServices? = null
     private var lastFrameAt = 0L
     private var climateJob: Job? = null
+    private var frames = 0
+    private var canServices = 0
+    private var canBound = 0
 
     private val tick = object : Runnable {
         override fun run() {
@@ -278,6 +306,8 @@ internal class CarProbe(
             }.onFailure { log("probe start failed ${it.javaClass.simpleName}: ${it.message}") }
             handler.postDelayed(tick, TICK_MS)
         }
+        handler.postDelayed(silentCheck, CAN_SILENT_MS)
+        discoverCan()
         climateJob = scope.launch {
             carSignals.climate.collect { climate ->
                 log(
@@ -334,6 +364,7 @@ internal class CarProbe(
         )
         scope.launch {
             log(context.netDiag())
+            log(context.netDiag2())
             val started = SystemClock.elapsedRealtime()
             try {
                 val connection = URL(APP_PROBE_URL).openConnection() as HttpURLConnection
@@ -348,6 +379,7 @@ internal class CarProbe(
             } catch (e: Exception) {
                 log(appHttpFailLine(e, APP_PROBE_URL))
                 log(context.netDiag())
+                log(context.netDiag2())
             }
         }
     }
@@ -419,6 +451,104 @@ internal class CarProbe(
         selectProps(text).forEach { log("prop ${it.take(PROBE_PROP_MAX)}") }
     }
 
+    /** One minute with no frame: say how many vendor services were found and how many answered. */
+    private val silentCheck = Runnable {
+        if (frames == 0) log(canSilentLine(canServices, canBound))
+    }
+
+    /**
+     * One-shot CAN discovery, because the bind that was made answered but never delivered a frame:
+     * every service of every vendor package is logged and bound once (2 s each, then unbound), and
+     * the two other places this unit could mirror car values are read - Settings keys `car_*` /
+     * `hcn_*` and `*can*` properties. Runs on its own thread; bindService callbacks land on the main
+     * looper, so the wait is a latch and nothing here blocks the UI. No exception escapes.
+     */
+    private fun discoverCan() {
+        Thread({
+            runCatching {
+                val services = vendorServices()
+                services.forEach { log("can svc ${it.packageName}/${it.className}") }
+                canServices = services.size
+                canBound = services.count { probeBind(it) }
+                logCarSettings()
+                logCarProps()
+                log("can discovery services=$canServices bound=$canBound")
+            }.onFailure { log("can discovery failed ${it.javaClass.name}: ${it.message}") }
+        }, "can-discovery").start()
+    }
+
+    /** Every service of a vendor package; the packages are matched by prefix, not guessed by name. */
+    private fun vendorServices(): List<ComponentName> {
+        val packages = runCatching {
+            context.packageManager.getInstalledPackages(PackageManager.GET_SERVICES)
+        }.getOrElse { emptyList() }
+        return packages
+            .filter { info -> CAN_VENDOR_PREFIXES.any { info.packageName.startsWith(it) } }
+            .flatMap { info ->
+                info.services.orEmpty().map { ComponentName(info.packageName, it.name) }
+            }
+    }
+
+    /** One bind, 2 s at most, descriptor read then unbound: what answers on this unit, and how. */
+    private fun probeBind(component: ComponentName): Boolean {
+        val latch = CountDownLatch(1)
+        var descriptor = "none"
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                descriptor = runCatching { binder?.interfaceDescriptor }
+                    .getOrNull()?.takeIf { it.isNotBlank() } ?: "none"
+                latch.countDown()
+            }
+
+            override fun onServiceDisconnected(name: ComponentName?) = Unit
+        }
+        val bound = runCatching {
+            context.applicationContext.bindService(
+                Intent().setComponent(component), connection, Context.BIND_AUTO_CREATE,
+            )
+        }.getOrElse { e ->
+            log("can bind ${component.className} fail=${e.javaClass.name}: ${e.message}")
+            return false
+        }
+        if (!bound) {
+            log("can bind ${component.className} fail=bindService returned false")
+            return false
+        }
+        val answered = runCatching { latch.await(CAN_BIND_MS, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+        runCatching { context.applicationContext.unbindService(connection) }
+        log(
+            if (answered) "can bind ${component.className} ok descriptor=$descriptor"
+            else "can bind ${component.className} fail=no callback in ${CAN_BIND_MS}ms",
+        )
+        return answered
+    }
+
+    /** Settings keys this unit could mirror car values in, read-only, first 30 that match. */
+    private fun logCarSettings() {
+        val all = readNamespace("global") + readNamespace("system")
+        val wanted = all.entries
+            .filter { (key, _) -> key.startsWith("car_") || key.startsWith("hcn_") }
+            .take(PROBE_CAN_KEYS)
+        wanted.forEach { log("can settings ${it.key}=${it.value.take(PROBE_VALUE_MAX)}") }
+        if (wanted.isEmpty()) log("can settings none")
+    }
+
+    /** `*can*` properties from either a `ro.`/`persist.sys.` prefix or an `hcn` package: read-only. */
+    private fun logCarProps() {
+        val text = runCatching {
+            val process = Runtime.getRuntime().exec("getprop")
+            process.inputStream.bufferedReader().use { it.readText() }.also { process.waitFor() }
+        }.getOrNull() ?: return
+        selectProps(text)
+            .filter { line ->
+                val key = line.substringBefore('=')
+                key.contains("can", ignoreCase = true) &&
+                    (key.startsWith("hcn") || key.startsWith("persist.sys.can") || key.startsWith("ro."))
+            }
+            .take(PROBE_CAN_KEYS)
+            .forEach { log("can prop ${it.take(PROBE_PROP_MAX)}") }
+    }
+
     /** Bind AutoCan's data binder; the action is what CanService.onBind reads to pick it. */
     private fun bindDataService() {
         val intent = Intent(DATA_CTRL_ACTION)
@@ -440,6 +570,7 @@ internal class CarProbe(
         val now = SystemClock.elapsedRealtime()
         val since = if (lastFrameAt == 0L) -1L else now - lastFrameAt
         lastFrameAt = now
+        frames++
         log(probeFrameLine(kind, length, since, data))
     }
 
@@ -464,6 +595,28 @@ private const val APP_PROBE_URL =
 private const val NETDIAG_HOST = "api.open-meteo.com"
 private const val NETDIAG_TCP_HOST = "1.1.1.1"
 private const val NETDIAG_TCP_MS = 4_000
+
+/** Vendor packages whose services the CAN discovery binds once: the launcher's own car suppliers. */
+private val CAN_VENDOR_PREFIXES = listOf(
+    "com.hcn.autocan",
+    "com.hcn.autofloatwindow",
+    "com.hcn.swc",
+    "com.hcn.autosetting",
+    "com.tmas.",
+    "com.rambo.tmas",
+    "com.ahzc.",
+    "com.autochips.",
+    "ivicar.cn.ivicaravm",
+)
+
+/** One discovery bind waits this long for onServiceConnected. */
+private const val CAN_BIND_MS = 2_000L
+
+/** No CAN frame for this long after start is logged once as `can silent`. */
+private const val CAN_SILENT_MS = 60_000L
+
+/** Settings / property keys the discovery logs, capped so a noisy vendor dump cannot flood the file. */
+private const val PROBE_CAN_KEYS = 30
 
 /**
  * Measures why this process can or cannot reach the network, for one `netdiag` line: the INTERNET
@@ -496,4 +649,79 @@ internal fun Context.netDiag(): String {
         "ok"
     }.getOrElse { "fail:${it.javaClass.simpleName}: ${it.message}" }
     return netDiagLine(uid, inet, net, dns, tcp)
+}
+
+/** `ok`, or the exception that stopped the step, verbatim and short. */
+private fun step(block: () -> Unit): String = runCatching { block(); "ok" }
+    .getOrElse { "fail:${it.javaClass.simpleName}: ${it.message}" }
+
+/** One connect to [host]:[port], closed at once: the socket() itself is what a ROM firewall denies. */
+private fun tcpTo(host: String, port: Int): String = step {
+    Socket().use { it.connect(InetSocketAddress(host, port), NETDIAG_TCP_MS) }
+}
+
+/**
+ * The second pass behind a `netdiag` whose TCP fails with EPERM even though `inet=granted` and DNS
+ * works - the case the unit logs. It separates a per-uid ROM firewall from a missing network handle:
+ * kernel interfaces, the active network and its caps, a UDP socket (needs no route), TCP by name to
+ * 443 and 80, a ping (any app may exec it) and one HTTP HEAD through the specific [Network].
+ * Every step reports its own exception; nothing here throws to the caller. Blocking: call from IO.
+ */
+internal fun Context.netDiag2(): String {
+    val ifaces = runCatching {
+        NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            .filter { n -> runCatching { n.isUp }.getOrDefault(false) }
+            .joinToString(",") { n ->
+                val ips = n.inetAddresses.toList().joinToString("+") { it.hostAddress ?: "?" }
+                "${n.name}:$ips"
+            }
+    }.getOrElse { "fail:${it.javaClass.simpleName}: ${it.message}" }
+
+    val manager = runCatching { getSystemService(ConnectivityManager::class.java) }.getOrNull()
+    val network = runCatching { manager?.activeNetwork }.getOrNull()
+    val caps = runCatching { network?.let { manager?.getNetworkCapabilities(it) } }.getOrNull()
+    val active = when {
+        network == null -> "none"
+        caps == null -> "unknown"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+        else -> "other"
+    }
+    val capList = caps?.let { c ->
+        listOf(
+            "INTERNET" to c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            "VALIDATED" to c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+            "NOT_RESTRICTED" to c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED),
+            "NOT_VPN" to c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+            "CAPTIVE_PORTAL" to c.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
+        ).filter { it.second }.joinToString("+") { it.first }
+    } ?: "none"
+
+    val udp = step { DatagramSocket().use { } }
+    val tcp443 = tcpTo(NETDIAG_HOST, 443)
+    val tcp80 = tcpTo(NETDIAG_HOST, 80)
+    val ping = runCatching {
+        val p = Runtime.getRuntime().exec(arrayOf("/system/bin/ping", "-c", "1", "8.8.8.8"))
+        if (p.waitFor(4, TimeUnit.SECONDS)) "exit=${p.exitValue()}" else {
+            p.destroy()
+            "timeout"
+        }
+    }.getOrElse { "fail:${it.javaClass.simpleName}: ${it.message}" }
+    // ponytail: HEAD through the explicit Network only; a redirecting CDN answer is still an answer.
+    val http = runCatching {
+        val url = network?.openConnection(URL("https://$NETDIAG_HOST/")) as HttpURLConnection
+        try {
+            url.connectTimeout = NETDIAG_TCP_MS
+            url.readTimeout = NETDIAG_TCP_MS
+            url.requestMethod = "HEAD"
+            url.useCaches = false
+            url.responseCode.toString()
+        } finally {
+            url.disconnect()
+        }
+    }.getOrElse { "fail:${it.javaClass.simpleName}: ${it.message}" }
+
+    return "netdiag2 interfaces=$ifaces active=$active caps=$capList " +
+        "udp=$udp tcp443=$tcp443 tcp80=$tcp80 ping=$ping http=$http"
 }

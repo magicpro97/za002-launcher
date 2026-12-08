@@ -101,13 +101,9 @@ class CarProbeTest {
     @Test
     fun paneLinesSayWhatTheBuildAllows() {
         assertEquals(
-            "pane features freeform=false secondaryDisplays=true embed=true",
-            paneFeatureLine(freeform = false, secondaryDisplays = true, embedRefusal = null),
-        )
-        assertEquals(
-            "pane features freeform=false secondaryDisplays=false embed=false " +
-                "refusal=java.lang.ClassNotFoundException: android.app.ActivityView",
-            paneFeatureLine(false, false, "java.lang.ClassNotFoundException: android.app.ActivityView"),
+            "pane features freeform=false secondaryDisplays=true embed=removed:" +
+                "ActivityView.StateCallback is an abstract class a Proxy cannot implement",
+            paneFeatureLine(freeform = false, secondaryDisplays = true),
         )
         assertEquals("pane A stock bounds=96,0,560,720 flags=10001000", paneStockLine(96, 0, 560, 720))
         assertEquals(
@@ -145,11 +141,43 @@ class CarProbeTest {
     @Test
     fun everyTapPathNamesItsRoute() {
         assertEquals(
-            "pane tap com.google.android.youtube/com.google.android.youtube.HomeActivity path=openTile",
-            paneTapLine("com.google.android.youtube", "com.google.android.youtube.HomeActivity", "openTile"),
+            "pane tap com.google.android.youtube/com.google.android.youtube.HomeActivity path=list",
+            paneTapLine("com.google.android.youtube", "com.google.android.youtube.HomeActivity", "list"),
         )
         assertEquals("pane tap none path=widget", paneTapLine(null, null, "widget"))
-        assertEquals("pane tap com.hcn.autoradio/.Main path=other", paneTapLine("com.hcn.autoradio", ".Main", "other"))
+        assertEquals("pane tap com.hcn.autoradio/.Main path=rail", paneTapLine("com.hcn.autoradio", ".Main", "rail"))
         assertEquals("pane tap com.android.chrome/.Main path=column", paneTapLine("com.android.chrome", ".Main", "column"))
+    }
+
+    @Test
+    fun aSilentBusSaysHowManyServicesWereTried() {
+        // The unit's own case: the bind succeeded and no frame ever arrived.
+        assertEquals("can silent services=17 bound=9", canSilentLine(17, 9))
+    }
+
+    @Test
+    fun everyOpenLineNamesTheAppTheRouteAndTheOutcome() {
+        assertEquals(
+            "open com.google.android.apps.maps/.MapsActivity from=list launch=ok " +
+                "resolve=com.google.android.apps.maps/.MapsActivity",
+            openLine(
+                "com.google.android.apps.maps", ".MapsActivity", "list", "ok",
+                "com.google.android.apps.maps/.MapsActivity", null,
+            ),
+        )
+        // A vendor package also says what the activity resolves to and whether it is exported.
+        assertEquals(
+            "open com.hcn.autoeq/.Main from=rail launch=ok resolve=none exported=true",
+            openLine("com.hcn.autoeq", ".Main", "rail", "ok", "none", true),
+        )
+        // A refusal keeps the platform's own exception class and message.
+        assertEquals(
+            "open com.tmas.radio/.Main from=rail " +
+                "launch=java.lang.SecurityException: Permission Denial: starting Intent resolve=none exported=false",
+            openLine(
+                "com.tmas.radio", ".Main", "rail",
+                "java.lang.SecurityException: Permission Denial: starting Intent", "none", false,
+            ),
+        )
     }
 }
