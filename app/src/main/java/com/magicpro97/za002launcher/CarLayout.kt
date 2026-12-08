@@ -96,7 +96,7 @@ internal fun laneX(
  * blue (holding) → yellow (touching) → orange (over the line) → red (past it).
  */
 internal enum class LaneState(val text: String, val color: Color) {
-    HOLDING("giữ làn", Color(0xFF5EA9E8)),
+    HOLDING("giữ làn", Color(0xFF7FC4F5)),
     NEAR_LEFT("sát vạch trái", Color(0xFFFFC107)),
     NEAR_RIGHT("sát vạch phải", Color(0xFFFFC107)),
     OVER_LEFT("đè vạch trái", Color(0xFFFF9800)),
