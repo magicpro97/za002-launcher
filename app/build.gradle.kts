@@ -37,6 +37,18 @@ android {
             // ponytail: debug key so the release build is installable for measurement; swap for a real
             // keystore when this ships.
             signingConfig = signingConfigs.getByName("debug")
+            // The car is arm64; the extra ABIs only carry libandroidx.graphics.path.so here.
+            // -PabiFilters=arm64-v8a,x86_64 produces the emulator-installable variant.
+            ndk {
+                abiFilters += (findProperty("abiFilters") as String?)?.split(",") ?: listOf("arm64-v8a")
+            }
+            // AGP stores dex uncompressed at minSdk >= 28; compress it so the delivered
+            // APK is smaller. Costs a little install-time decompression, saves ~1.7 MB.
+            packaging {
+                dex {
+                    useLegacyPackaging = true
+                }
+            }
         }
         create("benchmark") {
             initWith(getByName("release"))
@@ -48,6 +60,12 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    androidResources {
+        // Only the two locales the launcher actually shows; drops the other ~80 locale
+        // tables that appcompat/material3 otherwise carry in resources.arsc.
+        localeFilters += listOf("en", "vi")
     }
 
     lint {
