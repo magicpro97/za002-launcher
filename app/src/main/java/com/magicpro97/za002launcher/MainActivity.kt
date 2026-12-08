@@ -1743,11 +1743,17 @@ private fun DrawScope.nextGlyph(color: Color) {
     )
 }
 
+/** Fraction of the car box the photograph fills: half, so the car sits between the lane lines. */
+private const val CAR_PHOTO_SCALE = 0.5f
+
 /**
  * The car screen inside a 480x380 box: two lane lines converging toward the top, then the model.
  * A model with a photograph (VF3) shows it scaled to fit — no stretch, no square backing; a model
  * without one (VF5) is drawn as vectors. Lane lines are shared by both. Absolute pixels are safe
  * because the panel is fixed at density 160, so 1 px = 1 dp.
+ *
+ * The photograph is drawn at [CAR_PHOTO_SCALE] of the box, centred: 393x380 px at full box size
+ * reads as a billboard in a 480x380 pane, half of that sits between the lane lines.
  */
 @Composable
 private fun CarScreen(model: CarModel, photo: Int?, modifier: Modifier) {
@@ -1761,7 +1767,7 @@ private fun CarScreen(model: CarModel, photo: Int?, modifier: Modifier) {
                 painterResource(photo),
                 contentDescription = "xe ${model.label}",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize(CAR_PHOTO_SCALE).align(Alignment.Center),
             )
         } else {
             Canvas(Modifier.fillMaxSize()) {
