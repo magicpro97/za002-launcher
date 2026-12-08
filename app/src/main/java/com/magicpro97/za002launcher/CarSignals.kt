@@ -39,8 +39,9 @@ internal data class ClimateState(
 
 internal const val CAR_LOG = "Za002Car"
 
-private const val AUTOCAN_PACKAGE = "com.hcn.autocan"
-private const val AUTOCAN_SERVICE = "com.hcn.autocan.service.CanService"
+/** AutoCan's package and the one service that answers both bind actions; the probe binds too. */
+internal const val AUTOCAN_PACKAGE = "com.hcn.autocan"
+internal const val AUTOCAN_SERVICE = "com.hcn.autocan.service.CanService"
 private const val AUTOCAN_ACTION = "com.hcn.autocan.CanService"
 private const val RETRY_MIN_MS = 1_000L
 private const val RETRY_MAX_MS = 30_000L

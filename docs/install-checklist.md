@@ -69,6 +69,16 @@ Chạm chip `360` để hiện/ẩn bong bóng. Kéo bong bóng tới 4 góc —
 màn hình, thả ra là nhớ vị trí. Bấm bong bóng: mở `ivicar.cn.ivicaravm`; nếu xe không cài
 app đó thì bong bóng tự ẩn.
 
+## 13. Log tín hiệu xe (carprobe)
+Mỗi 15 phút một file, ghi đủ mọi thứ launcher đọc được (Settings system/global/secure,
+property, điều hòa, frame AutoCan):
+```sh
+adb pull /sdcard/Download/za002-log/     # bản mirror, không cần root
+```
+Trong app, file gốc nằm ở `files/logs/`. Mỗi file mở đầu bằng
+`chunk begin version=... boot=...`; dòng `settings ns=... key=... value=...` là thay đổi,
+`frame kind=byte|string len=... sinceMs=...` là frame AutoCan. File quá 30 ngày tự xoá.
+
 ## 12. Nhớ lựa chọn sau khi reboot
 Khởi động lại đầu (`adb reboot` rồi chờ lên), kiểm 5 thứ còn nguyên: màu xe đã chọn,
 model VF3/VF5, biển tên (giữ biển để sửa: nhấn giữ), card Lịch/Đài đang ẩn hay hiện,

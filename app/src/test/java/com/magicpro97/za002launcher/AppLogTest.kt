@@ -71,4 +71,24 @@ class AppLogTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun probeLinesAreTaggedAndMirroredOncePerWindow() {
+        val dir = Files.createTempDirectory("probelog").toFile()
+        try {
+            val mirrored = mutableListOf<String>()
+            val log = AppLog(dir) { name, file -> mirrored += "$name:${file.length()}"; null }
+            log.writeProbe("settings ns=system key=car_door_reminder value=1")
+            log.writeProbe("frame kind=byte len=1 sinceMs=-1 data=00")
+            val written = dir.listFiles()!!.single { it.length() > 0 }
+            val lines = written.readLines()
+            assertTrue(lines[0], lines[0].contains(" tag=carprobe settings ns=system key=car_door_reminder value=1"))
+            assertTrue(lines[1], lines[1].contains(" tag=carprobe frame kind=byte len=1 sinceMs=-1 data=00"))
+            // Both lines land in the chunk; the mirror runs once and only 10 s later again.
+            assertEquals(1, mirrored.size)
+            assertTrue(mirrored[0], mirrored[0].startsWith(written.name))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

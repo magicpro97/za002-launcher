@@ -1,0 +1,338 @@
+package com.magicpro97.za002launcher
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.database.ContentObserver
+import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.RemoteException
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.Log
+import com.hcn.autocan.aidl.ICustomDataCallBack
+import com.hcn.autocan.aidl.ICustomDataServices
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+
+/** A Settings value is cut at this many chars; a long blob is not worth the log line. */
+internal const val PROBE_VALUE_MAX = 64
+
+/** Settings keys longer than this are dropped from the full dump; none of them name a car signal. */
+internal const val PROBE_KEY_MAX = 64
+
+/** A raw AIDL frame is logged as at most this many hex chars, then `...`. */
+internal const val PROBE_FRAME_MAX = 1024
+
+/** The one property dump per chunk can be large; the log line stays readable at this cap. */
+internal const val PROBE_PROP_MAX = 4096
+
+/** Property prefixes worth reading off this unit: vendor/sys persistence and init service state. */
+internal val PROBE_PROP_PREFIXES = listOf("persist.vendor.", "persist.sys.", "init.svc.")
+
+/** `content://settings/<namespace>` names, in the order they are dumped. */
+internal val PROBE_NAMESPACES = listOf("system", "global", "secure")
+
+/** The chunk roll also needs a timer: with no Settings change nothing else fires for 15 minutes. */
+private const val TICK_MS = 60_000L
+
+/** Keys whose value changed (or appeared) since [before]; equal values are not logged twice. */
+internal fun settingsDelta(before: Map<String, String>, after: Map<String, String>): Map<String, String> =
+    after.filter { (key, value) -> before[key] != value }
+
+/** One Settings line: namespace, key, value, value cut at [PROBE_VALUE_MAX]. */
+internal fun probeSettingsLine(namespace: String, key: String, value: String): String =
+    "settings ns=$namespace key=${key.take(PROBE_KEY_MAX)} value=${value.take(PROBE_VALUE_MAX)}"
+
+/** The per-chunk header: which build wrote it and when the unit booted, to line the log up. */
+internal fun probeHeaderLine(version: String, bootIso: String): String =
+    "chunk begin version=$version boot=$bootIso"
+
+/** One AIDL frame: kind, real length, ms since the previous frame (so an idle cadence is visible). */
+internal fun probeFrameLine(kind: String, length: Int, sinceMs: Long, data: String): String =
+    "frame kind=$kind len=$length sinceMs=$sinceMs data=${data.take(PROBE_FRAME_MAX)}"
+
+/** Hex of a byte frame, cut at [PROBE_FRAME_MAX] chars when the frame is long. */
+internal fun hexFrame(bytes: ByteArray): String {
+    val keep = minOf(bytes.size, PROBE_FRAME_MAX / 2)
+    val hex = buildString(keep * 2) {
+        for (i in 0 until keep) append("%02x".format(bytes[i]))
+    }
+    return if (bytes.size > keep) "$hex..." else hex
+}
+
+/** One property line as `key=value`, from either `key=value` or `getprop`'s `[key]: [value]`. */
+internal fun propLine(raw: String): String? {
+    val line = raw.trim()
+    if (line.startsWith("[")) {
+        val split = line.indexOf("]: [")
+        if (split <= 1 || !line.endsWith("]")) return null
+        return line.substring(1, split) + "=" + line.substring(split + 4, line.length - 1)
+    }
+    val eq = line.indexOf('=')
+    return if (eq > 0) line else null
+}
+
+/** Only the property lines whose key starts with one of [PROBE_PROP_PREFIXES]. */
+internal fun selectProps(dump: String?): List<String> = dump.orEmpty().lineSequence()
+    .mapNotNull { propLine(it) }
+    .filter { prop -> PROBE_PROP_PREFIXES.any { prop.startsWith(it) } }
+    .toList()
+
+/**
+ * Records everything the launcher can read off the car into the AppLog, as `tag=carprobe` lines:
+ *
+ * - a full dump of Settings.System/Global/Secure once per 15-minute chunk, then one line per key
+ *   whose value changed, from three [ContentObserver]s (no polling, no repeated values);
+ * - the `persist.vendor.*`, `persist.sys.*` and `init.svc.*` properties once per chunk, through
+ *   `android.os.SystemProperties` by reflection; a hidden-API refusal is logged once with the exact
+ *   exception class and never retried;
+ * - every AutoCan `ICustomDataServices` frame (byte as hex + length, string cut) with the gap since
+ *   the previous frame, so the bus cadence shows even when nobody touches anything;
+ * - the climate state from the existing `IAirCtrlServices` binding, one line per change.
+ *
+ * A chunk header carries the app version and the boot time. Nothing here writes to the car.
+ *
+ * ponytail: one handler thread and one 60 s tick (chunk roll only); Settings diffs are the observers'
+ * job. Move the dumps to a worker queue if a ROM ever notifies per key on thousands of keys.
+ */
+internal class CarProbe(
+    private val context: Context,
+    private val appLog: AppLog,
+    private val carSignals: CarSignals,
+) {
+
+    private val thread = HandlerThread("carprobe").apply { start() }
+    private val handler = Handler(thread.looper)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Last dump per namespace, so only changed values are written. */
+    private val lastDump = HashMap<String, Map<String, String>>()
+
+    private var chunk: String? = null
+    private var started = false
+    private var propError: String? = null
+    private var dataBound = false
+    private var dataService: ICustomDataServices? = null
+    private var lastFrameAt = 0L
+    private var climateJob: Job? = null
+
+    private val tick = object : Runnable {
+        override fun run() {
+            ensureChunk()
+            handler.postDelayed(this, TICK_MS)
+        }
+    }
+
+    private val observer = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            // One bad read must not kill the probe thread; the reason lands in the log instead.
+            runCatching {
+                ensureChunk()
+                val changed = uri?.lastPathSegment?.takeIf { it in PROBE_NAMESPACES }
+                if (changed == null) {
+                    PROBE_NAMESPACES.forEach { writeDelta(it) }
+                } else {
+                    writeDelta(changed)
+                }
+            }.onFailure { log("observer failed ${it.javaClass.simpleName}: ${it.message}") }
+        }
+    }
+
+    private val dataCallback = object : ICustomDataCallBack.Stub() {
+        override fun CallBackDatatEventByte(value: ByteArray?) {
+            val bytes = value ?: return
+            frame("byte", bytes.size, hexFrame(bytes))
+        }
+
+        override fun CallBackDatatEventString(value: String?) {
+            val text = value ?: return
+            frame("string", text.length, text.take(PROBE_VALUE_MAX))
+        }
+    }
+
+    private val dataConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            val remote = ICustomDataServices.Stub.asInterface(binder)
+            if (remote == null) {
+                log("data service: binder is not ICustomDataServices")
+                return
+            }
+            try {
+                remote.registerDataCallBack(dataCallback)
+                dataService = remote
+                log("data service bound, callback registered")
+            } catch (e: RemoteException) {
+                log("data service: registerDataCallBack failed ${e.javaClass.simpleName}")
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            dataService = null
+            log("data service disconnected")
+        }
+    }
+
+    fun start() {
+        if (started) return
+        started = true
+        handler.post {
+            runCatching {
+                ensureChunk()
+                PROBE_NAMESPACES.forEach {
+                    context.contentResolver.registerContentObserver(
+                        Uri.parse("content://${Settings.AUTHORITY}/$it"),
+                        true,
+                        observer,
+                    )
+                }
+                bindDataService()
+            }.onFailure { log("probe start failed ${it.javaClass.simpleName}: ${it.message}") }
+            handler.postDelayed(tick, TICK_MS)
+        }
+        climateJob = scope.launch {
+            carSignals.climate.collect { climate ->
+                log(
+                    "climate ac=${climate.acOn} left=${climate.leftTemp} right=${climate.rightTemp} " +
+                        "fan=${climate.fanLevel} flow=${climate.airFlow}",
+                )
+            }
+        }
+    }
+
+    fun stop() {
+        scope.cancel()
+        runCatching { context.contentResolver.unregisterContentObserver(observer) }
+        handler.removeCallbacksAndMessages(null)
+        runCatching {
+            dataService?.unRegisterDataCallBack(dataCallback)
+            if (dataBound) context.applicationContext.unbindService(dataConnection)
+        }
+        dataBound = false
+        dataService = null
+        thread.quitSafely()
+    }
+
+    /** New 15-minute chunk: header, a full dump of all three namespaces and the property dump. */
+    private fun ensureChunk() {
+        val name = logChunkName(Instant.now())
+        if (name == chunk) return
+        chunk = name
+        val boot = Instant.ofEpochMilli(System.currentTimeMillis() - SystemClock.elapsedRealtime())
+        log(probeHeaderLine(BuildConfig.VERSION_NAME, DateTimeFormatter.ISO_INSTANT.format(boot)))
+        PROBE_NAMESPACES.forEach { dumpAll(it) }
+        dumpProps()
+    }
+
+    /** Write every key/value of one namespace and remember it as the diff base. */
+    private fun dumpAll(namespace: String) {
+        val dump = readNamespace(namespace)
+        lastDump[namespace] = dump
+        dump.entries
+            .filter { it.key.length <= PROBE_KEY_MAX }
+            .forEach { (key, value) -> log(probeSettingsLine(namespace, key, value)) }
+    }
+
+    /** Write only the keys that changed since the last read of this namespace. */
+    private fun writeDelta(namespace: String) {
+        val dump = readNamespace(namespace)
+        val before = lastDump[namespace].orEmpty()
+        lastDump[namespace] = dump
+        settingsDelta(before, dump).forEach { (key, value) ->
+            log(probeSettingsLine(namespace, key, value))
+        }
+    }
+
+    /** The namespace's own `name`/`value` rows; empty when the provider refuses or is empty. */
+    private fun readNamespace(namespace: String): Map<String, String> = try {
+        val uri = when (namespace) {
+            "system" -> Settings.System.CONTENT_URI
+            "global" -> Settings.Global.CONTENT_URI
+            else -> Settings.Secure.CONTENT_URI
+        }
+        val values = LinkedHashMap<String, String>()
+        context.contentResolver.query(uri, arrayOf("name", "value"), null, null, null)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(0) ?: continue
+                values[name] = cursor.getString(1).orEmpty()
+            }
+        }
+        values
+    } catch (e: Exception) {
+        // A refused or broken provider must not take the probe thread down with it.
+        log("settings ns=$namespace unreadable ${e.javaClass.simpleName}: ${e.message}")
+        emptyMap()
+    }
+
+    /**
+     * One property dump per chunk. Reflection on `SystemProperties.get()` is tried first (it is the
+     * vendor's own view); a build that dropped the no-arg method from the hidden API is reported by
+     * its exact exception once, then `getprop` is used so the properties still land in the log.
+     */
+    private fun dumpProps() {
+        val viaReflection = runCatching {
+            Class.forName("android.os.SystemProperties").getMethod("get").invoke(null) as String
+        }
+        val text = viaReflection.getOrElse { error ->
+            if (propError == null) {
+                propError = "${error.javaClass.name}: ${error.message}"
+                log("props unavailable $propError")
+            }
+            runCatching {
+                val process = Runtime.getRuntime().exec("getprop")
+                val output = process.inputStream.bufferedReader().use { it.readText() }
+                process.waitFor()
+                output
+            }.getOrElse {
+                log("getprop failed ${it.javaClass.simpleName}: ${it.message}")
+                return
+            }
+        }
+        selectProps(text).forEach { log("prop ${it.take(PROBE_PROP_MAX)}") }
+    }
+
+    /** Bind AutoCan's data binder; the action is what CanService.onBind reads to pick it. */
+    private fun bindDataService() {
+        val intent = Intent(DATA_CTRL_ACTION)
+            .setComponent(ComponentName(AUTOCAN_PACKAGE, AUTOCAN_SERVICE))
+        if (context.packageManager.resolveService(intent, 0) == null) {
+            log("data service: no $AUTOCAN_SERVICE on this build")
+            return
+        }
+        dataBound = runCatching {
+            context.applicationContext.bindService(intent, dataConnection, Context.BIND_AUTO_CREATE)
+        }.getOrElse {
+            log("data service bind refused ${it.javaClass.simpleName}: ${it.message}")
+            false
+        }
+    }
+
+    /** One frame line, with the gap since the previous frame so the idle cadence is visible. */
+    private fun frame(kind: String, length: Int, data: String) {
+        val now = SystemClock.elapsedRealtime()
+        val since = if (lastFrameAt == 0L) -1L else now - lastFrameAt
+        lastFrameAt = now
+        log(probeFrameLine(kind, length, since, data))
+    }
+
+    /** One carprobe line; a write failure is logcat-only, it must never stop the probe. */
+    private fun log(text: String) {
+        Log.i(CAR_PROBE, text)
+        appLog.writeProbe(text)
+    }
+}
+
+/** Logcat tag for the probe; the file copy lives in [AppLog] under `tag=carprobe`. */
+internal const val CAR_PROBE = "Za002Probe"
+
+/** CanService.onBind hands back the data binder only for this action. */
+private const val DATA_CTRL_ACTION = "com.hcn.autocan.action.DATA_CTRL_SERVICE"

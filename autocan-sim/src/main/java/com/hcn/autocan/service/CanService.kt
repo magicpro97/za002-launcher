@@ -8,6 +8,8 @@ import android.os.Looper
 import android.util.Log
 import com.hcn.autocan.aidl.IAirCallBack
 import com.hcn.autocan.aidl.IAirCtrlServices
+import com.hcn.autocan.aidl.ICustomDataCallBack
+import com.hcn.autocan.aidl.ICustomDataServices
 import com.hcn.autocan.hiworld.gm.air.AIR
 import java.util.Locale
 
@@ -91,5 +93,61 @@ class CanService : Service() {
         }
     }
 
-    override fun onBind(intent: Intent?): IBinder = binder
+    // The data side: same binder the vendor hands back for com.hcn.autocan.action.DATA_CTRL_SERVICE.
+    // A 2 s tick stands in for the CAN frames so the launcher's probe can be checked with no car.
+    private val dataCallback = java.util.concurrent.atomic.AtomicReference<ICustomDataCallBack?>()
+    private val ticker = Handler(Looper.getMainLooper())
+    private var seq = 0
+
+    private val dataBinder = object : ICustomDataServices.Stub() {
+        override fun dataCtrlString(value: String?) {
+            Log.i(SIM_TAG, "dataCtrlString ignored")
+        }
+
+        override fun dataCtrlByte(value: ByteArray?) {
+            Log.i(SIM_TAG, "dataCtrlByte ignored")
+        }
+
+        override fun registerDataCallBack(cb: ICustomDataCallBack?) {
+            dataCallback.set(cb)
+            Log.i(SIM_TAG, "registerDataCallBack stored=${cb != null}")
+            ticker.removeCallbacksAndMessages(null)
+            ticker.postDelayed(frameTick, 0)
+        }
+
+        override fun unRegisterDataCallBack(cb: ICustomDataCallBack?) {
+            dataCallback.compareAndSet(cb, null)
+            if (dataCallback.get() == null) ticker.removeCallbacksAndMessages(null)
+            Log.i(SIM_TAG, "unRegisterDataCallBack")
+        }
+    }
+
+    private val frameTick = object : Runnable {
+        override fun run() {
+            val cb = dataCallback.get() ?: return
+            seq = (seq + 1) and 0xFF
+            val frame = byteArrayOf(0x02, seq.toByte(), 0x10, 0x00, 0xFF.toByte())
+            runCatching {
+                cb.CallBackDatatEventByte(frame)
+                cb.CallBackDatatEventString("sim frame=$seq")
+            }.onFailure { Log.w(SIM_TAG, "frame push failed: $it") }
+            ticker.postDelayed(this, FRAME_MS)
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder =
+        if (intent?.action == DATA_CTRL_ACTION) dataBinder else binder
+
+    override fun onDestroy() {
+        ticker.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private companion object {
+        /** The vendor's own action: CanService.onBind returns the data binder only for it. */
+        const val DATA_CTRL_ACTION = "com.hcn.autocan.action.DATA_CTRL_SERVICE"
+
+        /** Frame cadence of the sim; the real bus sends far faster than this. */
+        const val FRAME_MS = 2_000L
+    }
 }

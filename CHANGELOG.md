@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+- **Every readable car signal in one chunk.** The launcher now logs, into the same
+  `files/logs/app-yyyyMMdd-HHmm.log` chunk it already writes:
+  a full dump of `system`, `global` and `secure` Settings (read straight from the provider's
+  `name`/`value` rows, truncated at 64 chars, no `car_*` filter — the vendor mirrors its keys under
+  other names too), a per-key delta for later changes in any of those namespaces, every
+  `persist.vendor.*` / `persist.sys.*` / `init.svc.*` property (reflection on
+  `SystemProperties.get()` first; the API 36 emulator answers `NoSuchMethodException` once and
+  `getprop` is used instead), the AutoCan climate state, and **both** AutoCan data callbacks
+  (`CallBackDatatEventByte` as hex + length + ms since the previous frame, `CallBackDatatEventString`
+  as text) through the new `ICustomDataServices` binding on
+  `com.hcn.autocan.service.CanService` / action `com.hcn.autocan.action.DATA_CTRL_SERVICE`.
+  Each chunk starts with `chunk begin version=<> boot=<>`. Nothing new on screen.
+  Measured on emulator-5554 with `autocan-sim` answering the data binder: one chunk of 497 lines
+  holding 84 property lines, the full 3-namespace dump, live deltas for `car_seat_belt` (system),
+  `probe_global_2` (global) and `probe_secure_2` (secure), the climate change, and frames
+  `frame kind=byte len=5 sinceMs=2009 data=02021000ff` /
+  `frame kind=string len=11 sinceMs=1 data=sim frame=1` arriving every 2 s. Tests 82 / 14 / 0.
+  arm64 `app-release.apk` 9,509,565 B, sha256
+  `2a5a5ccc54d7fa65e4eee1fdb1e8c7e43cb0d0c1d60c7161a61e130284a450e5`.
+
+- Each chunk is also mirrored to **`Download/za002-log/<chunk>.log`** (MediaStore Downloads, no
+  permission needed on API 29+), appended in place every 10 s, so the log can be pulled from the unit
+  with `adb pull /sdcard/Download/za002-log/` or copied off with any file manager — no root, no
+  `run-as`. Measured: internal chunk and `/sdcard/Download/za002-log/app-20261208-1600.log` hold the
+  same 48,661 bytes (md5 `44b40d6b42d330957a4fbd01bc86e496`); the mirror reuses the existing document
+  after a restart instead of creating `(1)` copies.
+
+
 - The launcher now owns the whole panel: `applyStatusBar` calls
   `WindowCompat.setDecorFitsSystemWindows(window, false)` before hiding the bars, so nothing is
   reserved for a status or navigation strip and the 1600x720 board starts at y=0. Measured with the

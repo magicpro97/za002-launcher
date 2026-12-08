@@ -291,6 +291,12 @@ class MainActivity : AppCompatActivity() {
     private var columnTaken by mutableStateOf(false)
 
     private val carSignals by lazy { CarSignals(this) }
+
+    /** The probe's log: 15-minute chunks under files/logs, mirrored to Downloads/za002-log. */
+    private val appLog by lazy { AppLog(File(filesDir, "logs"), LogMirror(this)::mirror) }
+
+    /** Records every Settings change, property and AutoCan frame the launcher can see. */
+    private val carProbe by lazy { CarProbe(this, appLog, carSignals) }
     private val media by lazy { MediaWatcher(this) }
     private val address by lazy { AddressProvider(this) { toast(it) } }
 
@@ -321,6 +327,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         carSignals.start()
+        carProbe.start()
         logPipCapability(this)
 
         setContent {
@@ -410,6 +417,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        carProbe.stop()
         carSignals.stop()
         unregisterReceiver(packageReceiver)
         super.onDestroy()
