@@ -1,0 +1,114 @@
+package com.magicpro97.za002launcher.detect
+
+import kotlin.math.abs
+
+/**
+ * The launcher's top-down map: ego car at the bottom centre of [MapPanel], ahead is up, the panel's
+ * top edge is the legal safe distance for the current speed. Every number here is geometry, not
+ * taste, so a JVM test pins it without an Android runtime.
+ */
+data class MapPanel(val left: Float, val top: Float, val w: Float, val h: Float, val rangeM: Float) {
+    val centreX: Float get() = left + w / 2f
+    val bottom: Float get() = top + h
+    val pxPerM: Float get() = h / rangeM
+}
+
+/**
+ * Real width across the object, metres (Vietnamese traffic). ponytail: fixed table like
+ * [ObjectClass.realHeightM] — a truck that is really 2.8 m wide reads 12% narrow; move to Settings
+ * once the owner measures the ones he meets daily.
+ */
+fun realWidthM(c: ObjectClass): Float = when (c) {
+    ObjectClass.PEDESTRIAN -> 0.6f
+    ObjectClass.MOTORCYCLE -> 0.8f
+    ObjectClass.CAR -> 1.8f
+    ObjectClass.TRUCK -> 2.5f
+}
+
+/** Real length along the road, metres: the silhouette's own depth on the map, not a scaled width. */
+fun realLengthM(c: ObjectClass): Float = when (c) {
+    ObjectClass.PEDESTRIAN -> 0.6f
+    ObjectClass.MOTORCYCLE -> 2.0f
+    ObjectClass.CAR -> 4.5f
+    ObjectClass.TRUCK -> 8.0f
+}
+
+/** Focal length in frame px: FOCAL_RATIO 0.42 x the unit's 1600 px frame, so dx/f is a tangent. */
+const val FOCAL_PX = 672f
+
+/** The frame every warning's box coordinates are expressed in (the captured panel, 1600x720). */
+const val MAP_FRAME_W = 1600f
+
+/** A painted lane is 3.5 m of road: its centre line sits this far from each edge. */
+const val LANE_HALF_M = 1.75f
+
+/** Below this a far silhouette is a dot nobody can place; the floor keeps it visible. */
+const val MIN_BLOB_PX = 5f
+
+/** One detected object already projected onto the map, ready to draw. */
+data class MapBlob(
+    val objectClass: ObjectClass,
+    val cx: Float,
+    val cy: Float,
+    val w: Float,
+    val h: Float,
+    val level: WarnLevel,
+    /** Collision or blind spot: gets a ring, never a label. */
+    val danger: Boolean,
+)
+
+/**
+ * Project one warning onto the map, or null when the map must not draw it (the owner's rule: no
+ * data, no drawing - an object beyond the band or outside the panel is dropped, never pinned to an
+ * edge).
+ *
+ * `d = Warning.distanceM` (pinhole, already measured), `y = bottom - d/range * h` so the top edge is
+ * exactly the legal safe distance, and the lateral offset `dx_px * d / f` is metres off the camera
+ * axis, scaled by the same px per metre as the depth axis.
+ * ponytail: linear depth mapping — switch to log/sqrt once objects far out pile up at the top edge.
+ */
+fun mapBlob(w: Warning, panel: MapPanel): MapBlob? {
+    val rangeM = panel.rangeM
+    val d = w.distanceM
+    if (!d.isFinite() || d < 0f || rangeM <= 0f || d > rangeM) return null
+    val pxPerM = panel.pxPerM
+    val cy = panel.bottom - d / rangeM * panel.h
+    val lateralM = ((w.left + w.right) / 2f - MAP_FRAME_W / 2f) * d / FOCAL_PX
+    val cx = panel.centreX + lateralM * pxPerM
+    if (abs(cx - panel.centreX) > panel.w / 2f) return null
+    return MapBlob(
+        objectClass = w.objectClass,
+        cx = cx,
+        cy = cy,
+        w = (realWidthM(w.objectClass) * pxPerM).coerceAtLeast(MIN_BLOB_PX),
+        h = (realLengthM(w.objectClass) * pxPerM).coerceAtLeast(MIN_BLOB_PX),
+        level = w.level,
+        danger = w.badge != null,
+    )
+}
+
+/** The two lane bars on the map: x at the ego row (bottom) and at the far edge (top). */
+data class MapLane(
+    val leftBottom: Float,
+    val leftTop: Float,
+    val rightBottom: Float,
+    val rightTop: Float,
+    val level: LaneLevel,
+)
+
+/**
+ * The detected lane's two edges on the map. The fit's offset is a fraction of the half frame, so it
+ * only becomes metres through the lane's own pixel width: a 3.5 m lane spanning `right-left` px at
+ * the bottom row is the ruler. Offsets shift both bars, which is exactly the drift the driver sees.
+ * ponytail: bars are straight and run the whole panel — a 360 stitch gives no depth per row to taper
+ * them with; calibrate rows -> metres first if that ever matters.
+ */
+fun mapLane(fit: LaneFit, panel: MapPanel): MapLane? {
+    val laneWidthPx = fit.rightAt(fit.bottomY) - fit.leftAt(fit.bottomY)
+    if (laneWidthPx <= 1f) return null
+    val pxPerM = panel.pxPerM
+    val centreM = fit.offset * (MAP_FRAME_W / 2f) * (2f * LANE_HALF_M / laneWidthPx)
+    val leftX = panel.centreX + (centreM - LANE_HALF_M) * pxPerM
+    val rightX = panel.centreX + (centreM + LANE_HALF_M) * pxPerM
+    return MapLane(leftX, leftX, rightX, rightX, fit.level)
+}

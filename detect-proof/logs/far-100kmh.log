@@ -1,0 +1,19 @@
+--------- beginning of main
+12-09 08:03:53.983 28243 28267 I DetectProof: proof path=/data/data/com.magicpro97.za002launcher/4lop.jpg speed=110 band=100 crop=144 zoom=2.08 objs=8 ms=3813
+12-09 08:03:53.983 28243 28267 I DetectProof: proof obj=Ô tô con conf=0.67 dist=13 box=778,351,869,425
+12-09 08:03:53.988 28243 28267 I DetectProof: proof obj=Người đi bộ conf=0.62 dist=17 box=822,490,864,557
+12-09 08:03:53.989 28243 28267 I DetectProof: proof obj=Người đi bộ conf=0.56 dist=19 box=730,477,764,538
+12-09 08:03:53.989 28243 28267 I DetectProof: proof obj=Ô tô tải conf=0.55 dist=56 box=615,327,652,366
+12-09 08:03:53.989 28243 28267 I DetectProof: proof obj=Người đi bộ conf=0.51 dist=26 box=1258,381,1280,425
+12-09 08:03:53.989 28243 28267 I DetectProof: proof obj=Ô tô con conf=0.51 dist=14 box=524,457,629,526
+12-09 08:03:53.989 28243 28267 I DetectProof: proof obj=Người đi bộ conf=0.51 dist=25 box=829,521,860,566
+12-09 08:03:53.990 28243 28267 I DetectProof: proof obj=Người đi bộ conf=0.34 dist=138 box=742,463,757,471
+12-09 08:03:54.258 28243 28267 I DetectProof: detect frames=1 objs=8 ids=8 lane=off calib=none
+12-09 08:03:54.261 28243 28267 I DetectProof: warn level=YELLOW badge=none label=Ô tô con 13 m dist=13.2 ttc=none
+12-09 08:03:54.261 28243 28267 I DetectProof: warn level=YELLOW badge=none label=Người đi bộ 17 m dist=17.0 ttc=none
+12-09 08:03:54.261 28243 28267 I DetectProof: warn level=YELLOW badge=none label=Người đi bộ 19 m dist=18.7 ttc=none
+12-09 08:03:54.262 28243 28267 I DetectProof: warn level=NONE badge=none label=Ô tô tải 56 m dist=55.6 ttc=none
+12-09 08:03:54.266 28243 28267 I DetectProof: warn level=NONE badge=none label=Người đi bộ 26 m dist=25.6 ttc=none
+12-09 08:03:54.266 28243 28267 I DetectProof: warn level=YELLOW badge=none label=Ô tô con 14 m dist=14.0 ttc=none
+12-09 08:03:54.266 28243 28267 I DetectProof: warn level=NONE badge=none label=Người đi bộ 25 m dist=25.2 ttc=none
+12-09 08:03:54.266 28243 28267 I DetectProof: warn level=NONE badge=none label=Người đi bộ 138 m dist=138.1 ttc=none

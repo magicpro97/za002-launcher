@@ -21,11 +21,11 @@ object OverlayRenderer {
     const val GREY = 0xFF9E9E9E.toInt()
     const val GREEN = 0xFF4CAF50.toInt()
 
-    // The lane ladder is deliberately cool: boxes are warm (grey/yellow/orange/red), so a lane
-    // warning can never be read as a collision warning at a glance.
-    const val LANE_HOLD = 0xFF00BCD4.toInt()
-    const val LANE_DRIFT = 0xFF7C4DFF.toInt()
-    const val LANE_OVER = 0xFFD500F9.toInt()
+    // Lane ladder, the owner's colours: white when holding, yellow when drifting, red when past the
+    // line. White is the paint itself; nothing on the box ladder is white, so it cannot be misread.
+    const val LANE_HOLD = 0xFFFFFFFF.toInt()
+    const val LANE_DRIFT = 0xFFFFC107.toInt()
+    const val LANE_OVER = 0xFFF44336.toInt()
 
     /** Below this the arrow is model jitter, not motion. */
     const val ARROW_MIN_PX_PER_S = 25f

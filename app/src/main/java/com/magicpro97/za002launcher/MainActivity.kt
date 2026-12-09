@@ -34,11 +34,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.magicpro97.za002launcher.detect.ScreenCaptureService
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -75,13 +70,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -93,7 +86,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -115,10 +107,16 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.magicpro97.za002launcher.detect.DetectionBus
+import com.magicpro97.za002launcher.detect.Frame
+import com.magicpro97.za002launcher.detect.LaneLevel
 import com.magicpro97.za002launcher.detect.LauncherWindow
+import com.magicpro97.za002launcher.detect.MapBlob
+import com.magicpro97.za002launcher.detect.MapPanel
+import com.magicpro97.za002launcher.detect.ObjectClass
 import com.magicpro97.za002launcher.detect.OverlayRenderer
-import com.magicpro97.za002launcher.detect.WarnLevel
-import com.magicpro97.za002launcher.detect.Warning
+import com.magicpro97.za002launcher.detect.legalSafeM
+import com.magicpro97.za002launcher.detect.mapBlob
+import com.magicpro97.za002launcher.detect.mapLane
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1078,10 +1076,9 @@ class MainActivity : AppCompatActivity() {
                 plateInk = palette.ink,
                 speed = speed,
                 signs = signRow,
-                // Only a live detector frame can raise a warning; no frame, no row.
-                warning = DetectionBus.latest?.warnings
-                    ?.maxByOrNull { it.level.ordinal }
-                    ?.takeIf { it.level != WarnLevel.NONE },
+                // The whole detected frame: the pane places objects where they really are. No frame,
+                // an empty map.
+                detect = DetectionBus.latest,
                 onEditPlate = onEditPlate,
                 modifier = Modifier.at(0, 255, Home.CAR, 380),
             )
@@ -2443,20 +2440,18 @@ private fun DrawScope.nextGlyph(color: Color) {
     )
 }
 
-/** Fraction of the car box the photograph fills: half, so the car sits between the lane lines. */
+/** Fraction of the car box the photograph fills: half, so the car sits between the map's lane bars. */
 private const val CAR_PHOTO_SCALE = 0.5f
 
 /**
- * The car screen inside a 480x380 box: two lane lines converging toward the top, then the model.
- * A model with a photograph (VF3) shows it scaled to fit — no stretch, no square backing; a model
- * without one (VF5) is drawn as vectors. Lane lines are shared by both. Absolute pixels are safe
- * because the panel is fixed at density 160, so 1 px = 1 dp.
+ * The car screen inside a 480x380 box: a top-down map of the road ahead, own car at the bottom
+ * centre, the model on top. A model with a photograph (VF3) shows it scaled to fit — no stretch, no
+ * square backing; a model without one (VF5) is drawn as vectors. Absolute pixels are safe because
+ * the panel is fixed at density 160, so 1 px = 1 dp.
  *
- * The photograph is drawn at [CAR_PHOTO_SCALE] of the box, centred: 393x380 px at full box size
- * reads as a billboard in a 480x380 pane, half of that sits between the lane lines. The room that
- * leaves above and below the car carries the plate, the speed and the lane state — all three bound
- * to sources the pane already has, and the lane colour comes from the same geometry that draws the
- * lines.
+ * The detector's objects are drawn where they really are ([MapPanel], [mapBlob]): nothing in this
+ * pane carries a name, a distance or a chip any more — the owner reads position, size and colour.
+ * No detected lane, no bars; no detected frame, an empty map.
  */
 @Composable
 private fun CarScreen(
@@ -2468,11 +2463,10 @@ private fun CarScreen(
     plateInk: Color,
     speed: Int?,
     signs: List<CarSign>,
-    warning: Warning?,
+    detect: Frame?,
     onEditPlate: () -> Unit,
     modifier: Modifier,
 ) {
-    val mid = CAR_BOX_H / 2f
     // Decode the imported image off the UI thread, subsampled so a big photo cannot OOM the unit.
     val importedBitmap by produceState<ImageBitmap?>(null, importedFile) {
         val file = importedFile
@@ -2480,40 +2474,13 @@ private fun CarScreen(
             decodeModelFile(file)?.asImageBitmap()
         }
     }
-    // The car sits centred in the box, so its own row is the box's middle row.
-    val state = laneStatus(
-        carCx = CAR_BOX_W / 2f,
-        laneLeft = laneX(mid),
-        laneRight = laneX(mid, LANE_RIGHT_BOTTOM, LANE_RIGHT_TOP),
-        carW = CAR_BOX_H * CAR_PHOTO_SCALE * VF3_ASPECT,
-    )
-    // One clock for both lane streak strips: the phase drives them all, so no per-streak animation
-    // objects. Driving it from the frame clock keeps it exact and independent of the transition
-    // machinery; `rememberInfiniteTransition` measured stuck at 1.0f on this API 36 build.
-    // ponytail: parked = streaks hidden, not frozen streaks; a parked car has no motion to show.
-    val streakMs = streakDurationMs(speed)
-    var phase by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(streakMs) {
-        val ms = streakMs ?: return@LaunchedEffect
-        Log.i("Za002Address", "streaks window=${ms}ms speed=$speed")
-        var last = 0L
-        while (true) {
-            withFrameNanos { now ->
-                if (last == 0L) last = now
-                phase = ((now - last) / 1_000_000f % ms) / ms
-            }
-        }
-    }
+    // The band is the legal safe distance for the speed on the speedometer, so the map's top edge is
+    // exactly the gap the law asks for; no speed yet reads as the 35 m band, like the detector does.
+    // A live frame wins: its boxes were analysed at its own band, so the map must scale by that one.
+    val panel =
+        MapPanel(MAP_LEFT, MAP_TOP, MAP_W, MAP_H, detect?.rangeM ?: legalSafeM((speed ?: 0).toFloat()))
     Box(modifier) {
-        Canvas(Modifier.fillMaxSize()) {
-            lane(LANE_LEFT_BOTTOM, LANE_LEFT_TOP, state.color)
-            lane(LANE_RIGHT_BOTTOM, LANE_RIGHT_TOP, state.color)
-            // Short dashes running down each lane line, the road sliding past a moving car.
-            if (streakMs != null) {
-                streaks(LANE_LEFT_BOTTOM, LANE_LEFT_TOP, phase, plateInk)
-                streaks(LANE_RIGHT_BOTTOM, LANE_RIGHT_TOP, phase, plateInk)
-            }
-        }
+        Canvas(Modifier.fillMaxSize()) { detectMap(detect, panel) }
         // The model first, so the rows above and below it stay readable. An imported image fits the
         // slot centred (no crop, no stretch); otherwise the built-in photo, then the vector.
         val bitmap = importedBitmap
@@ -2523,21 +2490,20 @@ private fun CarScreen(
                 contentDescription = "xe $label",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(CAR_PHOTO_SCALE * OVERLAY_SCALE)
-                    .align(Alignment.Center).offset(0.dp, 30.dp),
+                    .align(Alignment.BottomCenter).offset(0.dp, EGO_LIFT_DP.dp),
             )
             photo != null -> Image(
                 painterResource(photo),
                 contentDescription = "xe $label",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(CAR_PHOTO_SCALE * OVERLAY_SCALE)
-                    .align(Alignment.Center).offset(0.dp, 30.dp),
+                    .align(Alignment.BottomCenter).offset(0.dp, EGO_LIFT_DP.dp),
             )
             else -> {
-                // A third of the box about its centre, so the vector keeps its proportions and place.
-                Canvas(Modifier.fillMaxSize().offset(0.dp, 30.dp)) {
-                    scale(CAR_PHOTO_SCALE * OVERLAY_SCALE, CAR_PHOTO_SCALE * OVERLAY_SCALE, pivot = center) {
-                        drawCar(vector, cx = 240f, top = 30f, bottom = 30f + vector.length)
-                    }
+                // The vector keeps its proportions: its own length at the photo's scale, bottom centre.
+                val len = vector.length * CAR_PHOTO_SCALE * OVERLAY_SCALE
+                Canvas(Modifier.fillMaxSize()) {
+                    drawCar(vector, cx = CAR_BOX_W / 2f, top = EGO_BOTTOM - len, bottom = EGO_BOTTOM)
                 }
             }
         }
@@ -2552,33 +2518,6 @@ private fun CarScreen(
         // The row of road signs, right under the speed cluster and above the car's head. No sign,
         // no row (the car keeps its place, nothing jumps).
         SignRow(signs, Modifier.offset(0.dp, 44.dp).size(Home.CAR.dp, 52.dp))
-        // The lane state as a chip in its own colour: the colour is the dark-theme HUD blue, so on a
-        // light surface the label rides the fill (inkOn) instead of the fill riding the surface.
-        Box(Modifier.offset(0.dp, 294.dp).size(Home.CAR.dp, 36.dp), contentAlignment = Alignment.Center) {
-            Text(
-                state.text, color = inkOn(state.color), fontSize = 32.sp, fontWeight = FontWeight.Bold,
-                maxLines = 1, textAlign = TextAlign.Center,
-                modifier = Modifier.background(state.color, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 12.dp),
-            )
-        }
-        if (warning != null) {
-            // Same rule as the lane chip: the detector's colours are for its camera overlay, so on a
-            // light launcher the label sits on its own fill with ink picked by that fill.
-            val warnInk = Color(OverlayRenderer.colorFor(warning.level))
-            Box(
-                Modifier.offset(0.dp, 332.dp).size(Home.CAR.dp, 32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    warning.label, color = inkOn(warnInk),
-                    fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.background(warnInk, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp),
-                )
-            }
-        }
     }
 }
 
@@ -2622,41 +2561,64 @@ private fun SignRow(signs: List<CarSign>, modifier: Modifier) {
     }
 }
 
-/** One lane line: a wide soft stroke under a thin bright core, coloured by the lane state. */
-private fun DrawScope.lane(bottomX: Float, topX: Float, color: Color) {
-    val bottom = overlayPoint(bottomX, LANE_BOTTOM_Y)
-    val top = overlayPoint(topX, LANE_TOP_Y)
-    drawLine(color.copy(alpha = 0.2f), bottom, top, 7f * OVERLAY_SCALE)
-    drawLine(color, bottom, top, 2.5f * OVERLAY_SCALE)
-}
+/** The top-down map inside the car box: 320 px wide, 190 tall, centred, under the sign row. */
+private const val MAP_LEFT = 80f
+private const val MAP_TOP = 100f
+private const val MAP_W = 320f
+private const val MAP_H = 190f
 
-/** A car-screen point shrunk about the car's bottom centre, so model and lane scale together. */
-private fun overlayPoint(x: Float, y: Float): Offset = Offset(
-    CAR_BOX_W / 2f + (x - CAR_BOX_W / 2f) * OVERLAY_SCALE,
-    LANE_BOTTOM_Y + (y - LANE_BOTTOM_Y) * OVERLAY_SCALE,
-)
-
-/** Dashes per lane line: enough to read as motion, few enough to stay off the sign row. */
-private const val STREAKS = 7
+/** Own car: bottom edge here, lifted clear of the pane's rounding (380 px box, 1 px = 1 dp). */
+private const val EGO_BOTTOM = 366f
+private const val EGO_LIFT_DP = -12
 
 /**
- * The speed streaks: [STREAKS] short dashes sliding down one lane line toward the car, spaced by
- * [phase] so one clock moves them all. They grow and brighten as they come closer (the same
- * perspective the lane line itself has) and fade out at the horizon, so nothing pops at the top.
+ * The map: the detected lane's two bars, then one silhouette per object at its measured place.
+ * No text at all — position, size, shape and colour are the whole message.
  */
-private fun DrawScope.streaks(bottomX: Float, topX: Float, phase: Float, tint: Color) {
-    for (i in 0 until STREAKS) {
-        // 0 at the horizon, 1 at the bumper: the road slides backwards past a car going forwards.
-        val t = ((i / STREAKS.toFloat()) + phase) % 1f
-        val y = LANE_TOP_Y + t * (LANE_BOTTOM_Y - LANE_TOP_Y)
-        val y2 = (y + 6f + 26f * t).coerceAtMost(LANE_BOTTOM_Y)
-        if (y2 <= y) continue
-        drawLine(
-            tint.copy(alpha = 0.10f + 0.45f * t),
-            overlayPoint(laneX(y, bottomX, topX), y),
-            overlayPoint(laneX(y2, bottomX, topX), y2),
-            2.5f * OVERLAY_SCALE,
-        )
+private fun DrawScope.detectMap(frame: Frame?, panel: MapPanel) {
+    val lane = frame?.lane?.let { mapLane(it, panel) }
+    if (lane != null) {
+        val ink = Color(OverlayRenderer.colorFor(lane.level))
+        drawLine(ink, Offset(lane.leftBottom, panel.bottom), Offset(lane.leftTop, panel.top), 3f)
+        drawLine(ink, Offset(lane.rightBottom, panel.bottom), Offset(lane.rightTop, panel.top), 3f)
+        // Drift is also a frame around the map, in the same colour: no chip carries it any more.
+        if (lane.level != LaneLevel.GREEN) {
+            drawRoundRect(
+                ink, Offset(panel.left, panel.top), Size(panel.w, panel.h),
+                CornerRadius(10f), style = Stroke(2f),
+            )
+        }
+    }
+    for (t in frame?.tracks.orEmpty()) {
+        val blob = mapBlob(t.warning, panel) ?: continue
+        drawBlob(blob)
+    }
+}
+
+/** One silhouette seen from above: shape carries the class, colour carries the warning level. */
+private fun DrawScope.drawBlob(b: MapBlob) {
+    val ink = Color(OverlayRenderer.colorFor(b.level))
+    val topLeft = Offset(b.cx - b.w / 2f, b.cy - b.h / 2f)
+    when (b.objectClass) {
+        // Shoulders first, head on top: the only class wider than it is long.
+        ObjectClass.PEDESTRIAN -> {
+            drawOval(ink, Offset(b.cx - b.w, b.cy - b.h * 0.25f), Size(b.w * 2f, b.h * 0.8f))
+            drawCircle(ink, b.w / 2f, Offset(b.cx, b.cy))
+        }
+        ObjectClass.MOTORCYCLE -> drawRoundRect(ink, topLeft, Size(b.w, b.h), CornerRadius(b.w / 2f))
+        ObjectClass.CAR -> drawRoundRect(ink, topLeft, Size(b.w, b.h), CornerRadius(b.w * 0.3f))
+        // Truck: a narrower cab at the front (up), so the outline reads long, not round.
+        ObjectClass.TRUCK -> {
+            drawRoundRect(
+                ink, Offset(topLeft.x, topLeft.y + b.h * 0.28f), Size(b.w, b.h * 0.72f),
+                CornerRadius(b.w * 0.15f),
+            )
+            drawRect(ink, Offset(b.cx - b.w * 0.42f, topLeft.y), Size(b.w * 0.84f, b.h * 0.3f))
+        }
+    }
+    // Danger (collision or blind spot) is a ring around it, never a label.
+    if (b.danger) {
+        drawCircle(ink, maxOf(b.w, b.h) / 2f + 5f, Offset(b.cx, b.cy), style = Stroke(2.5f))
     }
 }
 

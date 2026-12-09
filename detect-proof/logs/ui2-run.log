@@ -1,0 +1,69 @@
+--------- beginning of main
+12-09 07:47:29.354 25571 25589 I DetectProof: proof path=/data/data/com.magicpro97.za002launcher/blindspot.jpg speed=30 band=35 crop=411 zoom=0.73 objs=9 ms=3750
+12-09 07:47:29.354 25571 25589 I DetectProof: proof obj=Ô tô con conf=0.70 dist=3 box=468,427,1065,720
+12-09 07:47:29.354 25571 25589 I DetectProof: proof obj=Ô tô con conf=0.59 dist=6 box=1110,485,1295,651
+12-09 07:47:29.355 25571 25589 I DetectProof: proof obj=Người đi bộ conf=0.56 dist=9 box=571,332,613,460
+12-09 07:47:29.355 25571 25589 I DetectProof: proof obj=Ô tô con conf=0.55 dist=6 box=608,435,991,606
+12-09 07:47:29.355 25571 25589 I DetectProof: proof obj=Ô tô con conf=0.52 dist=6 box=810,416,1006,575
+12-09 07:47:29.355 25571 25589 I DetectProof: proof obj=Người đi bộ conf=0.51 dist=9 box=615,338,650,459
+12-09 07:47:29.355 25571 25589 I DetectProof: proof obj=Ô tô con conf=0.44 dist=11 box=732,418,1002,509
+12-09 07:47:29.355 25571 25589 I DetectProof: proof obj=Ô tô con conf=0.40 dist=3 box=617,239,1006,578
+12-09 07:47:29.355 25571 25589 I DetectProof: proof obj=Ô tô con conf=0.39 dist=21 box=844,371,959,417
+12-09 07:47:29.630 25571 25589 I DetectProof: detect frames=1 objs=9 ids=9 lane=level=GREEN off=-0.12 rows=69 calib=none
+12-09 07:47:29.630 25571 25589 I DetectProof: warn level=RED badge=none label=Ô tô con 3 m dist=3.2 ttc=none
+12-09 07:47:29.630 25571 25589 I DetectProof: warn level=ORANGE badge=ĐIỂM MÙ label=Ô tô con 6 m dist=5.9 ttc=none
+12-09 07:47:29.630 25571 25589 I DetectProof: warn level=ORANGE badge=none label=Người đi bộ 9 m dist=8.9 ttc=none
+12-09 07:47:29.630 25571 25589 I DetectProof: warn level=ORANGE badge=none label=Ô tô con 6 m dist=5.7 ttc=none
+12-09 07:47:29.630 25571 25589 I DetectProof: warn level=ORANGE badge=none label=Ô tô con 6 m dist=6.1 ttc=none
+12-09 07:47:29.630 25571 25589 I DetectProof: warn level=ORANGE badge=none label=Người đi bộ 9 m dist=9.5 ttc=none
+12-09 07:47:29.630 25571 25589 I DetectProof: warn level=YELLOW badge=none label=Ô tô con 11 m dist=10.6 ttc=none
+12-09 07:47:29.631 25571 25589 I DetectProof: warn level=RED badge=none label=Ô tô con 3 m dist=2.9 ttc=none
+12-09 07:47:29.631 25571 25589 I DetectProof: warn level=NONE badge=none label=Ô tô con 21 m dist=21.2 ttc=none
+12-09 07:48:19.877 25732 25751 I DetectProof: proof path=/data/data/com.magicpro97.za002launcher/lane.jpg speed=30 band=35 crop=411 zoom=0.73 objs=14 ms=3081
+12-09 07:48:19.878 25732 25751 I DetectProof: proof obj=Ô tô con conf=0.66 dist=24 box=736,353,781,394
+12-09 07:48:19.878 25732 25751 I DetectProof: proof obj=Ô tô con conf=0.63 dist=47 box=633,343,658,364
+12-09 07:48:19.878 25732 25751 I DetectProof: proof obj=Ô tô con conf=0.60 dist=45 box=741,369,763,391
+12-09 07:48:19.878 25732 25751 I DetectProof: proof obj=Người đi bộ conf=0.55 dist=39 box=993,368,1005,397
+12-09 07:48:19.878 25732 25751 I DetectProof: proof obj=Người đi bộ conf=0.54 dist=27 box=1096,380,1118,422
+12-09 07:48:19.878 25732 25751 I DetectProof: proof obj=Ô tô con conf=0.52 dist=23 box=867,363,919,405
+12-09 07:48:19.878 25732 25751 I DetectProof: proof obj=Người đi bộ conf=0.52 dist=25 box=1040,337,1057,382
+12-09 07:48:19.878 25732 25751 I DetectProof: proof obj=Ô tô con conf=0.52 dist=33 box=876,378,913,407
+12-09 07:48:19.879 25732 25751 I DetectProof: proof obj=Người đi bộ conf=0.50 dist=27 box=1138,383,1155,425
+12-09 07:48:19.879 25732 25751 I DetectProof: proof obj=Người đi bộ conf=0.48 dist=82 box=685,328,693,342
+12-09 07:48:19.879 25732 25751 I DetectProof: proof obj=Người đi bộ conf=0.46 dist=33 box=995,374,1006,408
+12-09 07:48:19.879 25732 25751 I DetectProof: proof obj=Ô tô con conf=0.45 dist=48 box=743,351,770,371
+12-09 07:48:19.879 25732 25751 I DetectProof: proof obj=Ô tô con conf=0.37 dist=70 box=596,347,607,361
+12-09 07:48:19.879 25732 25751 I DetectProof: proof obj=Ô tô con conf=0.37 dist=78 box=623,347,640,359
+12-09 07:48:20.096 25732 25751 I DetectProof: detect frames=1 objs=14 ids=14 lane=level=ORANGE off=0.48 rows=48 calib=none
+12-09 07:48:20.096 25732 25751 I DetectProof: warn level=NONE badge=none label=Ô tô con 24 m dist=23.7 ttc=none
+12-09 07:48:20.098 25732 25751 I DetectProof: warn level=NONE badge=none label=Ô tô con 47 m dist=46.8 ttc=none
+12-09 07:48:20.099 25732 25751 I DetectProof: warn level=NONE badge=none label=Ô tô con 45 m dist=45.2 ttc=none
+12-09 07:48:20.101 25732 25751 I DetectProof: warn level=NONE badge=none label=Người đi bộ 39 m dist=39.4 ttc=none
+12-09 07:48:20.102 25732 25751 I DetectProof: warn level=NONE badge=none label=Người đi bộ 27 m dist=27.3 ttc=none
+12-09 07:48:20.103 25732 25751 I DetectProof: warn level=NONE badge=none label=Ô tô con 23 m dist=23.4 ttc=none
+12-09 07:48:20.103 25732 25751 I DetectProof: warn level=NONE badge=none label=Người đi bộ 25 m dist=25.2 ttc=none
+12-09 07:48:20.103 25732 25751 I DetectProof: warn level=NONE badge=none label=Ô tô con 33 m dist=33.5 ttc=none
+12-09 07:48:20.103 25732 25751 I DetectProof: warn level=NONE badge=none label=Người đi bộ 27 m dist=27.3 ttc=none
+12-09 07:48:20.103 25732 25751 I DetectProof: warn level=NONE badge=none label=Người đi bộ 82 m dist=81.5 ttc=none
+12-09 07:48:20.103 25732 25751 I DetectProof: warn level=NONE badge=none label=Người đi bộ 33 m dist=33.1 ttc=none
+12-09 07:48:20.103 25732 25751 I DetectProof: warn level=NONE badge=none label=Ô tô con 48 m dist=47.6 ttc=none
+12-09 07:48:20.104 25732 25751 I DetectProof: warn level=NONE badge=none label=Ô tô con 70 m dist=69.5 ttc=none
+12-09 07:48:20.104 25732 25751 I DetectProof: warn level=NONE badge=none label=Ô tô con 78 m dist=77.6 ttc=none
+12-09 07:49:10.563 25904 25920 I DetectProof: proof path=/data/data/com.magicpro97.za002launcher/4lop.jpg speed=110 band=100 crop=144 zoom=2.08 objs=8 ms=3039
+12-09 07:49:10.564 25904 25920 I DetectProof: proof obj=Ô tô con conf=0.67 dist=13 box=778,351,869,425
+12-09 07:49:10.572 25904 25920 I DetectProof: proof obj=Người đi bộ conf=0.62 dist=17 box=822,490,864,557
+12-09 07:49:10.572 25904 25920 I DetectProof: proof obj=Người đi bộ conf=0.56 dist=19 box=730,477,764,538
+12-09 07:49:10.572 25904 25920 I DetectProof: proof obj=Ô tô tải conf=0.55 dist=56 box=615,327,652,366
+12-09 07:49:10.572 25904 25920 I DetectProof: proof obj=Người đi bộ conf=0.51 dist=26 box=1258,381,1280,425
+12-09 07:49:10.573 25904 25920 I DetectProof: proof obj=Ô tô con conf=0.51 dist=14 box=524,457,629,526
+12-09 07:49:10.573 25904 25920 I DetectProof: proof obj=Người đi bộ conf=0.51 dist=25 box=829,521,860,566
+12-09 07:49:10.573 25904 25920 I DetectProof: proof obj=Người đi bộ conf=0.34 dist=138 box=742,463,757,471
+12-09 07:49:10.765 25904 25920 I DetectProof: detect frames=1 objs=8 ids=8 lane=off calib=none
+12-09 07:49:10.766 25904 25920 I DetectProof: warn level=YELLOW badge=none label=Ô tô con 13 m dist=13.2 ttc=none
+12-09 07:49:10.766 25904 25920 I DetectProof: warn level=YELLOW badge=none label=Người đi bộ 17 m dist=17.0 ttc=none
+12-09 07:49:10.766 25904 25920 I DetectProof: warn level=YELLOW badge=none label=Người đi bộ 19 m dist=18.7 ttc=none
+12-09 07:49:10.766 25904 25920 I DetectProof: warn level=NONE badge=none label=Ô tô tải 56 m dist=55.6 ttc=none
+12-09 07:49:10.766 25904 25920 I DetectProof: warn level=NONE badge=none label=Người đi bộ 26 m dist=25.6 ttc=none
+12-09 07:49:10.766 25904 25920 I DetectProof: warn level=YELLOW badge=none label=Ô tô con 14 m dist=14.0 ttc=none
+12-09 07:49:10.771 25904 25920 I DetectProof: warn level=NONE badge=none label=Người đi bộ 25 m dist=25.2 ttc=none
+12-09 07:49:10.771 25904 25920 I DetectProof: warn level=NONE badge=none label=Người đi bộ 138 m dist=138.1 ttc=none

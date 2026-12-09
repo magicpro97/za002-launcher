@@ -1,0 +1,77 @@
+VIEC 8 — So do detect nhin tu tren xuong, vat the that, khong chu
+
+Ngay: 2026-12-09. May: emulator-5554 (sdk_gphone64_x86_64), Android 14, `wm size` override 1600x720,
+`wm density` 160. Build de chup: `./gradlew assembleDebug -PfakeSignals=true -PabiFilters=x86_64`
+(so lieu CAN gia lap cho pane; phan nhan dien, hinh hoc va ve la code that). APK release arm64 build
+tu cung commit, sha256 o cuoi file.
+
+Commit: ae3dabb (nhanh integration).
+Test: ./gradlew testDebugUnitTest -> 121 test, 0 fail, 0 skip.
+Release: ./gradlew assembleRelease -PabiFilters=arm64-v8a
+  za002-launcher-3358f22-ui2-arm64-release-debugsigned.apk, 9819445 byte
+  sha256 4b1363279fbab173ea53505acaae0de693be84c4f4a9e95798fdf9cad46ee706
+  (ten file APK giu hash build truoc amend; chi message commit doi, cay nguon khong doi
+  nen sha256/byte van dung)
+
+Cach lam
+- Bo hoan toan nhan chu trong khu detect cua pane xe: khong con chip "Ô tô con 3 m", khong con chip
+  "giữ làn" / "LỆCH LÀN", khong con badge "VA CHẠM" / "ĐIỂM MÙ", khong con o vuong box.
+- Thay bang so do tu tren xuong ve bang Canvas cua Compose (khong them dependency, khong them asset):
+  xe minh (model VF3 dang dung, anh nhin tu sau) o day giua pane, phia truoc huong len.
+- Vi tri va kich thuoc lay tu hinh hoc that, khong tu do:
+  - Truc doc: `y = bottom - d / rangeM * panelH`, `d = Warning.distanceM` (pinhole da co),
+    `rangeM` = dai an toan luat cua toc do (35/55/70/100 m, `legalSafeM` trong Range.kt). Canh tren
+    panel = dung khoang cach an toan luat. `// ponytail: anh xa tuyen tinh, doi sang log/sqrt neu vat
+    xa don cuc`.
+  - Truc ngang: `x = centre + (boxCentrePx - 1600/2) * d / f * pxPerM`, `f = 672`
+    (= FOCAL_RATIO 0.42 x 1600), `pxPerM = panelH / rangeM`. Nghia la `dx/f * d` la so met lech khoi
+    truc camera, roi doi sang pixel pane bang dung ti le cua truc doc.
+  - Kich thuoc: `w = realWidthM(lop) * pxPerM`, `h = realLengthM(lop) * pxPerM`; nguoi 0.6x0.6,
+    xe may 0.8x2.0, o to con 1.8x4.5, o to tai 2.5x8.0 m. San 5 px de vat xa khong bien thanh 1 pixel.
+  - Ngoai panel (|x - centre| > panelW/2) hoac xa hon rangeM: bo, khong ve vao mep.
+- Panel: `MAP_LEFT=80, MAP_TOP=100, MAP_W=320, MAP_H=190` trong hop 480x380 cua pane xe (density 160,
+  1 px = 1 dp). Xe minh: day pane, cach mep duoi 12 dp.
+- Hinh vat the (silhouette nhin tu tren, hinh dang phan biet lop, khong chu):
+  nguoi di bo = oval vai + cham dau; xe may = hinh dai hep bo tron; o to con = chu nhat bo tron goc;
+  o to tai = chu nhat dai + cabin hep o phia truoc (tren).
+  Mau = muc canh bao san co `OverlayRenderer.colorFor(WarnLevel)`: xam NONE, vang YELLOW, cam ORANGE,
+  do RED. Khong doi thang mau.
+- Nguy hiem (va cham hoac diem mu, dung dung `Warning.badge != null`): mot vong tron mau cung mau quanh
+  vat the. Khong chu.
+- Lan duong: 2 thanh lan ve tu `LaneFit` (`mapLane`), vi tri ngang lay tu do lech do duoc: be rong lan
+  that 3.5 m chia cho be rong lan trong khung (px) la thuoc, nen lech lan ra met roi ra pixel pane.
+  Khong phat hien duoc lan -> khong ve gi. Lech lan -> doi mau thanh lan + vien khung panel cung mau.
+  Mau lan doi theo dung chu: giu lan = TRANG (0xFFFFFFFF), lech = VANG (0xFFFFC107),
+  de vach = DO (0xFFF44336). (Truoc day lan dung 3 mau lanh cyan/tim/magenta; chu yeu cau trang-vang-do
+  nen doi, va chip chu da bo.)
+- Dai toc do cua panel lay tu chinh khung detect (`Frame.rangeM` = dai cua tile xa), nen cac box da
+  phan tich o dai nao thi so do ve dung dai do; khong co khung thi dung dai cua toc do hien tai.
+- Da xoa phan ve lan gia (2 duong lan hoi tu + vet gach toc do + chip giu lan): vach lan bay gio chi
+  den tu du lieu that.
+
+Anh chung minh (duong dan tuyet doi + byte)
+Xem danh sach ngay duoi day, moi anh 1600x720.
+
+Hang so anh xa (de doc anh)
+- f = 672 px (FOCAL_RATIO 0.42 x 1600), `DetectMap.kt`.
+- rangeM: 35 m (<=60 km/h), 55 (60..80), 70 (80..100), 100 (100..120) — `Range.kt legalSafeM`.
+- Chieu rong that: nguoi 0.6, xe may 0.8, o to con 1.8, o to tai 2.5 m; chieu dai 0.6 / 2.0 / 4.5 / 8.0 m.
+- pxPerM = 190 / rangeM: 5.43 px/m o dai 35, 2.71 o dai 70, 1.90 o dai 100.
+- Lan: be rong lan 3.5 m, nua lan 1.75 m (`LANE_HALF_M`).
+
+Test
+`./gradlew testDebugUnitTest` -> 121 test, 0 fail, 0 skip. `DetectMapTest` (8 test moi) khoa: anh xa
+doc (0 m = day panel, rangeM = canh tren, 55 m trong dai 100 = 45% chieu cao), vat ngoai dai/ngoai
+panel bi bo, lech ngang = goc pinhole, kich thuoc = be rong that x pxPerM, danger lay tu badge,
+thanh lan dung do lech va cung dich, lan be rong <=1 px -> khong ve, mau lan trang-vang-do.
+
+Chua lam duoc / han che (noi thang)
+- Anh la khung tinh that qua bo nhan dien that (nhu VIEC 7), khong phai video 360 dang chay; Android 14
+  chi cho chia se MOT app nen khong mirror duoc cua so 360 cua app khac.
+- Truc doc la anh xa tuyen tinh: o dai 35 m thi 1 m = 5.43 px, o dai 100 m con 1.9 px, nen vat rat xa
+  chi con vai pixel (co san san 5 px). Chuyen sang log/sqrt khi chu thay vat xa don cuc.
+- Thanh lan la duong thang doc ca panel: 360 stitch khong cho biet do sau theo tung hang anh, nen
+  khong ve duoc do cong. Muon cong phai hieu chuan hang anh -> met truoc.
+- Do lech lan doi ra met qua be rong lan trong khung (3.5 m) — dung la thuoc cua chinh no, nhung neu
+  `findLane` bam nham vach thi thanh lan se lech theo.
+- Chua do tren xe that (khong co NNAPI tren emulator).

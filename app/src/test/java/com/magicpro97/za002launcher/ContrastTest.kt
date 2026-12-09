@@ -161,7 +161,10 @@ class ContrastTest {
      */
     @Test
     fun colouredChipLabelsClearAaOnTheirOwnFill() {
-        val fills = LaneState.entries.map { it.color } + listOf(
+        val fills = listOf(
+            Color(OverlayRenderer.LANE_HOLD),
+            Color(OverlayRenderer.LANE_DRIFT),
+            Color(OverlayRenderer.LANE_OVER),
             Color(OverlayRenderer.colorFor(WarnLevel.YELLOW)),
             Color(OverlayRenderer.colorFor(WarnLevel.ORANGE)),
             Color(OverlayRenderer.colorFor(WarnLevel.RED)),

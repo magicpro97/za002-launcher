@@ -65,6 +65,8 @@ data class Frame(
     val ghosts: List<Ghost>,
     val lane: LaneFit?,
     val detectMs: Long,
+    /** The far tile's band, metres: the map's depth scale, so it is the one the boxes came from. */
+    val rangeM: Float = 55f,
 ) {
     val warnings: List<Warning> get() = tracks.map { it.warning }
     val scene: Scene get() = Scene(tracks, ghosts)
@@ -292,7 +294,7 @@ class ScreenCaptureService : Service() {
             val detectMs = SystemClock.elapsedRealtime() - started
             logRange(speedKmh, crop)
             DetectionBus.latest = Frame(
-                bitmap, scene.tracks, scene.ghosts, lane, detectMs,
+                bitmap, scene.tracks, scene.ghosts, lane, detectMs, crop.distanceM,
             )
             // Two inferences per frame; past 120 ms the far tile runs every other frame instead.
             if (detectMs > DETECT_BUDGET_MS && !farEvery2) {

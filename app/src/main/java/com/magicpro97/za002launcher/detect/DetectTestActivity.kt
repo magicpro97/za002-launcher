@@ -165,7 +165,7 @@ class DetectTestActivity : ComponentActivity() {
             }
             // A distinct still is not the next tick of a camera: the ghost of the previous photo would
             // be drawn at the previous photo's coordinates, over this one. Drop them for the proof.
-            DetectionBus.latest = Frame(bitmap, scene.tracks, emptyList(), lane, detectMs)
+            DetectionBus.latest = Frame(bitmap, scene.tracks, emptyList(), lane, detectMs, farCropFor(speedKmh).distanceM)
             // "pane" = draw in the launcher's own car pane instead of the screen overlay: leave the
             // overlay window off, then bring MainActivity up in this same process (bus survives).
             if (intent.getIntExtra(EXTRA_PANE, 0) != 0) return@Thread
