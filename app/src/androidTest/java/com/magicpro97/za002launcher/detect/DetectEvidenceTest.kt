@@ -20,8 +20,8 @@ class DetectEvidenceTest {
 
     private val cases = listOf(
         Triple("pedestrian.jpg", ObjectClass.PEDESTRIAN, "detect-person.png"),
-        Triple("motorcycle.jpg", ObjectClass.TWO_WHEEL, "detect-2wheel.png"),
-        Triple("car.jpg", ObjectClass.FOUR_WHEEL, "detect-4wheel.png"),
+        Triple("motorcycle.jpg", ObjectClass.MOTORCYCLE, "detect-2wheel.png"),
+        Triple("car.jpg", ObjectClass.CAR, "detect-4wheel.png"),
     )
 
     @Test

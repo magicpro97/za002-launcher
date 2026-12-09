@@ -40,11 +40,32 @@ const val CAPTURE_H = 144
 /** One heartbeat line every this many ms: proves the model runs on real frames, not on a blank bus. */
 const val DETECT_HEARTBEAT_MS = 10_000L
 
-/** The model runs at most 3x a second; the reader feeds faster than the unit can cool. */
-const val DETECT_INTERVAL_MS = 334L
+/** The far tile runs on every Nth analysed frame; the near tile always runs. Default every 2nd. */
+const val FAR_STEP = 2
 
-/** Past this per-frame cost the two far tiles drop to every 2nd frame; the near tile always runs. */
-const val DETECT_BUDGET_MS = 150L
+/**
+ * Frame pacing from the last frame's measured cost: the near tile always runs, the far tile every
+ * [FAR_STEP]th frame, and the next frame waits the cost the last one took plus 50 ms of headroom,
+ * clamped to 120..400 ms so a slow frame cannot starve the pane and a fast one cannot spin the CPU.
+ * Measured costs live in DetectLatencyTest; the clamp is asserted in DetectPacerTest.
+ */
+class DetectPacer {
+
+    /** Gap before the next frame, from the last frame's cost; the 120 ms floor until one is measured. */
+    var intervalMs = detectIntervalMs(0)
+        private set
+
+    /** Feed one analysed frame's cost; the next frame is paced from it. */
+    fun onFrame(ms: Long) {
+        intervalMs = detectIntervalMs(ms)
+    }
+
+    /** The far tile runs on this frame number (0, FAR_STEP, 2 * FAR_STEP, ...). */
+    fun includeFar(frame: Long): Boolean = frame % FAR_STEP == 0L
+}
+
+/** Next wait between frames: the last frame's cost plus 50 ms headroom, clamped to 120..400 ms. */
+fun detectIntervalMs(detectMs: Long): Long = (detectMs + 50L).coerceIn(120L, 400L)
 
 /**
  * Set by [com.magicpro97.za002launcher.MainActivity]: true while the launcher window is the visible
@@ -123,8 +144,8 @@ class ScreenCaptureService : Service() {
     private var stopLogged = false
     private var overlay: View? = null
 
-    /** Set when a frame costs more than [DETECT_BUDGET_MS]: the far tile then runs every 2nd frame. */
-    private var farEvery2 = false
+    /** Per-frame work and the frame gap, both read from the last frame's measured cost. */
+    private val pacer = DetectPacer()
 
     /** Last warn level logged per track id, so a steady object logs once, not 3x a second. */
     private val warned = HashMap<Int, WarnLevel>()
@@ -251,8 +272,8 @@ class ScreenCaptureService : Service() {
         val image = reader.acquireLatestImage() ?: return
         try {
             val now = SystemClock.elapsedRealtime()
-            // 3 fps cap, checked before any pixel work: the reader itself fires at screen rate.
-            if (now - lastDetectMs < DETECT_INTERVAL_MS) return
+            // Frame gap from the last frame's cost: the reader itself fires at screen rate.
+            if (now - lastDetectMs < pacer.intervalMs) return
             if (LauncherWindow.visible) {
                 skipped++
                 if (skipWhy != WHY_LAUNCHER) {
@@ -287,20 +308,17 @@ class ScreenCaptureService : Service() {
             val warnings = detector?.detect(
                 bitmap,
                 crop = crop,
-                includeFar = !(farEvery2 && frames % 2 == 1),
+                includeFar = pacer.includeFar(frames.toLong()),
             ).orEmpty()
             val scene = tracker.update(warnings, now, bitmap.width.toFloat())
             val lane = lanes.update(findLane(luma, bitmap.width, bitmap.height))
             val detectMs = SystemClock.elapsedRealtime() - started
+            pacer.onFrame(detectMs)
+            log("detect ms=$detectMs tiles=${detector?.lastTiles ?: 0}")
             logRange(speedKmh, crop)
             DetectionBus.latest = Frame(
                 bitmap, scene.tracks, scene.ghosts, lane, detectMs, crop.distanceM,
             )
-            // Two inferences per frame; past 120 ms the far tile runs every other frame instead.
-            if (detectMs > DETECT_BUDGET_MS && !farEvery2) {
-                farEvery2 = true
-                log("far every=2")
-            }
             logWarnings(scene, lane)
             frames++
             lastObjs = scene.tracks.size

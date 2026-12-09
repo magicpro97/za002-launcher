@@ -5,10 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import org.tensorflow.lite.Interpreter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.FloatBuffer
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -116,11 +116,14 @@ private fun roi(
  * Three native tiles per frame instead of the whole frame squashed into one square: 1600x720 into 300
  * px shrinks by 0.2, so a 1.5 m car at 50 m became 4 px and SSD never fired. The two far tiles are
  * crops at native resolution (scale 1.0), the near tile is scaled 0.3, and all three result sets are
- * NMS'd together. Three inferences per frame - the far pair drops to every other frame past 150 ms.
+ * NMS'd together. Two inferences on a far frame, one otherwise; the far tile runs every FAR_STEP frames.
  */
 class FrameDetector(
     context: Context,
-    numThreads: Int = 2,
+    // Measured on emulator-5554 (320x144): 4 threads beats 2 on the near tile (44 vs 50 ms) and
+    // near+far (86 vs 94 ms); under FAR_STEP=2 the weighted frame is ~65 vs 72 ms. DetectLatencyTest
+    // holds the whole table. 4 threads matches the 4 big A55 cores.
+    numThreads: Int = 4,
 ) : AutoCloseable {
 
     private val interpreter = Interpreter(
@@ -140,12 +143,33 @@ class FrameDetector(
     private val square = Bitmap.createBitmap(inputWidth, inputHeight, Bitmap.Config.ARGB_8888)
     private val squareCanvas = Canvas(square).apply { drawColor(Color.BLACK) }
     private val pixels = IntArray(inputWidth * inputHeight)
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    /** Tiles the last [detect] call actually ran: 1 near-only, 2 near+far. */
+    var lastTiles = 0
+        private set
+
+    /** SSD300's post-process caps at this many detections; read it off the model, else the TF default. */
+    private val maxDetections: Int = runCatching {
+        interpreter.getOutputTensor(0).shape().let { if (it.size >= 2) it[1] else 10 }
+    }.getOrDefault(10)
+
+    // Pinned post-process outputs: TFLite overwrites these arrays each run instead of reallocating.
+    // ponytail: static shapes (SSD300, max_detections=10). A dynamic-shape model would throw here —
+    // that is the one case to fall back to the empty-map runForMultipleInputsOutputs.
+    private val boxesOut = Array(1) { Array(maxDetections) { FloatArray(4) } }
+    private val classesOut = Array(1) { FloatArray(maxDetections) }
+    private val scoresOut = Array(1) { FloatArray(maxDetections) }
+    private val countOut = FloatArray(1)
+    private val outputs: Map<Int, Any> =
+        mapOf(0 to boxesOut, 1 to classesOut, 2 to scoresOut, 3 to countOut)
 
     /** One frame in, warning rows out. Coordinates are in [frame] pixels. */
     fun detect(frame: Bitmap, crop: FarCrop? = null, includeFar: Boolean = true): List<Warning> {
         val tiles = ArrayList<Roi>(2)
         if (includeFar && crop != null) tiles += farRoi(frame.width, frame.height, crop.widthPx)
         tiles += nearRoi(frame.width, frame.height)
+        lastTiles = tiles.size
         val rows = ArrayList<Warning>(8)
         for (roi in tiles) rows += detectTile(frame, roi)
         return nms(rows)
@@ -154,19 +178,18 @@ class FrameDetector(
     /** Run one tile: crop, letterbox, infer, map every box back into frame pixels. */
     private fun detectTile(frame: Bitmap, roi: Roi): List<Warning> {
         val s = roi.scale(inputWidth)
-        val crop = Bitmap.createBitmap(frame, roi.x, roi.y, roi.w, roi.h)
-        val scaled = Bitmap.createScaledBitmap(
-            crop, (roi.w * s).roundToInt().coerceAtLeast(1), (roi.h * s).roundToInt().coerceAtLeast(1), true,
-        )
-        if (crop !== frame) crop.recycle()
+        // One draw scales the crop straight into the square: no per-tile Bitmap allocation.
+        val dstW = (roi.w * s).roundToInt().coerceAtLeast(1)
+        val dstH = (roi.h * s).roundToInt().coerceAtLeast(1)
+        val dx = (inputWidth - dstW) / 2f
+        val dy = (inputHeight - dstH) / 2f
         squareCanvas.drawColor(Color.BLACK)
         squareCanvas.drawBitmap(
-            scaled,
-            (inputWidth - scaled.width) / 2f,
-            (inputHeight - scaled.height) / 2f,
-            Paint(Paint.FILTER_BITMAP_FLAG),
+            frame,
+            android.graphics.Rect(roi.x, roi.y, roi.x + roi.w, roi.y + roi.h),
+            RectF(dx, dy, dx + dstW, dy + dstH),
+            paint,
         )
-        if (scaled !== crop) scaled.recycle()
         square.getPixels(pixels, 0, inputWidth, 0, 0, inputWidth, inputHeight)
         inputBuffer.rewind()
         for (pixel in pixels) {
@@ -176,24 +199,21 @@ class FrameDetector(
         }
         inputBuffer.rewind()
 
-        // No output map: TFLite allocates the post-process tensors itself, so their runtime shapes
-        // never have to be pre-sized and reading them back cannot desync a reused buffer.
-        interpreter.runForMultipleInputsOutputs(arrayOf<Any>(inputBuffer), HashMap<Int, Any>())
-        val boxes = floats(0)
-        val classIds = floats(1)
-        val scores = floats(2)
-        val count = floats(3).get(0).roundToInt().coerceIn(0, boxes.capacity() / 4)
+        // Pinned outputs: TFLite overwrites these arrays, it does not reallocate them per run.
+        interpreter.runForMultipleInputsOutputs(arrayOf<Any>(inputBuffer), outputs)
+        val count = countOut[0].roundToInt().coerceIn(0, maxDetections)
 
         val out = ArrayList<Warning>(count)
         for (i in 0 until count) {
-            val confidence = scores.get(i)
+            val confidence = scoresOut[0][i]
             if (confidence < roi.threshold) continue
-            val objectClass = ObjectClass.COCO_INDEX[classIds.get(i).roundToInt()] ?: continue
+            val objectClass = ObjectClass.COCO_INDEX[classesOut[0][i].roundToInt()] ?: continue
+            val raw = boxesOut[0][i]
             val box = floatArrayOf(
-                boxes.get(i * 4).coerceIn(0f, 1f),
-                boxes.get(i * 4 + 1).coerceIn(0f, 1f),
-                boxes.get(i * 4 + 2).coerceIn(0f, 1f),
-                boxes.get(i * 4 + 3).coerceIn(0f, 1f),
+                raw[0].coerceIn(0f, 1f),
+                raw[1].coerceIn(0f, 1f),
+                raw[2].coerceIn(0f, 1f),
+                raw[3].coerceIn(0f, 1f),
             )
             val rect = roi.toFrame(box, inputWidth, frame.width, frame.height)
             // The distance wants the box height in FRAME pixels at the full 1600-px width.
@@ -223,11 +243,6 @@ class FrameDetector(
         val real = channel / 255f * 2f - 1f
         return (real / inputScale + inputZeroPoint).roundToInt().coerceIn(0, 255).toByte()
     }
-
-    private fun floats(index: Int): FloatBuffer =
-        interpreter.getOutputTensor(index).asReadOnlyBuffer()
-            .order(ByteOrder.nativeOrder())
-            .asFloatBuffer()
 
     /** Direct copy: mmap from a closed AssetFileDescriptor faults inside the TFLite JNI. */
     private fun loadModel(context: Context): ByteBuffer =
