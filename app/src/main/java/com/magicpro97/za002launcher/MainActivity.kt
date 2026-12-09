@@ -343,6 +343,9 @@ class MainActivity : AppCompatActivity() {
     /** True while a pane this launcher started is still up; the home sends `stop` when it is not. */
     private var paneUp = false
 
+    /** Screen-px rect of the freeform window the pane opened in; null until one is launched. */
+    private var paneRect: Rect? = null
+
     private val carSignals by lazy { CarSignals(this, appLog::writeProbe) }
 
     /** The platform's theme qualifier, resolved once per activity: light is a real light surface. */
@@ -526,10 +529,15 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         applyStatusBar()
-        // The home is in front with no pane up: tell the vendor window service freeform is over.
-        if (!paneUp) vendorFreeform("stop")
-        // The detector must never read this window: its centre pane is a still VF3 drawing, and the
-        // model reported that drawing as "Xe 4 bánh ~5 m" on every frame.
+        // The home is in front with no pane up: tell the vendor window service freeform is over,
+        // and take back the pane rect the detector masks to (there is no real app window on screen).
+        if (!paneUp) {
+            vendorFreeform("stop")
+            LauncherWindow.appPane = null
+        }
+        // The detector must never read this window's own drawing: its centre pane is a still VF3,
+        // and the model reported that drawing as "Xe 4 bánh ~5 m" on every frame. It reads the app
+        // pane's pixels instead, with everything else masked; no pane, no frame.
         LauncherWindow.visible = true
         // The 360 warning needs screen capture; nothing else on the car can grant it, so the one
         // consent dialog is asked on the first resume of this process and reused afterwards.
@@ -582,8 +590,15 @@ class MainActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         columnTaken = !hasFocus
-        // Focus back on the home means the pane closed; a later resume then says `stop`.
-        if (hasFocus) paneUp = false
+        // Focus back on the home means the pane closed; a later resume then says `stop`, and the
+        // detector goes back to skipping this window instead of masking a pane that is gone.
+        if (hasFocus) {
+            paneUp = false
+            LauncherWindow.appPane = null
+        } else if (paneUp) {
+            // Our freeform window took focus: it is the only real content under the capture.
+            paneRect?.let { LauncherWindow.appPane = Rect(it) }
+        }
         if (hasFocus) applyStatusBar()
     }
 
@@ -1727,6 +1742,9 @@ class MainActivity : AppCompatActivity() {
         if (startOpen(component, from, bounds, pane = true) != "ok") return false
         vendorFreeform("move")
         paneUp = true
+        paneRect = bounds
+        // A second pane while another already holds focus never fires a focus change: record it here.
+        if (!hasWindowFocus()) LauncherWindow.appPane = Rect(bounds)
         return true
     }
 

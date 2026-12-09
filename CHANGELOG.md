@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The detector runs while the launcher is visible, when a real app window is on screen, and the
+  launcher's own drawing is masked out of every frame.** The gate in `ScreenCaptureService.onFrame`
+  skipped every frame while the launcher was visible, which killed detection for the whole
+  freeform-pane layout. `LauncherWindow.appPane` (set by `MainActivity.startPane` /
+  `onWindowFocusChanged`) now carries the screen-px rect of the freeform window that took focus;
+  with it the service captures, paints everything outside that rect black
+  (`launcherMaskBands`, mirror px, edges rounded inwards) and runs the same tiles/thresholds, logging
+  `detect mask pane=… bands=…`. No pane → the old skip line and null bus; a full-screen app still
+  leaves the launcher paused, which is the unchanged path. `LauncherMaskTest` pins the mapping.
 - **Frames are paced by their own measured cost, and the far tile runs every 2nd frame — 3.0 → 8.1 fps
   on the emulator, 68 → 52 ms of work per frame.** The fixed `DETECT_INTERVAL_MS = 334` cap made
   every box up to a third of a second stale, and both tiles ran on every frame although the far band

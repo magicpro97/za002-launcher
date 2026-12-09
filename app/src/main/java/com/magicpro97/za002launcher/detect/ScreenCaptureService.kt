@@ -8,7 +8,11 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
@@ -71,9 +75,16 @@ fun detectIntervalMs(detectMs: Long): Long = (detectMs + 50L).coerceIn(120L, 400
  * Set by [com.magicpro97.za002launcher.MainActivity]: true while the launcher window is the visible
  * one. Its centre pane draws a still VF3, and a detector pointed at that drawing answers "Xe 4 bánh
  * ~5 m" forever - the bug the owner reported from the car.
+ *
+ * [appPane] is the freeform window an app opened in (screen px), set when that window took focus and
+ * cleared when the launcher gets it back. The service reads it as "a real app is on screen": with a
+ * rect it captures and masks everything outside that rect, without one it skips as before.
  */
 object LauncherWindow {
     @Volatile var visible = false
+
+    /** The app window on top of this launcher, screen px; null when no real app window is up. */
+    @Volatile var appPane: Rect? = null
 }
 
 /**
@@ -189,6 +200,9 @@ class ScreenCaptureService : Service() {
     private var skipWhy: String? = null
     private var gray = IntArray(0)
 
+    /** Last `detect mask ...` line, so a steady pane logs its shape once, not 3x a second. */
+    private var lastMaskLine: String? = null
+
     override fun onCreate() {
         super.onCreate()
         thread = HandlerThread("detect").also { it.start() }
@@ -274,7 +288,9 @@ class ScreenCaptureService : Service() {
             val now = SystemClock.elapsedRealtime()
             // Frame gap from the last frame's cost: the reader itself fires at screen rate.
             if (now - lastDetectMs < pacer.intervalMs) return
-            if (LauncherWindow.visible) {
+            // A real app window on screen is the only frame worth reading; the launcher alone is not.
+            val pane = LauncherWindow.appPane
+            if (LauncherWindow.visible && pane == null) {
                 skipped++
                 if (skipWhy != WHY_LAUNCHER) {
                     skipWhy = WHY_LAUNCHER
@@ -286,6 +302,8 @@ class ScreenCaptureService : Service() {
                 return
             }
             val bitmap = image.toBitmap()
+            // The pane is the only real content under the mirror; its launcher chrome goes black.
+            if (pane != null) maskLauncher(pane, bitmap)
             val luma = luma(bitmap)
             val signature = signature(luma, bitmap.width, bitmap.height)
             if (signature == lastSignature) {
@@ -337,9 +355,51 @@ class ScreenCaptureService : Service() {
     private fun Image.toBitmap(): Bitmap {
         val plane = planes[0]
         val rowStridePx = plane.rowStride / plane.pixelStride
+        if (rowStridePx == width) {
+            // Mutable: the launcher mask and any later paint draw straight into these pixels.
+            val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            out.copyPixelsFromBuffer(plane.buffer)
+            return out
+        }
+        // Row padding: the buffer's rows are wider than the mirror, so it is cropped by a draw.
         val padded = Bitmap.createBitmap(rowStridePx, height, Bitmap.Config.ARGB_8888)
         padded.copyPixelsFromBuffer(plane.buffer)
-        return if (rowStridePx == width) padded else Bitmap.createBitmap(padded, 0, 0, width, height)
+        val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        Canvas(out).drawBitmap(padded, 0f, 0f, null)
+        padded.recycle()
+        return out
+    }
+
+    /**
+     * Paint the launcher's own pixels black, so only the app pane under the mirror reaches the model.
+     * The bands come from [launcherMaskBands] (screen px in, mirror px out); one line per rect says
+     * which shape was analysed, so the probe shows a masked frame from a skipped one at a glance.
+     */
+    private fun maskLauncher(pane: Rect, bitmap: Bitmap) {
+        val metrics = resources.displayMetrics
+        val bands = launcherMaskBands(
+            intArrayOf(pane.left, pane.top, pane.right, pane.bottom),
+            metrics.widthPixels, metrics.heightPixels, bitmap.width, bitmap.height,
+        )
+        val canvas = Canvas(bitmap)
+        val black = Paint().apply { color = Color.BLACK }
+        var i = 0
+        while (i < bands.size) {
+            canvas.drawRect(
+                bands[i].toFloat(), bands[i + 1].toFloat(),
+                bands[i + 2].toFloat(), bands[i + 3].toFloat(), black,
+            )
+            i += 4
+        }
+        val shapes = (bands.indices step 4).joinToString(" ") { j ->
+            "${bands[j]},${bands[j + 1]},${bands[j + 2]},${bands[j + 3]}"
+        }
+        val line = "detect mask pane=${pane.left},${pane.top},${pane.right},${pane.bottom} " +
+            "bands=$shapes"
+        if (line != lastMaskLine) {
+            lastMaskLine = line
+            log(line)
+        }
     }
 
     /** 8-bit luma in the reused buffer: lane detection and the frozen-frame hash share one pass. */
