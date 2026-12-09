@@ -1,0 +1,40 @@
+VIEC 9 — bỏ chữ trong overlay nổi
+
+Vì sao: chữ trên kính khi đang lái làm mất tập trung. Pane xe (VIEC 8) đã bỏ chip; overlay nổi
+(OverlayWindow -> OverlayRenderer.draw, dùng cả trên camera thật lẫn DetectTestActivity) thì chưa.
+
+Đã bỏ
+- Chip "<badge> · <label>" (ảnh cũ còn "Ô tô con 5 m", "ĐIỂM MÙ", "VA CHẠM") và khung nền chữ.
+- Khối chữ "LỆCH LÀN <offset>" ở drawLane.
+- Biến cục bộ textSize, import android.graphics.Color. Không còn drawText nào trong app/src/main.
+
+Còn phân biệt được bằng hình + màu, không đổi thang màu WarnLevel
+- Điểm mù: viền dày gấp đôi (stroke x2).
+- Va chạm: viền dày gấp đôi + vòng tròn đồng tâm bên trong hộp (bán kính
+  0.28 * min(w,h)).
+- Làn: 2 thanh mảu WHITE giữ / YELLOW lệch / RED đè vạch qua colorFor(LaneLevel); đường giữa
+  mờ alpha 90 giữ lại để độ lệch đọc được bằng hình.
+- API công khai giữ nguyên: draw(canvas, warnings, w, h), draw(canvas, scene, lane, w, h),
+  colorFor(WarnLevel), colorFor(LaneLevel) — MainActivity vẫn dùng colorFor.
+
+Bằng chứng trên emulator 1600x720 (overlay thật vẽ, không vẽ tay)
+- detect-proof/ui3-overlay-near.png, 1634755 byte — log detect-proof/logs/ui3-near.log:
+  detect frames=2 objs=3 ids=6; warn level=RED badge="VA CHẠM" label="Ô tô con 5 m" dist=5.1
+  ttc=0.62 -> hộp đỏ viền dày + vòng tròn đồng tâm, không chip.
+- detect-proof/ui3-overlay-lane.png, 1994862 byte — log detect-proof/logs/ui3-lane.log:
+  lane=level=ORANGE off=0.48 rows=48 -> 2 thanh đỏ + đường giữa mờ, không chữ.
+
+Kiểm chứng
+- ./gradlew testDebugUnitTest -> 121 test, 0 fail, 0 skip (không test nào phủ hành vi chữ;
+  số test không đổi vì chỉ đổi cách vẽ).
+- grep -rn "LECH LAN" app/src/main -> không còn kết quả (cả dạng có dấu "LỆCH LÀN").
+- classes.dex trong APK release: "LỆCH LÀN" 0 lần (bản 3358f22 trước đó 1 lần). "ĐIỂM MÙ" /
+  "VA CHẠM" vẫn còn 1 lần mỗi chuỗi vì chúng là dữ liệu (Warning.badge, dùng cho cờ danger của
+  bản đồ và dòng log), không được vẽ ra màn hình nữa.
+
+Commit / APK
+- Code + bằng chứng: 245e0ed trên nhánh integration.
+- ./gradlew assembleRelease -PabiFilters=arm64-v8a
+  za002-launcher-245e0ed-notext-arm64-release-debugsigned.apk
+  9819445 byte
+  sha256 ff202753b0fdc6ff7bdb808bb236ab5aeeaae25a20b8385026344e4f3ad53905
