@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Frames are paced by their own measured cost, and the far tile runs every 2nd frame — 3.0 → 8.1 fps
+  on the emulator, 68 → 52 ms of work per frame.** The fixed `DETECT_INTERVAL_MS = 334` cap made
+  every box up to a third of a second stale, and both tiles ran on every frame although the far band
+  moves ~5 m per far frame. `DetectPacer` waits `detectMs + 50` clamped to 120..400 ms and `FAR_STEP=2`
+  halves the two-tile spend (near tile always runs); the per-tile `Bitmap` and the per-run output-tensor
+  allocation are gone. Every frame logs `detect ms=.. tiles=.. far=..`. Method, raw medians and the
+  still-unverified car risks: `docs/detect-latency.md`.
 - **The 360 warning layer now sees out to the legal safe distance for the current speed, has three
   warnings, and draws a third of its old size.** (1) The detector fed the whole 1600x720 frame through
   one square, shrinking by 0.2: a 1.5 m car at 50 m is 20 px on the frame but 4 px in the model, far
