@@ -3,7 +3,9 @@ package com.magicpro97.za002launcher.detect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
 /** The top-down map is geometry, so it is pinned here instead of by eye on a screenshot. */
 class DetectMapTest {
@@ -87,6 +89,9 @@ class DetectMapTest {
         assertEquals(p.centreX - 1.75f * 190f / 35f, m.leftBottom, 0.001f)
         assertEquals(p.centreX + 1.75f * 190f / 35f, m.rightBottom, 0.001f)
         assertEquals(LaneLevel.GREEN, m.level)
+        // The far end narrows toward the centre line: the pane reads as a road, not two rails.
+        assertTrue(abs(m.leftTop - p.centreX) < abs(m.leftBottom - p.centreX))
+        assertTrue(abs(m.rightTop - p.centreX) < abs(m.rightBottom - p.centreX))
 
         // Same lane, centre moved right by a quarter of the half frame: both bars move with it.
         val drift = centred.copy(offset = 0.25f)

@@ -45,6 +45,12 @@ const val LANE_HALF_M = 1.75f
 /** Below this a far silhouette is a dot nobody can place; the floor keeps it visible. */
 const val MIN_BLOB_PX = 5f
 
+/** Lane width at the far edge, as a fraction of its width at the bumper: the road's perspective. */
+const val LANE_TOP_TAPER = 0.55f
+
+/** Far silhouettes shrink to this fraction of their real size: near big, far small. */
+const val BLOB_FAR_SCALE = 0.55f
+
 /** One detected object already projected onto the map, ready to draw. */
 data class MapBlob(
     val objectClass: ObjectClass,
@@ -110,5 +116,8 @@ fun mapLane(fit: LaneFit, panel: MapPanel): MapLane? {
     val centreM = fit.offset * (MAP_FRAME_W / 2f) * (2f * LANE_HALF_M / laneWidthPx)
     val leftX = panel.centreX + (centreM - LANE_HALF_M) * pxPerM
     val rightX = panel.centreX + (centreM + LANE_HALF_M) * pxPerM
-    return MapLane(leftX, leftX, rightX, rightX, fit.level)
+    // The far end narrows toward the panel's centre line: one road going away, not two rails.
+    val leftTop = panel.centreX + (centreM - LANE_HALF_M * LANE_TOP_TAPER) * pxPerM
+    val rightTop = panel.centreX + (centreM + LANE_HALF_M * LANE_TOP_TAPER) * pxPerM
+    return MapLane(leftX, leftTop, rightX, rightTop, fit.level)
 }

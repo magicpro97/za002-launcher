@@ -106,14 +106,18 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import com.magicpro97.za002launcher.detect.BLOB_FAR_SCALE
 import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.detect.Frame
+import com.magicpro97.za002launcher.detect.LANE_TOP_TAPER
 import com.magicpro97.za002launcher.detect.LaneLevel
 import com.magicpro97.za002launcher.detect.LauncherWindow
+import com.magicpro97.za002launcher.detect.MIN_BLOB_PX
 import com.magicpro97.za002launcher.detect.MapBlob
 import com.magicpro97.za002launcher.detect.MapPanel
 import com.magicpro97.za002launcher.detect.ObjectClass
 import com.magicpro97.za002launcher.detect.OverlayRenderer
+import com.magicpro97.za002launcher.detect.WarnLevel
 import com.magicpro97.za002launcher.detect.legalSafeM
 import com.magicpro97.za002launcher.detect.mapBlob
 import com.magicpro97.za002launcher.detect.mapLane
@@ -2572,15 +2576,42 @@ private const val EGO_BOTTOM = 366f
 private const val EGO_LIFT_DP = -12
 
 /**
- * The map: the detected lane's two bars, then one silhouette per object at its measured place.
+ * The map: the detected lane's two bands, then one silhouette per object at its measured place.
  * No text at all — position, size, shape and colour are the whole message.
  */
 private fun DrawScope.detectMap(frame: Frame?, panel: MapPanel) {
     val lane = frame?.lane?.let { mapLane(it, panel) }
     if (lane != null) {
         val ink = Color(OverlayRenderer.colorFor(lane.level))
-        drawLine(ink, Offset(lane.leftBottom, panel.bottom), Offset(lane.leftTop, panel.top), 3f)
-        drawLine(ink, Offset(lane.rightBottom, panel.bottom), Offset(lane.rightTop, panel.top), 3f)
+        // A band, not a rule: filled and fading toward the far edge, so the pane reads as a road
+        // going away instead of two rails lying flat.
+        // At 320 px wide a metre is ~5 px, so the stripe needs its own floor to read at all.
+        val band = (0.6f * panel.pxPerM).coerceAtLeast(3f)
+        val steps = 6
+        for (step in 0 until steps) {
+            val t0 = step / steps.toFloat()
+            val t1 = (step + 1) / steps.toFloat()
+            val near = t0
+            val a = OverlayRenderer.LANE_BAND_ALPHA_FAR +
+                (OverlayRenderer.LANE_BAND_ALPHA_NEAR - OverlayRenderer.LANE_BAND_ALPHA_FAR) * near
+            val tone = ink.copy(alpha = (a / 255f).coerceIn(0f, 1f))
+            val y0 = panel.bottom - panel.h * t0
+            val y1 = panel.bottom - panel.h * t1
+            val half0 = band * (1f - (1f - LANE_TOP_TAPER) * t0) / 2f
+            val half1 = band * (1f - (1f - LANE_TOP_TAPER) * t1) / 2f
+            for ((bottomX, topX) in listOf(lane.leftBottom to lane.leftTop, lane.rightBottom to lane.rightTop)) {
+                val x0 = bottomX + (topX - bottomX) * t0
+                val x1 = bottomX + (topX - bottomX) * t1
+                val quad = Path().apply {
+                    moveTo(x0 - half0, y0)
+                    lineTo(x1 - half1, y1)
+                    lineTo(x1 + half1, y1)
+                    lineTo(x0 + half0, y0)
+                    close()
+                }
+                drawPath(quad, tone)
+            }
+        }
         // Drift is also a frame around the map, in the same colour: no chip carries it any more.
         if (lane.level != LaneLevel.GREEN) {
             drawRoundRect(
@@ -2591,34 +2622,48 @@ private fun DrawScope.detectMap(frame: Frame?, panel: MapPanel) {
     }
     for (t in frame?.tracks.orEmpty()) {
         val blob = mapBlob(t.warning, panel) ?: continue
-        drawBlob(blob)
+        // 0 at the far edge, 1 on the ego's own row: the depth cue for the silhouette's scale.
+        drawBlob(blob, ((panel.bottom - blob.cy) / panel.h).coerceIn(0f, 1f))
     }
 }
 
-/** One silhouette seen from above: shape carries the class, colour carries the warning level. */
-private fun DrawScope.drawBlob(b: MapBlob) {
+/**
+ * One silhouette seen from above: shape carries the class, colour carries the warning level, and
+ * the depth cue shrinks it with distance so the pane reads like a road, not a spreadsheet.
+ */
+private fun DrawScope.drawBlob(b: MapBlob, near: Float) {
     val ink = Color(OverlayRenderer.colorFor(b.level))
-    val topLeft = Offset(b.cx - b.w / 2f, b.cy - b.h / 2f)
+    val scale = BLOB_FAR_SCALE + (1f - BLOB_FAR_SCALE) * near
+    val w = (b.w * scale).coerceAtLeast(MIN_BLOB_PX / 2f)
+    val h = (b.h * scale).coerceAtLeast(MIN_BLOB_PX / 2f)
+    val body = ink.copy(alpha = (OverlayRenderer.BODY_ALPHA / 255f).coerceIn(0f, 1f))
+    val edge = if (b.level == WarnLevel.RED) 2.5f else 1.5f
+    val topLeft = Offset(b.cx - w / 2f, b.cy - h / 2f)
     when (b.objectClass) {
         // Shoulders first, head on top: the only class wider than it is long.
         ObjectClass.PEDESTRIAN -> {
-            drawOval(ink, Offset(b.cx - b.w, b.cy - b.h * 0.25f), Size(b.w * 2f, b.h * 0.8f))
-            drawCircle(ink, b.w / 2f, Offset(b.cx, b.cy))
+            drawOval(body, Offset(b.cx - w, b.cy - h * 0.25f), Size(w * 2f, h * 0.8f))
+            drawOval(ink, Offset(b.cx - w, b.cy - h * 0.25f), Size(w * 2f, h * 0.8f), style = Stroke(edge))
+            drawCircle(ink, w / 2f, Offset(b.cx, b.cy))
         }
-        ObjectClass.MOTORCYCLE -> drawRoundRect(ink, topLeft, Size(b.w, b.h), CornerRadius(b.w / 2f))
-        ObjectClass.CAR -> drawRoundRect(ink, topLeft, Size(b.w, b.h), CornerRadius(b.w * 0.3f))
+        ObjectClass.MOTORCYCLE -> {
+            drawRoundRect(body, topLeft, Size(w, h), CornerRadius(w / 2f))
+            drawRoundRect(ink, topLeft, Size(w, h), CornerRadius(w / 2f), style = Stroke(edge))
+        }
+        ObjectClass.CAR -> {
+            drawRoundRect(body, topLeft, Size(w, h), CornerRadius(w * 0.3f))
+            drawRoundRect(ink, topLeft, Size(w, h), CornerRadius(w * 0.3f), style = Stroke(edge))
+        }
         // Truck: a narrower cab at the front (up), so the outline reads long, not round.
         ObjectClass.TRUCK -> {
-            drawRoundRect(
-                ink, Offset(topLeft.x, topLeft.y + b.h * 0.28f), Size(b.w, b.h * 0.72f),
-                CornerRadius(b.w * 0.15f),
-            )
-            drawRect(ink, Offset(b.cx - b.w * 0.42f, topLeft.y), Size(b.w * 0.84f, b.h * 0.3f))
+            drawRoundRect(body, topLeft, Size(w, h), CornerRadius(w * 0.15f))
+            drawRoundRect(ink, topLeft, Size(w, h), CornerRadius(w * 0.15f), style = Stroke(edge))
+            drawRect(body, Offset(b.cx - w * 0.42f, topLeft.y), Size(w * 0.84f, h * 0.3f))
         }
     }
     // Danger (collision or blind spot) is a ring around it, never a label.
     if (b.danger) {
-        drawCircle(ink, maxOf(b.w, b.h) / 2f + 5f, Offset(b.cx, b.cy), style = Stroke(2.5f))
+        drawCircle(ink, maxOf(w, h) / 2f + 5f, Offset(b.cx, b.cy), style = Stroke(2.5f))
     }
 }
 
