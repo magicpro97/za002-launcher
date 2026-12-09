@@ -168,7 +168,11 @@ private class Weather(
  * What one fetch left the card with: the reading, a cache age, and whether the ROM denies this uid
  * a socket at all. `offline` is the only case where the card says so instead of just keeping cache.
  */
-private class WeatherFetch(val weather: Weather?, val offline: Boolean = false)
+private class WeatherFetch(
+    val weather: Weather?,
+    val offline: Boolean = false,
+    val restart: Boolean = false,
+)
 
 /** One month of the calendar card: title, the cells (nulls lead in) and today. */
 private class MonthCard(val title: String, val cells: List<LocalDate?>, val today: LocalDate)
@@ -459,11 +463,16 @@ class MainActivity : AppCompatActivity() {
                 if (!coarse) askFix.launch(LOCATION_PERMISSIONS)
                 while (true) {
                     val out = withContext(Dispatchers.IO) { fetchWeather(appLog::writeProbe) }
-                    value = out.weather ?: if (out.offline) OFFLINE_CARD else value
+                    value = out.weather ?: when {
+                        out.restart -> RESTART_CARD
+                        out.offline -> OFFLINE_CARD
+                        else -> value
+                    }
                     // A ROM that denies this uid a socket is not retried as if it were a network
                     // blip: the card says offline and the next try is a full refresh away.
                     delay(
                         when {
+                            out.restart -> REFRESH_MS
                             out.offline -> REFRESH_MS
                             out.weather == null -> RETRY_MS
                             else -> REFRESH_MS
@@ -3150,15 +3159,21 @@ private suspend fun Context.fetchWeather(probe: (String) -> Unit): WeatherFetch 
         probe(weatherFailLine(e, url))
         when (weatherError(e)) {
             WeatherError.EPERM -> {
+                // A process that never got gid 3003 is refused every socket the same way, and the gid
+                // is only assigned at process start: the honest state is "restart the app", not
+                // "offline", and no retry can change it. Read once, use for both the log and the state.
+                val noGid = !aidInet()
                 // One line per 15-minute chunk: 29 identical lines per refresh is what this fixes.
                 val chunk = logChunkName(java.time.Instant.now())
                 if (lastEpermChunk != chunk) {
                     lastEpermChunk = chunk
-                    probe(weatherOfflineLine(android.os.Process.myUid()))
-                    weatherTransports(probe)
-                    probe(netInfo())
+                    probe(weatherOfflineLine(android.os.Process.myUid(), noGid))
+                    if (!noGid) {
+                        weatherTransports(probe)
+                        probe(netInfo())
+                    }
                 }
-                WeatherFetch(null, offline = true)
+                WeatherFetch(null, offline = !noGid, restart = noGid)
             }
             WeatherError.NETWORK, WeatherError.OTHER -> {
                 probe(weatherViaFailLine("direct", e))
@@ -3174,6 +3189,13 @@ private suspend fun Context.fetchWeather(probe: (String) -> Unit): WeatherFetch 
  * state in the sky line. It is never mistaken for a reading because every metric stays empty.
  */
 private val OFFLINE_CARD = Weather("", "Ngoại tuyến", "", "", "")
+
+/**
+ * The card when the process never got gid AID_INET: every socket is refused until the app starts
+ * again, so the state says so instead of pretending the car is out of coverage. The gid is copied at
+ * process fork, so nothing inside this process can change it; the card waits for the next launch.
+ */
+private val RESTART_CARD = Weather("", "Cần khởi động lại app", "", "", "")
 
 /** The last good reading and its age, so a failed fetch keeps numbers instead of going blank. */
 private fun Context.cachedWeather(): Weather? {

@@ -155,18 +155,71 @@ class CarProbeTest {
 
     @Test
     fun netDiagSaysWhoDeniedTheSocket() {
+        val eperm = "fail:SocketException: socket failed: EPERM (Operation not permitted)"
         assertEquals(
-            "netdiag uid=10123 inet=denied net=none dns=ok " +
-                "tcp=fail:SocketException: socket failed: EPERM (Operation not permitted)",
+            "netdiag uid=10123 inet=denied aid_inet=no net=no_aid_inet groups=1000 1007 1015 " +
+                "dns=ok tcp=$eperm",
+            netDiagLine(10123, false, netLabel("none", false, eperm), "1000 1007 1015", false, "ok", eperm),
+        )
+        // Granted permission, held gid, TCP ok: the transport stands and nothing is called a firewall.
+        assertEquals(
+            "netdiag uid=10123 inet=granted aid_inet=yes net=wifi " +
+                "groups=3003 9997 dns=fail:UnknownHostException: api.open-meteo.com tcp=ok",
             netDiagLine(
-                10123, false, "none", "ok",
-                "fail:SocketException: socket failed: EPERM (Operation not permitted)",
+                10123, true, netLabel("wifi", true, "ok"), "3003 9997", true,
+                "fail:UnknownHostException: api.open-meteo.com", "ok",
             ),
         )
+    }
+
+    @Test
+    fun theProcessGroupListDecidesTheNetworkVerdict() {
+        // /proc/<pid>/status: the Groups: line is the supplementary gid list, whitespace separated.
+        val status = "Name:\tcom.magicpro97.za002launcher\nGroups:\t3003 9997 2000\n"
+        assertEquals("3003 9997 2000", parseGroups(status))
+        assertTrue(hasAidInet(parseGroups(status)))
+        // No INTERNET gid: the process was forked before the permission existed, so every socket is EPERM.
+        assertEquals("1000 1015", parseGroups("Name:\tx\nGroups:\t1000 1015\n"))
+        assertFalse(hasAidInet(parseGroups("Name:\tx\nGroups:\t1000 1015\n")))
+        // 3003 inside a longer number is not the gid.
+        assertFalse(hasAidInet("13003 300"))
+        assertFalse(hasAidInet(null))
+        assertEquals(null, parseGroups("Name:\tx\n"))
+    }
+
+    @Test
+    fun theNetLabelTellsTheGapFromTheFirewallAndTheTransport() {
+        // Missing gid wins over everything: no socket was ever opened.
+        assertEquals("no_aid_inet", netLabel("wifi", false, "fail:SocketException: socket failed: EPERM"))
+        // The gid is held and the connect is still refused: the ROM's own filter.
+        assertEquals("rom_firewall", netLabel("wifi", true, "fail:SocketException: socket failed: EPERM"))
+        // The gid is held and the connect worked: the real transport stands.
+        assertEquals("wifi", netLabel("wifi", true, "ok"))
+        assertEquals("mobile", netLabel("mobile", true, "fail:UnknownHostException: api.open-meteo.com"))
+        assertEquals("no_aid_inet", netLabel("wifi", false, "ok"))
+    }
+
+    @Test
+    fun aMismatchedVendorBinderIsSkippedInsteadOfCalled() {
+        // The crash this fixes: the binder answered as another interface and registerDataCallBack threw.
         assertEquals(
-            "netdiag uid=10123 inet=granted net=wifi dns=fail:UnknownHostException: api.open-meteo.com tcp=ok",
-            netDiagLine(10123, true, "wifi", "fail:UnknownHostException: api.open-meteo.com", "ok"),
+            "binder iface=com.hcn.autocan.aidl.IAirCtrlServices " +
+                "expected=com.hcn.autocan.aidl.ICustomDataServices mismatch",
+            binderIfaceLine(AIR_IFACE, DATA_IFACE),
         )
+        var line: String? = null
+        // A refused call is logged and swallowed: nothing escapes onServiceConnected's thread.
+        binderCall("registerDataCallBack", { line = it }) {
+            throw SecurityException("Binder invocation to an incorrect interface")
+        }
+        assertEquals(
+            "binder call registerDataCallBack err=java.lang.SecurityException: " +
+                "Binder invocation to an incorrect interface",
+            line,
+        )
+        var passed = false
+        binderCall("getBattery", { }) { passed = true }
+        assertTrue(passed)
     }
 
     @Test
@@ -276,6 +329,8 @@ class CarProbeTest {
     @Test
     fun theOfflineLineNamesTheUidAndTheTransportsSayWhichFailed() {
         assertEquals("weather net=eperm uid=10123", weatherOfflineLine(10123))
+        // The gid gap is its own state: no transport is at fault, a restart is what fixes it.
+        assertEquals("weather net=no_aid_inet uid=10123", weatherOfflineLine(10123, noGid = true))
         assertEquals(
             "weather transport tcp443=fail:SocketException: socket failed: EPERM " +
                 "tcp80=fail:SocketException: socket failed: EPERM " +

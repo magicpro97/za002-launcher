@@ -18,7 +18,6 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Process
-import android.os.RemoteException
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
@@ -105,13 +104,91 @@ internal fun appHttpLine(status: Int, latencyMs: Long): String =
     "app http status=$status latencyMs=$latencyMs"
 
 /**
- * The app's own network standing: its uid, whether the INTERNET permission is granted to it, the
- * active transport, one DNS lookup and one TCP connect. `inet=denied` means the kernel kept the uid
- * out of AID_INET (Android paranoid network); `inet=granted` with a failed tcp means a firewall or
- * SELinux, not this code.
+ * The kernel gid Android adds to a process whose package holds `INTERNET`. `checkPermission=granted`
+ * and "has gid 3003" are two different facts: the gid is copied from the package config at fork time,
+ * so a uid the platform granted the permission after the process started has no such gid and every
+ * `socket()` comes back EPERM. That is the unit's own case, and only a process restart re-reads it.
  */
-internal fun netDiagLine(uid: Int, inet: Boolean, net: String, dns: String, tcp: String): String =
-    "netdiag uid=$uid inet=${if (inet) "granted" else "denied"} net=$net dns=$dns tcp=$tcp"
+internal const val AID_INET = 3003
+
+/** The `Groups:` value of /proc/<pid>/status, or null when the file has no such line. */
+internal fun parseGroups(status: String?): String? = status.orEmpty().lineSequence()
+    .firstOrNull { it.startsWith("Groups:") }
+    ?.removePrefix("Groups:")
+    ?.trim()
+
+/** True when the process's supplementary groups include [AID_INET]. */
+internal fun hasAidInet(groups: String?): Boolean =
+    groups.orEmpty().split(Regex("\\s+")).any { it == AID_INET.toString() }
+
+/**
+ * What the `net=` field says. No [AID_INET] gid beats everything else: the socket is refused before
+ * any transport is consulted. With the gid, an EPERM on a plain TCP connect is the ROM's own filter;
+ * any other failure is an ordinary network error and the real transport stands.
+ */
+internal fun netLabel(transport: String, aidInet: Boolean, tcp: String): String = when {
+    !aidInet -> "no_aid_inet"
+    tcp.lowercase().contains("eperm") -> "rom_firewall"
+    else -> transport
+}
+
+/** The app's own gid check, read off /proc/self/status; a missing file reads as no gid (safe side). */
+internal fun aidInet(): Boolean = hasAidInet(
+    runCatching { java.io.File("/proc/self/status").readText() }.getOrNull().let(::parseGroups),
+)
+
+/**
+ * The app's own network standing: its uid, whether the INTERNET permission is granted to it, whether
+ * the process holds gid [AID_INET], the `net=` verdict ([netLabel]), its raw group list, one DNS
+ * lookup and one TCP connect. `inet=denied` is the permission; `aid_inet=no` under a granted
+ * permission is the process/gid mismatch and is what `net=no_aid_inet` reports.
+ */
+internal fun netDiagLine(
+    uid: Int,
+    inet: Boolean,
+    net: String,
+    groups: String,
+    aidInet: Boolean,
+    dns: String,
+    tcp: String,
+): String =
+    "netdiag uid=$uid inet=${if (inet) "granted" else "denied"} " +
+        "aid_inet=${if (aidInet) "yes" else "no"} net=$net groups=$groups dns=$dns tcp=$tcp"
+
+/** A vendor binder that answers as another interface: what it said, what the AIDL expects. */
+internal fun binderIfaceLine(actual: String, expected: String): String =
+    "binder iface=$actual expected=$expected mismatch"
+
+/** A vendor binder call that failed: its name, the exception class and message, verbatim. */
+internal fun binderCallLine(name: String, error: Throwable): String =
+    "binder call $name err=${error.javaClass.name}: ${error.message}"
+
+/**
+ * True only when [binder] answers as [iface]. The vendor's `CanService` decides which binder to hand
+ * back from the Intent action, so a bind that names the wrong interface gets a live binder of another
+ * type; calling a method on it throws a SecurityException the platform raises, not the vendor. Every
+ * vendor bind checks this first and skips the binder instead of calling it.
+ */
+internal fun binderMatches(binder: IBinder?, iface: String, log: (String) -> Unit): Boolean {
+    val actual = runCatching { binder?.interfaceDescriptor }.getOrNull().orEmpty()
+    if (binder != null && actual == iface) return true
+    log(binderIfaceLine(actual.ifBlank { "none" }, iface))
+    return false
+}
+
+/**
+ * One vendor binder call, with the four failures such a call can raise - SecurityException,
+ * RemoteException, DeadObjectException (a RemoteException) and IllegalArgumentException - logged by
+ * [binderCallLine] and swallowed. A refused or dead call must never take down the caller: the binder
+ * answers on the main looper, so an exception here is a process crash.
+ */
+internal fun binderCall(name: String, log: (String) -> Unit, block: () -> Unit) {
+    try {
+        block()
+    } catch (e: Exception) {
+        log(binderCallLine(name, e))
+    }
+}
 
 /** One tap that can open another app: the component and the route inside the launcher. */
 internal fun paneTapLine(pkg: String?, act: String?, path: String): String =
@@ -162,7 +239,8 @@ internal fun weatherError(error: Throwable): WeatherError =
     weatherError("${error.javaClass.name}: ${error.message}")
 
 /** The app's own uid was denied a socket by the ROM; one line per chunk, not one per retry. */
-internal fun weatherOfflineLine(uid: Int): String = "weather net=eperm uid=$uid"
+internal fun weatherOfflineLine(uid: Int, noGid: Boolean = false): String =
+    if (noGid) "weather net=no_aid_inet uid=$uid" else "weather net=eperm uid=$uid"
 
 /** The transports a per-uid firewall would have to deny together; each step says what it did. */
 internal fun transportLine(tcp443: String, tcp80: String, dns: String, http: String): String =
@@ -536,28 +614,34 @@ internal class CarProbe(
 
     private val dataConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            val descriptor = runCatching { binder?.interfaceDescriptor }.getOrNull() ?: "none"
-            log("can action bind ok descriptor=$descriptor")
-            val remote = ICustomDataServices.Stub.asInterface(binder)
-            if (remote == null) {
-                log("data service: binder is not ICustomDataServices")
-                return
-            }
+            // The vendor's CanService picks the binder from the Intent action; a wrong interface
+            // arrives as a live binder of another type and every method call on it throws from the
+            // platform. Check the descriptor and skip, then let nothing escape this callback: it runs
+            // on the main looper, so an uncaught exception is a process crash.
             try {
-                remote.registerDataCallBack(dataCallback)
-                dataService = remote
-                log("data service bound, callback registered")
-            } catch (e: RemoteException) {
-                log("data service: registerDataCallBack failed ${e.javaClass.simpleName}")
-            }
-            // The AIDL this build holds is a copy; the unit's own proxy is read here so a getter
-            // this file never declared still gets called and logged.
-            if (binder != null) {
+                val b = binder
+                val descriptor = runCatching { b?.interfaceDescriptor }.getOrNull().orEmpty()
+                log("can action bind ok descriptor=${descriptor.ifBlank { "none" }}")
+                if (b == null || !binderMatches(b, DATA_IFACE, ::log)) return
+                val remote = ICustomDataServices.Stub.asInterface(b)
+                if (remote == null) {
+                    log("data service: binder is not ICustomDataServices")
+                    return
+                }
+                binderCall("registerDataCallBack", ::log) {
+                    remote.registerDataCallBack(dataCallback)
+                    dataService = remote
+                    log("data service bound, callback registered")
+                }
+                // The AIDL this build holds is a copy; the unit's own proxy is read here so a getter
+                // this file never declared still gets called and logged.
                 handler.post {
-                    inspectBinder(context, binder, DATA_IFACE, remote, ::log) { key, value ->
+                    inspectBinder(context, b, DATA_IFACE, remote, ::log) { key, value ->
                         carSignals.absorbCan(key, value, RANK_POLL)
                     }
                 }
+            } catch (e: Exception) {
+                log(binderCallLine("data onServiceConnected", e))
             }
         }
 
@@ -1012,7 +1096,12 @@ internal fun Context.netDiag(): String {
         Socket().use { it.connect(InetSocketAddress(NETDIAG_TCP_HOST, 443), NETDIAG_TCP_MS) }
         "ok"
     }.getOrElse { "fail:${it.javaClass.simpleName}: ${it.message}" }
-    return netDiagLine(uid, inet, net, dns, tcp)
+    // The gid check comes last so it says nothing about a step that already failed: the groups are
+    // the same no matter how DNS or the connect went.
+    val groups = runCatching { java.io.File("/proc/self/status").readText() }.getOrNull()
+        .let(::parseGroups)
+    val gid = hasAidInet(groups)
+    return netDiagLine(uid, inet, netLabel(net, gid, tcp), groups ?: "none", gid, dns, tcp)
 }
 
 /** `ok`, or the exception that stopped the step, verbatim and short. */

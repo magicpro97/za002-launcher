@@ -42,6 +42,8 @@ internal const val CAR_LOG = "Za002Car"
 /** AutoCan's package and the one service that answers both bind actions; the probe binds too. */
 internal const val AUTOCAN_PACKAGE = "com.hcn.autocan"
 internal const val AUTOCAN_SERVICE = "com.hcn.autocan.service.CanService"
+/** The AIDL descriptor of the vendor MCU battery binder (`android.carsource.IMcuManager`). */
+internal const val MCU_IFACE = "android.carsource.IMcuManager"
 private const val AUTOCAN_ACTION = "com.hcn.autocan.CanService"
 private const val RETRY_MIN_MS = 1_000L
 private const val RETRY_MAX_MS = 30_000L
@@ -127,28 +129,36 @@ internal class CarSignals(
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            val remote = IAirCtrlServices.Stub.asInterface(binder)
-            if (remote == null) {
-                Log.w(CAR_LOG, "AutoCan bound but returned no IAirCtrlServices binder")
-                probe("air bound but no IAirCtrlServices binder")
-                retryLater()
-                return
-            }
             try {
-                remote.registerCallBack(callback)
-                service = remote
-                retryMs = RETRY_MIN_MS
-                Log.i(CAR_LOG, "AutoCan bound, air callback registered")
-                probe("air bound, callback registered")
-            } catch (e: RemoteException) {
-                Log.w(CAR_LOG, "AutoCan registerCallBack failed", e)
-                probe("air bind refused ${e.javaClass.name}: ${e.message}")
+                val b = binder
+                if (b == null || !binderMatches(b, AIR_IFACE, { probe(it) })) {
+                    retryLater()
+                    return
+                }
+                val remote = IAirCtrlServices.Stub.asInterface(b)
+                if (remote == null) {
+                    Log.w(CAR_LOG, "AutoCan bound but returned no IAirCtrlServices binder")
+                    probe("air bound but no IAirCtrlServices binder")
+                    retryLater()
+                    return
+                }
+                binderCall("registerCallBack", { probe(it) }) {
+                    remote.registerCallBack(callback)
+                    service = remote
+                    retryMs = RETRY_MIN_MS
+                    Log.i(CAR_LOG, "AutoCan bound, air callback registered")
+                    probe("air bound, callback registered")
+                }
+                if (service == null) {
+                    retryLater()
+                    return
+                }
+                // The unit's own AIDL is read here, not this file's copy: a getter this app never
+                // declared is still called once and logged. Blocking binder calls, so off the main thread.
+                Thread({ inspectBinder(context, b, AIR_IFACE, remote, probe) { k, v -> absorbCan(k, v, RANK_POLL) } }, "air-inspect").start()
+            } catch (e: Exception) {
+                probe(binderCallLine("air onServiceConnected", e))
                 retryLater()
-            }
-            // The unit's own AIDL is read here, not this file's copy: a getter this app never
-            // declared is still called once and logged. Blocking binder calls, so off the main thread.
-            if (binder != null) {
-                Thread({ inspectBinder(context, binder, AIR_IFACE, remote, probe) { k, v -> absorbCan(k, v, RANK_POLL) } }, "air-inspect").start()
             }
         }
 
@@ -161,8 +171,14 @@ internal class CarSignals(
 
     private val mcuConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            mcu = IMcuManager.Stub.asInterface(binder)
-            readMirrors()
+            try {
+                val b = binder
+                if (b == null || !binderMatches(b, MCU_IFACE, { probe(it) })) return
+                mcu = IMcuManager.Stub.asInterface(b)
+                readMirrors()
+            } catch (e: Exception) {
+                probe(binderCallLine("mcu onServiceConnected", e))
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -228,11 +244,7 @@ internal class CarSignals(
 
     private fun unbind() {
         if (!bound) return
-        try {
-            service?.unRegisterCallBack(callback)
-        } catch (e: RemoteException) {
-            // The service is already gone; unbinding is all that is left to do.
-        }
+        binderCall("unRegisterCallBack", { probe(it) }) { service?.unRegisterCallBack(callback) }
         try {
             context.applicationContext.unbindService(connection)
         } catch (e: IllegalArgumentException) {
@@ -287,6 +299,8 @@ internal class CarSignals(
             null // A normal app does not hold uid system; the vendor service refuses it.
         } catch (e: RemoteException) {
             null // The MCU service died between the bind and the call.
+        } catch (e: IllegalArgumentException) {
+            null // The binder answered as another interface: the guard skipped it, this is the last one.
         }
         if (fromMcu != null) mcuLayer("ok")
         _battery.value = fromSettings ?: fromMcu
