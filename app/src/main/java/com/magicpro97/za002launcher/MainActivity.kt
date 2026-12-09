@@ -160,7 +160,15 @@ private class Weather(
     val temp: String,
     val humidity: String,
     val wind: String,
+    /** Age of a cached reading ("15 phút trước"); null on a reading fetched now. */
+    val note: String? = null,
 )
+
+/**
+ * What one fetch left the card with: the reading, a cache age, and whether the ROM denies this uid
+ * a socket at all. `offline` is the only case where the card says so instead of just keeping cache.
+ */
+private class WeatherFetch(val weather: Weather?, val offline: Boolean = false)
 
 /** One month of the calendar card: title, the cells (nulls lead in) and today. */
 private class MonthCard(val title: String, val cells: List<LocalDate?>, val today: LocalDate)
@@ -450,10 +458,17 @@ class MainActivity : AppCompatActivity() {
             val weather by produceState(cachedWeather(), coarse) {
                 if (!coarse) askFix.launch(LOCATION_PERMISSIONS)
                 while (true) {
-                    withContext(Dispatchers.IO) { fetchWeather(appLog::writeProbe) }?.let { value = it }
-                    // An empty card (fresh install, no network yet after boot) retries soon, so a
-                    // first failed fetch does not leave the card blank for a whole refresh period.
-                    delay(if (value == null) RETRY_MS else REFRESH_MS)
+                    val out = withContext(Dispatchers.IO) { fetchWeather(appLog::writeProbe) }
+                    value = out.weather ?: if (out.offline) OFFLINE_CARD else value
+                    // A ROM that denies this uid a socket is not retried as if it were a network
+                    // blip: the card says offline and the next try is a full refresh away.
+                    delay(
+                        when {
+                            out.offline -> REFRESH_MS
+                            out.weather == null -> RETRY_MS
+                            else -> REFRESH_MS
+                        },
+                    )
                 }
             }
             val climate by carSignals.climate.collectAsState()
@@ -1382,6 +1397,12 @@ class MainActivity : AppCompatActivity() {
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.at(34, 118, 120, 30),
             )
             Canvas(Modifier.at(160, 112, 36, 37)) { sunCloudGlyph(palette.sun, palette.glyph) }
+
+            // A cached reading carries its age here; the offline card carries its state instead.
+            Text(
+                weather?.note ?: "", color = palette.inkDim, fontSize = 14.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.at(34, 150, 150, 20),
+            )
 
             Metric(28, Home.red, weather?.temp) { thermoGlyph(it) }
             Metric(85, Home.humidity, weather?.humidity) { dropGlyph(it) }
@@ -2869,6 +2890,15 @@ private val PINNED = listOf(
 private const val PREFS = "weather"
 private const val KEY_LAST = "last"
 
+/** When the cached reading was fetched; its age is what the card prints under a cached value. */
+private const val KEY_AT = "last_at"
+
+/**
+ * The chunk whose `weather net=eperm` line was already written. The refresh runs every 15 minutes
+ * and the cause is the same denial, so it is said once per chunk rather than once per attempt.
+ */
+private var lastEpermChunk: String? = null
+
 /** Card visibility lives in its own small prefs file, read once at start and written on each tap. */
 private const val WIDGET_PREFS = "widgets"
 /** Where the column app is remembered. */
@@ -3072,10 +3102,13 @@ private suspend fun Context.weatherFix(probe: (String) -> Unit): Pair<Location?,
     return last to if (last == null) "danang" else "last"
 }
 
-/** One Open-Meteo reading, formatted for the card; null when the call fails, cache stays. */
-private suspend fun Context.fetchWeather(probe: (String) -> Unit): Weather? {
+/**
+ * One Open-Meteo reading, formatted for the card. A failure is classified first: `EPERM` from the
+ * ROM is the card's offline state (logged once per chunk, transports probed once), anything else
+ * keeps the cache and is retried soon. Null reading + offline=false means "try again shortly".
+ */
+private suspend fun Context.fetchWeather(probe: (String) -> Unit): WeatherFetch {
     var url = ""
-    var via = "direct"
     val started = SystemClock.elapsedRealtime()
     return try {
         val city = zoneCity()
@@ -3089,7 +3122,6 @@ private suspend fun Context.fetchWeather(probe: (String) -> Unit): Weather? {
         // (`net api`/`net req`). Ktor's engine hides Network.openConnection, so the request itself
         // goes over the default route - the probe is what says whether that route exists at all.
         wantedNetwork(probe)
-        via = "ktor"
         val reply = Http.call(url, log = probe)
         val body = reply.body?.takeIf { reply.status in 200..299 }
             ?: error("http status=${reply.status} failure=${reply.failure}")
@@ -3102,36 +3134,58 @@ private suspend fun Context.fetchWeather(probe: (String) -> Unit): Weather? {
             String.format(vi, "%.1f%%", current.getDouble("relative_humidity_2m")),
             String.format(vi, "%.1f km/h", current.getDouble("wind_speed_10m")),
         )
-        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(
-            KEY_LAST,
-            JSONArray().put(city).put(weather.sky).put(weather.temp)
-                .put(weather.humidity).put(weather.wind).toString(),
-        ).apply()
-        Log.i(WEATHER_LOG, "weather from $source $via $lat,$lon: ${weather.temp} ${weather.sky}")
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(
+                KEY_LAST,
+                JSONArray().put(city).put(weather.sky).put(weather.temp)
+                    .put(weather.humidity).put(weather.wind).toString(),
+            )
+            .putLong(KEY_AT, System.currentTimeMillis())
+            .apply()
+        Log.i(WEATHER_LOG, "weather from $source $lat,$lon: ${weather.temp} ${weather.sky}")
         probe(weatherOkLine(city, weather.temp, source, SystemClock.elapsedRealtime() - started))
-        probe(weatherViaLine(via, weather.temp))
-        weather
+        WeatherFetch(weather)
     } catch (e: Exception) {
-        // The reason a card keeps its cache, in the log: no network, DNS, a 4xx, malformed JSON.
         Log.w(WEATHER_LOG, "fetch failed: ${e.javaClass.name}: ${e.message}")
         probe(weatherFailLine(e, url))
-        probe(weatherViaFailLine(via, e))
-        probe(netDiag())
-        probe(netDiag2())
-        probe(netInfo())
-        probe(netSettingsLine(netSettings()))
-        null
+        when (weatherError(e)) {
+            WeatherError.EPERM -> {
+                // One line per 15-minute chunk: 29 identical lines per refresh is what this fixes.
+                val chunk = logChunkName(java.time.Instant.now())
+                if (lastEpermChunk != chunk) {
+                    lastEpermChunk = chunk
+                    probe(weatherOfflineLine(android.os.Process.myUid()))
+                    weatherTransports(probe)
+                    probe(netInfo())
+                }
+                WeatherFetch(null, offline = true)
+            }
+            WeatherError.NETWORK, WeatherError.OTHER -> {
+                probe(weatherViaFailLine("direct", e))
+                probe(netInfo())
+                WeatherFetch(null, offline = false)
+            }
+        }
     }
 }
 
-/** The last good reading, so a failed fetch keeps numbers instead of going blank. */
+/**
+ * The card when the ROM denies the app a socket and nothing is cached: no numbers at all, only the
+ * state in the sky line. It is never mistaken for a reading because every metric stays empty.
+ */
+private val OFFLINE_CARD = Weather("", "Ngoại tuyến", "", "", "")
+
+/** The last good reading and its age, so a failed fetch keeps numbers instead of going blank. */
 private fun Context.cachedWeather(): Weather? {
-    val raw = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LAST, null) ?: return null
+    val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val raw = prefs.getString(KEY_LAST, null) ?: return null
+    val at = prefs.getLong(KEY_AT, 0L)
     return runCatching {
         val saved = JSONArray(raw)
         Weather(
             saved.getString(0), saved.getString(1), saved.getString(2),
             saved.getString(3), saved.getString(4),
+            note = at.takeIf { it > 0 }?.let { cacheNote(System.currentTimeMillis() - it) },
         )
     }.getOrNull()
 }

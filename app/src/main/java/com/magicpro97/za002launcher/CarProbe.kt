@@ -13,6 +13,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.TrafficStats
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
@@ -53,6 +54,9 @@ internal const val PROBE_FRAME_MAX = 1024
 
 /** The one property dump per chunk can be large; the log line stays readable at this cap. */
 internal const val PROBE_PROP_MAX = 4096
+
+/** The method list of one vendor interface is logged once, cut here so a big AIDL stays one line. */
+internal const val PROBE_METHODS_MAX = 2048
 
 /** Property prefixes worth reading off this unit: vendor/sys persistence and init service state. */
 internal val PROBE_PROP_PREFIXES = listOf("persist.vendor.", "persist.sys.", "init.svc.")
@@ -135,6 +139,48 @@ internal fun weatherOkLine(city: String, temp: String, source: String, latencyMs
 internal fun weatherFailLine(error: Throwable, url: String): String =
     "weather failed ${error.javaClass.name}: ${error.message} url=${url.take(120)}"
 
+/** How one weather call failed: the ROM's per-uid socket denial, a network error, or anything else. */
+internal enum class WeatherError { EPERM, NETWORK, OTHER }
+
+/**
+ * The failure's own kind, from the text the HTTP wrapper and the log carry. `EPERM` / `Operation not
+ * permitted` is the ROM's kernel-level socket refusal for this uid: no retry can fix it, so the card
+ * goes offline at once. An IO/DNS/timeout is a network that may come back, so the card keeps trying.
+ */
+internal fun weatherError(text: String): WeatherError {
+    val t = text.lowercase()
+    return when {
+        t.contains("eperm") || t.contains("operation not permitted") -> WeatherError.EPERM
+        t.contains("unknownhost") || t.contains("sockettimeout") || t.contains("connectexception") ||
+            t.contains("socketexception") || t.contains("ioexception") -> WeatherError.NETWORK
+        else -> WeatherError.OTHER
+    }
+}
+
+/** [weatherError] for a thrown exception: its class and message are the text the log would carry. */
+internal fun weatherError(error: Throwable): WeatherError =
+    weatherError("${error.javaClass.name}: ${error.message}")
+
+/** The app's own uid was denied a socket by the ROM; one line per chunk, not one per retry. */
+internal fun weatherOfflineLine(uid: Int): String = "weather net=eperm uid=$uid"
+
+/** The transports a per-uid firewall would have to deny together; each step says what it did. */
+internal fun transportLine(tcp443: String, tcp80: String, dns: String, http: String): String =
+    "weather transport tcp443=${tcp443.take(120)} tcp80=${tcp80.take(120)} " +
+        "dns=${dns.take(120)} http=${http.take(120)}"
+
+/** True when every transport failed the same way: this uid has no usable socket at all. */
+internal fun allTransportsEperm(results: List<String>): Boolean =
+    results.isNotEmpty() && results.all { it.lowercase().contains("eperm") }
+
+/** How old a cached reading is, in the card's own words. */
+internal fun cacheNote(ageMs: Long): String = when {
+    ageMs < 120_000L -> "vừa xong"
+    ageMs < 3_600_000L -> "${ageMs / 60_000L} phút trước"
+    ageMs < 24 * 3_600_000L -> "${ageMs / 3_600_000L} giờ trước"
+    else -> "${ageMs / (24 * 3_600_000L)} ngày trước"
+}
+
 /** What this build can do with windows, measured once at start instead of assumed. */
 internal fun paneFeatureLine(freeform: Boolean, secondaryDisplays: Boolean): String =
     "pane features freeform=$freeform secondaryDisplays=$secondaryDisplays embed=removed:" +
@@ -148,6 +194,175 @@ internal fun paneFeatureLine(freeform: Boolean, secondaryDisplays: Boolean): Str
 /** After a minute with no CAN frame: how many vendor services exist and how many answered a bind. */
 internal fun canSilentLine(services: Int, bound: Int): String =
     "can silent services=$services bound=$bound"
+
+/** The climate fields the car pane prints; a vendor method name or pushed key picks one. */
+internal enum class CanField { AC, FAN, FLOW, LEFT, RIGHT }
+
+/**
+ * The vendor's own spellings, lower-cased with `_ - / .` dropped, matched by `contains` so a whole
+ * method name (`getLeftTemp`) or key (`car_ac_on`) is recognised without a word boundary. Longest
+ * names first: `wind_level` must land on FAN before `flow` sees anything.
+ */
+private val CAN_FIELD_NAMES = linkedMapOf(
+    CanField.LEFT to listOf("lefttemp"),
+    CanField.RIGHT to listOf("righttemp"),
+    CanField.FAN to listOf("windlevel", "fanlevel", "fan"),
+    CanField.FLOW to listOf("windmode", "windflow", "airflow", "flow"),
+    CanField.AC to listOf("acstate", "acpower", "acswitch", "aircon", "ac"),
+)
+
+/** Which climate field a name names, or null when it is not a climate key at all. */
+internal fun canField(name: String): CanField? {
+    val normalized = name.lowercase().filter { it.isLetterOrDigit() }
+    return CAN_FIELD_NAMES.entries
+        .firstOrNull { (_, words) -> words.any { normalized.contains(it) } }?.key
+}
+
+/** One field read: the same state with that field set, or the state unchanged when unparsable. */
+internal fun applyCanField(state: ClimateState, field: CanField, value: String): ClimateState {
+    val v = value.trim()
+    return when (field) {
+        CanField.AC -> state.copy(
+            acOn = when (v.lowercase()) {
+                "1", "true", "on", "open" -> true
+                "0", "false", "off", "close" -> false
+                else -> return state
+            },
+        )
+        CanField.FAN -> state.copy(fanLevel = v.toIntOrNull() ?: return state)
+        CanField.FLOW -> state.copy(airFlow = v.toIntOrNull() ?: return state)
+        CanField.LEFT -> state.copy(leftTemp = tempValue(v) ?: return state)
+        CanField.RIGHT -> state.copy(rightTemp = tempValue(v) ?: return state)
+    }
+}
+
+/** A temperature as the pane prints it: one decimal when it is a number, the text alone otherwise. */
+private fun tempValue(v: String): String? = v.toDoubleOrNull()
+    ?.let { String.format(java.util.Locale.US, "%.1f", it) }
+    ?: v.takeIf { it.isNotEmpty() }?.take(PROBE_VALUE_MAX)
+
+/** One `k=v` pair split on `;` `|` `,` or whitespace; a frame with no `=` yields nothing. */
+internal fun pushPairs(text: String): List<Pair<String, String>> = text
+    .split(Regex("[;|,\\s]+"))
+    .mapNotNull { part ->
+        val eq = part.indexOf('=')
+        if (eq <= 0) null else part.substring(0, eq) to part.substring(eq + 1)
+    }
+
+/** Pushed bytes as `k=v` pairs only when they are printable ASCII; a binary frame is hex alone. */
+internal fun printablePairs(bytes: ByteArray): List<Pair<String, String>> =
+    if (bytes.all { it.toInt() in 32..126 || it.toInt() == 9 || it.toInt() == 10 || it.toInt() == 13 }) {
+        pushPairs(String(bytes, Charsets.UTF_8))
+    } else {
+        emptyList()
+    }
+
+/** The proxy's own method list, once: name and parameter types so a later call can be named. */
+internal fun canMethodsLine(iface: String, methods: List<String>): String =
+    "can methods iface=$iface count=${methods.size} methods=${methods.joinToString(",").take(PROBE_METHODS_MAX)}"
+
+/** A zero-argument getter's answer, verbatim and cut. */
+internal fun canCallLine(name: String, value: String): String =
+    "can call $name=${value.take(PROBE_VALUE_MAX)}"
+
+/** A getter that threw: its exact class and message, so a refused call is not mistaken for empty. */
+internal fun canCallErrLine(name: String, error: Throwable): String =
+    "can call $name err=${error.javaClass.name}: ${error.message}"
+
+/** One pushed key from the callback, or one key inside a Bundle a getter returned. */
+internal fun canPushLine(key: String, value: String): String =
+    "can push key=${key.take(PROBE_KEY_MAX)} value=${value.take(PROBE_VALUE_MAX)}"
+
+/** One source layer's verdict: the order push > poll > settings > mcu is what decides a value. */
+internal fun canLayerLine(layer: String, result: String): String = "can layer=$layer result=$result"
+
+/** Value from a Bundle the vendor handed back: key and its `toString`, keys sorted for a stable log. */
+internal fun bundlePairs(bundle: Bundle): List<Pair<String, String>> = bundle.keySet()
+    .sorted()
+    .map { key -> key to runCatching { bundle.get(key)?.toString().orEmpty() }.getOrDefault("") }
+
+/** Return types the poll reads once; anything else (void, an interface, a parcelable) is skipped. */
+private val CAN_GETTER_TYPES = listOf<Class<*>>(
+    Int::class.javaPrimitiveType!!,
+    Long::class.javaPrimitiveType!!,
+    Boolean::class.javaPrimitiveType!!,
+    Float::class.javaPrimitiveType!!,
+    Double::class.javaPrimitiveType!!,
+    String::class.java,
+    Bundle::class.java,
+    ByteArray::class.java,
+)
+
+/**
+ * Reads the vendor AIDL behind [binder] without its `.aidl` file, which this build does not have:
+ * the proxy the vendor's own APK ships (`Iface$Stub$Proxy(IBinder)`, loaded from its class loader)
+ * when that class is on the unit, otherwise [local], the stub proxy the AIDL copied into this app.
+ * The proxy's public methods are logged once; every zero-argument getter is then called once and
+ * its value logged, and a name that matches a climate key is handed to [onValue].
+ *
+ * Read only: a control method takes parameters, so the poll never sends one. Blocking binder calls,
+ * so call it off the main thread. A refused or dead getter is logged and the next one still runs.
+ */
+internal fun inspectBinder(
+    context: Context,
+    binder: IBinder,
+    iface: String,
+    local: Any?,
+    log: (String) -> Unit,
+    onValue: (String, String) -> Unit,
+) {
+    val proxy = vendorProxy(context, binder, iface) ?: local
+    if (proxy == null) {
+        log(canMethodsLine(iface.substringAfterLast('.'), emptyList()))
+        return
+    }
+    val methods = runCatching { proxy.javaClass.methods.toList() }.getOrElse { emptyList() }
+        .filter { it.declaringClass != Any::class.java && it.returnType != Void.TYPE }
+    log(
+        canMethodsLine(
+            iface.substringAfterLast('.'),
+            methods.map { m -> "${m.name}(${m.parameterTypes.joinToString(",") { it.simpleName }})" },
+        ),
+    )
+    val seen = HashSet<String>()
+    var answered = 0
+    var failed = 0
+    for (method in methods) {
+        if (method.parameterCount != 0) continue
+        if (CAN_GETTER_TYPES.none { it.isAssignableFrom(method.returnType) }) continue
+        runCatching { method.invoke(proxy) }
+            .onSuccess { out ->
+                answered++
+                when (out) {
+                    null -> log(canCallLine(method.name, "null"))
+                    is Bundle -> {
+                        val pairs = bundlePairs(out)
+                        pairs.forEach { (k, v) -> if (seen.add("$k=$v")) log(canPushLine(k, v)) }
+                        pairs.forEach { (k, v) -> onValue(k, v) }
+                        log(canCallLine(method.name, "bundle keys=${pairs.size}"))
+                    }
+                    is ByteArray -> log(canCallLine(method.name, hexFrame(out)))
+                    else -> {
+                        log(canCallLine(method.name, out.toString()))
+                        onValue(method.name, out.toString())
+                    }
+                }
+            }
+            .onFailure {
+                failed++
+                log(canCallErrLine(method.name, it.cause ?: it))
+            }
+    }
+    log(canLayerLine("poll", if (answered > 0) "ok" else if (failed > 0) "err" else "empty"))
+}
+
+/** The vendor's own proxy built on [binder], when its APK ships that class on this build. */
+private fun vendorProxy(context: Context, binder: IBinder, iface: String): Any? = runCatching {
+    val loader = context.createPackageContext(AUTOCAN_PACKAGE, 0).classLoader
+    val cls = Class.forName("$iface\$Stub\$Proxy", false, loader)
+    cls.getDeclaredConstructor(IBinder::class.java).newInstance(binder)
+}.getOrNull()
+
 
 internal fun openLine(
     pkg: String,
@@ -268,12 +483,22 @@ internal class CarProbe(
     private var canServices = 0
     private var canBound = 0
 
+    /** Distinct `key=value` pushes already logged, so one value is not written on every frame. */
+    private val pushed = HashSet<String>()
+    private var pushCount = 0
+    private var lastPushCount = 0
+
     private val tick = object : Runnable {
         override fun run() {
             ensureChunk()
             // Heartbeat once a minute: frames seen and the vendor's own speed mirror, so a silent
             // bus and an idle bus are told apart without waiting for a change.
             log("can frames=$frames sys_speed=${readCarSpeed() ?: "unset"}")
+            // The push layer's verdict changes only when a new key arrives; say it once at the change.
+            if (pushCount != lastPushCount) {
+                lastPushCount = pushCount
+                log(canLayerLine("push", "ok"))
+            }
             handler.postDelayed(this, TICK_MS)
         }
     }
@@ -299,11 +524,13 @@ internal class CarProbe(
             // First eight bytes are the head of the frame; the cadence shows on the `frame` line.
             log("can cb bytes=${bytes.size} first=${hexFrame(bytes).take(16)}")
             frame("byte", bytes.size, hexFrame(bytes))
+            printablePairs(bytes).forEach { (key, value) -> pushValue(key, value) }
         }
 
         override fun CallBackDatatEventString(value: String?) {
             val text = value ?: return
             frame("string", text.length, text.take(PROBE_VALUE_MAX))
+            pushPairs(text).forEach { (key, value) -> pushValue(key, value) }
         }
     }
 
@@ -322,6 +549,15 @@ internal class CarProbe(
                 log("data service bound, callback registered")
             } catch (e: RemoteException) {
                 log("data service: registerDataCallBack failed ${e.javaClass.simpleName}")
+            }
+            // The AIDL this build holds is a copy; the unit's own proxy is read here so a getter
+            // this file never declared still gets called and logged.
+            if (binder != null) {
+                handler.post {
+                    inspectBinder(context, binder, DATA_IFACE, remote, ::log) { key, value ->
+                        carSignals.absorbCan(key, value, RANK_POLL)
+                    }
+                }
             }
         }
 
@@ -592,6 +828,7 @@ internal class CarProbe(
             .take(PROBE_CAN_KEYS)
         wanted.forEach { log("can settings ${it.key}=${it.value.take(PROBE_VALUE_MAX)}") }
         if (wanted.isEmpty()) log("can settings none")
+        log(canLayerLine("settings", if (wanted.isEmpty()) "empty" else "ok"))
     }
 
     /** `*can*` properties from either a `ro.`/`persist.sys.` prefix or an `hcn` package: read-only. */
@@ -648,6 +885,16 @@ internal class CarProbe(
         Settings.System.getInt(context.contentResolver, CAR_SYS_KEYS.first(), Int.MIN_VALUE)
     }.getOrNull()?.takeIf { it != Int.MIN_VALUE }
 
+    /** One pushed key: logged the first time this pair is seen, always fed to the car pane. */
+    private fun pushValue(key: String, value: String) {
+        if (pushed.add("$key=$value")) {
+            if (pushed.size > PUSH_SEEN_MAX) pushed.clear()
+            pushCount++
+            log(canPushLine(key, value))
+        }
+        carSignals.absorbCan(key, value, RANK_PUSH)
+    }
+
     /** One frame line, with the gap since the previous frame so the idle cadence is visible. */
     private fun frame(kind: String, length: Int, data: String) {
         val now = SystemClock.elapsedRealtime()
@@ -669,6 +916,21 @@ internal const val CAR_PROBE = "Za002Probe"
 
 /** CanService.onBind hands back the data binder only for this action. */
 private const val DATA_CTRL_ACTION = "com.hcn.autocan.action.DATA_CTRL_SERVICE"
+
+/** The two vendor interfaces this unit answers on CanService; named for the proxy lookup. */
+internal const val DATA_IFACE = "com.hcn.autocan.aidl.ICustomDataServices"
+internal const val AIR_IFACE = "com.hcn.autocan.aidl.IAirCtrlServices"
+
+/**
+ * Source order for one climate field: a pushed value beats a polled getter. Settings.System and the
+ * MCU service carry speed, gear and battery only - never a climate field - so they rank no climate
+ * value. A lower rank never overwrites a higher one for the same field.
+ */
+internal const val RANK_PUSH = 0
+internal const val RANK_POLL = 1
+
+/** Distinct pushed pairs remembered before the set is dropped whole (a noisy bus stays bounded). */
+private const val PUSH_SEEN_MAX = 2000
 
 /**
  * Settings.System keys AutoCan's decoders mirror the bus into (`Settings$System.putInt`, see
@@ -817,6 +1079,22 @@ internal suspend fun Context.netDiag2(): String {
 
     return "netdiag2 interfaces=$ifaces active=$active caps=$capList " +
         "udp=$udp tcp443=$tcp443 tcp80=$tcp80 ping=$ping http=$http"
+}
+
+/**
+ * The transport steps behind a weather failure, tried in order and each logged: raw TCP to 1.1.1.1
+ * on 443 then 80, a name lookup (DNS already works on this unit), and one plain-HTTP HEAD. When all
+ * of them come back `EPERM` the ROM denies this uid every socket, which is the unit's own case.
+ * Blocking: call from IO.
+ */
+internal suspend fun Context.weatherTransports(log: (String) -> Unit) {
+    val tcp443 = tcpTo("1.1.1.1", 443)
+    val tcp80 = tcpTo("1.1.1.1", 80)
+    val dns = step { InetAddress.getByName(NETDIAG_HOST) }
+    val http = Http.call("http://$NETDIAG_HOST/", method = HttpMethod.Head, timeoutMs = NETDIAG_TCP_MS.toLong())
+        .let { it.failure ?: "status=${it.status}" }
+    log(transportLine(tcp443, tcp80, dns, http))
+    if (allTransportsEperm(listOf(tcp443, tcp80, dns, http))) log("weather all-transports=eperm")
 }
 
 /** Settings a vendor ROM writes to keep one uid off the network. Read only, never written. */

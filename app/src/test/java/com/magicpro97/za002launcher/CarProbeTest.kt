@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -183,6 +184,121 @@ class CarProbeTest {
     fun aSilentBusSaysHowManyServicesWereTried() {
         // The unit's own case: the bind succeeded and no frame ever arrived.
         assertEquals("can silent services=17 bound=9", canSilentLine(17, 9))
+    }
+
+    @Test
+    fun everyRealVendorNameLandsOnItsClimateField() {
+        // Spellings this unit's AIDL uses: a getter name, a settings-style key, a bundle key.
+        assertEquals(CanField.LEFT, canField("getLeftTemp"))
+        assertEquals(CanField.LEFT, canField("left_temp_value"))
+        assertEquals(CanField.RIGHT, canField("RightTempValue"))
+        assertEquals(CanField.FAN, canField("WindLevel"))
+        assertEquals(CanField.FAN, canField("wind_level"))
+        assertEquals(CanField.FLOW, canField("wind_mode"))
+        assertEquals(CanField.FLOW, canField("AirFlow"))
+        assertEquals(CanField.AC, canField("ACState"))
+        assertEquals(CanField.AC, canField("car_ac_on"))
+        // Not climate: speed, gear and the battery mirror must never touch the air pane.
+        assertEquals(null, canField("car_speed_value"))
+        assertEquals(null, canField("key_can_gear"))
+        assertEquals(null, canField("car_battery_volume"))
+    }
+
+    @Test
+    fun aReadBuildsTheClimateStateOrLeavesItAlone() {
+        val empty = ClimateState()
+        assertEquals(
+            ClimateState(acOn = true, leftTemp = "26.5", fanLevel = 3, airFlow = 2),
+            applyCanField(
+                applyCanField(
+                    applyCanField(applyCanField(empty, CanField.AC, "1"), CanField.LEFT, "26.5"),
+                    CanField.FAN, "3",
+                ),
+                CanField.FLOW, "2",
+            ),
+        )
+        assertEquals(ClimateState(rightTemp = "22.0"), applyCanField(empty, CanField.RIGHT, "22"))
+        // AC accepts the vendor's 0/1 and words; anything else leaves the field as it was.
+        assertEquals(ClimateState(acOn = false), applyCanField(empty, CanField.AC, "off"))
+        assertEquals(empty, applyCanField(empty, CanField.AC, "unknown"))
+        assertEquals(empty, applyCanField(empty, CanField.FAN, "many"))
+    }
+
+    @Test
+    fun theProbeNamesTheInterfaceItsMethodsAndEveryCall() {
+        assertEquals(
+            "can methods iface=IAirCtrlServices count=2 methods=getLeftTemp(),airCtrl(int,int)",
+            canMethodsLine("IAirCtrlServices", listOf("getLeftTemp()", "airCtrl(int,int)")),
+        )
+        assertEquals("can call getLeftTemp=26.5", canCallLine("getLeftTemp", "26.5"))
+        assertEquals(
+            "can call getLeftTemp err=java.lang.SecurityException: uid 10123 denied",
+            canCallErrLine("getLeftTemp", SecurityException("uid 10123 denied")),
+        )
+        assertEquals("can push key=WindLevel value=3", canPushLine("WindLevel", "3"))
+        assertEquals("can layer=poll result=ok", canLayerLine("poll", "ok"))
+    }
+
+    @Test
+    fun onlyPrintableFramesAreReadAsKeyValuePairs() {
+        assertEquals(
+            listOf("ac" to "1", "leftTemp" to "26.5"),
+            pushPairs("ac=1;leftTemp=26.5"),
+        )
+        assertEquals(listOf("WindLevel" to "3"), pushPairs("WindLevel=3"))
+        // A frame with no `=` is a plain payload, not a pair list.
+        assertTrue(pushPairs("hello").isEmpty())
+        assertEquals(
+            listOf("ac" to "1"),
+            printablePairs("ac=1".toByteArray()),
+        )
+        // A binary frame is hex in the log and never parsed as text.
+        assertTrue(printablePairs(byteArrayOf(0x02, -1, 0x1B)).isEmpty())
+    }
+
+    @Test
+    fun aSocketDenialIsOfflineAndEveryOtherFailureRetries() {
+        assertEquals(
+            WeatherError.EPERM,
+            weatherError("IllegalStateException: http status=0 failure=SocketException: socket failed: EPERM"),
+        )
+        assertEquals(
+            WeatherError.EPERM,
+            weatherError(java.net.SocketException("socket failed: EPERM (Operation not permitted)")),
+        )
+        assertEquals(WeatherError.NETWORK, weatherError(java.net.UnknownHostException("api.open-meteo.com")))
+        assertEquals(WeatherError.NETWORK, weatherError(java.net.SocketTimeoutException("timeout")))
+        // A plain HTTP status is not a network error and not a socket denial: retry, no offline.
+        assertEquals(WeatherError.OTHER, weatherError("http status=503 failure=null"))
+        assertEquals(WeatherError.OTHER, weatherError(org.json.JSONException("no current")))
+    }
+
+    @Test
+    fun theOfflineLineNamesTheUidAndTheTransportsSayWhichFailed() {
+        assertEquals("weather net=eperm uid=10123", weatherOfflineLine(10123))
+        assertEquals(
+            "weather transport tcp443=fail:SocketException: socket failed: EPERM " +
+                "tcp80=fail:SocketException: socket failed: EPERM " +
+                "dns=ok http=fail:SocketException: socket failed: EPERM",
+            transportLine(
+                "fail:SocketException: socket failed: EPERM",
+                "fail:SocketException: socket failed: EPERM",
+                "ok",
+                "fail:SocketException: socket failed: EPERM",
+            ),
+        )
+        val denied = listOf("fail:EPERM", "fail:EPERM", "fail:EPERM", "fail:EPERM")
+        assertTrue(allTransportsEperm(denied))
+        assertFalse(allTransportsEperm(listOf("fail:EPERM", "ok", "fail:EPERM", "fail:EPERM")))
+        assertFalse(allTransportsEperm(emptyList()))
+    }
+
+    @Test
+    fun aCachedCardSaysHowOldItIs() {
+        assertEquals("vừa xong", cacheNote(30_000))
+        assertEquals("15 phút trước", cacheNote(15 * 60_000L))
+        assertEquals("3 giờ trước", cacheNote(3 * 3_600_000L))
+        assertEquals("2 ngày trước", cacheNote(2 * 24 * 3_600_000L))
     }
 
     @Test

@@ -93,10 +93,14 @@ internal class CarSignals(
     private var lastLogged: ClimateState? = null
     private var airReported = false
 
+    /** Which source last set each climate field, so a poll never overwrites a fresher push. */
+    private val fieldRank = java.util.concurrent.ConcurrentHashMap<CanField, Int>()
+
     // The vendor MCU battery service. Bound best-effort; a normal app's call fails (uid system is
     // required), and the emulator has no such service, so both paths fall back to the settings key.
     private var mcuBound = false
     private var mcu: IMcuManager? = null
+    private var mcuLayerLogged = false
 
     private val poll = Runnable { readMirrors() }
 
@@ -141,6 +145,11 @@ internal class CarSignals(
                 probe("air bind refused ${e.javaClass.name}: ${e.message}")
                 retryLater()
             }
+            // The unit's own AIDL is read here, not this file's copy: a getter this app never
+            // declared is still called once and logged. Blocking binder calls, so off the main thread.
+            if (binder != null) {
+                Thread({ inspectBinder(context, binder, AIR_IFACE, remote, probe) { k, v -> absorbCan(k, v, RANK_POLL) } }, "air-inspect").start()
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -160,7 +169,6 @@ internal class CarSignals(
             mcu = null
         }
     }
-
     fun start() {
         handler.post {
             bind()
@@ -174,10 +182,28 @@ internal class CarSignals(
         handler.removeCallbacks(poll)
         unbind()
         unbindMcu()
+        fieldRank.clear()
+        mcuLayerLogged = false
         _climate.value = ClimateState()
         _battery.value = null
         _canSpeed.value = null
         _gear.value = null
+    }
+
+    /**
+     * One value the probe read off the vendor AIDL or a pushed key: a name that matches a climate
+     * key updates the pane unless a higher-ranked source set that field last ([RANK_PUSH] beats
+     * [RANK_POLL]). A name that is not a climate key, or a value that cannot be read, changes
+     * nothing. Called from the probe thread, so the state flow is the only thing touched.
+     */
+    fun absorbCan(name: String, value: String, rank: Int) {
+        val field = canField(name) ?: return
+        val current = fieldRank[field]
+        if (current != null && current < rank) return
+        val next = applyCanField(_climate.value, field, value)
+        if (next == _climate.value) return
+        fieldRank[field] = rank
+        _climate.value = next
     }
 
     private fun bind() {
@@ -226,7 +252,10 @@ internal class CarSignals(
     private fun bindMcu() {
         if (mcuBound) return
         val intent = Intent(MCU_ACTION)
-        if (context.packageManager.resolveService(intent, 0) == null) return
+        if (context.packageManager.resolveService(intent, 0) == null) {
+            probe(canLayerLine("mcu", "empty"))
+            return
+        }
         mcuBound = context.applicationContext.bindService(intent, mcuConnection, Context.BIND_AUTO_CREATE)
     }
 
@@ -254,13 +283,22 @@ internal class CarSignals(
         val fromMcu = try {
             mcu?.getBattery()?.takeIf { it in 0..100 }
         } catch (e: SecurityException) {
+            mcuLayer("err")
             null // A normal app does not hold uid system; the vendor service refuses it.
         } catch (e: RemoteException) {
-            null // The MCU service died between the bind and this call.
+            null // The MCU service died between the bind and the call.
         }
+        if (fromMcu != null) mcuLayer("ok")
         _battery.value = fromSettings ?: fromMcu
         handler.removeCallbacks(poll)
         handler.postDelayed(poll, POLL_MS)
+    }
+
+    /** The MCU layer's verdict, logged once: the read runs every second and must not repeat it. */
+    private fun mcuLayer(result: String) {
+        if (mcuLayerLogged) return
+        mcuLayerLogged = true
+        probe(canLayerLine("mcu", result))
     }
 }
 
