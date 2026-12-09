@@ -52,15 +52,21 @@ class TrackerTest {
     }
 
     @Test
-    fun aBoxThatLeftBecomesAGhostThatFadesOut() {
-        val tracker = Tracker(ghostMs = 1000)
+    fun aMissedFrameHoldsTheBoxThenItBecomesAGhostThatFadesOut() {
+        val tracker = Tracker(ghostMs = 1000, holdMs = 300)
         tracker.update(listOf(box(100f, 40f, 160f, 100f)), nowMs = 0)
-        val gone = tracker.update(emptyList(), nowMs = 333)
+        // One missed frame: still drawn, faded, same id - this is what stopped the boxes blinking.
+        val held = tracker.update(emptyList(), nowMs = 200)
+        val still = held.tracks.single()
+        assertEquals(1, still.id)
+        assertTrue("held box must fade: ${still.hold}", still.hold in 0f..0.9f)
+        assertTrue(held.ghosts.isEmpty())
+        // Past the hold window it leaves as a ghost, and dies ghostMs after that.
+        val gone = tracker.update(emptyList(), nowMs = 400)
         assertTrue(gone.tracks.isEmpty())
-        val ghost = gone.ghosts.single()
-        assertTrue("alpha must already be fading: ${ghost.alpha}", ghost.alpha < 1f)
-        // Its death is lastSeen + ghostMs, so the frame after that draws nothing at all.
-        assertTrue(tracker.update(emptyList(), nowMs = 1000).ghosts.isEmpty())
+        // The ghost starts at full alpha and fades over ghostMs, so it is drawn, not blinked out.
+        assertEquals(1f, gone.ghosts.single().alpha, 0.001f)
+        assertTrue(tracker.update(emptyList(), nowMs = 1400).ghosts.isEmpty())
     }
 
     @Test

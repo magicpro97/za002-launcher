@@ -152,7 +152,8 @@ class DetectTestActivity : ComponentActivity() {
             var lane: LaneFit? = null
             repeat(laneFrames.coerceAtLeast(1)) { lane = lanes.update(fit) }
             log(
-                "detect frames=${paths.size} objs=${scene.tracks.size} ids=${tracker.issuedIds} lane=" +
+                "detect frames=${paths.size} objs=${scene.tracks.size} ids=${tracker.issuedIds} " +
+                    "held=${scene.tracks.count { it.hold < 1f }} lane=" +
                     (lane?.let { "level=${it.level} off=${"%.2f".format(it.offset)} rows=${it.rows}" } ?: "off") +
                     " calib=none",
             )

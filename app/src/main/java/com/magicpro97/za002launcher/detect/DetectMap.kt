@@ -61,6 +61,8 @@ data class MapBlob(
     val level: WarnLevel,
     /** Collision or blind spot: gets a ring, never a label. */
     val danger: Boolean,
+    /** The pinhole estimate the blob was placed with, metres: the only number the pane prints. */
+    val distanceM: Float,
 )
 
 /**
@@ -90,6 +92,7 @@ fun mapBlob(w: Warning, panel: MapPanel): MapBlob? {
         h = (realLengthM(w.objectClass) * pxPerM).coerceAtLeast(MIN_BLOB_PX),
         level = w.level,
         danger = w.badge != null,
+        distanceM = d,
     )
 }
 

@@ -1,0 +1,19 @@
+--------- beginning of main
+12-09 10:54:43.146  1840  1872 I DetectProof: proof path=/data/data/com.magicpro97.za002launcher/car-near.jpg speed=30 band=35 crop=411 zoom=0.73 objs=3 ms=3669
+12-09 10:54:43.146  1840  1872 I DetectProof: proof obj=Ô tô con conf=0.57 dist=5 box=802,520,1240,710
+12-09 10:54:43.146  1840  1872 I DetectProof: proof obj=Ô tô con conf=0.48 dist=11 box=813,515,1005,605
+12-09 10:54:43.146  1840  1872 I DetectProof: proof obj=Người đi bộ conf=0.32 dist=17 box=851,537,979,605
+12-09 10:54:45.199  1840  1872 I DetectProof: proof path=/data/data/com.magicpro97.za002launcher/car-near-r60.jpg speed=30 band=35 crop=411 zoom=0.73 objs=3 ms=2018
+12-09 10:54:45.199  1840  1872 I DetectProof: proof obj=Ô tô con conf=0.51 dist=5 box=864,522,1288,716
+12-09 10:54:45.208  1840  1872 I DetectProof: proof obj=Người đi bộ conf=0.41 dist=16 box=904,533,1006,606
+12-09 10:54:45.210  1840  1872 I DetectProof: proof obj=Người đi bộ conf=0.36 dist=15 box=809,531,1006,606
+12-09 10:54:47.452  1840  1872 I DetectProof: proof path=/data/data/com.magicpro97.za002launcher/car-near-r60.jpg speed=30 band=35 crop=411 zoom=0.73 objs=3 ms=2216
+12-09 10:54:47.453  1840  1872 I DetectProof: proof obj=Ô tô con conf=0.51 dist=5 box=864,522,1288,716
+12-09 10:54:47.453  1840  1872 I DetectProof: proof obj=Người đi bộ conf=0.41 dist=16 box=904,533,1006,606
+12-09 10:54:47.453  1840  1872 I DetectProof: proof obj=Người đi bộ conf=0.36 dist=15 box=809,531,1006,606
+12-09 10:54:47.768  1840  1872 I DetectProof: detect frames=3 objs=3 ids=4 held=0 lane=off calib=none
+12-09 10:54:47.768  1840  1872 I DetectProof: warn level=ORANGE badge=none label=Ô tô con 5 m dist=5.1 ttc=none
+12-09 10:54:47.768  1840  1872 I DetectProof: warn level=NONE badge=none label=Người đi bộ 16 m dist=16.0 ttc=3.34
+12-09 10:54:47.768  1840  1872 I DetectProof: warn level=YELLOW badge=none label=Người đi bộ 15 m dist=15.2 ttc=none
+12-09 10:54:47.785  1840  1840 I DetectProof: ovl perm=true
+12-09 10:54:48.035  1840  1840 I DetectProof: ovl add ok

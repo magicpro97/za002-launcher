@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * Draws one detected frame over the camera view: lane lines, fading ghosts of boxes that left,
@@ -79,6 +80,7 @@ object OverlayRenderer {
         for (t in scene.tracks) {
             val w = t.warning
             val ink = colorFor(w.level)
+            val opaque = (255 * t.hold).toInt().coerceIn(0, 255)
             box.set(w.left, w.top, w.right, w.bottom)
             val radius = box.width().coerceAtMost(box.height()) * 0.18f
             // Trail: the same silhouette as it was, older = fainter, so the eye reads where it came from.
@@ -86,28 +88,24 @@ object OverlayRenderer {
             paint.strokeWidth = stroke
             paint.color = ink
             for ((i, old) in t.trail.withIndex()) {
-                paint.alpha = (40 + 40 * (i + 1)).coerceAtMost(120)
+                paint.alpha = ((40 + 40 * (i + 1)).coerceAtMost(120) * t.hold).toInt()
                 canvas.drawRoundRect(old.left, old.top, old.right, old.bottom, radius, radius, paint)
             }
-            // OEM call-out instead of the detector's raw rect: a translucent body the eye can see
-            // through, a thin edge to sit on, and a glow only for the worst level in the frame.
+            // A glow only for the worst level in the frame: the eye finds the one that matters first.
             if (w.level == WarnLevel.RED) {
                 paint.strokeWidth = stroke * 5f
-                paint.alpha = 55
+                paint.alpha = (55 * t.hold).toInt()
                 canvas.drawRoundRect(box, radius, radius, paint)
             }
-            paint.style = Paint.Style.FILL
-            paint.alpha = BODY_ALPHA
-            canvas.drawRoundRect(box, radius, radius, paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = if (w.level == WarnLevel.RED) stroke * 2f else stroke
-            paint.alpha = 235
-            canvas.drawRoundRect(box, radius, radius, paint)
+            drawSilhouette(canvas, paint, w.objectClass, box, opaque, stroke)
 
             // Shape-only badge: no text ever. Blind spot = double border, collision = double border
             // plus a concentric inner ring, so the two read apart without a label.
             if (w.badge != null) {
+                paint.style = Paint.Style.STROKE
+                paint.color = ink
                 paint.strokeWidth = stroke * 3f
+                paint.alpha = opaque
                 canvas.drawRoundRect(box, radius, radius, paint)
                 if (!w.blind) {
                     canvas.drawCircle(
@@ -115,14 +113,124 @@ object OverlayRenderer {
                         box.width().coerceAtMost(box.height()) * 0.28f, paint,
                     )
                 }
-                paint.strokeWidth = stroke
             }
-            drawArrow(canvas, t, paint, stroke, frameHeight)
+            drawArrow(canvas, t, paint, stroke, frameHeight, opaque)
+            drawDistance(canvas, paint, w, box, opaque, frameHeight)
         }
     }
 
+    /**
+     * The object's body seen from above, sized to its box: a pedestrian reads as a person, a car as a
+     * car, a truck as something long, without a word. The camera view keeps it upright — the box is a
+     * frontal silhouette and turning a roof by 40 degrees there would look broken; the map panes
+     * rotate by heading instead.
+     */
+    private fun drawSilhouette(
+        canvas: Canvas,
+        paint: Paint,
+        cls: ObjectClass,
+        box: RectF,
+        alpha: Int,
+        stroke: Float,
+    ) {
+        val cx = box.centerX()
+        val cy = box.centerY()
+        val w = box.width()
+        val h = box.height()
+        val body = (alpha * 0.6f).toInt()
+        val edge = Paint.Style.STROKE
+        val fill = Paint.Style.FILL
+        when (cls) {
+            ObjectClass.PEDESTRIAN -> {
+                val headY = cy - h * 0.22f
+                val headR = w * 0.30f
+                paint.style = fill
+                paint.alpha = body
+                canvas.drawCircle(cx, headY, headR, paint)
+                canvas.drawOval(cx - w * 0.45f, cy, cx + w * 0.45f, cy + h * 0.45f, paint)
+                paint.style = edge
+                paint.strokeWidth = stroke * 0.8f
+                paint.alpha = alpha
+                canvas.drawCircle(cx, headY, headR, paint)
+                canvas.drawOval(cx - w * 0.45f, cy, cx + w * 0.45f, cy + h * 0.45f, paint)
+            }
+            ObjectClass.MOTORCYCLE -> {
+                val rear = w * 0.26f
+                val path = Path()
+                path.addRoundRect(
+                    RectF(cx - w * 0.30f, cy - h * 0.24f, cx + w * 0.30f, cy + h * 0.28f),
+                    rear * 0.5f, rear * 0.5f, Path.Direction.CW,
+                )
+                paint.style = fill
+                paint.alpha = body
+                canvas.drawCircle(cx, cy + h * 0.32f, rear, paint)
+                canvas.drawCircle(cx, cy - h * 0.32f, rear * 0.8f, paint)
+                canvas.drawPath(path, paint)
+                paint.style = edge
+                paint.strokeWidth = stroke * 0.8f
+                paint.alpha = alpha
+                canvas.drawCircle(cx, cy + h * 0.32f, rear, paint)
+                canvas.drawCircle(cx, cy - h * 0.32f, rear * 0.8f, paint)
+                canvas.drawPath(path, paint)
+            }
+            ObjectClass.CAR, ObjectClass.TRUCK -> {
+                val bodyL = cx - w * 0.42f
+                val bodyR = cx + w * 0.42f
+                val topY = box.top + h * 0.06f
+                val botY = box.bottom - h * 0.06f
+                val path = Path()
+                path.addRoundRect(
+                    RectF(bodyL, topY, bodyR, botY), w * 0.22f, w * 0.22f, Path.Direction.CW,
+                )
+                paint.style = fill
+                paint.alpha = body
+                canvas.drawPath(path, paint)
+                // A window band in a lighter tint: the roof now has a front and a back.
+                paint.alpha = (alpha * 0.45f).toInt()
+                val winTop = if (cls == ObjectClass.TRUCK) topY + h * 0.08f else topY + h * 0.26f
+                val winBot = if (cls == ObjectClass.TRUCK) topY + h * 0.34f else botY - h * 0.34f
+                canvas.drawRect(bodyL + w * 0.12f, winTop, bodyR - w * 0.12f, winBot, paint)
+                paint.style = edge
+                paint.strokeWidth = if (cls == ObjectClass.TRUCK) stroke else stroke * 0.8f
+                paint.alpha = alpha
+                canvas.drawPath(path, paint)
+            }
+        }
+    }
+
+    /**
+     * "~12m" beside the box. Metres are information the owner asked for, not a warning label: the
+     * tilde says the number is the pinhole estimate, not a measurement.
+     */
+    private fun drawDistance(
+        canvas: Canvas,
+        paint: Paint,
+        w: Warning,
+        box: RectF,
+        alpha: Int,
+        frameHeight: Int,
+    ) {
+        val d = w.distanceM
+        if (!d.isFinite() || d <= 0f || d > 200f) return
+        paint.style = Paint.Style.FILL
+        paint.color = colorFor(w.level)
+        paint.alpha = alpha
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = (frameHeight / 30f).coerceAtLeast(12f)
+        val y = (box.top - paint.textSize * 0.4f).coerceAtLeast(paint.textSize)
+        canvas.drawText("~${d.roundToInt()}m", box.centerX(), y, paint)
+        paint.textAlign = Paint.Align.LEFT
+    }
+
     /** A short ray from the box centre along the motion vector; length follows speed, capped. */
-    private fun drawArrow(canvas: Canvas, t: Track, paint: Paint, stroke: Float, frameHeight: Int) {
+    private fun drawArrow(
+        canvas: Canvas,
+        t: Track,
+        paint: Paint,
+        stroke: Float,
+        frameHeight: Int,
+        alpha: Int = 255,
+    ) {
         val speed = hypot(t.vxPxPerS, t.vyPxPerS)
         if (speed < ARROW_MIN_PX_PER_S) return
         val cx = (t.warning.left + t.warning.right) / 2f
@@ -134,7 +242,7 @@ object OverlayRenderer {
         val tipY = cy + uy * length
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = stroke * 1.5f
-        paint.alpha = 255
+        paint.alpha = alpha
         canvas.drawLine(cx, cy, tipX, tipY, paint)
         // Head: two short back-swept strokes, no trig beyond the unit vector we already have.
         val head = (length * 0.35f).coerceAtMost(frameHeight / 24f)

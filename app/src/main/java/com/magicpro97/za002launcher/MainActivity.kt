@@ -85,8 +85,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -2576,8 +2578,28 @@ private const val EGO_BOTTOM = 366f
 private const val EGO_LIFT_DP = -12
 
 /**
- * The map: the detected lane's two bands, then one silhouette per object at its measured place.
- * No text at all — position, size, shape and colour are the whole message.
+ * One blob's small metre label. Lazy, not an object-level val: a JVM unit test loads this file's
+ * class and android.graphics.Paint is a stub there, so touching it at class init would fail tests.
+ */
+private var distancePaint: android.graphics.Paint? = null
+
+private fun paintForDistance(): android.graphics.Paint =
+    distancePaint ?: android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+        textAlign = android.graphics.Paint.Align.LEFT
+    }.also { distancePaint = it }
+
+/** Heading in degrees, 0 = moving straight ahead (up the pane), NaN-free: 0 when not moving. */
+private fun headingDeg(vx: Float, vy: Float): Float {
+    val speed = kotlin.math.hypot(vx, vy)
+    if (speed < OverlayRenderer.ARROW_MIN_PX_PER_S) return 0f
+    return Math.toDegrees(kotlin.math.atan2(vx.toDouble(), -vy.toDouble())).toFloat()
+}
+
+/**
+ * The map: the detected lane's two bands, a soft planning line up the lane, then one silhouette per
+ * object at its measured place. No warning text at all — position, size, shape and colour carry the
+ * message, and the only number is the estimated distance in metres.
  */
 private fun DrawScope.detectMap(frame: Frame?, panel: MapPanel) {
     val lane = frame?.lane?.let { mapLane(it, panel) }
@@ -2612,6 +2634,14 @@ private fun DrawScope.detectMap(frame: Frame?, panel: MapPanel) {
                 drawPath(quad, tone)
             }
         }
+        // The planned path: the lane's own centre line, a soft neutral ray. Not a detection — a
+        // hint of where the car is about to go, so the objects can be read against it.
+        drawLine(
+            Color(0x59FFFFFF),
+            Offset((lane.leftBottom + lane.rightBottom) / 2f, panel.bottom),
+            Offset((lane.leftTop + lane.rightTop) / 2f, panel.top),
+            2f,
+        )
         // Drift is also a frame around the map, in the same colour: no chip carries it any more.
         if (lane.level != LaneLevel.GREEN) {
             drawRoundRect(
@@ -2623,47 +2653,90 @@ private fun DrawScope.detectMap(frame: Frame?, panel: MapPanel) {
     for (t in frame?.tracks.orEmpty()) {
         val blob = mapBlob(t.warning, panel) ?: continue
         // 0 at the far edge, 1 on the ego's own row: the depth cue for the silhouette's scale.
-        drawBlob(blob, ((panel.bottom - blob.cy) / panel.h).coerceIn(0f, 1f))
+        val near = ((panel.bottom - blob.cy) / panel.h).coerceIn(0f, 1f)
+        val speed = kotlin.math.hypot(t.vxPxPerS, t.vyPxPerS)
+        drawBlob(blob, near, headingDeg(t.vxPxPerS, t.vyPxPerS), speed, t.hold)
     }
 }
 
 /**
- * One silhouette seen from above: shape carries the class, colour carries the warning level, and
- * the depth cue shrinks it with distance so the pane reads like a road, not a spreadsheet.
+ * One silhouette seen from above: shape carries the class, colour the warning level, the depth cue
+ * shrinks it with distance, the heading turns it, and a fading hold keeps a one-frame miss from
+ * blinking it out.
  */
-private fun DrawScope.drawBlob(b: MapBlob, near: Float) {
+private fun DrawScope.drawBlob(b: MapBlob, near: Float, headingDeg: Float, speedPxPerS: Float, hold: Float) {
     val ink = Color(OverlayRenderer.colorFor(b.level))
+    val a = hold.coerceIn(0f, 1f)
     val scale = BLOB_FAR_SCALE + (1f - BLOB_FAR_SCALE) * near
     val w = (b.w * scale).coerceAtLeast(MIN_BLOB_PX / 2f)
     val h = (b.h * scale).coerceAtLeast(MIN_BLOB_PX / 2f)
-    val body = ink.copy(alpha = (OverlayRenderer.BODY_ALPHA / 255f).coerceIn(0f, 1f))
-    val edge = if (b.level == WarnLevel.RED) 2.5f else 1.5f
+    val body = ink.copy(alpha = (OverlayRenderer.BODY_ALPHA / 255f * 0.7f * a).coerceIn(0f, 1f))
+    val edge = ink.copy(alpha = a)
+    val edgeW = if (b.level == WarnLevel.RED) 2.5f else 1.5f
     val topLeft = Offset(b.cx - w / 2f, b.cy - h / 2f)
-    when (b.objectClass) {
-        // Shoulders first, head on top: the only class wider than it is long.
-        ObjectClass.PEDESTRIAN -> {
-            drawOval(body, Offset(b.cx - w, b.cy - h * 0.25f), Size(w * 2f, h * 0.8f))
-            drawOval(ink, Offset(b.cx - w, b.cy - h * 0.25f), Size(w * 2f, h * 0.8f), style = Stroke(edge))
-            drawCircle(ink, w / 2f, Offset(b.cx, b.cy))
+    withTransform({ rotate(headingDeg, Offset(b.cx, b.cy)) }) {
+        when (b.objectClass) {
+            // Shoulders first, head on top: the only class wider than it is long.
+            ObjectClass.PEDESTRIAN -> {
+                drawOval(body, Offset(b.cx - w, b.cy - h * 0.25f), Size(w * 2f, h * 0.8f))
+                drawOval(edge, Offset(b.cx - w, b.cy - h * 0.25f), Size(w * 2f, h * 0.8f), style = Stroke(edgeW))
+                drawCircle(edge, w / 2f, Offset(b.cx, b.cy))
+            }
+            // Two wheels and a tank: a bike from above is long and thin.
+            ObjectClass.MOTORCYCLE -> {
+                drawOval(body, topLeft, Size(w, h), style = Fill)
+                drawCircle(edge, w * 0.34f, Offset(b.cx, b.cy - h * 0.32f), style = Stroke(edgeW))
+                drawCircle(edge, w * 0.34f, Offset(b.cx, b.cy + h * 0.32f), style = Stroke(edgeW))
+            }
+            ObjectClass.CAR -> {
+                drawRoundRect(body, topLeft, Size(w, h), CornerRadius(w * 0.3f))
+                // A window band across the roof: the front of the car is no longer a guess.
+                drawRect(
+                    ink.copy(alpha = (0.45f * a).coerceIn(0f, 1f)),
+                    Offset(topLeft.x + w * 0.14f, topLeft.y + h * 0.3f),
+                    Size(w * 0.72f, h * 0.34f),
+                )
+                drawRoundRect(edge, topLeft, Size(w, h), CornerRadius(w * 0.3f), style = Stroke(edgeW))
+            }
+            // Truck: a narrower cab at the front (up), so the outline reads long, not round.
+            ObjectClass.TRUCK -> {
+                drawRoundRect(body, topLeft, Size(w, h), CornerRadius(w * 0.15f))
+                drawRect(
+                    ink.copy(alpha = (0.45f * a).coerceIn(0f, 1f)),
+                    Offset(b.cx - w * 0.36f, topLeft.y + h * 0.06f),
+                    Size(w * 0.72f, h * 0.2f),
+                )
+                drawRoundRect(edge, topLeft, Size(w, h), CornerRadius(w * 0.15f), style = Stroke(edgeW))
+            }
         }
-        ObjectClass.MOTORCYCLE -> {
-            drawRoundRect(body, topLeft, Size(w, h), CornerRadius(w / 2f))
-            drawRoundRect(ink, topLeft, Size(w, h), CornerRadius(w / 2f), style = Stroke(edge))
-        }
-        ObjectClass.CAR -> {
-            drawRoundRect(body, topLeft, Size(w, h), CornerRadius(w * 0.3f))
-            drawRoundRect(ink, topLeft, Size(w, h), CornerRadius(w * 0.3f), style = Stroke(edge))
-        }
-        // Truck: a narrower cab at the front (up), so the outline reads long, not round.
-        ObjectClass.TRUCK -> {
-            drawRoundRect(body, topLeft, Size(w, h), CornerRadius(w * 0.15f))
-            drawRoundRect(ink, topLeft, Size(w, h), CornerRadius(w * 0.15f), style = Stroke(edge))
-            drawRect(body, Offset(b.cx - w * 0.42f, topLeft.y), Size(w * 0.84f, h * 0.3f))
+        // Danger (collision or blind spot) is a ring around it, never a label.
+        if (b.danger) {
+            drawCircle(edge, maxOf(w, h) / 2f + 5f, Offset(b.cx, b.cy), style = Stroke(2.5f))
         }
     }
-    // Danger (collision or blind spot) is a ring around it, never a label.
-    if (b.danger) {
-        drawCircle(ink, maxOf(w, h) / 2f + 5f, Offset(b.cx, b.cy), style = Stroke(2.5f))
+    // The motion ray: centre out along the track's own velocity, length follows its speed. No
+    // velocity (a still frame, or a box that just appeared) means no ray - never a made-up one.
+    if (speedPxPerS >= OverlayRenderer.ARROW_MIN_PX_PER_S) {
+        val rad = Math.toRadians(headingDeg.toDouble())
+        val ux = kotlin.math.sin(rad).toFloat()
+        val uy = -kotlin.math.cos(rad).toFloat()
+        val len = (speedPxPerS * 0.06f).coerceAtMost(h * 1.5f + 12f)
+        drawLine(edge, Offset(b.cx, b.cy), Offset(b.cx + ux * len, b.cy + uy * len), edgeW)
+    }
+    // The only number in the pane: estimated metres, small, just off the silhouette's shoulder.
+    val d = b.distanceM
+    if (d.isFinite() && d > 0f) {
+        val paint = paintForDistance()
+        paint.color = android.graphics.Color.argb(
+            (255 * a).toInt().coerceIn(0, 255),
+            (ink.red * 255).toInt().coerceIn(0, 255),
+            (ink.green * 255).toInt().coerceIn(0, 255),
+            (ink.blue * 255).toInt().coerceIn(0, 255),
+        )
+        paint.textSize = 11f
+        drawContext.canvas.nativeCanvas.drawText(
+            "~${d.roundToInt()}m", b.cx + w / 2f + 2f, b.cy - h / 2f - 1f, paint,
+        )
     }
 }
 

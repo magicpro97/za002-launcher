@@ -12,6 +12,16 @@ const val GHOST_MS = 1000L
 /** Past boxes kept per id, drawn as the motion smear. */
 const val TRAIL_LEN = 3
 
+/**
+ * How long a track that missed a frame keeps being drawn before it becomes a ghost. The detector at
+ * 3 fps drops a box for one frame often enough that deleting it immediately made boxes blink; at
+ * 300 ms a single miss is invisible and a real departure still clears in a third of a second.
+ */
+const val HOLD_MS = 300L
+
+/** Weight of the new box in the position/size smoothing: half old, half new, no lag to speak of. */
+const val BOX_EMA = 0.5f
+
 /** One id this frame, with the velocity the direction arrow is drawn from (frame px / s). */
 data class Track(
     val id: Int,
@@ -22,6 +32,8 @@ data class Track(
     val trail: List<Warning>,
     /** Closing speed in m/s, positive when the object gets nearer. */
     val closingMps: Float = 0f,
+    /** 1 while the box was seen this frame, falling to 0 while it is held after a miss. */
+    val hold: Float = 1f,
 )
 
 /** A box that just left the scene; [alpha] falls 1 -> 0 over [GHOST_MS]. */
@@ -52,12 +64,14 @@ class Tracker(
     private val iouThreshold: Float = TRACK_IOU,
     private val ghostMs: Long = GHOST_MS,
     private val trailLen: Int = TRAIL_LEN,
+    private val holdMs: Long = HOLD_MS,
 ) {
     private class Live(val id: Int, var warning: Warning, var lastMs: Long) {
         val trail = ArrayList<Warning>()
         var vx = 0f
         var vy = 0f
         var closing = 0f
+        var hold = 1f
     }
 
     private class Lost(val warning: Warning, val deathMs: Long)
@@ -101,19 +115,49 @@ class Tracker(
             l.closing = if (l.trail.isEmpty()) closing else (l.closing + closing) / 2f
             l.trail += l.warning
             while (l.trail.size > trailLen) l.trail.removeAt(0)
-            l.warning = annotate(w, l.closing, frameWidth)
+            // The model jitters a box by a few px every frame; half old half new keeps the outline
+            // still without lagging behind a car that is really moving.
+            l.warning = annotate(smooth(l.warning, w), l.closing, frameWidth)
+            l.hold = 1f
             l.lastMs = nowMs
             next += l
         }
+        // A miss is not a departure: hold the box, fading, for holdMs before it becomes a ghost.
         for (i in live.indices) {
-            if (i !in matched) lost += Lost(live[i].warning, live[i].lastMs + ghostMs)
+            if (i in matched) continue
+            val l = live[i]
+            val goneMs = nowMs - l.lastMs
+            if (goneMs <= holdMs) {
+                l.hold = 1f - goneMs.toFloat() / holdMs
+                next += l
+            } else {
+                lost += Lost(l.warning, nowMs + ghostMs)
+            }
         }
         live.clear()
         live += next
         lost.removeAll { it.deathMs <= nowMs }
         return Scene(
-            tracks = live.map { Track(it.id, it.warning, it.vx, it.vy, it.trail.toList(), it.closing) },
+            tracks = live.map {
+                Track(it.id, it.warning, it.vx, it.vy, it.trail.toList(), it.closing, it.hold)
+            },
             ghosts = lost.map { Ghost(it.warning, ((it.deathMs - nowMs).toFloat() / ghostMs).coerceIn(0f, 1f)) }
+        )
+    }
+
+    /** Half old half new on the four edges and on the distance: the box stops shivering, not moving. */
+    private fun smooth(old: Warning, new: Warning): Warning {
+        val k = BOX_EMA
+        return new.copy(
+            left = old.left + (new.left - old.left) * k,
+            top = old.top + (new.top - old.top) * k,
+            right = old.right + (new.right - old.right) * k,
+            bottom = old.bottom + (new.bottom - old.bottom) * k,
+            distanceM = if (old.distanceM.isFinite() && new.distanceM.isFinite()) {
+                old.distanceM + (new.distanceM - old.distanceM) * k
+            } else {
+                new.distanceM
+            },
         )
     }
 
