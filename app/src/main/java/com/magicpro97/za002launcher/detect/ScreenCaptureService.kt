@@ -314,7 +314,8 @@ class ScreenCaptureService : Service() {
             val lane = lanes.update(findLane(luma, bitmap.width, bitmap.height))
             val detectMs = SystemClock.elapsedRealtime() - started
             pacer.onFrame(detectMs)
-            log("detect ms=$detectMs tiles=${detector?.lastTiles ?: 0}")
+            // tiles=2 means this frame also ran the far tile, 1 means near only; far=N is the step.
+            log("detect ms=$detectMs tiles=${detector?.lastTiles ?: 0} far=$FAR_STEP")
             logRange(speedKmh, crop)
             DetectionBus.latest = Frame(
                 bitmap, scene.tracks, scene.ghosts, lane, detectMs, crop.distanceM,

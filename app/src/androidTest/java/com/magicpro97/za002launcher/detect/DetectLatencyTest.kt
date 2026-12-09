@@ -11,9 +11,11 @@ import java.io.File
 import java.util.Collections
 
 /**
- * Where the frame budget goes on this device, measured on the real capture size (CAPTURE_W x
- * CAPTURE_H): near tile only, far-step 1/2/3, at 2/3/4 threads, then the paced loop's real fps.
- * Numbers only; the shipped policy (FAR_STEP/detectIntervalMs) is asserted in DetectPacerTest.
+ * Where the frame budget goes on this device: near tile vs near+far, far-step 1 vs 2, threads 2 vs 4,
+ * and the paced loop's real fps - all at the real capture size, and all measured interleaved (A, B,
+ * A, B) so the emulator's own drift hits both sides of a comparison equally.
+ *
+ * Numbers only; the shipped policy (FAR_STEP, detectIntervalMs) is asserted in DetectPacerTest.
  */
 @RunWith(AndroidJUnit4::class)
 class DetectLatencyTest {
@@ -30,28 +32,84 @@ class DetectLatencyTest {
             "detect cost on ${android.os.Build.MODEL}, API ${android.os.Build.VERSION.SDK_INT}, " +
                 "cores=${Runtime.getRuntime().availableProcessors()}, frame=${frame.width}x${frame.height}\n",
         )
-        for (threads in intArrayOf(2, 3, 4)) {
-            FrameDetector(target, numThreads = threads).use { detector ->
-                val near = sample { detector.detect(frame) } // crop null -> near tile only
-                val step1 = sample { detector.detect(frame, crop) } // near + far every frame
-                var i = 0
-                val step2 = sample { detector.detect(frame, crop, includeFar = i++ % 2 == 0) }
-                i = 0
-                val step3 = sample { detector.detect(frame, crop, includeFar = i++ % 3 == 0) }
+
+        // One tile vs two: the headline.
+        FrameDetector(target).use { detector ->
+            repeat(5) { detector.detect(frame, crop) } // warm the graph
+            val one = ArrayList<Long>(21)
+            val two = ArrayList<Long>(21)
+            repeat(21) {
+                one += timed { detector.detect(frame) }
+                two += timed { detector.detect(frame, crop) }
+            }
+            report.append(
+                "tiles near=%dms near+far=%dms (median, 2 threads)\n".format(median(one), median(two)),
+            )
+        }
+
+        // What FAR_STEP=2 actually buys: the far tile every frame vs every 2nd.
+        FrameDetector(target).use { detector ->
+            val step1 = ArrayList<Long>(21)
+            val step2 = ArrayList<Long>(21)
+            var i = 0L
+            repeat(21) {
+                step1 += timed { detector.detect(frame, crop) }
+                step2 += timed { detector.detect(frame, crop, includeFar = i++ % 2 == 0L) }
+            }
+            report.append(
+                "far step1=%dms step2=%dms (median of alternating frames)\n"
+                    .format(median(step1), median(step2)),
+            )
+        }
+
+        // Threads 2 vs 4 on the one-tile path (most frames) and on the two-tile path.
+        FrameDetector(target, numThreads = 2).use { two ->
+            FrameDetector(target, numThreads = 4).use { four ->
+                val t2 = ArrayList<Long>(21)
+                val t4 = ArrayList<Long>(21)
+                repeat(21) {
+                    t2 += timed { two.detect(frame) }
+                    t4 += timed { four.detect(frame) }
+                }
                 report.append(
-                    ("threads=%d near %d/%dms step1 %d/%dms step2 %d/%dms step3 %d/%dms (median/p95)\n")
-                        .format(
-                            threads, near.first, near.second, step1.first, step1.second,
-                            step2.first, step2.second, step3.first, step3.second,
-                        ),
+                    "threads near t2=%dms t4=%dms (median)\n".format(median(t2), median(t4)),
                 )
-                Log.i(TAG, "threads=$threads near=${near.first} step1=${step1.first} step2=${step2.first} step3=${step3.first}")
+                t2.clear()
+                t4.clear()
+                repeat(11) {
+                    t2 += timed { two.detect(frame, crop) }
+                    t4 += timed { four.detect(frame, crop) }
+                }
+                report.append(
+                    "threads near+far t2=%dms t4=%dms (median)\n".format(median(t2), median(t4)),
+                )
             }
         }
-        // Real frame rate of the paced pipeline, exactly as the service paces it: interval from the
-        // last frame's cost (detectIntervalMs), step 1 (old: two inferences every frame) vs step 2.
+
+        // The old shape, measured the same way: far tile every frame, a fixed 334 ms gap.
+        FrameDetector(target).use { detector ->
+            var frames = 0
+            var work = 0L
+            val started = android.os.SystemClock.elapsedRealtime()
+            while (android.os.SystemClock.elapsedRealtime() - started < 8_000) {
+                val t = android.os.SystemClock.elapsedRealtime()
+                detector.detect(frame, crop)
+                work += android.os.SystemClock.elapsedRealtime() - t
+                frames++
+                Thread.sleep((OLD_INTERVAL_MS - (android.os.SystemClock.elapsedRealtime() - t)).coerceAtLeast(0))
+            }
+            val elapsed = android.os.SystemClock.elapsedRealtime() - started
+            report.append(
+                "old 334ms/toi-moi-khung frames=%d fps=%.1f work=%dms/frame\n".format(
+                    frames, frames * 1000f / elapsed, work / frames,
+                ),
+            )
+        }
+
+        // Real frame rate of the paced pipeline, exactly as the service paces it: gap = last cost
+        // + 50 ms clamped, far tile every 2nd frame (step 2) vs every frame (step 1, the old shape).
         for (step in intArrayOf(1, 2)) {
-            FrameDetector(target).use { detector -> // shipped default threads
+            FrameDetector(target).use { detector ->
                 var i = 0L
                 var frames = 0
                 var work = 0L
@@ -62,7 +120,6 @@ class DetectLatencyTest {
                     val cost = android.os.SystemClock.elapsedRealtime() - t
                     work += cost
                     frames++
-                    // Same gap the service leaves: until intervalMs (cost + 50, clamped) since this start.
                     Thread.sleep((detectIntervalMs(cost) - cost).coerceAtLeast(0))
                 }
                 val elapsed = android.os.SystemClock.elapsedRealtime() - started
@@ -78,20 +135,21 @@ class DetectLatencyTest {
         Log.i(TAG, report.toString())
     }
 
-    /** Warm up, then median and p95 of [reps] runs. */
-    private fun sample(reps: Int = 21, block: () -> Unit): Pair<Long, Long> {
-        repeat(5) { block() }
-        val times = ArrayList<Long>(reps)
-        repeat(reps) {
-            val started = System.nanoTime()
-            block()
-            times += (System.nanoTime() - started) / 1_000_000
-        }
+    private fun timed(block: () -> Unit): Long {
+        val started = System.nanoTime()
+        block()
+        return (System.nanoTime() - started) / 1_000_000
+    }
+
+    private fun median(times: ArrayList<Long>): Long {
         Collections.sort(times)
-        return times[times.size / 2] to times[(times.size * 95) / 100 - 1]
+        return times[times.size / 2]
     }
 
     private companion object {
         const val TAG = "DetectLatency"
+
+        /** The interval the service shipped before this change: 3 fps, fixed. */
+        const val OLD_INTERVAL_MS = 334L
     }
 }
