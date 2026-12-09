@@ -1,7 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -51,7 +50,6 @@ object OverlayRenderer {
 
     fun draw(canvas: Canvas, scene: Scene, lane: LaneFit?, frameWidth: Int, frameHeight: Int) {
         val stroke = (frameHeight / 200f).coerceAtLeast(1.5f)
-        val textSize = (frameHeight / 32f).coerceAtLeast(10f)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         if (lane != null) drawLane(canvas, lane, paint, stroke * 2f, frameWidth, frameHeight)
 
@@ -67,8 +65,6 @@ object OverlayRenderer {
         val box = RectF()
         for (t in scene.tracks) {
             val w = t.warning
-            // Badge chip: blind spot / collision first, then the box + distance label.
-            val label = w.badge?.let { "$it · ${w.label}" } ?: w.label
             // Trail: the same box as it was, older = fainter, so the eye reads where it came from.
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = stroke
@@ -81,20 +77,19 @@ object OverlayRenderer {
             box.set(w.left, w.top, w.right, w.bottom)
             canvas.drawRect(box, paint)
 
-            paint.style = Paint.Style.FILL
-            paint.textSize = textSize
-            val tw = paint.measureText(label)
-            // Above the box when it fits, inside its top edge otherwise.
-            val baseline = if (w.top - stroke - textSize / 3f > textSize) w.top - stroke - textSize / 3f else w.top + textSize + stroke
-            canvas.drawRect(
-                w.left, baseline - textSize, w.left + tw + textSize * 0.4f, baseline + textSize * 0.25f,
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = colorFor(w.level) },
-            )
-            canvas.drawText(
-                label, w.left + textSize * 0.2f, baseline,
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK },
-            )
-            paint.color = colorFor(w.level)
+            // Shape-only badge: no text ever. Blind spot = double border, collision = double border
+            // plus a concentric inner ring, so the two read apart without a label.
+            if (w.badge != null) {
+                paint.strokeWidth = stroke * 2f
+                canvas.drawRect(box, paint)
+                if (!w.blind) {
+                    canvas.drawCircle(
+                        box.centerX(), box.centerY(),
+                        box.width().coerceAtMost(box.height()) * 0.28f, paint,
+                    )
+                }
+                paint.strokeWidth = stroke
+            }
             drawArrow(canvas, t, paint, stroke, frameHeight)
         }
     }
@@ -144,29 +139,9 @@ object OverlayRenderer {
             }
             canvas.drawPath(path, paint)
         }
-        // The frame centre the offset is measured from, faint: makes the chip's claim checkable.
+        // The frame centre the offset is measured from, faint: the lane bars' symmetry is readable.
         paint.alpha = 90
         canvas.drawLine(frameWidth / 2f, top, frameWidth / 2f, bottom, paint)
         paint.alpha = 255
-
-        // Named warning, in the lane's own cool colour: "the line moved colour" is not enough for a
-        // driver to tell lane drift from a collision box.
-        if (lane.level != LaneLevel.GREEN) {
-            val text = "LỆCH LÀN ${"%.2f".format(kotlin.math.abs(lane.offset))}"
-            val size = (frameHeight / 24f).coerceAtLeast(14f)
-            paint.style = Paint.Style.FILL
-            paint.textSize = size
-            val w = paint.measureText(text)
-            val baseline = bottom - stroke * 6f
-            canvas.drawRect(
-                frameWidth * 0.02f, baseline - size, frameWidth * 0.02f + w + size * 0.4f,
-                baseline + size * 0.25f,
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = paint.color },
-            )
-            canvas.drawText(
-                text, frameWidth * 0.02f + size * 0.2f, baseline,
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK },
-            )
-        }
     }
 }
