@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The last climate frame survives a restart, and every other AutoCan channel is closed with
+  evidence.** Pushes are change-driven (the decoder compares the climate byte with `old_air_data`,
+  then `air_show`, then `wind_level > 0 || powerFlag == 1`), so the pane would go blank on every
+  restart; the frame is now cached as one pref (`car_climate_last`, `encodeClimate`/`decodeClimate`,
+  `ClimateCacheTest`). `docs/vehicle-signals.md` now also records why the remaining doors are shut:
+  the custom-data binder's `updateDataMsg*` have no caller, `Util.sendAirInfo` broadcasts
+  `ACTION_AIR_INFO` only from the same window path, and neither `AutoSetting.apk` nor
+  `AutoFloatWindow.apk` binds `CanService` or names an air field.
 - **The car pane's AC block opens the vendor's own car screen, and a pane launch now names the
   freeform windowing mode.** On VF3 the decoder pushes an AIR frame only while `CanApp.air_show` is
   true, and that flag is written only by `CanActivity`'s resume/pause, so a cold boot never gets one;

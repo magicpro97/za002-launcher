@@ -102,10 +102,25 @@ on-car probe logs. The result is a property of **this vendor build**, not of our
   `android/carserver/carservices`) were read from their AIDL: `getBattery()F`, key injection,
   ACC/headlight/parking/reversing, media state. None carries a climate value, so binding them buys
   battery and lights, never AC.
+- The second AutoCan channel is dead: `CanService$MyBinderData` answers the
+  `com.hcn.autocan.action.DATA_CTRL_SERVICE` bind and fans `updateDataMsgByte/String` out to
+  `ICustomDataCallBack` clients, but those two public methods have no caller in the APK, so nothing
+  ever reaches a registered client.
+- `Util.sendAirInfo` builds an `ACTION_AIR_INFO` broadcast with `KEY_VALUE_WIND_LEVEL`,
+  `KEY_VALUE_LEFTTEMP`, ... - a real broadcast, but its callers are `CanAirWindowDisp`,
+  `CanAirWindow` and the JEEP decoder, i.e. the same window path, so it adds no channel.
+- `AutoSetting.apk` and `AutoFloatWindow.apk` were decompiled whole: neither binds `CanService`
+  (no `com.hcn.autocan.action`, no `IAirCtrlServices`/`ICustomDataServices`), and neither contains
+  an air field name. AutoSetting only declares its own `UtilsFileProvider`, AutoFloatWindow is the
+  gesture/float-window app (`GestureService`, `GestureProvider`).
 - `XZM_VF3_Decoder` and its TMAS sibling push the AIR parcel from two lines each, both behind
   `CanApp.air_show`. That boolean is false at `CanApp`'s static init and is written only inside
   `CanActivity.onResume`/`onPause` (true while `mCurrentFragment` is set) - so nothing pushes a frame
-  until the vendor car screen has been opened once. The car pane's AC block is a tap target that
+  until the vendor car screen has been opened once. Even then the push happens only when the
+  climate byte actually changes *and* the AC is on (`wind_level > 0 || powerFlag == 1`):
+  `XZM_VF3_Decoder` compares it with `old_air_data` before `CanAirWindowDisp.Refresh()`, so the
+  launcher sees one frame per change, not a stream. The last frame is cached in
+  `car_climate_last`, which is why a restart still shows the state the car last reported. The car pane's AC block is a tap target that
   opens it (`air refresh ...` in the log).
 
 Consequence for this launcher: speed (GPS), battery (`car_battery_volume` / `IMcuManager`) and the

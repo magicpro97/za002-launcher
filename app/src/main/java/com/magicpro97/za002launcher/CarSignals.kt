@@ -37,6 +37,27 @@ internal data class ClimateState(
     val airFlow: Int? = null,
 )
 
+/**
+ * One frame as one string, so the cached frame is a single pref and the round trip is testable off
+ * device. `?` is "no verified reading" - the same dash the pane prints.
+ */
+internal fun encodeClimate(s: ClimateState): String =
+    listOf(s.acOn?.toString(), s.leftTemp, s.rightTemp, s.fanLevel?.toString(), s.airFlow?.toString())
+        .joinToString("|") { it ?: "?" }
+
+/** A cached frame, or an empty one when nothing was ever pushed or the string is not five fields. */
+internal fun decodeClimate(v: String?): ClimateState {
+    val f = v?.split("|") ?: return ClimateState()
+    if (f.size != 5) return ClimateState()
+    fun int(i: Int) = f[i].takeIf { it != "?" }?.toIntOrNull()
+    fun str(i: Int) = f[i].takeIf { it != "?" }
+    return ClimateState(f[0].toBooleanStrictOrNull(), str(1), str(2), int(3), int(4))
+}
+
+/** Where the last pushed frame lives; pushes are change-driven, so it stays true until the next one. */
+private const val LAST_PREFS = "car_climate_last"
+private const val LAST_KEY = "frame"
+
 internal const val CAR_LOG = "Za002Car"
 
 /** AutoCan's package and the one service that answers both bind actions; the probe binds too. */
@@ -93,7 +114,9 @@ internal class CarSignals(
     private val probe: (String) -> Unit = {},
 ) {
 
-    private val _climate = MutableStateFlow(ClimateState())
+    private val _climate = MutableStateFlow(
+        decodeClimate(context.getSharedPreferences(LAST_PREFS, Context.MODE_PRIVATE).getString(LAST_KEY, null)),
+    )
     val climate: StateFlow<ClimateState> = _climate.asStateFlow()
 
     /** Battery percent from a real source, or null when neither one answers (the pane shows a dash). */
@@ -141,6 +164,8 @@ internal class CarSignals(
             }
             lastLogged = next
             _climate.value = next
+            context.getSharedPreferences(LAST_PREFS, Context.MODE_PRIVATE).edit()
+                .putString(LAST_KEY, encodeClimate(next)).apply()
         }
     }
 
