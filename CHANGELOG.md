@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **The car pane's AC block opens the vendor's own car screen, and a pane launch now names the
+  freeform windowing mode.** On VF3 the decoder pushes an AIR frame only while `CanApp.air_show` is
+  true and only `CanActivity.onResume` sets it, so a bound launcher on a cold boot never gets one;
+  the AC block is now a tap target that opens that screen (logged as `air refresh ...`), which is the
+  one live channel for L/R temperatures, AC, fan and wind path. `startOpen` also reflects the @hide
+  `setLaunchWindowingMode(5)` - a bounds-only launch is ignored by images that need the mode named -
+  and `freeformEnabled` flips `force_resizable_activities` next to `enable_freeform_support`, the
+  pair the stock launcher sets together. `ProbeReceiver` answers two commands over the tailnet
+  (`can`, `pane`) so both paths are measured on the unit itself. Channels the unit rules out and the
+  smali that proves it: `docs/vehicle-signals.md`.
 - **The detection overlay is opt-in and no longer appears when the launcher hides.** `MainActivity`
   asked for MediaProjection on every resume and restarted the capture service each time, so the
   warning window kept drawing over the 360 app while the launcher was paused - what the owner

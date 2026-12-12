@@ -73,9 +73,18 @@ same way: 98,031 pixels inside, **0** outside. Both from the same run;
   launcher targets (API 33/36 images with `setLaunchWindowingMode` present: measured on
   emulator-5554, BP22.250325.006), but **is gone on some newer images** (`NoSuchMethodException` on
   TE1A.240213.009 and BE2A.250530.026.F3) - there `setLaunchBounds` alone is ignored and the launch
-  lands full screen. The code logs `no freeform windowing mode: ...` and still opens the app.
+  lands full screen. The code applies the mode when the method is there and logs the verdict on
+  every pane launch as `pane mode=freeform|none ...`, then opens the app anyway.
 
 ## Two settings on the car
 
 `enable_freeform_support=1` and `force_resizable_activities=1` - both read at launch, both set by
-`tools/car-freeform.sh`. Without them the launcher falls back to full screen and says so once.
+`tools/car-freeform.sh`, and both flipped by `MainActivity.freeformEnabled` when the launcher holds
+`WRITE_SECURE_SETTINGS`. Without them the launcher falls back to full screen and says so once.
+
+## Measuring it on the car from a shell
+
+`am broadcast -a com.magicpro97.za002launcher.PROBE --es cmd pane --es pkg <package>` (or `--es cmd
+can` for the vendor car screen) from the unit's own Termux writes `probe pane ... bounds=...
+mode=... start=...` into the app log. A background shell cannot start another app's activity on
+Android 10; this process is the home and holds `SYSTEM_ALERT_WINDOW`, so it can.

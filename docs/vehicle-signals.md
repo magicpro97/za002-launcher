@@ -92,10 +92,25 @@ on-car probe logs. The result is a property of **this vendor build**, not of our
   The stock `HLauncher`'s car card therefore takes speed from GPS and battery from
   `android.carsource.McuManager`, not from CAN, which is consistent with the above.
 
+## What the unit itself rules out (2026-12-12, read-only, on the car)
+
+- `Settings` is not a channel. The probe dumps every `Settings.System` row on the unit; the only
+  vehicle-looking rows are `car_speed_value=0`, `key_can_gear=-1`, `key_can_average_speed=0`,
+  `key_can_speed_unit=0`, `car_serial_baud=19200` and the `can_ignore_*` toggles - the keys the
+  decoder declares and never writes. There is no climate key at all.
+- The vendor's system-uid binders in `ivicar` (`mcu_service`, `carstatus`, `sourceinfo`, added by
+  `android/carserver/carservices`) were read from their AIDL: `getBattery()F`, key injection,
+  ACC/headlight/parking/reversing, media state. None carries a climate value, so binding them buys
+  battery and lights, never AC.
+- `XZM_VF3_Decoder` and its TMAS sibling push the AIR parcel from two lines each, both behind
+  `CanApp.air_show`; that boolean is set by `CanActivity.onResume` and cleared in `onPause`. Opening
+  that screen is what makes the vendor emit a frame, so the car pane's AC block is a tap target that
+  opens it (`air refresh ...` in the log).
+
 Consequence for this launcher: speed (GPS), battery (`car_battery_volume` / `IMcuManager`) and the
-AIR frame when the vendor emits one are the only live channels on VF3. Gear, doors, lights and TPMS
-have no public source in this build and print the em dash. Adding one requires either a vendor build
-that calls `updateDataMsg*`, or system uid / a ROM patch to read the UART.
+AIR frame while the vendor car screen is open are the only live channels on VF3. Gear is not in the
+AIR parcel at all, and doors, lights and TPMS have no public source in this build, so they print the
+em dash. A live gear needs a vendor build that writes `key_can_gear`, or system uid.
 
 ## AIR parcel layout
 
