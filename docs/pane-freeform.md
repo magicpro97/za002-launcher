@@ -84,7 +84,8 @@ same way: 98,031 pixels inside, **0** outside. Both from the same run;
 
 ## Measuring it on the car from a shell
 
-`am broadcast -a com.magicpro97.za002launcher.PROBE --es cmd pane --es pkg <package>` (or `--es cmd
+`am broadcast -n com.magicpro97.za002launcher/.ProbeReceiver --es cmd pane --es pkg <package>` (or `--es cmd
 can` for the vendor car screen) from the unit's own Termux writes `probe pane ... bounds=...
 mode=... start=...` into the app log. A background shell cannot start another app's activity on
-Android 10; this process is the home and holds `SYSTEM_ALERT_WINDOW`, so it can.
+Android 10; this process is the home and holds `SYSTEM_ALERT_WINDOW`, so it can. The component has
+to be named: a manifest receiver does not see an implicit broadcast since API 26.

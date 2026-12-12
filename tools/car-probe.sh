@@ -11,6 +11,6 @@ PKG=${1:-}
 CMD=pane
 [ -n "$PKG" ] || CMD=can
 ssh -p 8022 -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes "$HOST" \
-  "am broadcast -a com.magicpro97.za002launcher.PROBE --es cmd $CMD --es pkg '$PKG' >/dev/null
+  "am broadcast -n com.magicpro97.za002launcher/.ProbeReceiver --es cmd $CMD --es pkg '$PKG' >/dev/null
    sleep 4
    tail -80 /sdcard/Download/za002-launcher/logs/app-\$(date +%Y%m%d).log | grep -E 'probe |air (push|refresh)'"

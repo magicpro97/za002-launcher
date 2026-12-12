@@ -60,14 +60,13 @@
             android:label="Nhận diện camera 360"
             android:screenOrientation="landscape" />
 
-        <!-- Diagnostic receiver for the tailnet: broadcast action com.magicpro97.za002launcher.PROBE
-             with a string extra "cmd" of "can" or "pane". It only opens the vendor car screen or
-             an app in the pane, and writes the outcome to the app log. -->
-        <receiver android:name=".ProbeReceiver" android:exported="true">
-            <intent-filter>
-                <action android:name="com.magicpro97.za002launcher.PROBE" />
-            </intent-filter>
-        </receiver>
+        <!-- Diagnostic receiver for the tailnet, addressed by component because a manifest receiver
+             never sees an implicit broadcast since API 26:
+             (see ProbeReceiver for the exact am broadcast line: a double dash cannot appear here)
+             It only opens the vendor car screen or an app in the pane, and logs the outcome. -->
+        <receiver
+            android:name=".ProbeReceiver"
+            android:exported="true" />
 
         <service
             android:name=".detect.ScreenCaptureService"

@@ -9,11 +9,12 @@ import android.content.Intent
  * Answers one question about the unit over the tailnet instead of a hand on the screen:
  *
  * ```
- * am broadcast -a com.magicpro97.za002launcher.PROBE --es cmd can
- * am broadcast -a com.magicpro97.za002launcher.PROBE --es cmd pane --es pkg com.android.settings
+ * am broadcast -n com.magicpro97.za002launcher/.ProbeReceiver --es cmd can
+ * am broadcast -n com.magicpro97.za002launcher/.ProbeReceiver --es cmd pane --es pkg com.android.settings
  * ```
  *
- * from the unit's own Termux writes the outcome into the app log. It exists because a background
+ * from the unit's own Termux writes the outcome into the app log. The component is named because a
+ * manifest receiver never sees an implicit broadcast since API 26. It exists because a background
  * shell cannot start another app's activity (Android 10 blocks it) while this process is the home and
  * holds SYSTEM_ALERT_WINDOW. `can` opens the vendor car screen, whose resume is what makes AutoCan
  * push an AIR frame; `pane` opens a package exactly where a tile would put it.
