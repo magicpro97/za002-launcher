@@ -1,7 +1,22 @@
 package com.magicpro97.za002launcher
 
+import android.app.ActivityOptions
 import android.graphics.Rect
 import kotlin.math.roundToInt
+
+/** `WindowConfiguration.WINDOWING_MODE_FREEFORM`, @hide on the SDK stubs. */
+private const val WINDOWING_MODE_FREEFORM = 5
+
+/**
+ * Puts [options] into the freeform windowing mode, the half a bounds-only launch is missing: some
+ * images ignore `setLaunchBounds` unless the mode is named too and the app then opens full screen.
+ * The setter is @hide, so it is reflected; the verdict is returned verbatim for the probe log.
+ */
+internal fun ActivityOptions.applyFreeformMode(): String = runCatching {
+    ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
+        .invoke(this, WINDOWING_MODE_FREEFORM)
+    "freeform"
+}.getOrElse { "none ${it.javaClass.simpleName}" }
 
 /**
  * Pane geometry in physical pixels, for the freeform window an app opens in. [Home] geometry is in

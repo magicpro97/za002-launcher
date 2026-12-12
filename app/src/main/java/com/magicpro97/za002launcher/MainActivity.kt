@@ -1021,8 +1021,12 @@ class MainActivity : AppCompatActivity() {
             IconChip(40, 36, modifier = Modifier.at(108, 17, 40, 40)) { seatbeltGlyph(Home.red) }
 
             // The vendor's AC block: set temperatures, AC state, fan level, air path.
+            // A tap opens the vendor's own car screen: on this build the decoder pushes an AIR frame
+            // only while that screen is in front (CanApp.air_show), so this is what makes the pane
+            // show real values instead of the last frame the vendor emitted.
             Row(
-                Modifier.at(140, 15, 176, 44),
+                Modifier.at(140, 15, 176, 44)
+                    .clickable { appLog.writeProbe("air refresh ${openVendorCanScreen(context)}") },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
             ) {
@@ -1681,6 +1685,11 @@ class MainActivity : AppCompatActivity() {
         if (Settings.Global.getInt(contentResolver, "enable_freeform_support", 0) == 0) {
             Settings.Global.putInt(contentResolver, "enable_freeform_support", 1)
         }
+        // The pair the stock launcher sets together: without it an app that is not resizable ignores
+        // the bounds and opens full screen.
+        if (Settings.Global.getInt(contentResolver, "force_resizable_activities", 0) == 0) {
+            Settings.Global.putInt(contentResolver, "force_resizable_activities", 1)
+        }
         Settings.Global.getInt(contentResolver, "enable_freeform_support", 0) != 0
     }.getOrDefault(false)
 
@@ -1803,8 +1812,8 @@ class MainActivity : AppCompatActivity() {
         )
         val options = bounds?.let { b ->
             runCatching {
-                ActivityOptions.makeCustomAnimation(this, 0, 0).apply { setLaunchBounds(b) }.toBundle()
-            }.getOrNull()
+                ActivityOptions.makeCustomAnimation(this, 0, 0).apply { setLaunchBounds(b) }
+            }.getOrNull()?.also { appLog.writeProbe(paneModeLine(it.applyFreeformMode())) }?.toBundle()
         }
         val outcome = try {
             startActivity(intent, options)
