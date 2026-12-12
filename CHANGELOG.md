@@ -4,7 +4,7 @@
 
 - **The car pane's AC block opens the vendor's own car screen, and a pane launch now names the
   freeform windowing mode.** On VF3 the decoder pushes an AIR frame only while `CanApp.air_show` is
-  true and only `CanActivity.onResume` sets it, so a bound launcher on a cold boot never gets one;
+  true, and that flag is written only by `CanActivity`'s resume/pause, so a cold boot never gets one;
   the AC block is now a tap target that opens that screen (logged as `air refresh ...`), which is the
   one live channel for L/R temperatures, AC, fan and wind path. `startOpen` also reflects the @hide
   `setLaunchWindowingMode(5)` - a bounds-only launch is ignored by images that need the mode named -

@@ -60,9 +60,9 @@ internal const val AUTOCAN_CAN_ACTIVITY = "com.hcn.autocan.activity.CanActivity"
 
 /**
  * Opens the vendor's car screen. On this build `XZM_VF3_Decoder` pushes an AIR frame to a bound
- * caller only while `CanApp.air_show` is true, and only `CanActivity.onResume` sets it - so opening
- * this screen once is the only way the launcher gets real L/R temperatures, AC, fan and wind path.
- * It sends no control: the screen is the vendor's own, read-only from here.
+ * caller only while `CanApp.air_show` is true; that flag is false at static init and is written only
+ * by `CanActivity.onResume`/`onPause`, so opening this screen once is the only way the launcher gets
+ * real L/R temperatures, AC, fan and wind path. It sends no control: the screen is the vendor's own.
  */
 internal fun openVendorCanScreen(context: Context): String {
     val intent = Intent(Intent.ACTION_MAIN)

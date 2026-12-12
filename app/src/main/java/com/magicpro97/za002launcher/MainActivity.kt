@@ -1022,8 +1022,8 @@ class MainActivity : AppCompatActivity() {
 
             // The vendor's AC block: set temperatures, AC state, fan level, air path.
             // A tap opens the vendor's own car screen: on this build the decoder pushes an AIR frame
-            // only while that screen is in front (CanApp.air_show), so this is what makes the pane
-            // show real values instead of the last frame the vendor emitted.
+            // only after that screen has run (CanApp.air_show), so this is what makes the pane show
+            // real values instead of the last frame the vendor emitted.
             Row(
                 Modifier.at(140, 15, 176, 44)
                     .clickable { appLog.writeProbe("air refresh ${openVendorCanScreen(context)}") },

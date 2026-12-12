@@ -103,8 +103,9 @@ on-car probe logs. The result is a property of **this vendor build**, not of our
   ACC/headlight/parking/reversing, media state. None carries a climate value, so binding them buys
   battery and lights, never AC.
 - `XZM_VF3_Decoder` and its TMAS sibling push the AIR parcel from two lines each, both behind
-  `CanApp.air_show`; that boolean is set by `CanActivity.onResume` and cleared in `onPause`. Opening
-  that screen is what makes the vendor emit a frame, so the car pane's AC block is a tap target that
+  `CanApp.air_show`. That boolean is false at `CanApp`'s static init and is written only inside
+  `CanActivity.onResume`/`onPause` (true while `mCurrentFragment` is set) - so nothing pushes a frame
+  until the vendor car screen has been opened once. The car pane's AC block is a tap target that
   opens it (`air refresh ...` in the log).
 
 Consequence for this launcher: speed (GPS), battery (`car_battery_volume` / `IMcuManager`) and the
