@@ -233,6 +233,7 @@ internal class CarSignals(
             return
         }
         bound = try {
+            probe(procGroupsLine("$AUTOCAN_PACKAGE/$AUTOCAN_SERVICE air"))
             context.applicationContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
         } catch (e: SecurityException) {
             Log.w(CAR_LOG, "bindService refused", e)
@@ -268,6 +269,7 @@ internal class CarSignals(
             probe(canLayerLine("mcu", "empty"))
             return
         }
+        probe(procGroupsLine("$MCU_ACTION mcu"))
         mcuBound = context.applicationContext.bindService(intent, mcuConnection, Context.BIND_AUTO_CREATE)
     }
 

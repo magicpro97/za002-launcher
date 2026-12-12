@@ -4,10 +4,27 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.provider.Settings
+
+/**
+ * One line for the window itself: who asked for it, whether the launcher is on screen and which
+ * pane rect (when any) was last known. The rect is what decides whether detection is allowed to
+ * run, so it is written next to every add/remove instead of being inferred later.
+ */
+internal fun windowStateLine(action: String, trigger: String, launcherVisible: Boolean, pane: Rect?): String =
+    "win overlay=$action trigger=$trigger launcher=${if (launcherVisible) "foreground" else "hidden"} " +
+        "pane=${pane?.let { paneText(it.left, it.top, it.right, it.bottom) } ?: "none"}"
+
+/** The launcher's own foreground/hidden transitions, so a gap in the overlay log has a cause. */
+internal fun launcherWindowLine(event: String, pane: Rect?): String =
+    "win launcher=$event pane=${pane?.let { paneText(it.left, it.top, it.right, it.bottom) } ?: "none"}"
+
+/** The pane rect as the log prints it; split out so a JVM test can pin the format without Rect. */
+internal fun paneText(left: Int, top: Int, right: Int, bottom: Int): String = "$left,$top,$right,$bottom"
 
 /**
  * The one place warnings are drawn: a `TYPE_APPLICATION_OVERLAY` view over every app. It is not in
@@ -17,11 +34,18 @@ import android.provider.Settings
 object OverlayWindow {
 
     /**
-     * Adds the overlay when the owner granted it. [log] gets `ovl perm=`, `ovl add ok|fail=`.
+     * Adds the overlay when the owner granted it. [log] gets `win overlay=add`, `ovl perm=` and
+     * `ovl add ok|fail=`. [trigger] names the lifecycle event that asked for it.
      * [showSource] paints the analysed frame underneath the boxes: the emulator evidence harness has
      * no 360 app behind it, so without it the screen would be black.
      */
-    fun add(context: Context, log: (String) -> Unit, showSource: Boolean = false): View? {
+    fun add(
+        context: Context,
+        log: (String) -> Unit,
+        showSource: Boolean = false,
+        trigger: String = "unknown",
+    ): View? {
+        log(windowStateLine("add", trigger, LauncherWindow.visible, LauncherWindow.appPane))
         val canDraw = Settings.canDrawOverlays(context)
         log("ovl perm=$canDraw")
         if (!canDraw) return null
@@ -46,7 +70,8 @@ object OverlayWindow {
         }
     }
 
-    fun remove(context: Context, view: View) {
+    fun remove(context: Context, view: View, log: (String) -> Unit, trigger: String = "unknown") {
+        log(windowStateLine("remove", trigger, LauncherWindow.visible, LauncherWindow.appPane))
         runCatching { context.getSystemService(WindowManager::class.java).removeView(view) }
     }
 

@@ -149,8 +149,48 @@ class CarProbeTest {
     @Test
     fun canDecoderFollowsTheUnitsOwnType() {
         assertEquals("com.hcn.autocan.XZM.VF3.XZM_VF3_Decoder", vendorDecoder("20:Others->VF3->VF3_X1"))
-        assertEquals(null, vendorDecoder("20:Others->Unknown->X"))
+        // The model setting alone selects it too: the bus type string is not always written.
+        assertEquals("com.hcn.autocan.XZM.VF3.XZM_VF3_Decoder", vendorDecoder("", "13811"))
+        assertEquals(null, vendorDecoder("20:Others->Unknown->X", "99999"))
         assertEquals("car_speed_value", CAR_SYS_KEYS.first())
+    }
+
+    @Test
+    fun aSilentBusListsEveryChannelItTried() {
+        assertEquals(
+            "can channels frames=0 settings_speed=0 settings_gear=-1 air_pushes=0 " +
+                "serial=FileNotFoundException: /dev/ttyS2: open failed: EACCES (Permission denied)",
+            canChannelsLine(
+                0, 0, -1, 0,
+                "FileNotFoundException: /dev/ttyS2: open failed: EACCES (Permission denied)",
+            ),
+        )
+        // Nothing probed yet is `not-probed`, not a fake zero.
+        assertEquals(
+            "can channels frames=3 settings_speed=unset settings_gear=unset air_pushes=2 serial=not-probed",
+            canChannelsLine(3, null, null, 2, null),
+        )
+    }
+
+    @Test
+    fun everyBindSaysWhichGidListTheProcessHeld() {
+        val line = procGroupsLine("com.hcn.autocan/.CanService")
+        assertTrue(line, line.startsWith("can bind groups="))
+        assertTrue(line, line.contains(" aid_inet="))
+        assertTrue(line, line.endsWith(" service=com.hcn.autocan/.CanService"))
+    }
+
+    @Test
+    fun aWrappedCauseIsKeptOnTheCallLine() {
+        val root = SecurityException("uid 10123 denied")
+        val wrapped = IllegalStateException("binder call failed", root)
+        assertEquals(" cause=java.lang.SecurityException: uid 10123 denied", causeChain(wrapped))
+        assertEquals("", causeChain(SecurityException("plain")))
+        assertEquals(
+            "can call getLeftTemp err=java.lang.IllegalStateException: binder call failed " +
+                "cause=java.lang.SecurityException: uid 10123 denied",
+            canCallErrLine("getLeftTemp", wrapped),
+        )
     }
 
     @Test

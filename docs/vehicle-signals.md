@@ -7,8 +7,8 @@ em dash means. Everything here is read-only: the app binds, listens, and never s
 
 | Value | Source | Notes |
 | --- | --- | --- |
-| Speed | `Settings.System.getInt("car_speed_value")` first, GPS second | AutoCan's decoders write the CAN speed into `car_speed_value` with `Settings$System.putInt`. A plain read needs no permission; polled every second (`CarSignals.readMirrors`) because the key has no change notification. GPS is the fallback only while that key is absent or negative: `LocationManager.requestLocationUpdates("gps", 1000L, 0.1f, ...)` + `Location.getSpeed()`, m/s → km/h truncated, then `preferred_speed_unit` mph factor `0.6213711`, then `speed_correction_value` percent (`CarSignals.kt: speedFrom`). Needs `ACCESS_FINE_LOCATION`, asked for on a speed-tile tap. |
-| Gear | `Settings.System.getInt("key_can_gear")` | Written by AutoCan's own `Util.setGear` (`smali_classes18/com/hcn/util/Util.smali`). Codes as its `gearDisp` prints them: `-1` invaluable (dash), `0` N, `100` D, `101` P, `102` R, `103` S, `104` L, `1..10` the manual gear number. `CarSignals.kt: gearText`, pinned by `GearTextTest`. |
+| Speed | `Settings.System.getInt("car_speed_value")` first, GPS second | AutoCan's *Chery* decoders write the CAN speed into `car_speed_value` with `Settings$System.putInt`. The VF3 decoder on this unit writes none of these keys (see "VF3 audit"), so on the car the value stays `0` and speed comes from GPS. A plain read needs no permission; polled every second (`CarSignals.readMirrors`) because the key has no change notification. GPS is the fallback only while that key is absent or negative: `LocationManager.requestLocationUpdates("gps", 1000L, 0.1f, ...)` + `Location.getSpeed()`, m/s → km/h truncated, then `preferred_speed_unit` mph factor `0.6213711`, then `speed_correction_value` percent (`CarSignals.kt: speedFrom`). Needs `ACCESS_FINE_LOCATION`, asked for on a speed-tile tap. |
+| Gear | `Settings.System.getInt("key_can_gear")` | Written by AutoCan's `Util.setGear` on models whose decoder calls it; the VF3 decoder does not, so the key stays `-1` on this car. Codes as its `gearDisp` prints them: `-1` invaluable (dash), `0` N, `100` D, `101` P, `102` R, `103` S, `104` L, `1..10` the manual gear number. `CarSignals.kt: gearText`, pinned by `GearTextTest`. |
 | Air path | same callback → `AIR.windMode` | Printed as `Gió <code>` right of `Km/h`. The vendor's `XZM_TMAS_Decoder.dealWindMode` is the identity on the CAN value 0..7, so this is the raw code, not a face/feet enum. |
 | AC on/off | AutoCan `IAirCallBack.CallBackEvent(AIR)` → `AIR.powerFlag` | Label `AC` left of the fan pill: green = on, grey = off or not answered yet. |
 | Left / right set temperature | same callback → `AIR.leftTempNum` / `rightTempNum`, falling back to `leftTempValue` / `rightTempValue` when the string is empty | Printed as `L 22.5`, `R 22.5`. |
@@ -70,6 +70,32 @@ car_total_mileage` is `null`. Add a source here if one is ever found.
   is a getter, so a cold home sees the last pushed frame and nothing newer until AutoCan's own air
   window refreshes. The values shown are therefore real, but they can be stale: they are the last
   frame the vendor itself emitted.
+
+## VF3 audit (on-car, 2026-12-12)
+
+Decompiled the unit's own `AutoCan.apk` (46 MB, `com.hcn.autocan`) and compared it with two days of
+on-car probe logs. The result is a property of **this vendor build**, not of our bind:
+
+- `XZM_VF3_Decoder` (`com/hcn/autocan/XZM/VF3/`) contains **zero** `Settings` calls. It parses CAN
+  frames into `mCanBaseData` and draws the vendor's own car-info page; it never writes
+  `car_speed_value`, `key_can_gear`, the battery percent or any door/light key. So those mirrors stay
+  at the values `CanService.onCreate` seeds (`0`, `-1`) for the life of the boot.
+- `CanService.updateDataMsgByte` / `updateDataMsgString` (the only methods that invoke the
+  `ICustomDataServices` callbacks) have **no caller anywhere in the APK**. Registering the data
+  callback succeeds and then never receives a frame: the log shows `can frames=0` for 48 h.
+- The AIR push is gated by the vendor's own state: `XZM_VF3_Decoder` calls `mAirView.Refresh()` only
+  when `CanApp.air_show` is true, and `air_show` is set only while the vendor's `CanActivity` is on
+  screen. On a cold boot the callback therefore never fires even with the AC running, until the owner
+  opens the AutoCan app once (or its air popup is shown).
+- The raw UART (`/dev/ttyS2`) is SELinux-labelled for the `system` uid: our process's read-only open
+  fails with `EACCES (Permission denied)`, logged verbatim as `can serial path=/dev/ttyS2 read=…`.
+  The stock `HLauncher`'s car card therefore takes speed from GPS and battery from
+  `android.carsource.McuManager`, not from CAN, which is consistent with the above.
+
+Consequence for this launcher: speed (GPS), battery (`car_battery_volume` / `IMcuManager`) and the
+AIR frame when the vendor emits one are the only live channels on VF3. Gear, doors, lights and TPMS
+have no public source in this build and print the em dash. Adding one requires either a vendor build
+that calls `updateDataMsg*`, or system uid / a ROM patch to read the UART.
 
 ## AIR parcel layout
 

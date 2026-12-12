@@ -7,16 +7,17 @@ import android.net.Uri
 import android.provider.MediaStore
 import java.io.File
 
-/** Where the mirrored chunks land, under the phone/unit's own Downloads folder. */
-internal const val LOG_MIRROR_RELATIVE = "Download/za002-log/"
+/** Where the mirrored chunks land, under the unit's own Downloads folder. */
+internal const val LOG_MIRROR_RELATIVE = "Download/za002-launcher/logs/"
 
 /**
- * Copies each 15-minute log chunk into MediaStore Downloads (`Download/za002-log/<chunk>.log`)
- * with append mode `wa`, so the owner opens the Files app and reads the log without adb.
+ * Copies each day's log chunk into MediaStore Downloads
+ * (`Download/za002-launcher/logs/<chunk>.log`) with append mode `wa`, so the owner opens the Files
+ * app - or pulls it over ssh - and reads the log without adb.
  *
  * Only the bytes appended since the last copy are written, tracked per chunk, and a re-created
- * mirror after a restart reuses the document with the same name instead of piling up copies.
- * API 29+ owns its own Downloads insert; no permission is asked for.
+ * mirror after a restart resumes at the document's own size instead of appending the whole day
+ * again. API 29+ owns its own Downloads insert; no permission is asked for.
  */
 internal class LogMirror(private val context: Context) {
 
@@ -34,7 +35,7 @@ internal class LogMirror(private val context: Context) {
         val length = file.length()
         if (length <= offset) return null
         return runCatching {
-            val target = uri ?: open(name)?.also { uri = it } ?: return "no Downloads entry for $name"
+            val target = uri ?: open(name, length)?.also { uri = it } ?: return "no Downloads entry for $name"
             context.contentResolver.openOutputStream(target, "wa")?.use { out ->
                 file.inputStream().use { input ->
                     input.skip(offset)
@@ -46,18 +47,25 @@ internal class LogMirror(private val context: Context) {
         }.getOrElse { "${it.javaClass.simpleName}: ${it.message}" }
     }
 
-    /** The existing document with this chunk name, or a fresh one in [LOG_MIRROR_RELATIVE]. */
-    private fun open(name: String): Uri? {
+    /**
+     * The existing document with this chunk name in [LOG_MIRROR_RELATIVE], or a fresh one. An
+     * existing document's size becomes the resume point, capped at [length] so a document that is
+     * longer than the private file (a stale copy) does not skip new lines.
+     */
+    private fun open(name: String, length: Long): Uri? {
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val resolver = context.contentResolver
         resolver.query(
             collection,
-            arrayOf(MediaStore.Downloads._ID),
-            "${MediaStore.Downloads.DISPLAY_NAME}=?",
-            arrayOf(name),
+            arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.SIZE),
+            "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH}=?",
+            arrayOf(name, LOG_MIRROR_RELATIVE),
             null,
         )?.use { cursor ->
-            if (cursor.moveToFirst()) return ContentUris.withAppendedId(collection, cursor.getLong(0))
+            if (cursor.moveToFirst()) {
+                offset = minOf(cursor.getLong(1), length)
+                return ContentUris.withAppendedId(collection, cursor.getLong(0))
+            }
         }
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)

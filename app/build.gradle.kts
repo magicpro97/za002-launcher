@@ -99,6 +99,12 @@ android {
         // device runs API 29 and the vendor services expect the old target.
         disable += "ExpiredTargetSdkVersion"
     }
+
+    testOptions {
+        // android.jar's Log/Rect stubs throw unless defaulted; the log/mirror tests only touch them
+        // for their side-effect-free calls, so zeroes are what they expect.
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 kotlin {

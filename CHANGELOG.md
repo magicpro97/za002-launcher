@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- **The detection overlay is opt-in and no longer appears when the launcher hides.** `MainActivity`
+  asked for MediaProjection on every resume and restarted the capture service each time, so the
+  warning window kept drawing over the 360 app while the launcher was paused - what the owner
+  reported as "tự bật mỗi khi launcher ẩn đi". The standing choice now lives in `DetectGate`
+  (SharedPreferences, off by default) and is only set by the detect screen's own Start/Stop; the
+  projection grant is kept in the process and reused, never re-asked by the launcher. The overlay
+  permission dialog moved from `MainActivity.onCreate` to `DetectTestActivity.onCreate`. Every
+  add/remove logs `win overlay=… trigger=… launcher=foreground|hidden pane=…`, and the launcher logs
+  `win launcher=foreground|hidden|focus-home|pane|resume-home` with the pane rect.
+- **App log: one file per day, mirrored line by line.** `/sdcard/Download/za002-launcher/logs/
+  app-yyyyMMdd.log` replaces the 15-minute `Download/za002-log` chunks, and each line is copied to
+  the mirror as it is written instead of every 10 s, so a killed process loses no unmirrored tail.
+  A failed mirror is logcat-only (would recurse otherwise) and one `AppLog.shared()` per process
+  ends the duplicated lines the unit's chunks showed (two instances appended to the same chunk).
+- **CAN probe: per-bind gid list, wrapped causes, a channel verdict and the raw-UART answer.**
+  Every vendor bind logs `can bind groups=… aid_inet=… service=…`; `binderCall` logs success and
+  appends the exception's cause chain (`cause=…`); the decoder line now carries both
+  `hcnhw/can_type_settings` and `hcnhw/car_model_settings` (13811 → VF3) plus the lookup's exact
+  error; and the minute heartbeat adds `can channels frames=… settings_speed=… settings_gear=…
+  air_pushes=… serial=…` so a silent bus is never mistaken for an idle one. `probeSerialPort` logs
+  the real `/dev/ttyS2` open failure. Findings and the vendor-code evidence: `docs/vehicle-signals.md`
+  ("VF3 audit").
 - **The detector runs while the launcher is visible, when a real app window is on screen, and the
   launcher's own drawing is masked out of every frame.** The gate in `ScreenCaptureService.onFrame`
   skipped every frame while the launcher was visible, which killed detection for the whole

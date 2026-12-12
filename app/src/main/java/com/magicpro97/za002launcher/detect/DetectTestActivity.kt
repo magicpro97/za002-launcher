@@ -5,8 +5,10 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.View
 import androidx.activity.ComponentActivity
@@ -32,6 +34,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.magicpro97.za002launcher.AppLog
 import kotlin.math.roundToInt
 
 /**
@@ -52,13 +55,21 @@ class DetectTestActivity : ComponentActivity() {
     private val consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
+            // The projection grant is only usable inside this process; the standing choice is the
+            // pref, so a later resume can restart without another Allow dialog.
+            DetectGate.consent = data
+            DetectGate.setEnabled(this, true)
+            log("cap consent granted trigger=test")
             ContextCompat.startForegroundService(
                 this,
                 Intent(this, ScreenCaptureService::class.java)
                     .setAction(ScreenCaptureService.ACTION_START)
                     .putExtra(ScreenCaptureService.EXTRA_RESULT, data)
-                    .putExtra(ScreenCaptureService.EXTRA_CODE, result.resultCode),
+                    .putExtra(ScreenCaptureService.EXTRA_CODE, result.resultCode)
+                    .putExtra(ScreenCaptureService.EXTRA_TRIGGER, "test"),
             )
+        } else {
+            log("cap consent denied code=${result.resultCode}")
         }
     }
 
@@ -72,6 +83,14 @@ class DetectTestActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         val manager = getSystemService(MediaProjectionManager::class.java)
+        // Overlay permission is asked here, on the screen the owner opened on purpose, never from
+        // the launcher's resume path: that is what put warnings over the 360 app unasked.
+        if (savedInstanceState == null && !Settings.canDrawOverlays(this)) {
+            log("ovl request trigger=test")
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")),
+            )
+        }
         val proofSpeed = intent.getIntExtra(EXTRA_SPEED, -1)
         val proofPaths = intent.getStringExtra(EXTRA_IMAGES)?.split(',')?.filter { it.isNotBlank() }
             ?: intent.getStringExtra(EXTRA_IMAGE)?.takeIf { it.isNotBlank() }?.let { listOf(it) }
@@ -82,9 +101,12 @@ class DetectTestActivity : ComponentActivity() {
                     proof = proofPaths.isNotEmpty(),
                     onStart = { consent.launch(manager.createScreenCaptureIntent()) },
                     onStop = {
+                        DetectGate.setEnabled(this, false)
                         startService(
                             Intent(this, ScreenCaptureService::class.java)
-                                .setAction(ScreenCaptureService.ACTION_STOP),
+                                .setAction(ScreenCaptureService.ACTION_STOP)
+                                .putExtra(ScreenCaptureService.EXTRA_WHY, "owner")
+                                .putExtra(ScreenCaptureService.EXTRA_TRIGGER, "test"),
                         )
                     },
                 )
@@ -171,7 +193,7 @@ class DetectTestActivity : ComponentActivity() {
             // overlay window off, then bring MainActivity up in this same process (bus survives).
             if (intent.getIntExtra(EXTRA_PANE, 0) != 0) return@Thread
             runOnUiThread {
-                overlay = OverlayWindow.add(this, ::log, showSource = true)
+                overlay = OverlayWindow.add(this, ::log, showSource = true, trigger = "proof")
                 overlay?.postInvalidate()
             }
         }.start()
@@ -193,10 +215,13 @@ class DetectTestActivity : ComponentActivity() {
         return gray
     }
 
-    private fun log(text: String) = Log.i(TAG, text)
+    private fun log(text: String) {
+        Log.i(TAG, text)
+        AppLog.shared(this).writeProbe(text)
+    }
 
     override fun onDestroy() {
-        overlay?.let { OverlayWindow.remove(this, it) }
+        overlay?.let { OverlayWindow.remove(this, it, ::log, "test-activity") }
         overlay = null
         super.onDestroy()
     }

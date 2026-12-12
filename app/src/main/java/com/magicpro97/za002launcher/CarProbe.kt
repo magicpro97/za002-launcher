@@ -31,6 +31,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import io.ktor.http.HttpMethod
 import java.net.DatagramSocket
+import java.io.FileInputStream
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -161,7 +162,17 @@ internal fun binderIfaceLine(actual: String, expected: String): String =
 
 /** A vendor binder call that failed: its name, the exception class and message, verbatim. */
 internal fun binderCallLine(name: String, error: Throwable): String =
-    "binder call $name err=${error.javaClass.name}: ${error.message}"
+    "binder call $name err=${error.javaClass.name}: ${error.message}${causeChain(error)}"
+
+/**
+ * The wrapped causes, so a `SecurityException` whose real reason is a nested `EPERM` is not read as
+ * the top message alone. Empty when the throwable has no cause.
+ */
+internal fun causeChain(error: Throwable): String {
+    val causes = generateSequence(error.cause) { it.cause }.take(4).toList()
+    if (causes.isEmpty()) return ""
+    return " cause=" + causes.joinToString(" <- ") { "${it.javaClass.name}: ${it.message}" }
+}
 
 /**
  * True only when [binder] answers as [iface]. The vendor's `CanService` decides which binder to hand
@@ -180,11 +191,13 @@ internal fun binderMatches(binder: IBinder?, iface: String, log: (String) -> Uni
  * One vendor binder call, with the four failures such a call can raise - SecurityException,
  * RemoteException, DeadObjectException (a RemoteException) and IllegalArgumentException - logged by
  * [binderCallLine] and swallowed. A refused or dead call must never take down the caller: the binder
- * answers on the main looper, so an exception here is a process crash.
+ * answers on the main looper, so an exception here is a process crash. A call that returns logs
+ * `binder call <name> ok`, so a silent method and a never-reached method are told apart.
  */
 internal fun binderCall(name: String, log: (String) -> Unit, block: () -> Unit) {
     try {
         block()
+        log("binder call $name ok")
     } catch (e: Exception) {
         log(binderCallLine(name, e))
     }
@@ -273,6 +286,30 @@ internal fun paneFeatureLine(freeform: Boolean, secondaryDisplays: Boolean): Str
 internal fun canSilentLine(services: Int, bound: Int): String =
     "can silent services=$services bound=$bound"
 
+/**
+ * The per-channel verdict once a minute: which door the launcher knocked on, what each answered.
+ * The unit's own case is `frames=0` with every door shut, which is a different problem from a dead
+ * binder or a firewall and must not be read as one.
+ */
+internal fun canChannelsLine(
+    frames: Int,
+    speed: Int?,
+    gear: Int?,
+    airPushes: Int,
+    serial: String?,
+): String =
+    "can channels frames=$frames settings_speed=${speed ?: "unset"} " +
+        "settings_gear=${gear ?: "unset"} air_pushes=$airPushes " +
+        "serial=${serial ?: "not-probed"}"
+
+/** `groups=3003 9997 aid_inet=yes service=…`: the gid list at bind time, for the socket verdict. */
+internal fun procGroupsLine(service: String): String {
+    val groups = runCatching { java.io.File("/proc/self/status").readText() }.getOrNull()
+        .let(::parseGroups)
+    return "can bind groups=${groups ?: "none"} aid_inet=${if (hasAidInet(groups)) "yes" else "no"} " +
+        "service=$service"
+}
+
 /** The climate fields the car pane prints; a vendor method name or pushed key picks one. */
 internal enum class CanField { AC, FAN, FLOW, LEFT, RIGHT }
 
@@ -345,7 +382,7 @@ internal fun canCallLine(name: String, value: String): String =
 
 /** A getter that threw: its exact class and message, so a refused call is not mistaken for empty. */
 internal fun canCallErrLine(name: String, error: Throwable): String =
-    "can call $name err=${error.javaClass.name}: ${error.message}"
+    "can call $name err=${error.javaClass.name}: ${error.message}${causeChain(error)}"
 
 /** One pushed key from the callback, or one key inside a Bundle a getter returned. */
 internal fun canPushLine(key: String, value: String): String =
@@ -561,6 +598,12 @@ internal class CarProbe(
     private var canServices = 0
     private var canBound = 0
 
+    /** Pushes the vendor's AIR callback actually delivered; 0 means it never fired, not "no AC". */
+    private var airPushes = 0
+
+    /** `/dev/ttyS2` open result: the raw bus is the one channel a root/system uid could add. */
+    private var serialError: String? = null
+
     /** Distinct `key=value` pushes already logged, so one value is not written on every frame. */
     private val pushed = HashSet<String>()
     private var pushCount = 0
@@ -569,9 +612,10 @@ internal class CarProbe(
     private val tick = object : Runnable {
         override fun run() {
             ensureChunk()
-            // Heartbeat once a minute: frames seen and the vendor's own speed mirror, so a silent
-            // bus and an idle bus are told apart without waiting for a change.
+            // Heartbeat once a minute: frames seen, the vendor's own speed mirror and a verdict per
+            // channel, so a silent bus and an idle bus are told apart without waiting for a change.
             log("can frames=$frames sys_speed=${readCarSpeed() ?: "unset"}")
+            log(canChannelsLine(frames, readCarSpeed(), readCarGear(), airPushes, serialError))
             // The push layer's verdict changes only when a new key arrives; say it once at the change.
             if (pushCount != lastPushCount) {
                 lastPushCount = pushCount
@@ -687,6 +731,7 @@ internal class CarProbe(
                 }
                 bindDataService()
                 logDecoder()
+                probeSerialPort()
             }.onFailure { log("probe start failed ${it.javaClass.simpleName}: ${it.message}") }
             handler.postDelayed(tick, TICK_MS)
         }
@@ -694,6 +739,7 @@ internal class CarProbe(
         discoverCan()
         climateJob = scope.launch {
             carSignals.climate.collect { climate ->
+                airPushes++
                 log(
                     "climate ac=${climate.acOn} left=${climate.leftTemp} right=${climate.rightTemp} " +
                         "fan=${climate.fanLevel} flow=${climate.airFlow}",
@@ -872,6 +918,7 @@ internal class CarProbe(
 
     /** One bind, 2 s at most, descriptor read then unbound: what answers on this unit, and how. */
     private fun probeBind(component: ComponentName): Boolean {
+        log(procGroupsLine(component.flattenToShortString()))
         val latch = CountDownLatch(1)
         var descriptor = "none"
         val connection = object : ServiceConnection {
@@ -939,6 +986,7 @@ internal class CarProbe(
             log("data service: no $AUTOCAN_SERVICE on this build")
             return
         }
+        log(procGroupsLine("$AUTOCAN_PACKAGE/$AUTOCAN_SERVICE"))
         dataBound = runCatching {
             context.applicationContext.bindService(intent, dataConnection, Context.BIND_AUTO_CREATE)
         }.getOrElse {
@@ -948,26 +996,51 @@ internal class CarProbe(
     }
 
     /**
-     * Which vendor decoder this unit's own type selects, so a later log line names it instead of a
-     * guess. `hcnhw/can_type_settings` is what AutoCan's CanApp parses (Settings.System string),
-     * and CanService instantiates `XZM_VF3_Decoder` for the VF3 bus. The class is only looked up in
-     * the vendor's own ClassLoader - never instantiated, never called.
+     * Which vendor decoder this unit's own settings select, so a later log line names it instead of
+     * a guess. `hcnhw/can_type_settings` is the bus type, `hcnhw/car_model_settings` the car model
+     * (13811 = VF3); the class is only looked up in the vendor's own ClassLoader - never
+     * instantiated, never called. When the lookup fails its exact class+message is logged, because
+     * `present=false` alone cannot tell a missing class from a broken dex.
      */
     private fun logDecoder() {
+        val resolver = context.contentResolver
         val type = runCatching {
-            Settings.System.getString(context.contentResolver, "hcnhw/can_type_settings")
+            Settings.System.getString(resolver, "hcnhw/can_type_settings")
         }.getOrNull().orEmpty()
-        val name = vendorDecoder(type)
+        val model = runCatching {
+            Settings.System.getString(resolver, "hcnhw/car_model_settings")
+        }.getOrNull().orEmpty()
+        val name = vendorDecoder(type, model)
+        var error = "no mapping for type/model"
         val present = name != null && runCatching {
             val loader = context.createPackageContext(AUTOCAN_PACKAGE, 0).classLoader
             Class.forName(name, false, loader)
-        }.isSuccess
-        log("can decoder=${if (present) name else "none"} type=${type.ifEmpty { "unset" }}")
+        }.onFailure { error = "${it.javaClass.name}: ${it.message}" }.isSuccess
+        log(
+            "can decoder=${if (present) name else "none"} type=${type.ifEmpty { "unset" }} " +
+                "model=${model.ifEmpty { "unset" }} err=${if (present) "none" else error}",
+        )
     }
 
     private fun readCarSpeed(): Int? = runCatching {
         Settings.System.getInt(context.contentResolver, CAR_SYS_KEYS.first(), Int.MIN_VALUE)
     }.getOrNull()?.takeIf { it != Int.MIN_VALUE }
+
+    private fun readCarGear(): Int? = runCatching {
+        Settings.System.getInt(context.contentResolver, CAR_SYS_KEYS[1], Int.MIN_VALUE)
+    }.getOrNull()?.takeIf { it != Int.MIN_VALUE }
+
+    /**
+     * The raw CAN UART, opened read-only and closed at once. An untrusted app is denied the tty's
+     * SELinux label on this ROM, and the exact errno is the answer for "can the launcher read the bus
+     * itself": no, without system uid.
+     */
+    private fun probeSerialPort() {
+        val path = "/dev/ttyS2"
+        serialError = runCatching { FileInputStream(path).use { "ok" } }
+            .getOrElse { "${it.javaClass.simpleName}: ${it.message}" }
+        log("can serial path=$path read=$serialError")
+    }
 
     /** One pushed key: logged the first time this pair is seen, always fed to the car pane. */
     private fun pushValue(key: String, value: String) {
@@ -1025,13 +1098,13 @@ internal val CAR_SYS_KEYS = listOf(
 )
 
 /**
- * The decoder the vendor's own CanService picks for a bus type in `hcnhw/can_type_settings`
- * (`...->VF3...` → `CanService:5477` instantiates XZM_VF3_Decoder). Only VF3 is mapped: it is the
- * type both the unit's setting and the vendor smali name; anything else logs its type and `none`
- * instead of guessing a class.
+ * The decoder the vendor's own CanService picks for a bus type in `hcnhw/can_type_settings` and a
+ * car model in `hcnhw/car_model_settings` (`...->VF3...` or 13811 → `CanService:5477` instantiates
+ * XZM_VF3_Decoder). Only VF3 is mapped: it is the type and model this unit reports; anything else
+ * logs `none` with its own values instead of guessing a class.
  */
-internal fun vendorDecoder(type: String): String? = when {
-    type.contains("VF3") -> "com.hcn.autocan.XZM.VF3.XZM_VF3_Decoder"
+internal fun vendorDecoder(type: String, model: String = ""): String? = when {
+    type.contains("VF3") || model == "13811" -> "com.hcn.autocan.XZM.VF3.XZM_VF3_Decoder"
     else -> null
 }
 

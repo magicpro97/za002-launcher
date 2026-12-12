@@ -33,7 +33,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.ScreenCaptureService
+import com.magicpro97.za002launcher.detect.launcherWindowLine
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -363,29 +365,11 @@ class MainActivity : AppCompatActivity() {
     /** The platform's theme qualifier, resolved once per activity: light is a real light surface. */
     private val palette by lazy { launcherPalette(resources.getBoolean(R.bool.launcher_night)) }
 
-    /** MediaProjection: the consent is per process, the session only while the launcher is visible. */
-    private val projectionManager by lazy { getSystemService(MediaProjectionManager::class.java) }
-    private var capConsent: Intent? = null
-    private var capRequested = false
-    private var capLive = false
+    /** MediaProjection is owned by the detect test screen; this activity only restarts a granted one. */
+    private var capIdleLogged = false
 
-    /** The overlay grant is asked through Settings once per process; a "later" stays denied. */
-    private var overlayAsked = false
-
-    private val capConsentLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            val data = result.data
-            if (result.resultCode == Activity.RESULT_OK && data != null) {
-                appLog.writeProbe("cap granted")
-                capConsent = data
-                startCapture()
-            } else {
-                appLog.writeProbe("cap denied resultCode=${result.resultCode}")
-            }
-        }
-
-    /** The probe's log: 15-minute chunks under files/logs, mirrored to Downloads/za002-log. */
-    private val appLog by lazy { AppLog(File(filesDir, "logs"), LogMirror(this)::mirror) }
+    /** The one probe log: day chunks under files/logs, mirrored line by line to Downloads. */
+    private val appLog by lazy { AppLog.shared(this) }
 
     /** Records every Settings change, property and AutoCan frame the launcher can see. */
     private val carProbe by lazy { CarProbe(this, appLog, carSignals) }
@@ -429,22 +413,6 @@ class MainActivity : AppCompatActivity() {
             ),
         )
         logPipCapability(this)
-        // The detection overlay needs SYSTEM_ALERT_WINDOW. Asked once per process, right here: the
-        // owner taps "Allow" one time and the 360 warnings then draw over any app.
-        if (!overlayAsked) {
-            overlayAsked = true
-            if (!Settings.canDrawOverlays(this)) {
-                appLog.writeProbe("ovl request")
-                runCatching {
-                    startActivity(
-                        Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:$packageName"),
-                        ),
-                    )
-                }
-            }
-        }
 
         setContent {
             // The weather card needs a fix. Android 12 ignores a FINE request that does not also ask
@@ -558,20 +526,23 @@ class MainActivity : AppCompatActivity() {
         if (!paneUp) {
             vendorFreeform("stop")
             LauncherWindow.appPane = null
+            appLog.writeProbe(launcherWindowLine("resume-home", null))
         }
         // The detector must never read this window's own drawing: its centre pane is a still VF3,
         // and the model reported that drawing as "Xe 4 bánh ~5 m" on every frame. It reads the app
         // pane's pixels instead, with everything else masked; no pane, no frame.
         LauncherWindow.visible = true
-        // The 360 warning needs screen capture; nothing else on the car can grant it, so the one
-        // consent dialog is asked on the first resume of this process and reused afterwards.
-        if (!capRequested) {
-            capRequested = true
-            appLog.writeProbe("cap request")
-            runCatching { capConsentLauncher.launch(projectionManager.createScreenCaptureIntent()) }
-                .onFailure { appLog.writeProbe("cap denied ${it.javaClass.name}: ${it.message}") }
-        } else if (capConsent != null && !capLive) {
-            startCapture()
+        appLog.writeProbe(launcherWindowLine("foreground", LauncherWindow.appPane))
+        // Detection is opt-in: the test screen's Start sets the pref, its Stop clears it. Resuming
+        // the launcher never asks for projection and never opens an overlay by itself; it only
+        // re-attaches a session the owner already granted in this process.
+        when {
+            !DetectGate.enabled(this) -> Unit
+            DetectGate.consent == null -> if (!capIdleLogged) {
+                capIdleLogged = true
+                appLog.writeProbe("cap idle reason=no-consent enabled=true")
+            }
+            !DetectGate.live -> startCapture("resume")
         }
     }
 
@@ -589,6 +560,7 @@ class MainActivity : AppCompatActivity() {
      */
     override fun onPause() {
         LauncherWindow.visible = false
+        appLog.writeProbe(launcherWindowLine("hidden", LauncherWindow.appPane))
         super.onPause()
     }
 
@@ -619,9 +591,13 @@ class MainActivity : AppCompatActivity() {
         if (hasFocus) {
             paneUp = false
             LauncherWindow.appPane = null
+            appLog.writeProbe(launcherWindowLine("focus-home", null))
         } else if (paneUp) {
             // Our freeform window took focus: it is the only real content under the capture.
-            paneRect?.let { LauncherWindow.appPane = Rect(it) }
+            paneRect?.let {
+                LauncherWindow.appPane = Rect(it)
+                appLog.writeProbe(launcherWindowLine("pane", LauncherWindow.appPane))
+            }
         }
         if (hasFocus) applyStatusBar()
     }
@@ -1774,7 +1750,10 @@ class MainActivity : AppCompatActivity() {
         paneUp = true
         paneRect = bounds
         // A second pane while another already holds focus never fires a focus change: record it here.
-        if (!hasWindowFocus()) LauncherWindow.appPane = Rect(bounds)
+        if (!hasWindowFocus()) {
+            LauncherWindow.appPane = Rect(bounds)
+            appLog.writeProbe(launcherWindowLine("pane", LauncherWindow.appPane))
+        }
         return true
     }
 
@@ -1852,33 +1831,38 @@ class MainActivity : AppCompatActivity() {
     private fun launcherIntent(component: ComponentName) =
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(component)
 
-    /** Hands the one granted consent to the capture service; false when the start was refused. */
-    private fun startCapture() {
-        val data = capConsent ?: return
-        capLive = runCatching {
+    /** Re-attaches a session the owner already granted in this process. */
+    private fun startCapture(trigger: String) {
+        val data = DetectGate.consent ?: return
+        val started = runCatching {
             ContextCompat.startForegroundService(
                 this,
                 Intent(this, ScreenCaptureService::class.java)
                     .setAction(ScreenCaptureService.ACTION_START)
                     .putExtra(ScreenCaptureService.EXTRA_RESULT, data)
-                    .putExtra(ScreenCaptureService.EXTRA_CODE, Activity.RESULT_OK),
+                    .putExtra(ScreenCaptureService.EXTRA_CODE, Activity.RESULT_OK)
+                    .putExtra(ScreenCaptureService.EXTRA_TRIGGER, trigger),
             )
             true
         }.getOrElse {
-            appLog.writeProbe("cap denied ${it.javaClass.name}: ${it.message}")
+            appLog.writeProbe("cap start fail trigger=$trigger ${it.javaClass.name}: ${it.message}")
             false
+        }
+        if (started) {
+            capIdleLogged = false
+            appLog.writeProbe("cap start request trigger=$trigger")
         }
     }
 
     /** Stops the session with a reason; the service writes the matching `cap stopped` line. */
     private fun stopCapture(why: String) {
-        if (!capLive) return
+        DetectGate.setEnabled(this, false)
         startService(
             Intent(this, ScreenCaptureService::class.java)
                 .setAction(ScreenCaptureService.ACTION_STOP)
-                .putExtra(ScreenCaptureService.EXTRA_WHY, why),
+                .putExtra(ScreenCaptureService.EXTRA_WHY, why)
+                .putExtra(ScreenCaptureService.EXTRA_TRIGGER, "launcher"),
         )
-        capLive = false
     }
 
     private fun toggleMedia() {

@@ -125,6 +125,9 @@ class ScreenCaptureService : Service() {
 
         /** Why the launcher stopped the session, echoed into `cap stopped why=`. */
         const val EXTRA_WHY = "why"
+
+        /** Who asked for the session (test, proof, resume), echoed into `cap start trigger=`. */
+        const val EXTRA_TRIGGER = "trigger"
         private const val CHANNEL = "detect"
         private const val NOTIF_ID = 42
         private const val TAG = "Detect"
@@ -134,8 +137,8 @@ class ScreenCaptureService : Service() {
         private const val WHY_STATIC = "static"
     }
 
-    /** The same 15-minute probe log the launcher writes, so cap/detect lines land beside the rest. */
-    private val appLog by lazy { AppLog(File(filesDir, "logs"), LogMirror(this)::mirror) }
+    /** The one process-wide probe log, so cap/detect lines land beside the launcher's lines once. */
+    private val appLog by lazy { AppLog.shared(this) }
 
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -210,9 +213,11 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val trigger = intent?.getStringExtra(EXTRA_TRIGGER) ?: "unknown"
         if (intent?.action == ACTION_STOP) {
-            log("cap stopped why=${intent.getStringExtra(EXTRA_WHY) ?: "stop requested"}")
+            log("cap stopped why=${intent.getStringExtra(EXTRA_WHY) ?: "stop requested"} trigger=$trigger")
             stopLogged = true
+            DetectGate.live = false
             stopSelf()
             return START_NOT_STICKY
         }
@@ -228,14 +233,20 @@ class ScreenCaptureService : Service() {
             intent?.getParcelableExtra(EXTRA_RESULT)
         }
         val code = intent?.getIntExtra(EXTRA_CODE, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
-        if (data != null) start(code, data)
+        log("cap action=${intent?.action ?: "none"} trigger=$trigger data=${data != null} code=$code")
+        if (data != null) start(code, data, trigger)
         return START_NOT_STICKY
     }
 
-    private fun start(resultCode: Int, data: Intent) {
-        if (virtualDisplay != null) return
+    private fun start(resultCode: Int, data: Intent, trigger: String) {
+        if (virtualDisplay != null) {
+            log("cap start ignored trigger=$trigger already live")
+            return
+        }
         val manager = getSystemService(MediaProjectionManager::class.java) ?: return
-        val mediaProjection = manager.getMediaProjection(resultCode, data) ?: return
+        val mediaProjection = runCatching { manager.getMediaProjection(resultCode, data) }
+            .onFailure { log("cap projection err=${it.javaClass.name}: ${it.message}") }
+            .getOrNull() ?: return
         projection = mediaProjection
         mediaProjection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() = stopSelf()
@@ -256,8 +267,9 @@ class ScreenCaptureService : Service() {
         detector = FrameDetector(applicationContext)
         reader.setOnImageAvailableListener({ r -> onFrame(r) }, handler)
         val metrics = resources.displayMetrics
-        log("cap started display=${metrics.widthPixels}x${metrics.heightPixels} detect max=50m model=ssd300")
-        overlay = OverlayWindow.add(this, ::log)
+        log("cap started display=${metrics.widthPixels}x${metrics.heightPixels} detect max=50m model=ssd300 trigger=$trigger")
+        DetectGate.live = true
+        overlay = OverlayWindow.add(this, ::log, trigger = trigger)
         handler.postDelayed(heartbeat, DETECT_HEARTBEAT_MS)
     }
 
@@ -446,13 +458,13 @@ class ScreenCaptureService : Service() {
     override fun onDestroy() {
         handler.removeCallbacks(heartbeat)
         overlay?.let { view ->
-            OverlayWindow.remove(this, view)
+            OverlayWindow.remove(this, view, ::log, "stop")
             overlay = null
-            log("ovl remove")
         }
         // A session the system ended (consent revoked, projection stopped) still gets its line.
         if (!stopLogged) log("cap stopped why=projection ended")
         stopLogged = true
+        DetectGate.live = false
         imageReader?.setOnImageAvailableListener(null, null)
         imageReader?.close()
         virtualDisplay?.release()
