@@ -52,13 +52,16 @@
             </intent-filter>
         </activity>
 
-        <!-- Experimental screen-mirror detection pane: opens from `am start` only, not the launcher. -->
+        <!-- Experimental screen-mirror detection pane: opens from `am start` only, not the launcher.
+             It also declares PiP so the probe can open it in the unit's Picture-in-Picture pane on an
+             emulator, where the unit's own store app (com.auto.hcamera) does not exist. -->
         <activity
             android:name=".detect.DetectTestActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="true"
             android:label="Nhận diện camera 360"
-            android:screenOrientation="landscape" />
+            android:screenOrientation="landscape"
+            android:supportsPictureInPicture="true" />
 
         <!-- Diagnostic receiver for the tailnet, addressed by component because a manifest receiver
              never sees an implicit broadcast since API 26:

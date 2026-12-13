@@ -4,6 +4,7 @@ import android.app.ActivityOptions
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 
 /**
  * Answers one question about the unit over the tailnet instead of a hand on the screen:
@@ -17,7 +18,8 @@ import android.content.Intent
  * manifest receiver never sees an implicit broadcast since API 26. It exists because a background
  * shell cannot start another app's activity (Android 10 blocks it) while this process is the home and
  * holds SYSTEM_ALERT_WINDOW. `can` opens the vendor car screen, whose resume is what makes AutoCan
- * push an AIR frame; `pane` opens a package exactly where a tile would put it.
+ * push an AIR frame; `pane` opens a package exactly where a tile would put it, on the same
+ * [paneMode] decision the launcher takes, so the probe reads the real route and not a copy of it.
  */
 class ProbeReceiver : BroadcastReceiver() {
 
@@ -27,33 +29,55 @@ class ProbeReceiver : BroadcastReceiver() {
         log.writeProbe("probe cmd=$cmd")
         when (cmd) {
             "can" -> log.writeProbe("probe can ${openVendorCanScreen(context)}")
-            "pane" -> log.writeProbe(openPane(context, intent?.getStringExtra("pkg").orEmpty()))
+            "pane" -> log.writeProbe(
+                openPane(context, intent?.getStringExtra("pkg").orEmpty(), intent?.getStringExtra("cls")),
+            )
         }
     }
 
     /**
-     * One pane launch, the launcher's own order: bounds, freeform mode, vendor `start`, launch,
-     * vendor `move`. ponytail: the geometry comes from [paneBounds] so it cannot drift from the
-     * launcher's, but the resolve/exported fields `openLine` logs are the launcher's own path.
+     * One pane launch, the launcher's own order: mode decision, bounds, vendor `start`, launch,
+     * vendor `move` (freeform only - a pinned PiP window never goes through the vendor service).
+     * `cls` aims it at one activity of [pkg]; the launcher resolves the launch activity itself, so
+     * that is only the emulator's stand-in for the unit's store app.
      */
-    private fun openPane(context: Context, pkg: String): String {
+    private fun openPane(context: Context, pkg: String, cls: String?): String {
         if (pkg.isEmpty()) return "probe pane no pkg"
-        val launch = context.packageManager.getLaunchIntentForPackage(pkg)
-            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+        val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ?: return "probe pane no launch intent $pkg"
+        if (!cls.isNullOrEmpty()) intent.setClassName(pkg, cls)
+        val component = intent.component ?: return "probe pane no component $pkg"
         val bounds = paneBounds(context.resources.displayMetrics.density)
+        val rect = "${bounds.left},${bounds.top},${bounds.right},${bounds.bottom}"
+        val log = AppLog.shared(context)
+        val (mode, why) = paneMode(context, component)
+        if (mode == null) {
+            log.writeProbe(paneModeLine("fullscreen", why, bounds.left, bounds.top, bounds.right, bounds.bottom))
+            return "probe pane $pkg mode=fullscreen why=$why bounds=$rect start=${startIt(context, intent, null)}"
+        }
+        val freeform = mode == WINDOWING_MODE_FREEFORM
         val options = runCatching {
             ActivityOptions.makeCustomAnimation(context, 0, 0).apply { setLaunchBounds(bounds) }
         }.getOrNull()
-        val mode = options?.applyFreeformMode() ?: "none"
-        context.sendBroadcast(Intent("action.hcn.launcher.freeform.start"))
-        val outcome = try {
-            context.startActivity(launch, options?.toBundle())
+        val verdict = options?.applyPaneMode(mode) ?: "no options"
+        // A pinned request the @hide setter refused never lands: the launch is a full-screen start.
+        val denied = !freeform && verdict != "ok"
+        val name = if (denied) "fullscreen" else paneModeName(mode)
+        val verdictWhy = if (denied) "pip $verdict" else verdict
+        log.writeProbe(paneModeLine(name, verdictWhy, bounds.left, bounds.top, bounds.right, bounds.bottom))
+        if (freeform) context.sendBroadcast(Intent("action.hcn.launcher.freeform.start"))
+        val outcome = startIt(context, intent, if (denied) null else options?.toBundle())
+        if (freeform && outcome == "ok") {
             context.sendBroadcast(Intent("action.hcn.launcher.freeform.move"))
-            "ok"
-        } catch (e: Throwable) {
-            "${e.javaClass.simpleName}: ${e.message}"
         }
-        return "probe pane $pkg bounds=$bounds mode=$mode start=$outcome"
+        return "probe pane $pkg mode=$name why=$verdictWhy bounds=$rect start=$outcome"
+    }
+
+    private fun startIt(context: Context, intent: Intent, options: Bundle?): String = try {
+        context.startActivity(intent, options)
+        "ok"
+    } catch (e: Throwable) {
+        "${e.javaClass.simpleName}: ${e.message}"
     }
 }

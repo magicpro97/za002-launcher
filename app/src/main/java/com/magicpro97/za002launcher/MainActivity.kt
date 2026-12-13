@@ -1675,32 +1675,17 @@ class MainActivity : AppCompatActivity() {
     }.getOrDefault(0)
 
     /**
-     * Freeform is a global switch. The launcher shares android.uid.system, so it flips the switch
-     * itself (WRITE_SECURE_SETTINGS) instead of asking the owner for adb — the car has no adb.
-     *
-     * ponytail: runtime write, no recovery if a ROM drops freeform from config_freeformWindows; that
-     * case still reads back 0 and the caller falls back to a full-screen launch.
+     * Freeform is a global switch, shared with the probe receiver so both routes agree:
+     * [freeformOn] flips it when this uid may write the setting and reports the read-back.
      */
-    private fun freeformEnabled(): Boolean = runCatching {
-        if (Settings.Global.getInt(contentResolver, "enable_freeform_support", 0) == 0) {
-            Settings.Global.putInt(contentResolver, "enable_freeform_support", 1)
-        }
-        // The pair the stock launcher sets together: without it an app that is not resizable ignores
-        // the bounds and opens full screen.
-        if (Settings.Global.getInt(contentResolver, "force_resizable_activities", 0) == 0) {
-            Settings.Global.putInt(contentResolver, "force_resizable_activities", 1)
-        }
-        Settings.Global.getInt(contentResolver, "enable_freeform_support", 0) != 0
-    }.getOrDefault(false)
+    private fun freeformEnabled(): Boolean = freeformOn(this)
 
     /**
      * Freeform is usable: the owner's switch is on and this image still has the @hide
      * `setLaunchWindowingMode`. Newer images drop it (NoSuchMethodException on TE1A.240213.009 /
      * BE2A.250530.026.F3), and bounds without it land full screen, so [restoreWindows] can say so.
      */
-    private fun freeformAvailable(): Boolean = freeformEnabled() && runCatching {
-        ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
-    }.isSuccess
+    private fun freeformAvailable(): Boolean = freeformEnabled() && hasLaunchWindowingMode()
 
     private fun windowPrefs() = getSharedPreferences(WINDOW_PREFS, MODE_PRIVATE)
 
@@ -1726,16 +1711,33 @@ class MainActivity : AppCompatActivity() {
      * Every route that opens another app — the rail, the grid list, the widget column — comes here,
      * so one tap is one log line and one pane decision. [from] is `rail`, `list` or `widget`.
      *
-     * The pane is a system freeform window on the pane's own rect (the stock HLauncher's path):
-     * the vendor window service is told `start` before the activity starts and `move` once it has,
-     * which is what the stock launcher does and what a bounds-only launch lacks — without it the
-     * window lands full screen. Full screen happens only when freeform is off, never on a timeout.
+     * The window lands on the pane's own rect: freeform on an image that has it (the stock
+     * HLauncher's path), else the pinned Picture-in-Picture window. Full screen happens only when
+     * [paneMode] says neither mode is usable, never on a timeout.
      */
     private fun launchPane(component: ComponentName, from: String) {
         logTap(component, from)
-        if (!freeformEnabled()) return openFullScreen(component, from, "freeform off")
+        val bounds = paneRect(from, component)
+        val (mode, why) = paneMode(this, component)
+        if (mode == null) {
+            appLog.writeProbe(paneModeLine("fullscreen", why, bounds.left, bounds.top, bounds.right, bounds.bottom))
+            return openFullScreen(component, from, why)
+        }
+        if (mode == WINDOWING_MODE_PINNED) return openPip(component, from, bounds)
+        appLog.writeProbe(paneStockLine(bounds.left, bounds.top, bounds.right, bounds.bottom))
+        if (!startPane(component, from, bounds)) {
+            return openFullScreen(component, from, "start failed")
+        }
+        window.decorView.postDelayed({ checkPane(component, from, bounds, 1) }, PANE_FOCUS_MS)
+    }
+
+    /**
+     * The pane's rect in screen pixels. The widget column's app is remembered here so
+     * [restoreWindows] can put it back after a boot.
+     */
+    private fun paneRect(from: String, component: ComponentName): Rect {
         val density = resources.displayMetrics.density
-        val bounds = when (from) {
+        return when (from) {
             "widget" -> {
                 windowPrefs().edit().putString(PANE_APP, component.flattenToString()).apply()
                 val caption = captionPx()
@@ -1744,17 +1746,38 @@ class MainActivity : AppCompatActivity() {
             }
             else -> paneBounds(density)
         }
-        appLog.writeProbe(paneStockLine(bounds.left, bounds.top, bounds.right, bounds.bottom))
-        if (!startPane(component, from, bounds)) {
-            return openFullScreen(component, from, "start failed")
+    }
+
+    /**
+     * Freeform is off on this ROM, so the pane is a Picture-in-Picture window: the launch asks the
+     * window manager for [WINDOWING_MODE_PINNED] — the mode `enterPictureInPictureMode` puts an
+     * activity in — with the pane rect as the bounds hint.
+     *
+     * ponytail: the window's aspect ratio and source rect are the pane app's own
+     * `PictureInPictureParams`; `enterPictureInPictureMode` only ever moves the calling activity, so
+     * a launcher cannot set them on another package. [paneMode] already refused an app that never
+     * opted into PiP, so all that is left here is the launch and, if it fails, the full-screen log.
+     */
+    private fun openPip(component: ComponentName, from: String, bounds: Rect) {
+        val (options, verdict) = paneOptions(bounds, WINDOWING_MODE_PINNED)
+        if (verdict != "ok") {
+            // The pinned request never landed (the @hide setter is withheld on this image), so the
+            // launch below would be a plain full-screen start: say that instead of claiming a pane.
+            appLog.writeProbe(paneModeLine("fullscreen", "pip $verdict", bounds.left, bounds.top, bounds.right, bounds.bottom))
+            return openFullScreen(component, from, "pip $verdict")
         }
-        window.decorView.postDelayed({ checkPane(component, from, bounds, 1) }, PANE_FOCUS_MS)
+        appLog.writeProbe(paneModeLine("pip", verdict, bounds.left, bounds.top, bounds.right, bounds.bottom))
+        if (startOpen(component, from, options, pane = false) != "ok") {
+            openFullScreen(component, from, "pip start failed")
+        }
     }
 
     /** HLauncher's own order, from Workspace.startFreeform/startFreeformActivity: start, launch, move. */
     private fun startPane(component: ComponentName, from: String, bounds: Rect): Boolean {
+        val (options, verdict) = paneOptions(bounds, WINDOWING_MODE_FREEFORM)
+        appLog.writeProbe(paneModeLine("freeform", verdict, bounds.left, bounds.top, bounds.right, bounds.bottom))
         vendorFreeform("start")
-        if (startOpen(component, from, bounds, pane = true) != "ok") return false
+        if (startOpen(component, from, options, pane = true) != "ok") return false
         vendorFreeform("move")
         paneUp = true
         paneRect = bounds
@@ -1764,6 +1787,14 @@ class MainActivity : AppCompatActivity() {
             appLog.writeProbe(launcherWindowLine("pane", LauncherWindow.appPane))
         }
         return true
+    }
+
+    /** Launch options carrying [bounds] and the @hide `windowingMode`; the setter's verdict rides along. */
+    private fun paneOptions(bounds: Rect, windowingMode: Int): Pair<Bundle?, String> {
+        val options = runCatching {
+            ActivityOptions.makeCustomAnimation(this, 0, 0).apply { setLaunchBounds(bounds) }
+        }.getOrNull() ?: return null to "no options"
+        return options.toBundle() to options.applyPaneMode(windowingMode)
     }
 
     /**
@@ -1802,19 +1833,14 @@ class MainActivity : AppCompatActivity() {
     /** The fallback: full screen, logged with the reason the pane did not stay. */
     private fun openFullScreen(component: ComponentName, from: String, why: String) {
         appLog.writeProbe(paneFallbackLine("$from $why"))
-        startOpen(component, from, bounds = null, pane = false)
+        startOpen(component, from, options = null, pane = false)
     }
 
-    /** One start call: NEW_TASK, plus LAUNCH_ADJACENT and bounds when it is a pane attempt. */
-    private fun startOpen(component: ComponentName, from: String, bounds: Rect?, pane: Boolean): String {
+    /** One start call: NEW_TASK, plus LAUNCH_ADJACENT and the pane options on a freeform attempt. */
+    private fun startOpen(component: ComponentName, from: String, options: Bundle?, pane: Boolean): String {
         val intent = launcherIntent(component).addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or (if (pane) Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT else 0),
         )
-        val options = bounds?.let { b ->
-            runCatching {
-                ActivityOptions.makeCustomAnimation(this, 0, 0).apply { setLaunchBounds(b) }
-            }.getOrNull()?.also { appLog.writeProbe(paneModeLine(it.applyFreeformMode())) }?.toBundle()
-        }
         val outcome = try {
             startActivity(intent, options)
             "ok"

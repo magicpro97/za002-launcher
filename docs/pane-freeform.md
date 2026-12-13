@@ -15,8 +15,13 @@ not full screen, and without any system privilege. `docs/app-pane.md` covers the
 2. **Freeform** - when the global setting `enable_freeform_support` is on: the app is started with
    `ActivityOptions.setLaunchBounds(paneBounds(density))`, so the system puts it in its own window
    exactly over the grid pane. This is the normal path today.
-3. **Full screen** - freeform off. One toast says `Bật freeform để app chạy trong pane` (once per
-   launcher start, not per tap), then the old `launch()` behaviour.
+3. **Picture-in-Picture** - freeform off but the app opted into PiP: the same launch with the pinned
+   windowing mode instead of freeform, on the same pane rect. `docs/pane-pip.md` has the route,
+   the measured evidence and the limits (the window's size and corner are the system's).
+4. **Full screen** - neither mode is usable (no freeform switch, no `PICTURE_IN_PICTURE` feature, or
+   the app has no `android:supportsPictureInPicture`). One toast says `Bật freeform để app chạy trong
+   pane` (once per launcher start, not per tap), then the old `launch()` behaviour, and the probe log
+   carries `pane mode=fullscreen why=... rect=...`.
 
 ## Why no permission is involved
 
@@ -73,8 +78,9 @@ same way: 98,031 pixels inside, **0** outside. Both from the same run;
   launcher targets (API 33/36 images with `setLaunchWindowingMode` present: measured on
   emulator-5554, BP22.250325.006), but **is gone on some newer images** (`NoSuchMethodException` on
   TE1A.240213.009 and BE2A.250530.026.F3) - there `setLaunchBounds` alone is ignored and the launch
-  lands full screen. The code applies the mode when the method is there and logs the verdict on
-  every pane launch as `pane mode=freeform|none ...`, then opens the app anyway.
+  lands full screen. The code applies the mode when the method is there and logs the verdict and the
+  rect on every pane launch as `pane mode=freeform why=ok|none ... rect=l,t,r,b`, then opens the app
+  anyway.
 
 ## Two settings on the car
 

@@ -67,8 +67,9 @@ reachable over adb while this was written, and the emulator can only prove the c
 ## What actually happens now: freeform
 
 A tile tap no longer stops at the grid: when `ActivityView` is refused the launcher opens the app as
-a freeform window placed on the pane's own rect, and only falls back to full screen when freeform is
-off. Order, bounds, the two global settings and the measured evidence are in
-`docs/pane-freeform.md`. A **long press** instead opens the app in one of the two windows right of the
-grid (launcher + 2 apps on one screen), remembered across a cold start: `docs/windows.md`.
+a freeform window placed on the pane's own rect, and only falls back when freeform is off. Order,
+bounds, the two global settings and the measured evidence are in `docs/pane-freeform.md`; a unit
+without freeform that has PiP opens the app in a pinned PiP window instead (`docs/pane-pip.md`). A
+**long press** instead opens the app in one of the two windows right of the grid (launcher + 2 apps
+on one screen), remembered across a cold start: `docs/windows.md`.
 

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **A unit without freeform opens the app in its Picture-in-Picture window instead of full screen.**
+  The ZA002 reports `feature:android.software.picture_in_picture` and no freeform, and a side-loaded
+  app cannot flip `enable_freeform_support` (the write throws, the read-back stays 0), so the pane
+  route is now decided by capability in `AppPane.paneMode`: freeform, else a pinned PiP window
+  (`setLaunchBounds` + the @hide `setLaunchWindowingMode(2)`), else full screen. The decision prints
+  one line per launch - `pane mode=pip|freeform|fullscreen why=... rect=...` - and `ProbeReceiver`
+  takes the same decision over the tailnet (`am broadcast -n
+  com.magicpro97.za002launcher/.ProbeReceiver --es cmd pane --es pkg <package>`), with `--es cls`
+  aiming it at one activity of that package. Measured on emulator-5554 with
+  freeform off and `WRITE_SECURE_SETTINGS` revoked: `pane mode=pip why=ok rect=96,0,560,720`,
+  Chrome's task `mode=pinned`, the launcher's own task `mode=fullscreen visible=true`
+  (`docs/pane-pip.png`, `docs/pane-pip-dumpsys.txt`). An app without
+  `android:supportsPictureInPicture` (`flags=0x310200`, no bit `0x400000`) is still refused to full
+  screen with the reason, and so is a device whose hidden-API policy withholds the @hide setter
+  (`pane mode=fullscreen why=pip none NoSuchMethodException`). Limits - the window's aspect ratio,
+  corner and source rect belong to the pane app's own `PictureInPictureParams` - are in
+  `docs/pane-pip.md`.
 - **The last climate frame survives a restart, and every other AutoCan channel is closed with
   evidence.** Pushes are change-driven (the decoder compares the climate byte with `old_air_data`,
   then `air_show`, then `wind_level > 0 || powerFlag == 1`), so the pane would go blank on every

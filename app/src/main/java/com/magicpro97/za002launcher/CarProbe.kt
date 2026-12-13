@@ -507,8 +507,9 @@ internal fun paneAttemptLine(stage: String, focused: Boolean): String =
 /** The full-screen launch, with the reason it could not be a pane on this unit. */
 internal fun paneFallbackLine(why: String): String = "pane fallback fullscreen why=$why"
 
-/** Whether the launch options really carry the freeform windowing mode, or only the bounds. */
-internal fun paneModeLine(mode: String): String = "pane mode=$mode"
+/** The route one pane launch took, its rect and, behind `why`, the reason or the @hide verdict. */
+internal fun paneModeLine(mode: String, why: String, l: Int, t: Int, r: Int, b: Int): String =
+    "pane mode=$mode why=$why rect=$l,$t,$r,$b"
 
 /**
  * The vendor window-service broadcast HLauncher's Workspace sends around a pane: `start` before the

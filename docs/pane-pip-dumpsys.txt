@@ -1,0 +1,2 @@
+  * Task{84f0f2e #39 type=standard A=10125:com.android.chrome U=0 visible=true visibleRequested=true mode=pinned translucent=true sz=1}
+  * Task{c8afb09 #38 type=standard A=10186:com.magicpro97.za002launcher U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
