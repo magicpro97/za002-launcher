@@ -115,4 +115,20 @@ class DetectMapTest {
         assertEquals(0xFFFFC107.toInt(), OverlayRenderer.LANE_DRIFT)
         assertEquals(0xFFF44336.toInt(), OverlayRenderer.LANE_OVER)
     }
+
+    @Test
+    fun downscaledCaptureFrameProjectsCentredObjectsAndLanesWithoutScaleDrift() {
+        val p = panel()
+        // Live ScreenCaptureService runs at 320x144: a centred car at x=160 must sit dead centre on the map.
+        val liveCar = warning(distanceM = 20f, centrePx = 160f)
+        val blob = mapBlob(liveCar, p, frameW = 320f)!!
+        assertEquals(p.centreX, blob.cx, 0.001f)
+        // Lane bars scaled by 1/5 (320px frame) must match the 1600px projection identically.
+        val lane1600 = LaneFit(0f, 520f, 0f, 1080f, topY = 432f, bottomY = 719f, offset = 0.25f, rows = 40)
+        val lane320 = LaneFit(0f, 104f, 0f, 216f, topY = 86f, bottomY = 143f, offset = 0.25f, rows = 10)
+        val m1600 = mapLane(lane1600, p, frameW = 1600f)!!
+        val m320 = mapLane(lane320, p, frameW = 320f)!!
+        assertEquals(m1600.leftBottom, m320.leftBottom, 0.01f)
+        assertEquals(m1600.rightBottom, m320.rightBottom, 0.01f)
+    }
 }

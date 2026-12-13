@@ -60,4 +60,14 @@ class RoiTest {
         assertTrue(inBlindSpot(350f, 1600f))
         assertTrue(inBlindSpot(1500f, 1600f))
     }
+
+    @Test
+    fun farTileScalesProportionallyOnDownscaledCapture() {
+        val slow = farRoi(320, 144, farCropFor(30f).widthPx) // 35 m band
+        val med = farRoi(320, 144, farCropFor(70f).widthPx)  // 55 m band
+        val fast = farRoi(320, 144, farCropFor(90f).widthPx) // 70 m band
+        assertTrue("35 m crop (${slow.w}) must be wider than 55 m (${med.w})", slow.w > med.w)
+        assertTrue("55 m crop (${med.w}) must be wider than 70 m (${fast.w})", med.w > fast.w)
+        assertTrue("crop must stay within frame bounds", slow.w < 144)
+    }
 }

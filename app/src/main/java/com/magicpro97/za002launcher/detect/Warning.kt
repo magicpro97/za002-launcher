@@ -75,12 +75,14 @@ fun warnByTtc(ttcSeconds: Float): WarnLevel = when {
 }
 
 /**
- * This build warns on DISTANCE, and on TTC for the tracks the tracker has a closing speed for. A
- * monocular closing speed on a 360 stitch is noisy, so [ttcSeconds] only replaces the distance
- * ladder when the track is really closing (>= [CLOSING_MIN_MPS], <= 50 m).
+ * Takes the more severe of DISTANCE and TTC warnings: a slow-closing object right in front of the
+ * bumper (e.g. 3 m, RED by distance) must never be downgraded to NONE because its TTC is > 2.5 s.
  */
-fun warnLevel(distanceM: Float, ttcSeconds: Float? = null): WarnLevel =
-    if (ttcSeconds != null) warnByTtc(ttcSeconds) else warnByDistance(distanceM)
+fun warnLevel(distanceM: Float, ttcSeconds: Float? = null): WarnLevel {
+    val byDist = warnByDistance(distanceM)
+    val byTtc = ttcSeconds?.let(::warnByTtc) ?: WarnLevel.NONE
+    return if (byTtc.ordinal > byDist.ordinal) byTtc else byDist
+}
 
 /** One detector hit, already folded into a warning class and a metric distance. */
 data class Warning(

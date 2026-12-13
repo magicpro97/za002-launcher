@@ -234,19 +234,24 @@ class ScreenCaptureService : Service() {
         }
         val code = intent?.getIntExtra(EXTRA_CODE, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
         log("cap action=${intent?.action ?: "none"} trigger=$trigger data=${data != null} code=$code")
-        if (data != null) start(code, data, trigger)
+        if (data == null || !start(code, data, trigger)) {
+            if (virtualDisplay == null) {
+                DetectGate.live = false
+                stopSelf()
+            }
+        }
         return START_NOT_STICKY
     }
 
-    private fun start(resultCode: Int, data: Intent, trigger: String) {
+    private fun start(resultCode: Int, data: Intent, trigger: String): Boolean {
         if (virtualDisplay != null) {
             log("cap start ignored trigger=$trigger already live")
-            return
+            return true
         }
-        val manager = getSystemService(MediaProjectionManager::class.java) ?: return
+        val manager = getSystemService(MediaProjectionManager::class.java) ?: return false
         val mediaProjection = runCatching { manager.getMediaProjection(resultCode, data) }
             .onFailure { log("cap projection err=${it.javaClass.name}: ${it.message}") }
-            .getOrNull() ?: return
+            .getOrNull() ?: return false
         projection = mediaProjection
         mediaProjection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() = stopSelf()
@@ -271,6 +276,7 @@ class ScreenCaptureService : Service() {
         DetectGate.live = true
         overlay = OverlayWindow.add(this, ::log, trigger = trigger)
         handler.postDelayed(heartbeat, DETECT_HEARTBEAT_MS)
+        return true
     }
 
     private fun logWarnings(scene: Scene, lane: LaneFit?) {
@@ -465,11 +471,36 @@ class ScreenCaptureService : Service() {
         if (!stopLogged) log("cap stopped why=projection ended")
         stopLogged = true
         DetectGate.live = false
-        imageReader?.setOnImageAvailableListener(null, null)
-        imageReader?.close()
-        virtualDisplay?.release()
-        projection?.stop()
-        detector?.close()
+        val reader = imageReader
+        val vd = virtualDisplay
+        val proj = projection
+        val det = detector
+        imageReader = null
+        virtualDisplay = null
+        projection = null
+        detector = null
+        reader?.setOnImageAvailableListener(null, null)
+        // Release reader/virtualDisplay/TFLite on the detect HandlerThread so an in-flight onFrame()
+        // finishes before square.recycle() and native Interpreter.close() run.
+        val done = java.util.concurrent.CountDownLatch(1)
+        val posted = handler.post {
+            try {
+                try { reader?.close() } catch (_: Throwable) {}
+                try { vd?.release() } catch (_: Throwable) {}
+                try { proj?.stop() } catch (_: Throwable) {}
+                try { det?.close() } catch (_: Throwable) {}
+            } finally {
+                done.countDown()
+            }
+        }
+        if (posted) {
+            try { done.await(1_000L, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: Throwable) {}
+        } else {
+            try { reader?.close() } catch (_: Throwable) {}
+            try { vd?.release() } catch (_: Throwable) {}
+            try { proj?.stop() } catch (_: Throwable) {}
+            try { det?.close() } catch (_: Throwable) {}
+        }
         thread?.quitSafely()
         DetectionBus.latest = null
         super.onDestroy()

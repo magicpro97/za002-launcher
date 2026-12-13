@@ -392,6 +392,7 @@ internal fun canPushLine(key: String, value: String): String =
 internal fun canLayerLine(layer: String, result: String): String = "can layer=$layer result=$result"
 
 /** Value from a Bundle the vendor handed back: key and its `toString`, keys sorted for a stable log. */
+@Suppress("DEPRECATION")
 internal fun bundlePairs(bundle: Bundle): List<Pair<String, String>> = bundle.keySet()
     .sorted()
     .map { key -> key to runCatching { bundle.get(key)?.toString().orEmpty() }.getOrDefault("") }
@@ -560,6 +561,16 @@ internal fun selectProps(dump: String?): List<String> = dump.orEmpty().lineSeque
     .filter { prop -> PROBE_PROP_PREFIXES.any { prop.startsWith(it) } }
     .toList()
 
+/** `*can*` properties from `hcn*`, `persist.sys.can*` or `ro.*` (raw getprop, not pre-filtered by [selectProps]). */
+internal fun selectCarProps(dump: String?): List<String> = dump.orEmpty().lineSequence()
+    .mapNotNull { propLine(it) }
+    .filter { line ->
+        val key = line.substringBefore('=')
+        key.contains("can", ignoreCase = true) &&
+            (key.startsWith("hcn") || key.startsWith("persist.sys.can") || key.startsWith("ro."))
+    }
+    .toList()
+
 /**
  * Records everything the launcher can read off the car into the AppLog, as `tag=carprobe` lines:
  *
@@ -594,23 +605,25 @@ internal class CarProbe(
     private var started = false
     private var appLinkProbed = false
     private var propError: String? = null
-    private var dataBound = false
-    private var dataService: ICustomDataServices? = null
-    private var lastFrameAt = 0L
+    @Volatile private var dataBound = false
+    @Volatile private var dataService: ICustomDataServices? = null
+    @Volatile private var lastFrameAt = 0L
     private var climateJob: Job? = null
-    private var frames = 0
-    private var canServices = 0
-    private var canBound = 0
+    @Volatile private var frames = 0
+    @Volatile private var canServices = 0
+    @Volatile private var canBound = 0
+    @Volatile private var stopped = false
 
     /** Pushes the vendor's AIR callback actually delivered; 0 means it never fired, not "no AC". */
-    private var airPushes = 0
+    @Volatile private var airPushes = 0
 
     /** `/dev/ttyS2` open result: the raw bus is the one channel a root/system uid could add. */
-    private var serialError: String? = null
+    @Volatile private var serialError: String? = null
 
     /** Distinct `key=value` pushes already logged, so one value is not written on every frame. */
-    private val pushed = HashSet<String>()
-    private var pushCount = 0
+    private val pushed = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val frameLock = Any()
+    @Volatile private var pushCount = 0
     private var lastPushCount = 0
 
     private val tick = object : Runnable {
@@ -727,11 +740,11 @@ internal class CarProbe(
                 }
                 // One observer per mirrored car key: AutoCan writes them into Settings.System.
                 CAR_SYS_KEYS.forEach { key ->
-                    runCatching {
+                    try {
                         context.contentResolver.registerContentObserver(
                             Settings.System.getUriFor(key), false, carObserver,
                         )
-                    }
+                    } catch (_: Throwable) {}
                 }
                 bindDataService()
                 logDecoder()
@@ -742,8 +755,14 @@ internal class CarProbe(
         handler.postDelayed(silentCheck, CAN_SILENT_MS)
         discoverCan()
         climateJob = scope.launch {
+            var initial = true
             carSignals.climate.collect { climate ->
-                airPushes++
+                // StateFlow replays its initial value immediately on subscribe; don't count that as a push.
+                if (initial) {
+                    initial = false
+                } else {
+                    airPushes++
+                }
                 log(
                     "climate ac=${climate.acOn} left=${climate.leftTemp} right=${climate.rightTemp} " +
                         "fan=${climate.fanLevel} flow=${climate.airFlow}",
@@ -753,14 +772,15 @@ internal class CarProbe(
     }
 
     fun stop() {
+        stopped = true
         scope.cancel()
-        runCatching { context.contentResolver.unregisterContentObserver(observer) }
-        runCatching { context.contentResolver.unregisterContentObserver(carObserver) }
+        try { context.contentResolver.unregisterContentObserver(observer) } catch (_: Throwable) {}
+        try { context.contentResolver.unregisterContentObserver(carObserver) } catch (_: Throwable) {}
         handler.removeCallbacksAndMessages(null)
-        runCatching {
+        try {
             dataService?.unRegisterDataCallBack(dataCallback)
             if (dataBound) context.applicationContext.unbindService(dataConnection)
-        }
+        } catch (_: Throwable) {}
         dataBound = false
         dataService = null
         thread.quitSafely()
@@ -900,7 +920,8 @@ internal class CarProbe(
                 val services = vendorServices()
                 services.forEach { log("can svc ${it.packageName}/${it.className}") }
                 canServices = services.size
-                canBound = services.count { probeBind(it) }
+                canBound = services.count { !stopped && probeBind(it) }
+                if (stopped) return@runCatching
                 logCarSettings()
                 logCarProps()
                 log("can discovery services=$canServices bound=$canBound")
@@ -947,7 +968,7 @@ internal class CarProbe(
             return false
         }
         val answered = runCatching { latch.await(CAN_BIND_MS, TimeUnit.MILLISECONDS) }.getOrDefault(false)
-        runCatching { context.applicationContext.unbindService(connection) }
+        try { context.applicationContext.unbindService(connection) } catch (_: Throwable) {}
         log(
             if (answered) "can bind ${component.className} ok descriptor=$descriptor"
             else "can bind ${component.className} fail=no callback in ${CAN_BIND_MS}ms",
@@ -972,12 +993,7 @@ internal class CarProbe(
             val process = Runtime.getRuntime().exec("getprop")
             process.inputStream.bufferedReader().use { it.readText() }.also { process.waitFor() }
         }.getOrNull() ?: return
-        selectProps(text)
-            .filter { line ->
-                val key = line.substringBefore('=')
-                key.contains("can", ignoreCase = true) &&
-                    (key.startsWith("hcn") || key.startsWith("persist.sys.can") || key.startsWith("ro."))
-            }
+        selectCarProps(text)
             .take(PROBE_CAN_KEYS)
             .forEach { log("can prop ${it.take(PROBE_PROP_MAX)}") }
     }
@@ -1048,8 +1064,11 @@ internal class CarProbe(
 
     /** One pushed key: logged the first time this pair is seen, always fed to the car pane. */
     private fun pushValue(key: String, value: String) {
-        if (pushed.add("$key=$value")) {
-            if (pushed.size > PUSH_SEEN_MAX) pushed.clear()
+        val added = synchronized(pushed) {
+            if (pushed.size >= PUSH_SEEN_MAX) pushed.clear()
+            pushed.add("$key=$value")
+        }
+        if (added) {
             pushCount++
             log(canPushLine(key, value))
         }
@@ -1058,10 +1077,13 @@ internal class CarProbe(
 
     /** One frame line, with the gap since the previous frame so the idle cadence is visible. */
     private fun frame(kind: String, length: Int, data: String) {
-        val now = SystemClock.elapsedRealtime()
-        val since = if (lastFrameAt == 0L) -1L else now - lastFrameAt
-        lastFrameAt = now
-        frames++
+        val since = synchronized(frameLock) {
+            val now = SystemClock.elapsedRealtime()
+            val gap = if (lastFrameAt == 0L) -1L else now - lastFrameAt
+            lastFrameAt = now
+            frames++
+            gap
+        }
         log(probeFrameLine(kind, length, since, data))
     }
 
@@ -1233,9 +1255,15 @@ internal suspend fun Context.netDiag2(): String {
     val tcp80 = tcpTo(NETDIAG_HOST, 80)
     val ping = runCatching {
         val p = Runtime.getRuntime().exec(arrayOf("/system/bin/ping", "-c", "1", "8.8.8.8"))
-        if (p.waitFor(4, TimeUnit.SECONDS)) "exit=${p.exitValue()}" else {
-            p.destroy()
-            "timeout"
+        try {
+            if (p.waitFor(4, TimeUnit.SECONDS)) "exit=${p.exitValue()}" else {
+                p.destroyForcibly()
+                "timeout"
+            }
+        } finally {
+            try { p.inputStream.close() } catch (_: Throwable) {}
+            try { p.errorStream.close() } catch (_: Throwable) {}
+            try { p.outputStream.close() } catch (_: Throwable) {}
         }
     }.getOrElse { "fail:${it.javaClass.simpleName}: ${it.message}" }
     // ponytail: HEAD on the default route only; a redirecting CDN answer is still an answer. The
@@ -1294,7 +1322,7 @@ internal fun Context.wantedNetwork(log: (String) -> Unit): Network? {
     val manager = runCatching { getSystemService(ConnectivityManager::class.java) }.getOrNull()
     val active = runCatching { manager?.activeNetwork }.getOrNull()
     val caps = runCatching { active?.let { manager?.getNetworkCapabilities(it) } }.getOrNull()
-    val bindOk = active != null && step { active.bindSocket(Socket()) } == "ok"
+    val bindOk = active != null && step { Socket().use { active.bindSocket(it) } } == "ok"
     log(netApiLine(active?.networkHandle?.toString() ?: "none", capText(caps), bindOk))
     if (active != null) return active
     if (manager == null) return null
@@ -1319,13 +1347,14 @@ internal fun Context.wantedNetwork(log: (String) -> Unit): Network? {
         log(netReqLine(null))
         return null
     }
-    latch.await(NET_REQ_MS + 1, TimeUnit.SECONDS)
-    runCatching { manager.unregisterNetworkCallback(callback) }
+    latch.await(NET_REQ_MS + 1_000L, TimeUnit.MILLISECONDS)
+    try { manager.unregisterNetworkCallback(callback) } catch (_: Throwable) {}
     log(netReqLine(found?.networkHandle))
     return found
 }
 
 /** Every network the unit reports, with its type and state, plus the app uid's received bytes. */
+@Suppress("DEPRECATION")
 internal fun Context.netInfo(): String {
     val manager = runCatching { getSystemService(ConnectivityManager::class.java) }.getOrNull()
     val nets = runCatching { manager?.allNetworks?.toList().orEmpty() }.getOrDefault(emptyList())

@@ -50,7 +50,14 @@ class ProbeReceiver : BroadcastReceiver() {
         val intent = context.packageManager.getLaunchIntentForPackage(pkg)
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ?: return "probe pane no launch intent $pkg"
-        if (!cls.isNullOrEmpty()) intent.setClassName(pkg, cls)
+        if (!cls.isNullOrEmpty()) {
+            intent.setClassName(pkg, cls)
+            val target = intent.component
+            val info = target?.let { runCatching { context.packageManager.getActivityInfo(it, 0) }.getOrNull() }
+            if (info == null || !info.exported) {
+                return "probe pane refused non-exported $pkg/$cls"
+            }
+        }
         val component = intent.component ?: return "probe pane no component $pkg"
         val bounds = paneBounds(context.resources.displayMetrics.density)
         val rect = "${bounds.left},${bounds.top},${bounds.right},${bounds.bottom}"

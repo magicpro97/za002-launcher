@@ -72,17 +72,19 @@ object OverlayWindow {
 
     fun remove(context: Context, view: View, log: (String) -> Unit, trigger: String = "unknown") {
         log(windowStateLine("remove", trigger, LauncherWindow.visible, LauncherWindow.appPane))
-        runCatching { context.getSystemService(WindowManager::class.java).removeView(view) }
+        try { context.getSystemService(WindowManager::class.java).removeView(view) } catch (_: Throwable) {}
     }
 
     /** Draws the last [DetectionBus] frame in its own coordinates, scaled to the screen. */
     class SceneView(context: Context, private val showSource: Boolean = false) : View(context) {
+        private val sourcePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
         override fun onDraw(canvas: Canvas) {
             val f = DetectionBus.latest ?: return
             val save = canvas.save()
             canvas.scale(width.toFloat() / f.bitmap.width, height.toFloat() / f.bitmap.height)
             if (showSource) {
-                canvas.drawBitmap(f.bitmap, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+                canvas.drawBitmap(f.bitmap, 0f, 0f, sourcePaint)
             }
             OverlayRenderer.draw(canvas, f.scene, f.lane, f.bitmap.width, f.bitmap.height)
             canvas.restoreToCount(save)

@@ -36,9 +36,19 @@ internal class LogMirror(private val context: Context) {
         if (length <= offset) return null
         return runCatching {
             val target = uri ?: open(name, length)?.also { uri = it } ?: return "no Downloads entry for $name"
+            if (length <= offset) return null
             context.contentResolver.openOutputStream(target, "wa")?.use { out ->
                 file.inputStream().use { input ->
-                    input.skip(offset)
+                    var remaining = offset
+                    while (remaining > 0L) {
+                        val skipped = input.skip(remaining)
+                        if (skipped <= 0L) {
+                            if (input.read() < 0) break
+                            remaining--
+                        } else {
+                            remaining -= skipped
+                        }
+                    }
                     input.copyTo(out)
                 }
             } ?: return "openOutputStream returned null"
@@ -63,8 +73,15 @@ internal class LogMirror(private val context: Context) {
             null,
         )?.use { cursor ->
             if (cursor.moveToFirst()) {
-                offset = minOf(cursor.getLong(1), length)
-                return ContentUris.withAppendedId(collection, cursor.getLong(0))
+                val existing = ContentUris.withAppendedId(collection, cursor.getLong(0))
+                // MediaStore.Downloads.SIZE can stay stale (0) after mode="wa" appends on API 29;
+                // query the underlying file descriptor length so restarts never duplicate the log.
+                val fdLen = runCatching {
+                    resolver.openAssetFileDescriptor(existing, "r")?.use { it.length }
+                }.getOrNull()?.takeIf { it >= 0L }
+                val actualSize = maxOf(cursor.getLong(1), fdLen ?: 0L)
+                offset = minOf(actualSize, length)
+                return existing
             }
         }
         val values = ContentValues().apply {

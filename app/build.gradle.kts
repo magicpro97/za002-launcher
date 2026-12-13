@@ -1,9 +1,9 @@
 import java.util.Properties
 
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.plugin.compose")
-    id("androidx.baselineprofile")
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.androidx.baselineprofile)
 }
 
 // The VietMap and Goong keys live in local.properties (git-ignored). Missing key = empty field, so
@@ -88,16 +88,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    androidResources {
-        // Only the two locales the launcher actually shows; drops the other ~80 locale
-        // tables that appcompat/material3 otherwise carry in resources.arsc.
-        localeFilters += listOf("en", "vi")
-    }
-
     lint {
         // Side-loaded onto the car unit, not published on Play; targetSdk stays 31 because the real
         // device runs API 29 and the vendor services expect the old target.
-        disable += "ExpiredTargetSdkVersion"
+        // QUERY_ALL_PACKAGES is required for a HOME launcher to enumerate installed apps, and
+        // WRITE_SECURE_SETTINGS is used best-effort on system installs to enable freeform windows.
+        disable += listOf(
+            "ExpiredTargetSdkVersion",
+            "QueryAllPackagesPermission",
+            "ProtectedPermissions",
+        )
     }
 
     testOptions {
@@ -114,29 +114,34 @@ kotlin {
 }
 
 dependencies {
-    implementation("androidx.appcompat:appcompat:1.6.1")
-    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
-    implementation("androidx.activity:activity-compose:1.9.3")
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.foundation:foundation")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
-    debugImplementation("androidx.compose.ui:ui-tooling")
+    implementation(libs.androidx.appcompat)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.profileinstaller)
+    debugImplementation(libs.androidx.compose.ui.tooling)
     // Object detection: plain TFLite interpreter (no Play Services on the car unit).
-    implementation("org.tensorflow:tensorflow-lite:2.16.1")
+    implementation(libs.tensorflow.lite)
     // One pooled client for the five HTTP calls (weather, address, speed limits, probe): Ktor with
     // the OkHttp engine - connection pool, HTTP/2, gzip, disk cache. No ContentNegotiation plugin.
-    implementation("io.ktor:ktor-client-core:3.6.2")
-    implementation("io.ktor:ktor-client-okhttp:3.6.2")
+    implementation(libs.ktor.client.core)
+    implementation(libs.ktor.client.okhttp)
 
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
     // Real org.json for the JVM tests: android.jar's copy is a stub there, so parsing tests need it.
-    testImplementation("org.json:json:20240303")
+    testImplementation(libs.org.json)
+    testImplementation(libs.kotlinx.coroutines.test)
 
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
-    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 
     baselineProfile(project(":baselineprofile"))
 }

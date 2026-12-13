@@ -99,7 +99,10 @@ class DetectTestActivity : ComponentActivity() {
             MaterialTheme {
                 DetectScreen(
                     proof = proofPaths.isNotEmpty(),
-                    onStart = { consent.launch(manager.createScreenCaptureIntent()) },
+                    onStart = {
+                        val capture = manager?.createScreenCaptureIntent()
+                        if (capture != null) consent.launch(capture) else log("cap no MediaProjectionManager")
+                    },
                     onStop = {
                         DetectGate.setEnabled(this, false)
                         startService(
@@ -193,6 +196,7 @@ class DetectTestActivity : ComponentActivity() {
             // overlay window off, then bring MainActivity up in this same process (bus survives).
             if (intent.getIntExtra(EXTRA_PANE, 0) != 0) return@Thread
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 overlay = OverlayWindow.add(this, ::log, showSource = true, trigger = "proof")
                 overlay?.postInvalidate()
             }

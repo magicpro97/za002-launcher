@@ -35,11 +35,11 @@ internal fun chipInsets(chipW: Int, chipH: Int, iconW: Int, iconH: Int): Pair<In
 internal fun IconChip(
     chipW: Int,
     iconW: Int,
+    modifier: Modifier = Modifier,
     chipH: Int = chipW,
     iconH: Int = iconW,
     background: Color = Color.Transparent,
     shape: Shape = CircleShape,
-    modifier: Modifier = Modifier,
     draw: DrawScope.() -> Unit,
 ) {
     val (x, y) = chipInsets(chipW, chipH, iconW, iconH)

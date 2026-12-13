@@ -6,6 +6,8 @@ import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 /** A log line summarises the reply, it never copies it: the result field is cut at this many chars. */
 internal const val LOG_RESULT_MAX = 200
@@ -36,15 +38,19 @@ internal fun logExpired(ageMs: Long): Boolean = ageMs > LOG_RETENTION_MS
  * the only copy the owner can pull over ssh. A failed mirror is logcat-only, once per distinct
  * reason, so it can never append to the log it is copying.
  */
-internal class AppLog(
+internal class AppLog private constructor(
     private val dir: File,
-    private val mirror: ((name: String, file: File) -> String?)? = null,
+    private val executor: Executor?,
+    private val mirror: ((name: String, file: File) -> String?)?,
 ) {
+    constructor(
+        dir: File,
+        mirror: ((name: String, file: File) -> String?)? = null,
+    ) : this(dir, executor = null, mirror = mirror)
 
     private var lastChunk: String? = null
     private var lastMirrorError: String? = null
 
-    @Synchronized
     fun write(
         level: String,
         provider: String,
@@ -54,7 +60,7 @@ internal class AppLog(
         lon: Double,
         result: String,
     ) {
-        append(
+        enqueue(
             "$level provider=$provider status=$status latencyMs=$latencyMs " +
                 "lat=${"%.3f".format(lat)} lon=${"%.3f".format(lon)} " +
                 "result=${result.take(LOG_RESULT_MAX)}",
@@ -62,13 +68,19 @@ internal class AppLog(
     }
 
     /** One car-probe line: `ISO tag=carprobe <text>` in the same day chunk. */
-    @Synchronized
-    fun writeProbe(text: String) = append("tag=carprobe $text")
+    fun writeProbe(text: String) = enqueue("tag=carprobe $text")
+
+    private fun enqueue(body: String) {
+        val now = Instant.now()
+        val task = Runnable { append(now, body) }
+        val exec = executor
+        if (exec != null) exec.execute(task) else task.run()
+    }
 
     /** Append one physical line, rolling to a new day (and pruning) first when the day changed. */
-    private fun append(body: String) {
+    @Synchronized
+    private fun append(now: Instant, body: String) {
         runCatching {
-            val now = Instant.now()
             val name = logChunkName(now)
             dir.mkdirs()
             if (name != lastChunk) {
@@ -102,8 +114,9 @@ internal class AppLog(
 
         fun shared(context: Context): AppLog = shared ?: synchronized(this) {
             shared ?: AppLog(
-                File(context.filesDir, "logs"),
-                LogMirror(context.applicationContext)::mirror,
+                dir = File(context.applicationContext.filesDir, "logs"),
+                executor = Executors.newSingleThreadExecutor { r -> Thread(r, "applog-io").apply { isDaemon = true } },
+                mirror = LogMirror(context.applicationContext)::mirror,
             ).also { shared = it }
         }
     }

@@ -16,6 +16,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,10 +44,10 @@ class SimActivity : ComponentActivity() {
 @Composable
 private fun SimScreen() {
     var acOn by remember { mutableStateOf(Sim.acOn) }
-    var fan by remember { mutableStateOf(Sim.fan) }
-    var windMode by remember { mutableStateOf(Sim.windMode) }
-    var left by remember { mutableStateOf(Sim.leftTemp) }
-    var right by remember { mutableStateOf(Sim.rightTemp) }
+    var fan by remember { mutableIntStateOf(Sim.fan) }
+    var windMode by remember { mutableIntStateOf(Sim.windMode) }
+    var left by remember { mutableFloatStateOf(Sim.leftTemp) }
+    var right by remember { mutableFloatStateOf(Sim.rightTemp) }
 
     fun apply() {
         Sim.acOn = acOn

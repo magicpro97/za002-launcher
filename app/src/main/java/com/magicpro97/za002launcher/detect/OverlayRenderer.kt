@@ -62,8 +62,11 @@ object OverlayRenderer {
 
     fun draw(canvas: Canvas, scene: Scene, lane: LaneFit?, frameWidth: Int, frameHeight: Int) {
         val stroke = (frameHeight / 200f).coerceAtLeast(1.5f)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        if (lane != null) drawLane(canvas, lane, paint, stroke * 2f, frameWidth, frameHeight)
+        val scratch = scratchHolder.get()!!
+        val paint = scratch.paint
+        paint.reset()
+        paint.isAntiAlias = true
+        if (lane != null) drawLane(canvas, lane, paint, scratch.path, stroke * 2f, frameWidth, frameHeight)
 
         // Ghosts first: they belong behind everything the model sees right now.
         paint.style = Paint.Style.STROKE
@@ -76,7 +79,7 @@ object OverlayRenderer {
             canvas.drawRoundRect(gw.left, gw.top, gw.right, gw.bottom, r, r, paint)
         }
 
-        val box = RectF()
+        val box = scratch.rect
         for (t in scene.tracks) {
             val w = t.warning
             val ink = colorFor(w.level)
@@ -97,7 +100,7 @@ object OverlayRenderer {
                 paint.alpha = (55 * t.hold).toInt()
                 canvas.drawRoundRect(box, radius, radius, paint)
             }
-            drawSilhouette(canvas, paint, w.objectClass, box, opaque, stroke)
+            drawSilhouette(canvas, paint, scratch.path, scratch.subRect, w.objectClass, box, opaque, stroke)
 
             // Shape-only badge: no text ever. Blind spot = double border, collision = double border
             // plus a concentric inner ring, so the two read apart without a label.
@@ -125,9 +128,20 @@ object OverlayRenderer {
      * frontal silhouette and turning a roof by 40 degrees there would look broken; the map panes
      * rotate by heading instead.
      */
+    private class DrawScratch {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val rect = RectF()
+        val subRect = RectF()
+        val path = Path()
+    }
+
+    private val scratchHolder = ThreadLocal.withInitial { DrawScratch() }
+
     private fun drawSilhouette(
         canvas: Canvas,
         paint: Paint,
+        path: Path,
+        subRect: RectF,
         cls: ObjectClass,
         box: RectF,
         alpha: Int,
@@ -156,11 +170,9 @@ object OverlayRenderer {
             }
             ObjectClass.MOTORCYCLE -> {
                 val rear = w * 0.26f
-                val path = Path()
-                path.addRoundRect(
-                    RectF(cx - w * 0.30f, cy - h * 0.24f, cx + w * 0.30f, cy + h * 0.28f),
-                    rear * 0.5f, rear * 0.5f, Path.Direction.CW,
-                )
+                path.reset()
+                subRect.set(cx - w * 0.30f, cy - h * 0.24f, cx + w * 0.30f, cy + h * 0.28f)
+                path.addRoundRect(subRect, rear * 0.5f, rear * 0.5f, Path.Direction.CW)
                 paint.style = fill
                 paint.alpha = body
                 canvas.drawCircle(cx, cy + h * 0.32f, rear, paint)
@@ -178,10 +190,9 @@ object OverlayRenderer {
                 val bodyR = cx + w * 0.42f
                 val topY = box.top + h * 0.06f
                 val botY = box.bottom - h * 0.06f
-                val path = Path()
-                path.addRoundRect(
-                    RectF(bodyL, topY, bodyR, botY), w * 0.22f, w * 0.22f, Path.Direction.CW,
-                )
+                path.reset()
+                subRect.set(bodyL, topY, bodyR, botY)
+                path.addRoundRect(subRect, w * 0.22f, w * 0.22f, Path.Direction.CW)
                 paint.style = fill
                 paint.alpha = body
                 canvas.drawPath(path, paint)
@@ -260,6 +271,7 @@ object OverlayRenderer {
         canvas: Canvas,
         lane: LaneFit,
         paint: Paint,
+        path: Path,
         stroke: Float,
         frameWidth: Int,
         frameHeight: Int,
@@ -272,18 +284,18 @@ object OverlayRenderer {
         val steps = 6
         paint.style = Paint.Style.FILL
         paint.color = colour
-        val path = Path()
         for (edge in 0..1) {
             for (i in 0 until steps) {
                 val y0 = top + (bottom - top) * i / steps
                 val y1 = top + (bottom - top) * (i + 1) / steps
                 // 0 at the horizon, 1 at the bumper: drives both the taper and the opacity.
-                val near = (i + 1f) / steps
+                val near0 = i.toFloat() / steps
+                val near1 = (i + 1f) / steps
                 val x0 = if (edge == 0) lane.leftAt(y0) else lane.rightAt(y0)
                 val x1 = if (edge == 0) lane.leftAt(y1) else lane.rightAt(y1)
-                val half0 = bandPx * (0.45f + 0.55f * near)
-                val half1 = bandPx * (0.45f + 0.55f * (i + 2f) / steps)
-                paint.alpha = (LANE_BAND_ALPHA_FAR + (LANE_BAND_ALPHA_NEAR - LANE_BAND_ALPHA_FAR) * near).toInt()
+                val half0 = bandPx * (0.45f + 0.55f * near0)
+                val half1 = bandPx * (0.45f + 0.55f * near1)
+                paint.alpha = (LANE_BAND_ALPHA_FAR + (LANE_BAND_ALPHA_NEAR - LANE_BAND_ALPHA_FAR) * near1).toInt()
                 path.reset()
                 path.moveTo(x0 - half0, y0)
                 path.lineTo(x1 - half1, y1)

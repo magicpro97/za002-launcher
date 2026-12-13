@@ -75,13 +75,14 @@ data class MapBlob(
  * axis, scaled by the same px per metre as the depth axis.
  * ponytail: linear depth mapping — switch to log/sqrt once objects far out pile up at the top edge.
  */
-fun mapBlob(w: Warning, panel: MapPanel): MapBlob? {
+fun mapBlob(w: Warning, panel: MapPanel, frameW: Float = MAP_FRAME_W): MapBlob? {
     val rangeM = panel.rangeM
     val d = w.distanceM
-    if (!d.isFinite() || d < 0f || rangeM <= 0f || d > rangeM) return null
+    if (!d.isFinite() || d < 0f || rangeM <= 0f || d > rangeM || frameW <= 0f) return null
     val pxPerM = panel.pxPerM
+    val focalPx = frameW * FOCAL_RATIO
     val cy = panel.bottom - d / rangeM * panel.h
-    val lateralM = ((w.left + w.right) / 2f - MAP_FRAME_W / 2f) * d / FOCAL_PX
+    val lateralM = ((w.left + w.right) / 2f - frameW / 2f) * d / focalPx
     val cx = panel.centreX + lateralM * pxPerM
     if (abs(cx - panel.centreX) > panel.w / 2f) return null
     return MapBlob(
@@ -112,11 +113,11 @@ data class MapLane(
  * ponytail: bars are straight and run the whole panel — a 360 stitch gives no depth per row to taper
  * them with; calibrate rows -> metres first if that ever matters.
  */
-fun mapLane(fit: LaneFit, panel: MapPanel): MapLane? {
+fun mapLane(fit: LaneFit, panel: MapPanel, frameW: Float = MAP_FRAME_W): MapLane? {
     val laneWidthPx = fit.rightAt(fit.bottomY) - fit.leftAt(fit.bottomY)
-    if (laneWidthPx <= 1f) return null
+    if (laneWidthPx <= 1f || frameW <= 0f) return null
     val pxPerM = panel.pxPerM
-    val centreM = fit.offset * (MAP_FRAME_W / 2f) * (2f * LANE_HALF_M / laneWidthPx)
+    val centreM = fit.offset * (frameW / 2f) * (2f * LANE_HALF_M / laneWidthPx)
     val leftX = panel.centreX + (centreM - LANE_HALF_M) * pxPerM
     val rightX = panel.centreX + (centreM + LANE_HALF_M) * pxPerM
     // The far end narrows toward the panel's centre line: one road going away, not two rails.

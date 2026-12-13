@@ -9,6 +9,7 @@ import android.content.ServiceConnection
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import com.hcn.autocan.aidl.IAirCallBack
 import com.hcn.autocan.aidl.IAirCtrlServices
 import com.hcn.autocan.hiworld.gm.air.AIR
@@ -91,6 +92,8 @@ internal object AirScan {
     private val hits = ConcurrentHashMap<String, Int>()
     private val last = ConcurrentHashMap<String, String>()
     private var rounds = 0
+    private var maxRounds = AIR_SCAN_ROUNDS
+    private var running = false
     private var bound = false
     private var receiverOn = false
     private var service: IAirCtrlServices? = null
@@ -110,6 +113,7 @@ internal object AirScan {
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             val b = binder ?: return
+            if (!binderMatches(b, AIR_IFACE, { log?.writeProbe(it) })) return
             val remote = IAirCtrlServices.Stub.asInterface(b) ?: return
             runCatching {
                 remote.registerCallBack(callback)
@@ -126,7 +130,7 @@ internal object AirScan {
         override fun run() {
             emit()
             rounds++
-            if (rounds >= AIR_SCAN_ROUNDS) {
+            if (rounds >= maxRounds) {
                 stop()
             } else {
                 handler?.postDelayed(this, AIR_SCAN_MS)
@@ -136,17 +140,26 @@ internal object AirScan {
 
     /** Starts (or restarts) the scan; returns a line for the probe reply. */
     fun start(context: Context, log: AppLog, rounds: Int = AIR_SCAN_ROUNDS): String {
-        stop()
+        if (running) stop()
+        hits.clear()
+        last.clear()
         this.appContext = context.applicationContext
         this.log = log
         this.rounds = 0
+        this.maxRounds = rounds.coerceAtLeast(1)
+        this.running = true
         handler = Handler(Looper.getMainLooper()).also {
             it.postDelayed(tick, AIR_SCAN_MS)
         }
         receiverOn = runCatching {
             val filter = IntentFilter()
             AIR_SCAN_ACTIONS.forEach { filter.addAction(it) }
-            context.applicationContext.registerReceiver(receiver, filter)
+            ContextCompat.registerReceiver(
+                context.applicationContext,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED,
+            )
             true
         }.getOrElse {
             note("airinfo-err", it.javaClass.simpleName)
@@ -162,33 +175,37 @@ internal object AirScan {
             note("aidl-bind-err", it.javaClass.simpleName)
             false
         }
-        note("scan", "start actions=${AIR_SCAN_ACTIONS.size} aidl=$bound receiver=$receiverOn rounds=$rounds")
+        note("scan", "start actions=${AIR_SCAN_ACTIONS.size} aidl=$bound receiver=$receiverOn rounds=$maxRounds")
         return "air-scan started actions=${AIR_SCAN_ACTIONS.size} aidl=$bound receiver=$receiverOn"
     }
 
     /** Stops the scan and writes the final tally; safe to call when it is not running. */
     fun stop(): String {
-        handler?.let { it.removeCallbacks(tick) }
+        val wasRunning = running
+        running = false
+        handler?.removeCallbacks(tick)
         handler = null
         val ctx = appContext
         if (receiverOn && ctx != null) {
-            runCatching { ctx.unregisterReceiver(receiver) }
+            try { ctx.unregisterReceiver(receiver) } catch (_: Throwable) {}
             receiverOn = false
         }
         if (bound && ctx != null) {
-            runCatching { service?.unRegisterCallBack(callback) }
-            runCatching { ctx.unbindService(connection) }
+            try { service?.unRegisterCallBack(callback) } catch (_: Throwable) {}
+            try { ctx.unbindService(connection) } catch (_: Throwable) {}
         }
         bound = false
         service = null
-        emit()
+        if (wasRunning) emit()
+        appContext = null
+        log = null
         return "air-scan stopped"
     }
 
     private fun note(channel: String, payload: String) {
-        hits.merge(channel, 1, Int::plus)
+        val count = hits.merge(channel, 1, Int::plus) ?: 1
         if (payload.isNotEmpty()) last[channel] = payload
-        log?.writeProbe("air-scan hit channel=$channel n=${hits[channel]} $payload".trim())
+        log?.writeProbe("air-scan hit channel=$channel n=$count $payload".trim())
     }
 
     /** The one line the owner reads: every channel's count, then what that channel last carried. */
@@ -198,7 +215,7 @@ internal object AirScan {
             .joinToString(" ") { "$it=${hits[it] ?: 0}" }
         val settings = AIR_SCAN_KEYS.joinToString(",") { "$it=${ctx.readSettingsInt(it) ?: "unset"}" }
         val lastText = last.entries.joinToString(" | ") { "${it.key}: ${it.value}" }.take(LOG_RESULT_MAX)
-        val round = "round=${rounds + 1}/$AIR_SCAN_ROUNDS"
+        val round = "round=${(rounds + 1).coerceAtMost(maxRounds)}/$maxRounds"
         log?.writeProbe("air-scan $round $counts settings[$settings] last[$lastText]")
     }
 }

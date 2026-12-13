@@ -20,8 +20,19 @@
          install is refused and falls back to a full-screen launch). -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
 
+    <!-- Guards exported diagnostic endpoints (ProbeReceiver, DetectTestActivity) so third-party
+         apps cannot abuse the launcher's HOME / SYSTEM_ALERT_WINDOW privileges. Root (tailnet SSH)
+         bypasses permission checks; development allows `adb shell pm grant` during testing. -->
+    <permission
+        android:name="com.magicpro97.za002launcher.permission.DIAGNOSTICS"
+        android:protectionLevel="signature|development" />
+    <uses-permission android:name="com.magicpro97.za002launcher.permission.DIAGNOSTICS" />
+
     <application
+        android:name=".Za002App"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
@@ -60,6 +71,7 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="true"
             android:label="Nhận diện camera 360"
+            android:permission="com.magicpro97.za002launcher.permission.DIAGNOSTICS"
             android:screenOrientation="landscape"
             android:supportsPictureInPicture="true" />
 
@@ -69,7 +81,8 @@
              It only opens the vendor car screen or an app in the pane, and logs the outcome. -->
         <receiver
             android:name=".ProbeReceiver"
-            android:exported="true" />
+            android:exported="true"
+            android:permission="com.magicpro97.za002launcher.permission.DIAGNOSTICS" />
 
         <service
             android:name=".detect.ScreenCaptureService"

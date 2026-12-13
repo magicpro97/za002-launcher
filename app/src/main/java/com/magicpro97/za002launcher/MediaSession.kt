@@ -8,6 +8,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.service.notification.NotificationListenerService
 import android.view.KeyEvent
+import androidx.compose.runtime.Immutable
 import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,7 +38,8 @@ internal fun pickSession(sessions: List<SessionInfo>): SessionInfo? =
     sessions.firstOrNull { it.playing } ?: sessions.maxByOrNull { it.lastActive }
 
 /** What the media card prints; a null [app]/[title] is drawn as a dash, never invented. */
-internal class NowPlaying(
+@Immutable
+internal data class NowPlaying(
     val app: String? = null,
     val title: String? = null,
     val playing: Boolean = false,

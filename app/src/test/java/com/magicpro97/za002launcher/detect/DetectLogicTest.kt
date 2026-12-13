@@ -56,9 +56,12 @@ class DetectLogicTest {
     }
 
     @Test
-    fun ttcWinsWhenACallerHasOneElseDistanceDecides() {
+    fun ttcWinsWhenMoreSevereAndNeverDowngradesDistance() {
         assertEquals(WarnLevel.RED, warnLevel(distanceM = 18f, ttcSeconds = 0.8f))
         assertEquals(WarnLevel.YELLOW, warnLevel(distanceM = 18f, ttcSeconds = null))
+        // Slow-closing obstacle right in front of bumper (3 m, TTC 5 s) must stay RED.
+        assertEquals(WarnLevel.RED, warnLevel(distanceM = 3f, ttcSeconds = 5f))
+        assertEquals(WarnLevel.ORANGE, warnLevel(distanceM = 8f, ttcSeconds = 4f))
     }
 
     @Test

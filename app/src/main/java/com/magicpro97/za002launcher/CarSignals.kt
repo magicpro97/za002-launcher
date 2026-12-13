@@ -9,7 +9,6 @@ import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.location.Location
-import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Handler
 import android.os.IBinder
@@ -18,7 +17,9 @@ import android.os.RemoteException
 import android.provider.Settings
 import android.util.Log
 import android.carsource.IMcuManager
+import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationListenerCompat
 import com.hcn.autocan.aidl.IAirCallBack
 import com.hcn.autocan.aidl.IAirCtrlServices
 import com.hcn.autocan.hiworld.gm.air.AIR
@@ -28,9 +29,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.update
 import java.util.Locale
 
 /** What the car pane prints for climate; null means no verified reading, so the pane shows a dash. */
+@Immutable
 internal data class ClimateState(
     val acOn: Boolean? = null,
     val leftTemp: String? = null,
@@ -133,12 +136,14 @@ internal class CarSignals(
     private val _gear = MutableStateFlow<String?>(null)
     val gear: StateFlow<String?> = _gear.asStateFlow()
 
+    private val appContext: Context = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
     private var bound = false
     private var retryMs = RETRY_MIN_MS
     private var service: IAirCtrlServices? = null
-    private var lastLogged: ClimateState? = null
-    private var airReported = false
+    @Volatile private var lastLogged: ClimateState? = null
+    @Volatile private var airReported = false
+    @Volatile private var active = false
 
     /** Which source last set each climate field, so a poll never overwrites a fresher push. */
     private val fieldRank = java.util.concurrent.ConcurrentHashMap<CanField, Int>()
@@ -165,8 +170,9 @@ internal class CarSignals(
                 )
             }
             lastLogged = next
+            CanField.entries.forEach { fieldRank[it] = RANK_PUSH }
             _climate.value = next
-            context.getSharedPreferences(LAST_PREFS, Context.MODE_PRIVATE).edit()
+            appContext.getSharedPreferences(LAST_PREFS, Context.MODE_PRIVATE).edit()
                 .putString(LAST_KEY, encodeClimate(next)).apply()
         }
     }
@@ -247,30 +253,42 @@ internal class CarSignals(
     }
     private var airBroadcastOn = false
 
-    fun start() {
-        handler.post {
-            bind()
-            bindMcu()
-            readMirrors()
-            if (!airBroadcastOn) {
-                airBroadcastOn = runCatching {
-                    context.registerReceiver(airBroadcast, IntentFilter("ACTION_AIR_INFO"))
-                    true
-                }.getOrElse {
-                    probe(binderCallLine("air broadcast register", it))
-                    false
-                }
+    private val startTask = Runnable {
+        if (!active) return@Runnable
+        bind()
+        bindMcu()
+        readMirrors()
+        if (!airBroadcastOn) {
+            airBroadcastOn = runCatching {
+                ContextCompat.registerReceiver(
+                    appContext,
+                    airBroadcast,
+                    IntentFilter("ACTION_AIR_INFO"),
+                    ContextCompat.RECEIVER_EXPORTED,
+                )
+                true
+            }.getOrElse {
+                probe(binderCallLine("air broadcast register", it))
+                false
             }
         }
     }
 
+    fun start() {
+        active = true
+        handler.removeCallbacks(startTask)
+        handler.post(startTask)
+    }
+
     fun stop() {
+        active = false
+        handler.removeCallbacks(startTask)
         handler.removeCallbacks(retry)
         handler.removeCallbacks(poll)
         unbind()
         unbindMcu()
         if (airBroadcastOn) {
-            runCatching { context.unregisterReceiver(airBroadcast) }
+            try { appContext.unregisterReceiver(airBroadcast) } catch (_: Throwable) {}
             airBroadcastOn = false
         }
         fieldRank.clear()
@@ -285,16 +303,25 @@ internal class CarSignals(
      * One value the probe read off the vendor AIDL or a pushed key: a name that matches a climate
      * key updates the pane unless a higher-ranked source set that field last ([RANK_PUSH] beats
      * [RANK_POLL]). A name that is not a climate key, or a value that cannot be read, changes
-     * nothing. Called from the probe thread, so the state flow is the only thing touched.
+     * nothing. Called from the probe thread, so the state flow is updated atomically.
      */
     fun absorbCan(name: String, value: String, rank: Int) {
         val field = canField(name) ?: return
-        val current = fieldRank[field]
-        if (current != null && current < rank) return
-        val next = applyCanField(_climate.value, field, value)
-        if (next == _climate.value) return
-        fieldRank[field] = rank
-        _climate.value = next
+        var updated = false
+        _climate.update { state ->
+            val current = fieldRank[field]
+            if (current != null && current < rank) return@update state
+            val next = applyCanField(state, field, value)
+            if (next != state) {
+                fieldRank[field] = rank
+                updated = true
+            }
+            next
+        }
+        if (updated) {
+            appContext.getSharedPreferences(LAST_PREFS, Context.MODE_PRIVATE).edit()
+                .putString(LAST_KEY, encodeClimate(_climate.value)).apply()
+        }
     }
 
     private fun bind() {
@@ -339,13 +366,20 @@ internal class CarSignals(
     /** Best-effort bind to the vendor MCU battery service; skipped when nothing resolves it. */
     private fun bindMcu() {
         if (mcuBound) return
-        val intent = Intent(MCU_ACTION)
-        if (context.packageManager.resolveService(intent, 0) == null) {
+        val query = Intent(MCU_ACTION)
+        val resolved = appContext.packageManager.resolveService(query, 0)?.serviceInfo
+        if (resolved == null) {
             probe(canLayerLine("mcu", "empty"))
             return
         }
+        val explicit = Intent(MCU_ACTION).setComponent(ComponentName(resolved.packageName, resolved.name))
         probe(procGroupsLine("$MCU_ACTION mcu"))
-        mcuBound = context.applicationContext.bindService(intent, mcuConnection, Context.BIND_AUTO_CREATE)
+        mcuBound = try {
+            appContext.bindService(explicit, mcuConnection, Context.BIND_AUTO_CREATE)
+        } catch (e: Exception) {
+            probe(binderCallLine("mcu bindService", e))
+            false
+        }
     }
 
     private fun unbindMcu() {
@@ -453,11 +487,12 @@ internal fun Context.readBatteryPercent(): Int? = try {
  */
 internal fun Context.speedFrom(metersPerSecond: Float): Int {
     var speed = (metersPerSecond * 3.6f).toInt()
-    if (Settings.System.getInt(contentResolver, SPEED_UNIT, 0) != 0) {
+    if ((readSettingsInt(SPEED_UNIT) ?: 0) != 0) {
         speed = (speed * 0.6213711f).toInt()
     }
-    val correction = Settings.System.getInt(contentResolver, SPEED_CORRECTION, 0)
-    return if (correction == 0) speed else (speed * (1f + correction / 100f)).toInt()
+    val correction = readSettingsInt(SPEED_CORRECTION) ?: 0
+    val adjusted = if (correction == 0) speed else (speed * (1f + correction / 100f)).toInt()
+    return adjusted.coerceAtLeast(0)
 }
 
 /** GPS at 1 Hz with the stock card's 0.1 m minimum distance. Caller already holds fine location. */
@@ -467,14 +502,16 @@ internal fun Context.gpsSpeed(): Flow<Int> = callbackFlow {
         close()
         return@callbackFlow
     }
-    val listener = object : LocationListener {
-        override fun onLocationChanged(location: Location) {
-            trySend(speedFrom(location.speed))
-        }
+    // LocationListenerCompat implements API-29 abstract callbacks (onStatusChanged/ProviderEnabled/Disabled).
+    val listener = LocationListenerCompat { location ->
+        trySend(speedFrom(location.speed))
     }
     try {
         manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0.1f, listener, Looper.getMainLooper())
     } catch (e: SecurityException) {
+        close()
+        return@callbackFlow
+    } catch (e: IllegalArgumentException) {
         close()
         return@callbackFlow
     }

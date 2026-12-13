@@ -80,7 +80,12 @@ private const val NEAR_Y1 = 1f
  * zooms in instead of throwing pixels away, and the 21 px floor holds at every band.
  */
 fun farRoi(frameW: Int, frameH: Int, cropW: Int): Roi {
-    val size = cropW.coerceIn(140, minOf(frameW, frameH, 600))
+    // cropW is calibrated for the 1600-px panel; scale proportionally for downscaled captures (e.g. 320x144).
+    val scale = frameW / 1600f
+    val scaled = (cropW * scale).roundToInt()
+    val maxSize = minOf(frameW, frameH, 600)
+    val minSize = (140 * scale).roundToInt().coerceIn(32, maxSize)
+    val size = scaled.coerceIn(minSize, maxSize)
     val centreX = (frameW * 800f / 1600f).roundToInt()
     val centreY = (frameH * 400f / 720f).roundToInt()
     val x = (centreX - size / 2).coerceIn(0, frameW - size)
@@ -247,9 +252,7 @@ class FrameDetector(
     /** Direct copy: mmap from a closed AssetFileDescriptor faults inside the TFLite JNI. */
     private fun loadModel(context: Context): ByteBuffer =
         context.assets.open(MODEL_ASSET).use { stream ->
-            val bytes = ByteArray(stream.available())
-            var read = 0
-            while (read < bytes.size) read += stream.read(bytes, read, bytes.size - read)
+            val bytes = stream.readBytes()
             ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).apply {
                 put(bytes)
                 rewind()

@@ -45,14 +45,17 @@ internal object Http {
     private const val READ_S = 10L
     private const val REQUEST_MS = 12_000L
 
-    private var app: Context? = null
+    private var cacheDir: File? = null
     private var shared: HttpClient? = null
 
     /** Called once by the launcher before any call: the disk cache needs a directory. */
     @Synchronized
     fun install(context: Context) {
-        app = context.applicationContext
+        val dir = File(context.applicationContext.cacheDir, "http")
+        if (cacheDir == dir && shared != null) return
+        shared?.close()
         shared = null
+        cacheDir = dir
     }
 
     @Synchronized
@@ -61,7 +64,7 @@ internal object Http {
             config {
                 connectTimeout(CONNECT_S, TimeUnit.SECONDS)
                 readTimeout(READ_S, TimeUnit.SECONDS)
-                app?.let { cache(Cache(File(it.cacheDir, "http"), 4L * 1024 * 1024)) }
+                cacheDir?.let { cache(Cache(it, 4L * 1024 * 1024)) }
             }
         }
         expectSuccess = false

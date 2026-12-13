@@ -1,4 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ZA002 Launcher</string>
+    <string name="unit_kmh">Km/h</string>
+    <string name="label_ac">AC</string>
+    <string name="label_fan_flow">Quạt %1$d</string>
+    <string name="chip_import_model">Nhập model</string>
+    <string name="cd_import_model">nhập mẫu xe từ ảnh</string>
+    <string name="chip_360">360</string>
+    <string name="cd_hide_360">ẩn bong bóng 360</string>
+    <string name="cd_show_360">hiện bong bóng 360</string>
+    <string name="dialog_model_title">Mẫu xe</string>
+    <string name="dialog_model_empty">Chưa nhập mẫu nào. Thêm ảnh xe để hiện ở giữa.</string>
+    <string name="action_delete">Xoá</string>
+    <string name="action_import_image">Nhập từ ảnh…</string>
+    <string name="action_close">Đóng</string>
+    <string name="dialog_plate_title">Tên xe / biển số</string>
+    <string name="dialog_plate_hint">Tối đa %1$d ký tự</string>
+    <string name="action_save">Lưu</string>
+    <string name="action_cancel">Huỷ</string>
+    <string name="widget_media">Đài</string>
+    <string name="widget_calendar">Lịch</string>
+    <string name="cd_hide_widget">Ẩn thẻ %1$s</string>
+    <string name="cd_show_widget">Hiện thẻ %1$s</string>
+    <string name="media_grant_prompt">Cấp quyền đọc nhạc</string>
+    <string name="cd_open_media_grant">mở cài đặt quyền đọc nhạc</string>
+    <string name="cd_prev_month">Tháng trước</string>
+    <string name="cd_next_month">Tháng sau</string>
+    <string name="cd_car_plate">biển tên xe</string>
+    <string name="cd_car_image">xe %1$s</string>
+    <string name="cd_car_color">màu %1$s</string>
+    <string name="cd_speed_limit_sign">biển giới hạn %1$d km/h</string>
 </resources>

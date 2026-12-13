@@ -8,9 +8,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.location.LocationListenerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -203,8 +205,9 @@ internal class AddressProvider(
     private val _address = MutableStateFlow<String?>(null)
     val address: StateFlow<String?> = _address.asStateFlow()
 
-    private val cache = AddressCache(File(context.filesDir, "address-cache"))
-    private val appLog = AppLog(File(context.filesDir, "logs"))
+    private val appContext = context.applicationContext
+    private val cache = AddressCache(File(appContext.filesDir, "address-cache"))
+    private val appLog = AppLog.shared(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gate = Mutex()
     private val toastGate = AddressToastGate()
@@ -213,7 +216,7 @@ internal class AddressProvider(
     private val main = Handler(Looper.getMainLooper())
     private var lastRequestAt = 0L
     private var listener: LocationListener? = null
-    private var lastCell: String? = null
+    @Volatile private var lastCell: String? = null
     private var previousFix: LatLng? = null
 
     private val _speedLimit = MutableStateFlow<Int?>(null)
@@ -223,28 +226,43 @@ internal class AddressProvider(
 
     fun start() {
         if (listener != null) return
-        val manager = context.getSystemService(LocationManager::class.java) ?: return
+        val manager = appContext.getSystemService(LocationManager::class.java) ?: return
         val provider = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
             .firstOrNull { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
             ?: return
-        val l = object : LocationListener {
-            override fun onLocationChanged(location: Location) = onFix(location)
-        }
+        // LocationListenerCompat implements API-29 abstract callbacks (onStatusChanged/ProviderEnabled/Disabled).
+        val l = LocationListenerCompat { location -> onFix(location) }
         listener = try {
             manager.requestLocationUpdates(provider, 5_000L, 100f, l, Looper.getMainLooper())
             l
         } catch (e: SecurityException) {
             Log.w(ADDRESS_LOG, "location updates refused on $provider")
             null
+        } catch (e: IllegalArgumentException) {
+            Log.w(ADDRESS_LOG, "location provider unavailable: $provider")
+            null
         }
         // A cached fix shows an address before the first live update arrives.
-        runCatching { manager.getLastKnownLocation(provider) }.getOrNull()?.let(::onFix)
+        try {
+            manager.getLastKnownLocation(provider)?.let(::onFix)
+        } catch (e: SecurityException) {
+            Log.w(ADDRESS_LOG, "lastKnownLocation refused on $provider")
+        } catch (e: IllegalArgumentException) {
+            Log.w(ADDRESS_LOG, "lastKnownLocation provider unavailable: $provider")
+        }
     }
 
     fun stop() {
         val l = listener ?: return
-        context.getSystemService(LocationManager::class.java)?.removeUpdates(l)
+        appContext.getSystemService(LocationManager::class.java)?.removeUpdates(l)
         listener = null
+    }
+
+    /** Release coroutines and pending UI callbacks when the owning activity is destroyed. */
+    fun close() {
+        stop()
+        scope.cancel()
+        main.removeCallbacksAndMessages(null)
     }
 
     private fun onFix(location: Location) {

@@ -1,5 +1,6 @@
 plugins {
-    id("com.android.application") version "9.6.0-alpha08" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false
-    id("androidx.baselineprofile") version "1.5.0" apply false
+    alias(libs.plugins.android.application) apply false
+    alias(libs.plugins.android.test) apply false
+    alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.androidx.baselineprofile) apply false
 }

@@ -157,8 +157,8 @@ internal fun parseTomTomSpeedLimit(json: String): SpeedLimit? = runCatching {
         }
     }
     when {
-        maximum != null -> SpeedLimit(maximum!!, TOMTOM)
-        recommended != null -> SpeedLimit(recommended!!, TOMTOM_RECOMMENDED)
+        maximum != null -> SpeedLimit(maximum, TOMTOM)
+        recommended != null -> SpeedLimit(recommended, TOMTOM_RECOMMENDED)
         else -> null
     }
 }.getOrNull()
@@ -186,8 +186,8 @@ internal fun goongErrorText(code: Int): String? = when {
 
 /** One HTTPS call with the 5 s speed-limit timeout. A body makes it a POST; the key travels in the
  * caller's URL and is never logged. */
-internal fun httpCall(url: String, body: String? = null): HttpReply =
-    Http.callBlocking(url, body = body, timeoutMs = SPEED_LIMIT_TIMEOUT_MS.toLong())
+internal suspend fun httpCall(url: String, body: String? = null): HttpReply =
+    Http.call(url, body = body, timeoutMs = SPEED_LIMIT_TIMEOUT_MS.toLong())
 
 /**
  * Logs one attempt as `provider= status= latencyMs= maxspeed=` (plus the fix) and returns the parsed
@@ -241,7 +241,10 @@ internal class TomTomSpeedLimit(
     ): SpeedLimit? {
         // One point is rejected (INVALID_REQUEST), and a synthetic point with no heading either is a
         // guess, so TomTom is skipped until the car has moved or the GPS reports a bearing.
-        if (bearing == null && headingTrace.isEmpty()) return null
+        if (bearing == null && headingTrace.isEmpty()) {
+            lastStatus = 0
+            return null
+        }
         val started = SystemClock.elapsedRealtime()
         val points = traceShape(lat, lon, bearing, headingTrace).joinToString(";") { "${it.lon},${it.lat}" }
         val fields = URLEncoder.encode(

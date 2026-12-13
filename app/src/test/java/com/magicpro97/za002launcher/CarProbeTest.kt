@@ -70,6 +70,16 @@ class CarProbeTest {
     }
 
     @Test
+    fun carPropsIncludeRoAndHcnCanKeys() {
+        val dump = "[ro.can.type]: [VF3]\n[hcn.can.baud]: [19200]\n" +
+            "[persist.sys.can.model]: [13811]\n[ro.build.version.sdk]: [29]\n"
+        assertEquals(
+            listOf("ro.can.type=VF3", "hcn.can.baud=19200", "persist.sys.can.model=13811"),
+            selectCarProps(dump),
+        )
+    }
+
+    @Test
     fun probeLinesNameTheSourceAndCutTheUrl() {
         assertEquals("app net=wifi", appNetLine(wifi = true, cellular = false))
         assertEquals("app net=mobile", appNetLine(wifi = false, cellular = true))

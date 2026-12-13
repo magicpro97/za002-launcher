@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 
 /** Longest car name / plate the home accepts, in characters. */
@@ -31,6 +32,7 @@ internal fun carColor(id: String): CarColor = CarColor.entries.firstOrNull { it.
  * names the default yellow render, which the pane swaps for [CarColor]'s drawable. The other model
  * has no photo yet and is still drawn as vectors from `width`/`length`.
  */
+@Immutable
 internal class CarModel(
     val id: String,
     val label: String,
@@ -64,6 +66,7 @@ internal fun sanitizePlate(raw: String): String =
  * One sign in the row above the car: the bundled P.127 artwork, or the number to draw when the set
  * carries no art for that speed. [label] is the content description.
  */
+@Immutable
 internal data class CarSign(val art: Int? = null, val kmh: Int? = null, val label: String)
 
 /**
