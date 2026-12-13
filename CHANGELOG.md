@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **`air-scan` measures every climate channel on the car, and the SystemUI bar is ruled out as the
+  source of the number the owner sees.** `SystemUI` has one climate input - the `IAirCallBack` that
+  posts message 1005 into `updateAir` (`StatusBar.java:1186-1197`, `:2209-2218`) - and both of its
+  draw paths are shut on this build: the landscape row needs `persist.sys.skin == xt685` and the
+  portrait row needs `isPortraitWindowMode` (`NavigationBarView.java:1726,1741-1746`). The registered
+  `ACTION_AIR_INFO` receiver (`StatusBar.java:1145`) never handled that action
+  (`StatusBar.java:873-927`). With zero frames, nothing else feeds it - so the changing number lives
+  inside AutoCan (its popup / car screen), which exports nothing. `ProbeReceiver --es cmd air-scan`
+  now registers the AIDL callback, `ACTION_AIR_INFO`, `action.hcn.air.control`,
+  `hcn.air.outdoor_temp`, `ACTION_OUTDOOR_TEMP_DATA` and the `android.mcu.device.action.*` family,
+  polls the three air settings, and writes one counted line a minute for fifteen rounds
+  (`ProbeReceiver --es cmd air-scan-stop` ends it early); `CarSignals` also absorbs `ACTION_AIR_INFO`
+  directly, so a unit whose car model is wired portrait gets climate without the binder.
+  `AirScanTest` pins the channel mapping. `docs/vehicle-signals.md` carries the trace, and corrects
+  the earlier claim that opening `CanActivity` opens the push gate: `onResume` sets
+  `air_show = Util.isPort()`, i.e. false in landscape (`CanActivity.java:410-414`), and the gate sits
+  in `readAirInfo`, which no frame type ever calls (`XZM_VF3_Decoder.java:114-129,311`).
 - **A unit without freeform opens the app in its Picture-in-Picture window instead of full screen.**
   The ZA002 reports `feature:android.software.picture_in_picture` and no freeform, and a side-loaded
   app cannot flip `enable_freeform_support` (the write throws, the read-back stays 0), so the pane

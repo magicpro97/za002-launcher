@@ -1,9 +1,11 @@
 package com.magicpro97.za002launcher
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.location.Location
@@ -230,11 +232,35 @@ internal class CarSignals(
             mcu = null
         }
     }
+    /**
+     * The vendor's climate broadcast, the one channel that needs no binder and no signature. AutoCan
+     * only sends it under `Util.isPort()` (`Util.java:301,393`), so this landscape build never sees
+     * one - a unit whose car model is wired portrait does, and then this reads climate without AIDL.
+     */
+    private val airBroadcast = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val fields = airBroadcastFields(intent)
+            if (fields.isEmpty()) return
+            probe("air broadcast ${fields.entries.joinToString(" ") { "${it.key}=${it.value}" }}")
+            for ((name, value) in fields) absorbCan(name, value, RANK_PUSH)
+        }
+    }
+    private var airBroadcastOn = false
+
     fun start() {
         handler.post {
             bind()
             bindMcu()
             readMirrors()
+            if (!airBroadcastOn) {
+                airBroadcastOn = runCatching {
+                    context.registerReceiver(airBroadcast, IntentFilter("ACTION_AIR_INFO"))
+                    true
+                }.getOrElse {
+                    probe(binderCallLine("air broadcast register", it))
+                    false
+                }
+            }
         }
     }
 
@@ -243,6 +269,10 @@ internal class CarSignals(
         handler.removeCallbacks(poll)
         unbind()
         unbindMcu()
+        if (airBroadcastOn) {
+            runCatching { context.unregisterReceiver(airBroadcast) }
+            airBroadcastOn = false
+        }
         fieldRank.clear()
         mcuLayerLogged = false
         _climate.value = ClimateState()

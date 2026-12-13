@@ -29,6 +29,10 @@ class ProbeReceiver : BroadcastReceiver() {
         log.writeProbe("probe cmd=$cmd")
         when (cmd) {
             "can" -> log.writeProbe("probe can ${openVendorCanScreen(context)}")
+            // Every channel the vendor code leaves open, counted once a minute; the owner changes the
+            // AC on the car's own panel while it runs and the log names the channel that moved.
+            "air-scan" -> log.writeProbe("probe ${AirScan.start(context, log)}")
+            "air-scan-stop" -> log.writeProbe("probe ${AirScan.stop()}")
             "pane" -> log.writeProbe(
                 openPane(context, intent?.getStringExtra("pkg").orEmpty(), intent?.getStringExtra("cls")),
             )

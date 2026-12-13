@@ -83,10 +83,16 @@ on-car probe logs. The result is a property of **this vendor build**, not of our
 - `CanService.updateDataMsgByte` / `updateDataMsgString` (the only methods that invoke the
   `ICustomDataServices` callbacks) have **no caller anywhere in the APK**. Registering the data
   callback succeeds and then never receives a frame: the log shows `can frames=0` for 48 h.
-- The AIR push is gated by the vendor's own state: `XZM_VF3_Decoder` calls `mAirView.Refresh()` only
-  when `CanApp.air_show` is true, and `air_show` is set only while the vendor's `CanActivity` is on
-  screen. On a cold boot the callback therefore never fires even with the AC running, until the owner
-  opens the AutoCan app once (or its air popup is shown).
+- The AIR push has one producer and it is unreachable on VF3. `CanService.updateAirMsg` (the method
+  that fans an `AIR` parcel out to every bound `IAirCallBack`) has exactly two callers in the whole
+  APK: `CanAirWindowDisp.Update()` (`CanAirWindowDisp.java:795`) and `CansetActivity.clearStatus()`
+  (`CansetActivity.java:864`, which pushes `new AIR()` - the one empty frame the launcher receives,
+  logged as `air_pushes=1`). `CanAirWindowDisp.Update()` is only reached from
+  `XZM_VF3_Decoder.readAirInfo` (`XZM_VF3_Decoder.java:311-326`), and **`readAirInfo` has no caller**:
+  `ParseData` handles frame type 3 (`readVelInfo` → door/radar/angle/car-info, which reads the
+  climate byte only for the car-info list) and type 113 (`readVersionInfo`), nothing else
+  (`XZM_VF3_Decoder.java:114-129`). So the `CanApp.air_show` gate inside `readAirInfo`
+  (`:317`) is dead code too.
 - The raw UART (`/dev/ttyS2`) is SELinux-labelled for the `system` uid: our process's read-only open
   fails with `EACCES (Permission denied)`, logged verbatim as `can serial path=/dev/ttyS2 read=…`.
   The stock `HLauncher`'s car card therefore takes speed from GPS and battery from
@@ -107,26 +113,80 @@ on-car probe logs. The result is a property of **this vendor build**, not of our
   `ICustomDataCallBack` clients, but those two public methods have no caller in the APK, so nothing
   ever reaches a registered client.
 - `Util.sendAirInfo` builds an `ACTION_AIR_INFO` broadcast with `KEY_VALUE_WIND_LEVEL`,
-  `KEY_VALUE_LEFTTEMP`, ... - a real broadcast, but its callers are `CanAirWindowDisp`,
-  `CanAirWindow` and the JEEP decoder, i.e. the same window path, so it adds no channel.
+  `KEY_VALUE_LEFT_TEMP`, ... - a real broadcast, but its only caller is `CanAirWindowDisp.Update()`
+  (`CanAirWindowDisp.java:796-797`, right after the `updateAirMsg` line), gated by
+  `Util.isPort()`, so it adds no channel. SystemUI registers a receiver for it
+  (`StatusBar.java:1145`) but its `onReceive` (`StatusBar.java:873-927`) has no branch for that
+  action, so even a sent broadcast would change nothing.
 - `AutoSetting.apk` and `AutoFloatWindow.apk` were decompiled whole: neither binds `CanService`
   (no `com.hcn.autocan.action`, no `IAirCtrlServices`/`ICustomDataServices`), and neither contains
   an air field name. AutoSetting only declares its own `UtilsFileProvider`, AutoFloatWindow is the
   gesture/float-window app (`GestureService`, `GestureProvider`).
-- `XZM_VF3_Decoder` and its TMAS sibling push the AIR parcel from two lines each, both behind
-  `CanApp.air_show`. That boolean is false at `CanApp`'s static init and is written only inside
-  `CanActivity.onResume`/`onPause` (true while `mCurrentFragment` is set) - so nothing pushes a frame
-  until the vendor car screen has been opened once. Even then the push happens only when the
-  climate byte actually changes *and* the AC is on (`wind_level > 0 || powerFlag == 1`):
-  `XZM_VF3_Decoder` compares it with `old_air_data` before `CanAirWindowDisp.Refresh()`, so the
-  launcher sees one frame per change, not a stream. The last frame is cached in
-  `car_climate_last`, which is why a restart still shows the state the car last reported. The car pane's AC block is a tap target that
-  opens it (`air refresh ...` in the log).
+- `CanActivity` does not open that gate on this unit: `onResume` sets
+  `CanApp.air_show = Util.isPort()` (`CanActivity.java:410-414`), i.e. **false** on a 1600x720
+  landscape unit, and `onPause` sets it **true** (`:433`). Opening the vendor car screen therefore
+  cannot turn the push on here, and the device log agrees: `air_pushes=1` stayed at 1 after
+  `probe can start CanActivity ok` (`za002-logs/2026-12-13/logs/app-20261213.log`, 03:12:45). The
+  last frame the launcher ever receives is cached in `car_climate_last`, and the car pane's AC block
+  is a tap target that opens the vendor screen (`air refresh ...` in the log).
 
-Consequence for this launcher: speed (GPS), battery (`car_battery_volume` / `IMcuManager`) and the
-AIR frame while the vendor car screen is open are the only live channels on VF3. Gear is not in the
+Consequence for this launcher: speed (GPS), battery (`car_battery_volume` / `IMcuManager`) are live,
+and the AIR frame is not - on VF3 nothing produces one. Gear is not in the
 AIR parcel at all, and doors, lights and TPMS have no public source in this build, so they print the
 em dash. A live gear needs a vendor build that writes `key_can_gear`, or system uid.
+
+## Where the number on the vendor's own screen comes from
+
+The question was: with zero AIR frames, where does the SystemUI nav bar (or whatever draws the
+climate on the unit's own home screen) get its numbers? Traced through `SystemUI.apk` and
+`AutoCan.apk`, read whole:
+
+1. **SystemUI has exactly one climate input.** `StatusBar` registers an `IAirCallBack`
+   (`StatusBar.java:1186-1197`) that posts message 1005, and the handler calls
+   `getNavigationBar().updateAir(air)` (`StatusBar.java:2209-2218`); the callback is registered once,
+   20 s after `start()` (`:1198`, `:2216-2218`). There is no `Settings` read, no provider, no file
+   and no other broadcast that reaches the bar.
+2. **Both draw paths are gated off on this build.** `NavigationBarView.updateAir` (`:1741`) takes the
+   landscape branch only when `persist.sys.skin == xt685` (`:1742`) and otherwise draws only inside
+   `isPortraitWindowMode` (`:1746`); `showAirData` (`:1726`) is portrait-only as well. The unit runs
+   the `sa205` skin in landscape, so the bar would not draw a climate row even with data.
+3. **Zero frames means zero updates.** Nothing in SystemUI polls, so the bar shows the layout's own
+   defaults and never changes - it cannot be the changing number the owner saw.
+4. That leaves AutoCan's own surfaces, which are in-process and never exported: its air popup
+   (`CanAirWindowDisp`, a `CanFloatWindowAll` overlay over the launcher) and its car screen
+   (`CanActivity` → `AirSetFragment`), both reading the `air_obj` the decoder holds. Those are the
+   only code paths in the build that can repaint a climate value, and the launcher cannot read them:
+   no provider, no getter on the binder (`IAirCtrlServices` is `airCtrl`/`registerCallBack` only),
+   no settings key (the probe dumps every `Settings.System` row - no climate key exists).
+
+So: no app-visible source exists for a normal app on this firmware. Rather than assert that from
+code alone, the launcher now measures it on the car - see below.
+
+## `air-scan`: the measurement that settles it
+
+`ProbeReceiver` answers one more command, which registers every channel the vendor code leaves open
+and counts what arrives:
+
+```sh
+am broadcast -n com.magicpro97.za002launcher/.ProbeReceiver --es cmd air-scan
+# ... owner changes the AC on the car's own panel while it runs ...
+am broadcast -n com.magicpro97.za002launcher/.ProbeReceiver --es cmd air-scan-stop
+```
+
+One `tag=carprobe` line a minute, fifteen rounds then it stops by itself:
+
+```
+air-scan round=3/15 aidl=0 airinfo=0 airctrl=0 outdoortemp=0 outdoortempshow=0 mcu=0 other=0 \
+  settings[air_navigationbar_data=1,air_temp_reverse_flag=0,outdoor_temp_show=unset] last[]
+```
+
+`aidl` is the AutoCan callback (`IAirCtrlServices`), `airinfo` is `ACTION_AIR_INFO` decoded from its
+`KEY_VALUE_*` extras, `airctrl` is `action.hcn.air.control`, `outdoortemp`/`outdoortempshow` are the
+outdoor-temperature pair, and `mcu` is the `android.mcu.device.action.*` family (`McuConstant.GID_AIRCON`
+exists in `carservices.jar:5`, but `McuService` only ever fans `onByteEvent` out of the MCU-IAP path,
+`McuService.java:1830-1853`, so it is counted to prove that, not because it can carry climate).
+A counter that stays at 0 while the panel is being used is a channel ruled out on the hardware; a
+counter that moves names the channel to wire into the car pane.
 
 ## AIR parcel layout
 
