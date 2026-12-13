@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.magicpro97.za002launcher.data.AppEntry
+import com.magicpro97.za002launcher.data.AppGridRepository
 import com.magicpro97.za002launcher.data.DefaultAppGridRepository
 import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.LauncherWindow
@@ -46,21 +47,24 @@ import com.magicpro97.za002launcher.ui.HomeEvent
 import com.magicpro97.za002launcher.ui.HomeScreen
 import com.magicpro97.za002launcher.ui.HomeViewModel
 import com.magicpro97.za002launcher.ui.Rail
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
+import javax.inject.Inject
 
 /**
  * Thin Android Activity host for the TMAS ZA002 launcher (1600x720, Android 10+).
  *
- * Follows Android's Guide to App Architecture: all state, vehicle signals, weather polling, and
- * DataStore preferences live in [HomeViewModel] and repositories injected from [Za002App.container].
- * This Activity owns only window chrome, system/pane Intent launches, and Activity lifecycle hooks.
+ * Follows Android's Guide to App Architecture with compile-time Hilt DI: all state, vehicle
+ * signals, weather polling, and DataStore preferences live in [HomeViewModel] and injected
+ * repositories. This Activity owns only window chrome, pane Intent launches, and lifecycle hooks.
  */
+@AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
 
-    private val container by lazy { (application as Za002App).container }
-    private val appLog by lazy { container.appLog }
-    private val appGrid by lazy { container.appGridRepository }
-    private val viewModel: HomeViewModel by viewModels { HomeViewModel.factory(container) }
+    @Inject lateinit var appLog: AppLog
+    @Inject lateinit var appGrid: AppGridRepository
+
+    private val viewModel: HomeViewModel by viewModels()
 
     private val isNight by lazy { resources.getBoolean(R.bool.launcher_night) }
 

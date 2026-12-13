@@ -588,7 +588,7 @@ internal fun selectCarProps(dump: String?): List<String> = dump.orEmpty().lineSe
  * ponytail: one handler thread and one 60 s tick (chunk roll only); Settings diffs are the observers'
  * job. Move the dumps to a worker queue if a ROM ever notifies per key on thousands of keys.
  */
-internal class CarProbe(
+class CarProbe(
     private val context: Context,
     private val appLog: AppLog,
     private val carSignals: CarSignals,

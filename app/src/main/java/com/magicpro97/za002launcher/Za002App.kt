@@ -1,22 +1,17 @@
 package com.magicpro97.za002launcher
 
 import android.app.Application
-import com.magicpro97.za002launcher.di.AppContainer
-import com.magicpro97.za002launcher.di.DefaultAppContainer
+import dagger.hilt.android.HiltAndroidApp
 
 /**
- * Application entry point owning the process-scoped [AppContainer] (Google Manual DI guide).
- * Keeps long-lived repositories, pooled HTTP client, and logging bound to the Application context
- * instead of an Activity lifecycle.
+ * Application entry point annotated with [@HiltAndroidApp] for compile-time Dagger/Hilt DI.
+ * Zero runtime reflection or service-locator graph overhead for 8–10h/day head-unit operation.
  */
+@HiltAndroidApp
 class Za002App : Application() {
-
-    internal lateinit var container: AppContainer
-        private set
 
     override fun onCreate() {
         super.onCreate()
         Http.install(this)
-        container = DefaultAppContainer(this)
     }
 }

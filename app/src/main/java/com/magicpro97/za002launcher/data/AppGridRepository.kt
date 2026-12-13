@@ -16,14 +16,14 @@ import java.util.Locale
 
 /** One grid tile: a package, its launching component, and its icon. */
 @Immutable
-internal data class AppEntry(
+data class AppEntry(
     val packageName: String,
     val label: String,
     val component: ComponentName?,
     val icon: Drawable?,
 )
 
-internal interface AppGridRepository {
+interface AppGridRepository {
     suspend fun loadTiles(): List<AppEntry>
     fun mainActivity(pkg: String): ActivityInfo?
     fun findNavigationComponent(): ComponentName?

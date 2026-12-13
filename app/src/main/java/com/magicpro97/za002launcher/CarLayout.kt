@@ -13,7 +13,7 @@ internal const val DEFAULT_PLATE = "VF3"
  * A paint the VF3 render can wear. All five drawables share one geometry and differ only in colour,
  * so the swatch dot and the drawable live together here; [YELLOW] is the default the pane opens on.
  */
-internal enum class CarColor(val id: String, val label: String, val swatch: Color, val res: Int) {
+enum class CarColor(val id: String, val label: String, val swatch: Color, val res: Int) {
     YELLOW("yellow", "vàng", Color(0xFFF0C020), R.drawable.vf3_model_yellow),
     WHITE("white", "trắng", Color(0xFFEDEDED), R.drawable.vf3_model_white),
     BLACK("black", "đen", Color(0xFF15181C), R.drawable.vf3_model_black),
@@ -33,7 +33,7 @@ internal fun carColor(id: String): CarColor = CarColor.entries.firstOrNull { it.
  * has no photo yet and is still drawn as vectors from `width`/`length`.
  */
 @Immutable
-internal class CarModel(
+class CarModel(
     val id: String,
     val label: String,
     val body: Color,
@@ -67,7 +67,7 @@ internal fun sanitizePlate(raw: String): String =
  * carries no art for that speed. [label] is the content description.
  */
 @Immutable
-internal data class CarSign(val art: Int? = null, val kmh: Int? = null, val label: String)
+data class CarSign(val art: Int? = null, val kmh: Int? = null, val label: String)
 
 /**
  * The bundled P.127 sign for a posted speed, null when no source answered or the set carries no art

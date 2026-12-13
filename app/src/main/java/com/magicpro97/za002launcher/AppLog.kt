@@ -38,7 +38,7 @@ internal fun logExpired(ageMs: Long): Boolean = ageMs > LOG_RETENTION_MS
  * the only copy the owner can pull over ssh. A failed mirror is logcat-only, once per distinct
  * reason, so it can never append to the log it is copying.
  */
-internal class AppLog private constructor(
+class AppLog private constructor(
     private val dir: File,
     private val executor: Executor?,
     private val mirror: ((name: String, file: File) -> String?)?,

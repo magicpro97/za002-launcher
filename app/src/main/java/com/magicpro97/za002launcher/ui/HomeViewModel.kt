@@ -4,22 +4,26 @@ import android.content.ComponentName
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.magicpro97.za002launcher.AppLog
 import com.magicpro97.za002launcher.BuildConfig
 import com.magicpro97.za002launcher.CarSign
 import com.magicpro97.za002launcher.ClimateState
+import com.magicpro97.za002launcher.ImportedModel
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.carColor
 import com.magicpro97.za002launcher.carDrawable
 import com.magicpro97.za002launcher.carModel
 import com.magicpro97.za002launcher.data.AppEntry
+import com.magicpro97.za002launcher.data.AppGridRepository
 import com.magicpro97.za002launcher.data.CarPreferences
+import com.magicpro97.za002launcher.data.CarPrefsRepository
 import com.magicpro97.za002launcher.data.OFFLINE_CARD
 import com.magicpro97.za002launcher.data.RESTART_CARD
 import com.magicpro97.za002launcher.data.Weather
-import com.magicpro97.za002launcher.di.AppContainer
-import com.magicpro97.za002launcher.ImportedModel
+import com.magicpro97.za002launcher.data.WeatherRepository
+import com.magicpro97.za002launcher.di.VehicleRuntimeFactory
+import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -34,28 +38,29 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import javax.inject.Inject
 
 /**
- * State holder for the launcher home screen (Google Guide to App Architecture).
+ * Hilt-injected state holder for the launcher home screen (Google Guide to App Architecture).
  * Owns vehicle signal bindings, preferences, weather refresh loop, and tile loading so they
  * survive configuration changes and stay decoupled from Activity lifecycle churn.
  */
-internal class HomeViewModel(
-    private val container: AppContainer,
+@HiltViewModel
+class HomeViewModel @Inject constructor(
+    private val appLog: AppLog,
+    private val carPrefs: CarPrefsRepository,
+    private val weatherRepo: WeatherRepository,
+    private val appGrid: AppGridRepository,
+    runtimeFactory: VehicleRuntimeFactory,
 ) : ViewModel() {
-
-    private val appLog = container.appLog
-    private val carPrefs = container.carPrefsRepository
-    private val weatherRepo = container.weatherRepository
-    private val appGrid = container.appGridRepository
 
     private val _events = MutableSharedFlow<HomeEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<HomeEvent> = _events.asSharedFlow()
 
-    private val carSignals = container.createCarSignals()
-    private val carProbe = container.createCarProbe(carSignals)
-    private val media = container.createMediaWatcher()
-    private val address = container.createAddressProvider { msg ->
+    private val carSignals = runtimeFactory.createCarSignals()
+    private val carProbe = runtimeFactory.createCarProbe(carSignals)
+    private val media = runtimeFactory.createMediaWatcher()
+    private val address = runtimeFactory.createAddressProvider { msg ->
         _events.tryEmit(HomeEvent.Toast(msg))
     }
 
@@ -326,19 +331,8 @@ internal class HomeViewModel(
         )
     }
 
-    companion object {
-        private const val REFRESH_MS = 15 * 60 * 1000L
-        private const val RETRY_MS = 20 * 1000L
-
-        fun factory(container: AppContainer): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    require(modelClass.isAssignableFrom(HomeViewModel::class.java)) {
-                        "Unknown ViewModel class: ${modelClass.name}"
-                    }
-                    return HomeViewModel(container) as T
-                }
-            }
+    private companion object {
+        const val REFRESH_MS = 15 * 60 * 1000L
+        const val RETRY_MS = 20 * 1000L
     }
 }

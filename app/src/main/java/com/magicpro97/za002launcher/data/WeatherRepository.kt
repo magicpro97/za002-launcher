@@ -50,7 +50,7 @@ import kotlin.coroutines.resume
 
 /** The last Open-Meteo reading, already formatted the way the weather card prints it. */
 @Immutable
-internal data class Weather(
+data class Weather(
     val city: String,
     val sky: String,
     val temp: String,
@@ -61,7 +61,7 @@ internal data class Weather(
 )
 
 /** Outcome of one weather fetch attempt. */
-internal data class WeatherFetch(
+data class WeatherFetch(
     val weather: Weather?,
     val offline: Boolean = false,
     val restart: Boolean = false,
@@ -70,7 +70,7 @@ internal data class WeatherFetch(
 internal val OFFLINE_CARD = Weather("", "Ngoại tuyến", "", "", "")
 internal val RESTART_CARD = Weather("", "Cần khởi động lại app", "", "", "")
 
-internal interface WeatherRepository {
+interface WeatherRepository {
     suspend fun cachedWeather(): Weather?
     suspend fun fetchWeather(probe: (String) -> Unit): WeatherFetch
 }

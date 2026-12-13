@@ -25,7 +25,7 @@ import java.util.Locale
 
 /** One month of the calendar card: title, Sunday-first cells (nulls lead in), and today. */
 @Immutable
-internal data class MonthCard(
+data class MonthCard(
     val title: String,
     val cells: List<LocalDate?>,
     val today: LocalDate,
@@ -37,7 +37,7 @@ internal data class MonthCard(
  * the whole screen).
  */
 @Immutable
-internal data class ClockNow(
+data class ClockNow(
     val time: String,
     val status: String,
     val month: MonthCard,
@@ -58,7 +58,7 @@ internal enum class Rail(val label: String) {
 
 /** Single immutable UI state for the launcher home screen (Google Guide to App Architecture / UDF). */
 @Immutable
-internal data class HomeUiState(
+data class HomeUiState(
     val weather: Weather? = null,
     val tiles: List<AppEntry> = emptyList(),
     val climate: ClimateState = ClimateState(),
@@ -112,7 +112,7 @@ internal data class HomeActions(
 )
 
 /** One-shot UI events emitted from [HomeViewModel] to the host Activity. */
-internal sealed interface HomeEvent {
+sealed interface HomeEvent {
     data class Toast(val message: String) : HomeEvent
     data class LaunchPane(val component: ComponentName, val from: String) : HomeEvent
 }

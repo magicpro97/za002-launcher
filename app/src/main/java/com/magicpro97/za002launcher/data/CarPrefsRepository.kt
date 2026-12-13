@@ -42,7 +42,7 @@ import java.util.UUID
 
 /** Persisted user preferences for widgets, car pane, and remembered column app. */
 @Immutable
-internal data class CarPreferences(
+data class CarPreferences(
     val showMedia: Boolean = true,
     val showCalendar: Boolean = true,
     val carModelId: String = CAR_MODELS.first().id,
@@ -59,7 +59,7 @@ internal const val BUBBLE_SIZE_DP = 56
 internal const val DEFAULT_BUBBLE_X = 1538f
 internal const val DEFAULT_BUBBLE_Y = 10f
 
-internal interface CarPrefsRepository {
+interface CarPrefsRepository {
     val preferences: Flow<CarPreferences>
 
     suspend fun getPaneApp(): String?

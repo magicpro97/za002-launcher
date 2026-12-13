@@ -14,7 +14,7 @@ internal const val SPEED_HOLD_MS = 10_000L
 
 /** An image the owner imported: [id] names the stored file, [name] is shown back to the owner. */
 @Immutable
-internal data class ImportedModel(val id: String, val name: String)
+data class ImportedModel(val id: String, val name: String)
 
 /** File name on disk for an imported model, under the app's own `filesDir/models/`. */
 internal fun importedFileName(id: String): String = "$id.img"

@@ -34,7 +34,7 @@ import java.util.Locale
 
 /** What the car pane prints for climate; null means no verified reading, so the pane shows a dash. */
 @Immutable
-internal data class ClimateState(
+data class ClimateState(
     val acOn: Boolean? = null,
     val leftTemp: String? = null,
     val rightTemp: String? = null,
@@ -113,7 +113,7 @@ internal fun openVendorCanScreen(context: Context): String {
  * broadcast, provider or AIDL on this unit - they live only inside AutoCan's own CAN decoder - so
  * they are not modelled here.
  */
-internal class CarSignals(
+class CarSignals(
     private val context: Context,
     /** Same file probe as [CarProbe]: a bind that never delivers must be visible off-device. */
     private val probe: (String) -> Unit = {},

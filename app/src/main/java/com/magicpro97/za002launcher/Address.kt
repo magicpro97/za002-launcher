@@ -196,7 +196,7 @@ internal class AddressToastGate(private val intervalMs: Long = ADDRESS_TOAST_INT
  * ponytail: location comes from LocationManager, not FusedLocationProvider (no Play Services on the
  * unit); a fix is only as fresh as the 5 s / 100 m request allows.
  */
-internal class AddressProvider(
+class AddressProvider(
     private val context: Context,
     /** Shows one error line on the UI thread; the activity passes its own `Toast` helper. */
     private val onToast: (String) -> Unit = {},

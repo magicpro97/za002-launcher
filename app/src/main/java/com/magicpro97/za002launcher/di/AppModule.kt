@@ -1,0 +1,86 @@
+package com.magicpro97.za002launcher.di
+
+import android.content.Context
+import com.magicpro97.za002launcher.AddressProvider
+import com.magicpro97.za002launcher.AppLog
+import com.magicpro97.za002launcher.CarProbe
+import com.magicpro97.za002launcher.CarSignals
+import com.magicpro97.za002launcher.MediaWatcher
+import com.magicpro97.za002launcher.data.AppGridRepository
+import com.magicpro97.za002launcher.data.CarPrefsRepository
+import com.magicpro97.za002launcher.data.DefaultAppGridRepository
+import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
+import com.magicpro97.za002launcher.data.DefaultWeatherRepository
+import com.magicpro97.za002launcher.data.WeatherRepository
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import javax.inject.Qualifier
+import javax.inject.Singleton
+
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class IoDispatcher
+
+/**
+ * Factory for ViewModel-scoped runtime controllers (CAN signals, probe, media session, address)
+ * whose lifecycles start/stop with [com.magicpro97.za002launcher.ui.HomeViewModel].
+ */
+interface VehicleRuntimeFactory {
+    fun createCarSignals(): CarSignals
+    fun createCarProbe(signals: CarSignals): CarProbe
+    fun createMediaWatcher(): MediaWatcher
+    fun createAddressProvider(onToast: (String) -> Unit): AddressProvider
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+object AppModule {
+
+    @Provides
+    @Singleton
+    @IoDispatcher
+    fun provideIoDispatcher(): CoroutineDispatcher = Dispatchers.IO
+
+    @Provides
+    @Singleton
+    fun provideAppLog(@ApplicationContext context: Context): AppLog = AppLog.shared(context)
+
+    @Provides
+    @Singleton
+    fun provideCarPrefsRepository(
+        @ApplicationContext context: Context,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
+    ): CarPrefsRepository = DefaultCarPrefsRepository(context, ioDispatcher)
+
+    @Provides
+    @Singleton
+    fun provideWeatherRepository(
+        @ApplicationContext context: Context,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
+    ): WeatherRepository = DefaultWeatherRepository(context, ioDispatcher)
+
+    @Provides
+    @Singleton
+    fun provideAppGridRepository(
+        @ApplicationContext context: Context,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
+    ): AppGridRepository = DefaultAppGridRepository(context, ioDispatcher)
+
+    @Provides
+    @Singleton
+    fun provideVehicleRuntimeFactory(
+        @ApplicationContext context: Context,
+        appLog: AppLog,
+    ): VehicleRuntimeFactory = object : VehicleRuntimeFactory {
+        override fun createCarSignals(): CarSignals = CarSignals(context, appLog::writeProbe)
+        override fun createCarProbe(signals: CarSignals): CarProbe = CarProbe(context, appLog, signals)
+        override fun createMediaWatcher(): MediaWatcher = MediaWatcher(context)
+        override fun createAddressProvider(onToast: (String) -> Unit): AddressProvider =
+            AddressProvider(context, onToast)
+    }
+}

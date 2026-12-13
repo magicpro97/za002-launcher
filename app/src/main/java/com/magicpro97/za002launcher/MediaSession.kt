@@ -39,7 +39,7 @@ internal fun pickSession(sessions: List<SessionInfo>): SessionInfo? =
 
 /** What the media card prints; a null [app]/[title] is drawn as a dash, never invented. */
 @Immutable
-internal data class NowPlaying(
+data class NowPlaying(
     val app: String? = null,
     val title: String? = null,
     val playing: Boolean = false,
@@ -51,7 +51,7 @@ internal data class NowPlaying(
  * and steers it through TransportControls. Follows the notification-listener grant; with no grant
  * the card says so instead of guessing.
  */
-internal class MediaWatcher(private val context: Context) {
+class MediaWatcher(private val context: Context) {
 
     private val component = ComponentName(context, MediaListener::class.java)
     private val _now = MutableStateFlow(NowPlaying())

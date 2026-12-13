@@ -3,6 +3,8 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.hilt.android)
     alias(libs.plugins.androidx.baselineprofile)
 }
 
@@ -113,6 +115,12 @@ kotlin {
     }
 }
 
+// Hilt 2.61's Javac aggregation step bundles kotlin-metadata-jvm 2.3.x (max metadata 2.4.0);
+// force Kotlin 2.5.0's kotlin-metadata-jvm on every processor configuration so metadata 2.5.0 parses cleanly.
+configurations.configureEach {
+    resolutionStrategy.force("org.jetbrains.kotlin:kotlin-metadata-jvm:${libs.versions.kotlin.get()}")
+}
+
 dependencies {
     implementation(libs.androidx.appcompat)
     implementation(platform(libs.androidx.compose.bom))
@@ -127,6 +135,9 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.profileinstaller)
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+    ksp(libs.kotlin.metadata.jvm)
     debugImplementation(libs.androidx.compose.ui.tooling)
     // Object detection: plain TFLite interpreter (no Play Services on the car unit).
     implementation(libs.tensorflow.lite)
