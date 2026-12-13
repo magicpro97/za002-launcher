@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.CAR_BOX_W
 import com.magicpro97.za002launcher.CarColor
 import com.magicpro97.za002launcher.CarModel
@@ -104,6 +105,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val CAR_PHOTO_SCALE = 0.5f
+private const val CAR_BOX_H = 380f
 private const val MAP_LEFT = 80f
 private const val MAP_TOP = 100f
 private const val MAP_W = 320f
@@ -169,9 +171,10 @@ internal fun CarStatusPane(
     ) + state.signs
 
     Box(modifier) {
-        IconChip(40, 36, modifier = Modifier.at(8, 17, 40, 40)) { parkingGlyph(Home.red) }
-        IconChip(40, 36, modifier = Modifier.at(58, 17, 40, 40)) { doorGlyph(Home.red) }
-        IconChip(40, 36, modifier = Modifier.at(108, 17, 40, 40)) { seatbeltGlyph(Home.red) }
+        val parkingInk = if (state.parkingOn == true) Home.red else palette.inkDim.copy(alpha = 0.45f)
+        IconChip(40, 36, modifier = Modifier.at(8, 17, 40, 40)) { parkingGlyph(parkingInk) }
+        IconChip(40, 36, modifier = Modifier.at(58, 17, 40, 40)) { doorGlyph(palette.inkDim.copy(alpha = 0.45f)) }
+        IconChip(40, 36, modifier = Modifier.at(108, 17, 40, 40)) { seatbeltGlyph(palette.inkDim.copy(alpha = 0.45f)) }
 
         Row(
             Modifier.at(140, 15, 176, 44).clickable(onClick = actions.onRefreshAir),
@@ -238,7 +241,6 @@ internal fun CarStatusPane(
             plateInk = palette.ink,
             speed = speed,
             signs = signRow,
-            detect = DetectionBus.latest,
             decodeModelFile = actions.decodeModelFile,
             onEditPlate = onEditPlate,
             modifier = Modifier.at(0, 255, Home.CAR, 380),
@@ -264,6 +266,16 @@ internal fun CarStatusPane(
                     stringResource(R.string.cd_show_360)
                 },
                 onClick = actions.onToggleBubble,
+            )
+            CarChip(
+                label = stringResource(R.string.chip_adas),
+                on = state.adasActive,
+                description = if (state.adasActive) {
+                    stringResource(R.string.cd_adas_on)
+                } else {
+                    stringResource(R.string.cd_adas_off)
+                },
+                onClick = actions.onToggleAdas,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CarColor.entries.forEach { candidate ->
@@ -398,7 +410,6 @@ private fun CarScreen(
     plateInk: Color,
     speed: Int?,
     signs: List<CarSign>,
-    detect: Frame?,
     decodeModelFile: suspend (File) -> Bitmap?,
     onEditPlate: () -> Unit,
     modifier: Modifier = Modifier,
@@ -407,12 +418,10 @@ private fun CarScreen(
         val file = importedFile
         value = if (file == null) null else decodeModelFile(file)?.asImageBitmap()
     }
-    val panel =
-        MapPanel(MAP_LEFT, MAP_TOP, MAP_W, MAP_H, detect?.rangeM ?: legalSafeM((speed ?: 0).toFloat()))
     val carDesc = stringResource(R.string.cd_car_image, label)
     val plateDesc = stringResource(R.string.cd_car_plate)
     Box(modifier) {
-        Canvas(Modifier.fillMaxSize()) { detectMap(detect, panel) }
+        DetectMapCanvas(speed = speed, modifier = Modifier.fillMaxSize())
         val bitmap = importedBitmap
         when {
             bitmap != null -> Image(
@@ -432,7 +441,11 @@ private fun CarScreen(
             else -> {
                 val len = vector.length * CAR_PHOTO_SCALE * OVERLAY_SCALE
                 Canvas(Modifier.fillMaxSize()) {
-                    drawCar(vector, cx = CAR_BOX_W / 2f, top = EGO_BOTTOM - len, bottom = EGO_BOTTOM)
+                    val sx = size.width / CAR_BOX_W
+                    val sy = size.height / CAR_BOX_H
+                    withTransform({ scale(sx, sy, pivot = Offset.Zero) }) {
+                        drawCar(vector, cx = CAR_BOX_W / 2f, top = EGO_BOTTOM - len, bottom = EGO_BOTTOM)
+                    }
                 }
             }
         }
@@ -444,6 +457,23 @@ private fun CarScreen(
                 .semantics { contentDescription = plateDesc },
         )
         SignRow(signs, Modifier.offset(0.dp, 44.dp).size(Home.CAR.dp, 52.dp))
+    }
+}
+
+/**
+ * Isolated composable that subscribes to [DetectionBus.frames] so high-frequency ADAS frames
+ * only redraw this Canvas instead of recomposing the car photo, plate, or status pane.
+ * Scales [MapPanel] from logical dp units (480x380) to actual Canvas pixels for any display density.
+ */
+@Composable
+private fun DetectMapCanvas(speed: Int?, modifier: Modifier = Modifier) {
+    val detect by DetectionBus.frames.collectAsStateWithLifecycle()
+    val rangeM = detect?.rangeM ?: legalSafeM((speed ?: 0).toFloat())
+    Canvas(modifier) {
+        val sx = size.width / CAR_BOX_W
+        val sy = size.height / CAR_BOX_H
+        val panel = MapPanel(MAP_LEFT * sx, MAP_TOP * sy, MAP_W * sx, MAP_H * sy, rangeM)
+        detectMap(detect, panel, scale = sy)
     }
 }
 
@@ -480,12 +510,12 @@ private fun SignRow(signs: List<CarSign>, modifier: Modifier = Modifier) {
     }
 }
 
-private fun DrawScope.detectMap(frame: Frame?, panel: MapPanel) {
+private fun DrawScope.detectMap(frame: Frame?, panel: MapPanel, scale: Float) {
     val frameW = frame?.bitmap?.width?.toFloat() ?: MAP_FRAME_W
     val lane = frame?.lane?.let { mapLane(it, panel, frameW) }
     if (lane != null) {
         val ink = Color(OverlayRenderer.colorFor(lane.level))
-        val band = (0.6f * panel.pxPerM).coerceAtLeast(3f)
+        val band = (0.6f * panel.pxPerM).coerceAtLeast(3f * scale)
         val steps = 6
         for (step in 0 until steps) {
             val t0 = step / steps.toFloat()
@@ -515,12 +545,12 @@ private fun DrawScope.detectMap(frame: Frame?, panel: MapPanel) {
             Color(0x59FFFFFF),
             Offset((lane.leftBottom + lane.rightBottom) / 2f, panel.bottom),
             Offset((lane.leftTop + lane.rightTop) / 2f, panel.top),
-            2f,
+            2f * scale,
         )
         if (lane.level != LaneLevel.GREEN) {
             drawRoundRect(
                 ink, Offset(panel.left, panel.top), Size(panel.w, panel.h),
-                CornerRadius(10f), style = Stroke(2f),
+                CornerRadius(10f * scale), style = Stroke(2f * scale),
             )
         }
     }
@@ -528,19 +558,27 @@ private fun DrawScope.detectMap(frame: Frame?, panel: MapPanel) {
         val blob = mapBlob(t.warning, panel, frameW) ?: continue
         val near = ((blob.cy - panel.top) / panel.h).coerceIn(0f, 1f)
         val speed = hypot(t.vxPxPerS, t.vyPxPerS)
-        drawBlob(blob, near, headingDeg(t.vxPxPerS, t.vyPxPerS), speed, t.hold)
+        drawBlob(blob, near, headingDeg(t.vxPxPerS, t.vyPxPerS), speed, t.hold, scale)
     }
 }
 
-private fun DrawScope.drawBlob(b: MapBlob, near: Float, headingDeg: Float, speedPxPerS: Float, hold: Float) {
+private fun DrawScope.drawBlob(
+    b: MapBlob,
+    near: Float,
+    headingDeg: Float,
+    speedPxPerS: Float,
+    hold: Float,
+    densityScale: Float,
+) {
     val ink = Color(OverlayRenderer.colorFor(b.level))
     val a = hold.coerceIn(0f, 1f)
     val scale = BLOB_FAR_SCALE + (1f - BLOB_FAR_SCALE) * near
-    val w = (b.w * scale).coerceAtLeast(MIN_BLOB_PX / 2f)
-    val h = (b.h * scale).coerceAtLeast(MIN_BLOB_PX / 2f)
+    val minPx = (MIN_BLOB_PX / 2f) * densityScale
+    val w = (b.w * scale).coerceAtLeast(minPx)
+    val h = (b.h * scale).coerceAtLeast(minPx)
     val body = ink.copy(alpha = (OverlayRenderer.BODY_ALPHA / 255f * 0.7f * a).coerceIn(0f, 1f))
     val edge = ink.copy(alpha = a)
-    val edgeW = if (b.level == WarnLevel.RED) 2.5f else 1.5f
+    val edgeW = (if (b.level == WarnLevel.RED) 2.5f else 1.5f) * densityScale
     val topLeft = Offset(b.cx - w / 2f, b.cy - h / 2f)
     withTransform({ rotate(headingDeg, Offset(b.cx, b.cy)) }) {
         when (b.objectClass) {
@@ -574,14 +612,14 @@ private fun DrawScope.drawBlob(b: MapBlob, near: Float, headingDeg: Float, speed
             }
         }
         if (b.danger) {
-            drawCircle(edge, maxOf(w, h) / 2f + 5f, Offset(b.cx, b.cy), style = Stroke(2.5f))
+            drawCircle(edge, maxOf(w, h) / 2f + 5f * densityScale, Offset(b.cx, b.cy), style = Stroke(2.5f * densityScale))
         }
     }
     if (speedPxPerS >= OverlayRenderer.ARROW_MIN_PX_PER_S) {
         val rad = Math.toRadians(headingDeg.toDouble())
         val ux = sin(rad).toFloat()
         val uy = -cos(rad).toFloat()
-        val len = (speedPxPerS * 0.06f).coerceAtMost(h * 1.5f + 12f)
+        val len = (speedPxPerS * 0.06f * densityScale).coerceAtMost(h * 1.5f + 12f * densityScale)
         drawLine(edge, Offset(b.cx, b.cy), Offset(b.cx + ux * len, b.cy + uy * len), edgeW)
     }
     val d = b.distanceM
@@ -593,9 +631,9 @@ private fun DrawScope.drawBlob(b: MapBlob, near: Float, headingDeg: Float, speed
             (ink.green * 255).toInt().coerceIn(0, 255),
             (ink.blue * 255).toInt().coerceIn(0, 255),
         )
-        paint.textSize = 11f
+        paint.textSize = 11f * densityScale
         drawContext.canvas.nativeCanvas.drawText(
-            "~${d.roundToInt()}m", b.cx + w / 2f + 2f, b.cy - h / 2f - 1f, paint,
+            "~${d.roundToInt()}m", b.cx + w / 2f + 2f * densityScale, b.cy - h / 2f - densityScale, paint,
         )
     }
 }

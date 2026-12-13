@@ -379,6 +379,7 @@ private fun ScreenPreview() {
                 onColor = {},
                 onPlate = {},
                 onToggleBubble = {},
+                onToggleAdas = {},
                 onBubbleMove = { _, _ -> },
                 onOpen360 = {},
                 onImportModel = {},

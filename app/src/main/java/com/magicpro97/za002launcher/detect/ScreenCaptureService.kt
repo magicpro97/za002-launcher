@@ -26,14 +26,14 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import com.magicpro97.za002launcher.AppLog
 import com.magicpro97.za002launcher.CAN_SPEED_KEY
-import com.magicpro97.za002launcher.LogMirror
+import com.magicpro97.za002launcher.CAN_SPEED_SHOW_KEY
 import com.magicpro97.za002launcher.readSettingsInt
-import java.io.File
+import com.magicpro97.za002launcher.resolveCanSpeed
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -88,8 +88,9 @@ object LauncherWindow {
 }
 
 /**
- * One analysed frame. The badge on the launcher reads [warnings] only; ghosts, trails and lane are
- * for the camera overlay.
+ * One analysed frame. The launcher's top-down map reads [tracks] and [lane]; ghosts, trails and
+ * lane are drawn on the camera overlay. When captured from an app pane, [sourceRect] holds the
+ * screen-px bounds that [bitmap] was cropped from.
  */
 data class Frame(
     val bitmap: Bitmap,
@@ -99,14 +100,28 @@ data class Frame(
     val detectMs: Long,
     /** The far tile's band, metres: the map's depth scale, so it is the one the boxes came from. */
     val rangeM: Float = 55f,
+    /** Screen-px bounds [bitmap] was cropped from when capturing a pane; null for full-screen. */
+    val sourceRect: Rect? = null,
+    /** Monotonic clock (`SystemClock.elapsedRealtime()`) when this frame was produced. */
+    val capturedAtMs: Long = 0L,
 ) {
     val warnings: List<Warning> get() = tracks.map { it.warning }
     val scene: Scene get() = Scene(tracks, ghosts)
 }
 
-/** Newest detected frame, read straight from Compose as snapshot state. */
+/**
+ * Newest detected frame, backed by a thread-safe [StateFlow] so updates emitted from the detect
+ * [HandlerThread] reliably recompose Compose UI and invalidate the overlay window.
+ */
 object DetectionBus {
-    var latest by mutableStateOf<Frame?>(null)
+    private val _frames = MutableStateFlow<Frame?>(null)
+    val frames: StateFlow<Frame?> = _frames.asStateFlow()
+
+    var latest: Frame?
+        get() = _frames.value
+        set(value) {
+            _frames.value = value
+        }
 }
 
 /**
@@ -135,6 +150,12 @@ class ScreenCaptureService : Service() {
         /** Skip reasons, echoed into `detect skip=`. */
         private const val WHY_LAUNCHER = "launcher-visible"
         private const val WHY_STATIC = "static"
+
+        /**
+         * Keep the most recent live detection visible briefly when the user returns to the bare
+         * launcher before expiring it, instead of flash-deleting detections on the first skip.
+         */
+        private const val STALE_HOLD_MS = 2_500L
     }
 
     /** The one process-wide probe log, so cap/detect lines land beside the launcher's lines once. */
@@ -314,14 +335,22 @@ class ScreenCaptureService : Service() {
                     skipWhy = WHY_LAUNCHER
                     log("detect skip=$WHY_LAUNCHER")
                 }
-                // The launcher's own VF3 drawing is not traffic: drop the badge with the frame.
-                if (DetectionBus.latest != null) DetectionBus.latest = null
-                overlay?.post { overlay?.invalidate() }
+                // Let recent detections expire naturally instead of flash-wiping on launcher focus.
+                val prev = DetectionBus.latest
+                if (prev != null && prev.capturedAtMs > 0L && now - prev.capturedAtMs > STALE_HOLD_MS) {
+                    DetectionBus.latest = null
+                    overlay?.post { overlay?.invalidate() }
+                }
                 return
             }
-            val bitmap = image.toBitmap()
-            // The pane is the only real content under the mirror; its launcher chrome goes black.
-            if (pane != null) maskLauncher(pane, bitmap)
+            val rawBitmap = image.toBitmap()
+            // Crop directly to the app pane so ROIs and map projection centre on the camera view,
+            // not on black-masked launcher chrome.
+            val (bitmap, sourceRect) = if (pane != null) {
+                preparePaneBitmap(pane, rawBitmap)
+            } else {
+                rawBitmap to null
+            }
             val luma = luma(bitmap)
             val signature = signature(luma, bitmap.width, bitmap.height)
             if (signature == lastSignature) {
@@ -337,8 +366,11 @@ class ScreenCaptureService : Service() {
             skipWhy = null
 
             val started = SystemClock.elapsedRealtime()
-            // Speed comes from AutoCan's own settings mirror, the same key the speed tile reads.
-            val speedKmh = readSettingsInt(CAN_SPEED_KEY)?.takeIf { it >= 0 }?.toFloat()
+            // Ignore AutoCan's VF3 static car_speed_value=0 when car_speed_show=0.
+            val speedKmh = resolveCanSpeed(
+                readSettingsInt(CAN_SPEED_KEY),
+                readSettingsInt(CAN_SPEED_SHOW_KEY),
+            )?.toFloat()
             val bandM = speedBand.update(speedKmh, now)
             val crop = farCropForBand(bandM)
             val warnings = detector?.detect(
@@ -354,7 +386,14 @@ class ScreenCaptureService : Service() {
             log("detect ms=$detectMs tiles=${detector?.lastTiles ?: 0} far=$FAR_STEP")
             logRange(speedKmh, crop)
             DetectionBus.latest = Frame(
-                bitmap, scene.tracks, scene.ghosts, lane, detectMs, crop.distanceM,
+                bitmap = bitmap,
+                tracks = scene.tracks,
+                ghosts = scene.ghosts,
+                lane = lane,
+                detectMs = detectMs,
+                rangeM = crop.distanceM,
+                sourceRect = sourceRect,
+                capturedAtMs = now,
             )
             logWarnings(scene, lane)
             frames++
@@ -386,6 +425,32 @@ class ScreenCaptureService : Service() {
         Canvas(out).drawBitmap(padded, 0f, 0f, null)
         padded.recycle()
         return out
+    }
+
+    /**
+     * Crops the mirror bitmap strictly to the active app [pane] so the detector's ROIs and the
+     * launcher map's lateral centre match the camera pane itself. Falls back to black-band masking
+     * if the pane maps below [MIN_PANE_CROP_PX].
+     */
+    private fun preparePaneBitmap(pane: Rect, bitmap: Bitmap): Pair<Bitmap, Rect?> {
+        val metrics = resources.displayMetrics
+        val crop = paneCropBounds(
+            intArrayOf(pane.left, pane.top, pane.right, pane.bottom),
+            metrics.widthPixels, metrics.heightPixels, bitmap.width, bitmap.height,
+        )
+        if (crop != null) {
+            val cropped = Bitmap.createBitmap(bitmap, crop[0], crop[1], crop[2], crop[3])
+            bitmap.recycle()
+            val line = "detect crop pane=${pane.left},${pane.top},${pane.right},${pane.bottom} " +
+                "box=${crop[0]},${crop[1]},${crop[2]}x${crop[3]}"
+            if (line != lastMaskLine) {
+                lastMaskLine = line
+                log(line)
+            }
+            return cropped to Rect(pane)
+        }
+        maskLauncher(pane, bitmap)
+        return bitmap to null
     }
 
     /**
@@ -433,14 +498,15 @@ class ScreenCaptureService : Service() {
         return gray
     }
 
-    /** 16x8 sampled luma, quantised to 16 levels: a frozen screen repeats this exactly. */
+    /** 16x8 sampled luma, quantised to 32 levels: skips frozen frames without dropping subtle motion. */
     private fun signature(luma: IntArray, w: Int, h: Int): Long {
+        if (w <= 0 || h <= 0) return 0L
         var hash = 7L
         for (gy in 0 until 8) {
             val y = gy * (h - 1) / 7
             for (gx in 0 until 16) {
                 val x = gx * (w - 1) / 15
-                hash = hash * 31 + luma[y * w + x] / 16
+                hash = hash * 31 + luma[y * w + x] / 8
             }
         }
         return hash

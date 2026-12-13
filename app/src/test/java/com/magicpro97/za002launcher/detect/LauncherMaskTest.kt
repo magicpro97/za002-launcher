@@ -1,7 +1,9 @@
 package com.magicpro97.za002launcher.detect
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -70,5 +72,23 @@ class LauncherMaskTest {
     fun aFullScreenPaneNeedsNoMask() {
         val bands = launcherMaskBands(intArrayOf(0, 0, screenW, screenH), screenW, screenH, mirrorW, mirrorH)
         assertEquals(0, bands.size)
+    }
+
+    @Test
+    fun paneCropBoundsMapsGridAndWidgetPanesToMirrorRect() {
+        // Grid pane 96..560 x 0..720 on 1600x720 -> mirror x0=20, x1=112 -> width 92, height 144.
+        val gridCrop = paneCropBounds(intArrayOf(96, 0, 560, 720), screenW, screenH, mirrorW, mirrorH)
+        assertArrayEquals(intArrayOf(20, 0, 92, 144), gridCrop)
+
+        // Widget column pane 1040..1504 x 0..718 -> mirror x0=208, x1=300 (w=92), y0=0, y1=143 (h=143).
+        val widgetCrop = paneCropBounds(intArrayOf(1040, 0, 1504, 718), screenW, screenH, mirrorW, mirrorH)
+        assertArrayEquals(intArrayOf(208, 0, 92, 143), widgetCrop)
+    }
+
+    @Test
+    fun paneCropBoundsRejectsTinyOrInvalidPanes() {
+        assertNull(paneCropBounds(intArrayOf(100, 100, 180, 180), screenW, screenH, mirrorW, mirrorH))
+        assertNull(paneCropBounds(intArrayOf(0, 0, 0, 0), screenW, screenH, mirrorW, mirrorH))
+        assertNull(paneCropBounds(intArrayOf(0, 0, 1600, 720), 0, screenH, mirrorW, mirrorH))
     }
 }

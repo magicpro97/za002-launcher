@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.media.AudioManager
+import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
@@ -71,11 +72,28 @@ class MainActivity : AppCompatActivity() {
     /** True while a pane this launcher started is still up; the home sends `stop` when it is not. */
     private var paneUp = false
 
-    /** Screen-px rect of the freeform window the pane opened in; null until one is launched. */
+    /** True while an app was launched into a PiP pane (PiP keeps launcher window focus active). */
+    private var pipActive = false
+
+    /** Screen-px rect of the freeform/PiP window the pane opened in; null until one is launched. */
     private var paneRect: Rect? = null
 
-    /** MediaProjection is owned by the detect test screen; this activity only restarts a granted one. */
+    /** Prevents spamming `cap idle` on every resume before MediaProjection consent is granted. */
     private var capIdleLogged = false
+
+    private val projectionConsent = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            DetectGate.consent = data
+            DetectGate.setEnabled(this, true)
+            appLog.writeProbe("cap consent granted trigger=home")
+            startCapture("home")
+        } else {
+            appLog.writeProbe("cap consent denied trigger=home code=${result.resultCode}")
+        }
+    }
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -146,6 +164,7 @@ class MainActivity : AppCompatActivity() {
                     onColor = viewModel::selectColor,
                     onPlate = viewModel::savePlate,
                     onToggleBubble = viewModel::toggleBubble,
+                    onToggleAdas = ::toggleAdas,
                     onBubbleMove = viewModel::moveBubble,
                     onOpen360 = viewModel::open360,
                     onImportModel = viewModel::importModel,
@@ -219,9 +238,16 @@ class MainActivity : AppCompatActivity() {
         super.onWindowFocusChanged(hasFocus)
         viewModel.onColumnTakenChanged(!hasFocus)
         if (hasFocus) {
-            paneUp = false
-            LauncherWindow.appPane = null
-            appLog.writeProbe(launcherWindowLine("focus-home", null))
+            if (!pipActive) {
+                paneUp = false
+                LauncherWindow.appPane = null
+                appLog.writeProbe(launcherWindowLine("focus-home", null))
+            } else {
+                paneRect?.let {
+                    LauncherWindow.appPane = Rect(it)
+                    appLog.writeProbe(launcherWindowLine("focus-pip", LauncherWindow.appPane))
+                }
+            }
             applyStatusBar()
         } else if (paneUp) {
             paneRect?.let {
@@ -265,7 +291,12 @@ class MainActivity : AppCompatActivity() {
             } catch (_: ActivityNotFoundException) {
                 toast("Không mở được cài đặt")
             }
-            Rail.GRID -> viewModel.refreshTiles()
+            Rail.GRID -> {
+                pipActive = false
+                paneUp = false
+                LauncherWindow.appPane = null
+                viewModel.refreshTiles()
+            }
             Rail.MAP -> startNavigation()
             Rail.YOUTUBE -> openPackage("com.google.android.youtube", "YouTube")
             Rail.CHROME -> openPackage("com.android.chrome", "Chrome")
@@ -392,6 +423,12 @@ class MainActivity : AppCompatActivity() {
         appLog.writeProbe(paneModeLine("pip", verdict, bounds.left, bounds.top, bounds.right, bounds.bottom))
         if (startOpen(component, from, options, pane = false) != "ok") {
             openFullScreen(component, from, "pip start failed")
+        } else {
+            pipActive = true
+            paneUp = true
+            paneRect = bounds
+            LauncherWindow.appPane = Rect(bounds)
+            appLog.writeProbe(launcherWindowLine("pip-pane", LauncherWindow.appPane))
         }
     }
 
@@ -401,6 +438,7 @@ class MainActivity : AppCompatActivity() {
         vendorFreeform("start")
         if (startOpen(component, from, options, pane = true) != "ok") return false
         vendorFreeform("move")
+        pipActive = false
         paneUp = true
         paneRect = bounds
         if (!hasWindowFocus()) {
@@ -435,6 +473,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openFullScreen(component: ComponentName, from: String, why: String) {
+        pipActive = false
+        paneUp = false
+        LauncherWindow.appPane = null
         appLog.writeProbe(paneFallbackLine("$from $why"))
         startOpen(component, from, options = null, pane = false)
     }
@@ -466,6 +507,33 @@ class MainActivity : AppCompatActivity() {
 
     private fun launcherIntent(component: ComponentName) =
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(component)
+
+    private fun toggleAdas() {
+        if (DetectGate.live) {
+            DetectGate.setEnabled(this, false)
+            startService(
+                Intent(this, ScreenCaptureService::class.java)
+                    .setAction(ScreenCaptureService.ACTION_STOP)
+                    .putExtra(ScreenCaptureService.EXTRA_WHY, "owner")
+                    .putExtra(ScreenCaptureService.EXTRA_TRIGGER, "home"),
+            )
+            toast("Đã tắt nhận diện ADAS")
+            return
+        }
+        if (DetectGate.consent != null) {
+            DetectGate.setEnabled(this, true)
+            startCapture("home")
+            return
+        }
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        val capture = manager?.createScreenCaptureIntent()
+        if (capture == null) {
+            appLog.writeProbe("cap no MediaProjectionManager trigger=home")
+            toast("Thiết bị không hỗ trợ ghi hình màn hình")
+            return
+        }
+        projectionConsent.launch(capture)
+    }
 
     private fun startCapture(trigger: String) {
         val data = DetectGate.consent ?: return

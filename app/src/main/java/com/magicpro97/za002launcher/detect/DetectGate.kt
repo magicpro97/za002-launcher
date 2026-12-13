@@ -2,25 +2,31 @@ package com.magicpro97.za002launcher.detect
 
 import android.content.Context
 import android.content.Intent
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * What the screen-capture overlay is allowed to do, remembered across activity and service alike.
  *
- * [enabled] is the owner's standing choice: only the detect screen's own start/stop sets it, and it
+ * [enabled] is the owner's standing choice: only the detect start/stop controls set it, and it
  * survives a reboot. [consent] is the MediaProjection grant, which the platform only hands out from
  * a foreground dialog - so it lives in the process only and is never re-asked behind the owner's
- * back. [live] is the service actually capturing right now.
- *
- * The old launcher asked for projection on every resume and restarted the overlay on every resume,
- * which is why the warnings appeared over the 360 app while the launcher was hidden.
+ * back. [live] / [liveFlow] report whether the service is actually capturing right now.
  */
 internal object DetectGate {
 
     @Volatile
     var consent: Intent? = null
 
-    @Volatile
-    var live = false
+    private val _live = MutableStateFlow(false)
+    val liveFlow: StateFlow<Boolean> = _live.asStateFlow()
+
+    var live: Boolean
+        get() = _live.value
+        set(value) {
+            _live.value = value
+        }
 
     fun enabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_ENABLED, false)

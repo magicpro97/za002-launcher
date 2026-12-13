@@ -22,6 +22,7 @@ import com.magicpro97.za002launcher.data.OFFLINE_CARD
 import com.magicpro97.za002launcher.data.RESTART_CARD
 import com.magicpro97.za002launcher.data.Weather
 import com.magicpro97.za002launcher.data.WeatherRepository
+import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.di.VehicleRuntimeFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -85,9 +86,9 @@ class HomeViewModel @Inject constructor(
         carSignals.battery,
         carSignals.canSpeed,
         carSignals.gear,
-        media.now,
-    ) { climate, battery, canSpeed, gear, mediaNow ->
-        VehicleSnapshot(climate, battery, canSpeed, gear, mediaNow)
+        carSignals.parking,
+    ) { climate, battery, canSpeed, gear, parking ->
+        VehicleSnapshot(climate, battery, canSpeed, gear, parking)
     }
 
     private val locationFlow = combine(
@@ -100,12 +101,20 @@ class HomeViewModel @Inject constructor(
         LocationSnapshot(addr, limit, weather, tiles, fine)
     }
 
+    private val chromeFlow = combine(
+        _columnTaken,
+        DetectGate.liveFlow,
+    ) { columnTaken, adasActive ->
+        columnTaken to adasActive
+    }
+
     val uiState: StateFlow<HomeUiState> = combine(
         prefsFlow,
         vehicleFlow,
         locationFlow,
-        _columnTaken,
-    ) { prefs, vehicle, loc, columnTaken ->
+        media.now,
+        chromeFlow,
+    ) { prefs, vehicle, loc, mediaNow, (columnTaken, adasActive) ->
         val fake = BuildConfig.FAKE_SIGNALS
         val selectedImported = prefs.importedModels.firstOrNull { it.id == prefs.carModelId }
         val baseModel = carModel(prefs.carModelId)
@@ -117,7 +126,9 @@ class HomeViewModel @Inject constructor(
             battery = if (fake) FakeSignals.battery else vehicle.battery,
             canSpeed = if (fake) FakeSignals.speed else vehicle.canSpeed,
             gear = if (fake) FakeSignals.gear else vehicle.gear,
-            mediaNow = vehicle.mediaNow,
+            parkingOn = vehicle.parkingOn,
+            adasActive = adasActive,
+            mediaNow = mediaNow,
             address = if (fake) FakeSignals.address else loc.address,
             speedLimit = if (fake) FakeSignals.speedLimit else loc.speedLimit,
             signs = if (fake) FakeSignals.signs else emptyList(),
@@ -306,7 +317,7 @@ class HomeViewModel @Inject constructor(
         val battery: Int?,
         val canSpeed: Int?,
         val gear: String?,
-        val mediaNow: com.magicpro97.za002launcher.NowPlaying,
+        val parkingOn: Boolean?,
     )
 
     private data class LocationSnapshot(

@@ -27,6 +27,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -34,6 +35,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.AppLog
 import kotlin.math.roundToInt
 
@@ -262,7 +264,7 @@ private fun DetectScreen(proof: Boolean, onStart: () -> Unit, onStop: () -> Unit
         Box(Modifier.fillMaxSize().background(Color.Black))
         return
     }
-    val frame = DetectionBus.latest
+    val frame by DetectionBus.frames.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = onStart) { Text("Bắt đầu nhận diện") }

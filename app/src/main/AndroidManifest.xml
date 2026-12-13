@@ -100,5 +100,20 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Optional read-only AccessibilityService reading AutoCan/SystemUI climate text on
+             firmware builds where XZM_VF3_Decoder never pushes AIDL AIR frames. -->
+        <service
+            android:name=".CanAccessibilityService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/can_accessibility_config" />
+        </service>
     </application>
 </manifest>

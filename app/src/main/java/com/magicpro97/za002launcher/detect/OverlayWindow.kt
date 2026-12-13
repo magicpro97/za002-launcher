@@ -82,7 +82,13 @@ object OverlayWindow {
         override fun onDraw(canvas: Canvas) {
             val f = DetectionBus.latest ?: return
             val save = canvas.save()
-            canvas.scale(width.toFloat() / f.bitmap.width, height.toFloat() / f.bitmap.height)
+            val src = f.sourceRect
+            if (src != null && src.width() > 0 && src.height() > 0) {
+                canvas.translate(src.left.toFloat(), src.top.toFloat())
+                canvas.scale(src.width().toFloat() / f.bitmap.width, src.height().toFloat() / f.bitmap.height)
+            } else {
+                canvas.scale(width.toFloat() / f.bitmap.width, height.toFloat() / f.bitmap.height)
+            }
             if (showSource) {
                 canvas.drawBitmap(f.bitmap, 0f, 0f, sourcePaint)
             }

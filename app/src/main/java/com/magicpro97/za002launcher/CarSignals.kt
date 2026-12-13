@@ -40,7 +40,18 @@ data class ClimateState(
     val rightTemp: String? = null,
     val fanLevel: Int? = null,
     val airFlow: Int? = null,
-)
+) {
+    fun isEmpty(): Boolean =
+        acOn == null && leftTemp == null && rightTemp == null && fanLevel == null && airFlow == null
+
+    fun mergeWith(incoming: ClimateState): ClimateState = ClimateState(
+        acOn = incoming.acOn ?: acOn,
+        leftTemp = incoming.leftTemp ?: leftTemp,
+        rightTemp = incoming.rightTemp ?: rightTemp,
+        fanLevel = incoming.fanLevel ?: fanLevel,
+        airFlow = incoming.airFlow ?: airFlow,
+    )
+}
 
 /**
  * One frame as one string, so the cached frame is a single pref and the round trip is testable off
@@ -78,18 +89,30 @@ private const val SPEED_UNIT = "preferred_speed_unit"
 private const val MCU_ACTION = "android.carsource.IMcuManager"
 private const val BATTERY_KEY = "car_battery_volume"
 internal const val CAN_SPEED_KEY = "car_speed_value"
+internal const val CAN_SPEED_SHOW_KEY = "car_speed_show"
 private const val GEAR_KEY = "key_can_gear"
+private const val ACTION_MCU_REVSTATUS = "android.mcu.device.action.REVSTATUS"
+private const val ACTION_MCU_PARKING = "android.mcu.device.action.PARKING"
+private const val ACTION_START_AIR = "StartAirCondition"
 private const val POLL_MS = 1_000L
 
 /**
- * Opens the vendor's car screen. On this build `XZM_VF3_Decoder` pushes an AIR frame to a bound
- * caller only while `CanApp.air_show` is true; that flag is false at static init and is written only
- * by `CanActivity.onResume`/`onPause`, so opening this screen once is the only way the launcher gets
- * real L/R temperatures, AC, fan and wind path. It sends no control: the screen is the vendor's own.
+ * Pure gate for `Settings.System["car_speed_value"]`: on ZA002 + VF3, `AutoCan` seeds
+ * `car_speed_value=0` with `car_speed_show=0` and never updates it, which used to lock the
+ * speedometer to 0 and prevent GPS fallback from ever running. Treat a static `0` with
+ * `speedShow == 0` as absent (`null`), while any positive CAN speed always wins.
+ */
+internal fun resolveCanSpeed(rawSpeed: Int?, speedShow: Int?): Int? {
+    if (rawSpeed == null || rawSpeed < 0) return null
+    if (rawSpeed == 0 && speedShow == 0) return null
+    return rawSpeed
+}
+
+/**
+ * Opens the vendor's car screen (and triggers stock HLauncher's `StartAirCondition` broadcast).
  */
 internal fun openVendorCanScreen(context: Context): String {
-    // Its launcher activity *is* CanActivity (the manifest gives it MAIN/LAUNCHER), so ask for it by
-    // package instead of hard-coding a class name the vendor may move.
+    try { context.sendBroadcast(Intent(ACTION_START_AIR)) } catch (_: Throwable) {}
     val intent = context.packageManager.getLaunchIntentForPackage(AUTOCAN_PACKAGE)
         ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ?: return "no CanActivity on this build"
@@ -136,6 +159,12 @@ class CarSignals(
     private val _gear = MutableStateFlow<String?>(null)
     val gear: StateFlow<String?> = _gear.asStateFlow()
 
+    /** Parking brake telltale from MCU broadcast (`android.mcu.device.action.PARKING`). */
+    private val _parking = MutableStateFlow<Boolean?>(null)
+    val parking: StateFlow<Boolean?> = _parking.asStateFlow()
+
+    @Volatile private var reverseActive = false
+
     private val appContext: Context = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
     private var bound = false
@@ -159,8 +188,16 @@ class CarSignals(
     private val callback = object : IAirCallBack.Stub() {
         override fun CallBackEvent(air: AIR?) {
             if (air == null) return
+            // CansetActivity.clearStatus() sends a blank `new AIR()` with every field zero/null.
+            // Ignore empty reset frames so a cached or live climate state is not wiped.
+            val blankReset = air.powerFlag == 0 && air.acFlag == 0 && air.windLevel == 0 &&
+                air.windMode == 0 && air.leftTempNum.isNullOrBlank() && air.rightTempNum.isNullOrBlank() &&
+                air.leftTempValue == 0f && air.rightTempValue == 0f
+            if (blankReset && !_climate.value.isEmpty()) {
+                probe("air blank reset frame ignored")
+                return
+            }
             val next = air.climate()
-            // One line per real change: logcat on the unit is where climate can actually be checked.
             if (next != lastLogged) Log.i(CAR_LOG, "air $next")
             if (!airReported) {
                 airReported = true
@@ -245,10 +282,29 @@ class CarSignals(
      */
     private val airBroadcast = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val fields = airBroadcastFields(intent)
-            if (fields.isEmpty()) return
-            probe("air broadcast ${fields.entries.joinToString(" ") { "${it.key}=${it.value}" }}")
-            for ((name, value) in fields) absorbCan(name, value, RANK_PUSH)
+            when (intent?.action) {
+                "ACTION_AIR_INFO" -> {
+                    val fields = airBroadcastFields(intent)
+                    if (fields.isEmpty()) return
+                    probe("air broadcast ${fields.entries.joinToString(" ") { "${it.key}=${it.value}" }}")
+                    for ((name, value) in fields) absorbCan(name, value, RANK_PUSH)
+                }
+                ACTION_MCU_REVSTATUS -> {
+                    val rev = intent.readMcuFlag()
+                    if (rev != null) {
+                        reverseActive = rev
+                        if (rev) _gear.value = "R"
+                        probe("mcu rev=$rev")
+                    }
+                }
+                ACTION_MCU_PARKING -> {
+                    val park = intent.readMcuFlag()
+                    if (park != null) {
+                        _parking.value = park
+                        probe("mcu parking=$park")
+                    }
+                }
+            }
         }
     }
     private var airBroadcastOn = false
@@ -260,10 +316,15 @@ class CarSignals(
         readMirrors()
         if (!airBroadcastOn) {
             airBroadcastOn = runCatching {
+                val filter = IntentFilter().apply {
+                    addAction("ACTION_AIR_INFO")
+                    addAction(ACTION_MCU_REVSTATUS)
+                    addAction(ACTION_MCU_PARKING)
+                }
                 ContextCompat.registerReceiver(
                     appContext,
                     airBroadcast,
-                    IntentFilter("ACTION_AIR_INFO"),
+                    filter,
                     ContextCompat.RECEIVER_EXPORTED,
                 )
                 true
@@ -363,9 +424,19 @@ class CarSignals(
         retryMs = (retryMs * 2).coerceAtMost(RETRY_MAX_MS)
     }
 
-    /** Best-effort bind to the vendor MCU battery service; skipped when nothing resolves it. */
+    /** Best-effort bind to the vendor MCU battery service (ServiceManager first, then bindService). */
     private fun bindMcu() {
-        if (mcuBound) return
+        if (mcu != null || mcuBound) return
+        // On SPRD/HCN Android 10 units, `mcu_service` lives in ServiceManager rather than a manifest Service.
+        val sysBinder = runCatching {
+            val sm = Class.forName("android.os.ServiceManager")
+            sm.getMethod("getService", String::class.java).invoke(null, "mcu_service") as? IBinder
+        }.getOrNull()
+        if (sysBinder != null && binderMatches(sysBinder, MCU_IFACE, { probe(it) })) {
+            mcu = IMcuManager.Stub.asInterface(sysBinder)
+            probe("mcu bound via ServiceManager")
+            return
+        }
         val query = Intent(MCU_ACTION)
         val resolved = appContext.packageManager.resolveService(query, 0)?.serviceInfo
         if (resolved == null) {
@@ -400,9 +471,12 @@ class CarSignals(
      * call (a normal app does not hold uid system) is skipped and the settings value stands.
      */
     private fun readMirrors() {
-        _canSpeed.value = context.readSettingsInt(CAN_SPEED_KEY)?.takeIf { it >= 0 }
-        _gear.value = context.readSettingsInt(GEAR_KEY)?.let { gearText(it) }
-        val fromSettings = context.readBatteryPercent()
+        val rawSpeed = appContext.readSettingsInt(CAN_SPEED_KEY)
+        val speedShow = appContext.readSettingsInt(CAN_SPEED_SHOW_KEY)
+        _canSpeed.value = resolveCanSpeed(rawSpeed, speedShow)
+        val sysGear = appContext.readSettingsInt(GEAR_KEY)?.let { gearText(it) }
+        _gear.value = sysGear ?: if (reverseActive) "R" else null
+        val fromSettings = appContext.readBatteryPercent()
         val fromMcu = try {
             mcu?.getBattery()?.takeIf { it in 0..100 }
         } catch (e: SecurityException) {
@@ -414,7 +488,17 @@ class CarSignals(
             null // The binder answered as another interface: the guard skipped it, this is the last one.
         }
         if (fromMcu != null) mcuLayer("ok")
-        _battery.value = fromSettings ?: fromMcu
+        val fromA11yBat = CanAccessibilityBridge.battery.value
+        _battery.value = fromSettings ?: fromMcu ?: fromA11yBat
+        // Absorb any climate reading published by CanAccessibilityService on VF3 builds.
+        CanAccessibilityBridge.climate.value?.let { scraped ->
+            val merged = _climate.value.mergeWith(scraped)
+            if (merged != _climate.value) {
+                _climate.value = merged
+                appContext.getSharedPreferences(LAST_PREFS, Context.MODE_PRIVATE).edit()
+                    .putString(LAST_KEY, encodeClimate(merged)).apply()
+            }
+        }
         handler.removeCallbacks(poll)
         handler.postDelayed(poll, POLL_MS)
     }
@@ -442,9 +526,26 @@ internal fun gearText(raw: Int): String? = when (raw) {
     else -> raw.toString()
 }
 
+/** Extract boolean state from an HCN MCU broadcast intent (may carry boolean or int 0/1 extra). */
+private fun Intent.readMcuFlag(): Boolean? {
+    val e = extras ?: return null
+    for (key in e.keySet()) {
+        @Suppress("DEPRECATION")
+        when (val v = e.get(key)) {
+            is Boolean -> return v
+            is Int -> return v != 0
+            is String -> when (v.trim().lowercase()) {
+                "1", "true", "on" -> return true
+                "0", "false", "off" -> return false
+            }
+        }
+    }
+    return null
+}
+
 /** Only the values the car pane prints; the vendor sends every field on each callback. */
 private fun AIR.climate() = ClimateState(
-    acOn = powerFlag != 0,
+    acOn = acFlag != 0 || powerFlag != 0,
     leftTemp = tempText(leftTempNum, leftTempValue),
     rightTemp = tempText(rightTempNum, rightTempValue),
     fanLevel = windLevel,

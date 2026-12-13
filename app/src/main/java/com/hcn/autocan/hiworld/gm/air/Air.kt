@@ -24,6 +24,7 @@ class AIR(
     val rightTempNum: String? = null,
     val leftTempValue: Float = 0f,
     val rightTempValue: Float = 0f,
+    val acFlag: Int = 0,
 ) : Parcelable {
 
     override fun writeToParcel(dest: Parcel, flags: Int) = AirWire.write(dest.asAirParcel(), this)
@@ -76,7 +77,7 @@ internal object AirWire {
         p.readInt()                                             // windMode_right
         p.readInt()                                             // bigAutoFlag
         p.readInt()                                             // smallAutoFlag
-        p.readInt()                                             // acFlag
+        val acFlag = p.readInt()                                // acFlag
         p.readInt()                                             // lowFlag
         p.readInt()                                             // glassFrontFlag
         p.readInt()                                             // mirrorBackFlag
@@ -180,6 +181,7 @@ internal object AirWire {
             rightTempNum = rightTempNum,
             leftTempValue = leftTempValue,
             rightTempValue = rightTempValue,
+            acFlag = acFlag,
         )
     }
 
@@ -192,7 +194,7 @@ internal object AirWire {
         p.writeInt(0)                                           // windMode_right
         p.writeInt(0)                                           // bigAutoFlag
         p.writeInt(0)                                           // smallAutoFlag
-        p.writeInt(0)                                           // acFlag
+        p.writeInt(a.acFlag)                                    // acFlag
         p.writeInt(0)                                           // lowFlag
         p.writeInt(0)                                           // glassFrontFlag
         p.writeInt(0)                                           // mirrorBackFlag

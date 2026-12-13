@@ -30,4 +30,8 @@
     <string name="cd_car_image">xe %1$s</string>
     <string name="cd_car_color">màu %1$s</string>
     <string name="cd_speed_limit_sign">biển giới hạn %1$d km/h</string>
+    <string name="chip_adas">ADAS</string>
+    <string name="cd_adas_on">tắt nhận diện ADAS</string>
+    <string name="cd_adas_off">bật nhận diện ADAS</string>
+    <string name="can_a11y_description">Đọc chỉ số điều hoà và pin từ giao diện AutoCan/SystemUI khi firmware CAN VF3 không đẩy AIDL.</string>
 </resources>
