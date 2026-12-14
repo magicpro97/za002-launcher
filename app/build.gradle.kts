@@ -134,6 +134,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.startup.runtime)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.profileinstaller)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
@@ -145,6 +147,8 @@ dependencies {
     // the OkHttp engine - connection pool, HTTP/2, gzip, disk cache. No ContentNegotiation plugin.
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.okhttp)
+    // VF3 CAN bus via ZA002 internal USB-Serial adapter (FTDI / Prolific PL2303, 19200 8N1).
+    implementation(libs.usb.serial.android)
 
     testImplementation(libs.junit)
     // Real org.json for the JVM tests: android.jar's copy is a stub there, so parsing tests need it.

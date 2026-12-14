@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- FTDI USB-Serial (VID 0x0403 = 1027) — primary VF3 CAN adapter in TMAS ZA002 harness -->
+    <usb-device vendor-id="1027" product-id="24577" />
+    <usb-device vendor-id="1027" product-id="24592" />
+    <usb-device vendor-id="1027" product-id="24593" />
+    <usb-device vendor-id="1027" product-id="24596" />
+    <usb-device vendor-id="1027" product-id="24597" />
+    <!-- Prolific PL2303 (VID 0x067B = 1659) — secondary VF3 CAN adapter in TMAS ZA002 harness -->
+    <usb-device vendor-id="1659" product-id="8963" />
+    <usb-device vendor-id="1659" product-id="9123" />
+    <usb-device vendor-id="1659" product-id="9139" />
+    <usb-device vendor-id="1659" product-id="9155" />
+    <usb-device vendor-id="1659" product-id="9171" />
+    <usb-device vendor-id="1659" product-id="9187" />
+    <usb-device vendor-id="1659" product-id="9203" />
+    <!-- Custom FTDI ID registered by TMAS CustomProber (0x1234:0xABCD) -->
+    <usb-device vendor-id="4660" product-id="43981" />
+</resources>

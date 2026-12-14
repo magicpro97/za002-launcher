@@ -1,0 +1,112 @@
+package com.magicpro97.za002launcher.work
+
+import android.content.Context
+import android.util.Log
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.magicpro97.za002launcher.ADDRESS_CACHE_MAX_FILES
+import com.magicpro97.za002launcher.AppLog
+import com.magicpro97.za002launcher.LOG_RETENTION_MS
+import com.magicpro97.za002launcher.logExpired
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+internal const val HOUSEKEEPING_WORK_NAME = "za002_daily_housekeeping"
+private const val HOUSEKEEPING_TAG = "Za002Housekeeping"
+
+/**
+ * Deletes log chunks under [logsDir] older than [LOG_RETENTION_MS] (30 days).
+ * Pure filesystem helper so unit tests verify retention rules without Android.
+ */
+internal fun pruneExpiredLogs(logsDir: File, nowMs: Long = System.currentTimeMillis()): Int {
+    val files = logsDir.listFiles() ?: return 0
+    var removed = 0
+    for (file in files) {
+        if (file.isFile && logExpired(nowMs - file.lastModified())) {
+            if (file.delete()) removed++
+        }
+    }
+    return removed
+}
+
+/**
+ * Prunes stale (> [maxAgeMs]) and excess (> [maxFiles], evicting oldest first) files under
+ * [cacheDir] so reverse-geocoding cache never grows unbounded over 8–10 h/day driving.
+ */
+internal fun pruneAddressCacheDir(
+    cacheDir: File,
+    maxFiles: Int = ADDRESS_CACHE_MAX_FILES,
+    maxAgeMs: Long = LOG_RETENTION_MS,
+    nowMs: Long = System.currentTimeMillis(),
+): Int {
+    val files = cacheDir.listFiles()?.filter { it.isFile } ?: return 0
+    var removed = 0
+    val remaining = ArrayList<File>(files.size)
+    for (file in files) {
+        if (nowMs - file.lastModified() > maxAgeMs) {
+            if (file.delete()) removed++
+        } else {
+            remaining += file
+        }
+    }
+    if (remaining.size > maxFiles) {
+        remaining.sortBy { it.lastModified() }
+        val excess = remaining.size - maxFiles
+        for (i in 0 until excess) {
+            if (remaining[i].delete()) removed++
+        }
+    }
+    return removed
+}
+
+/**
+ * Schedules the reboot-surviving daily housekeeping worker with [ExistingPeriodicWorkPolicy.KEEP]
+ * so repeated boots or cold starts never reset the 24 h cadence.
+ */
+internal fun Context.scheduleDailyHousekeeping() {
+    runCatching {
+        val constraints = Constraints.Builder()
+            .setRequiresBatteryNotLow(false) // Head unit runs on 12V ACC power, not phone battery.
+            .build()
+        val request = PeriodicWorkRequestBuilder<HousekeepingWorker>(24L, TimeUnit.HOURS)
+            .setConstraints(constraints)
+            .build()
+        WorkManager.getInstance(applicationContext).enqueueUniquePeriodicWork(
+            HOUSEKEEPING_WORK_NAME,
+            ExistingPeriodicWorkPolicy.KEEP,
+            request,
+        )
+    }.onFailure { err ->
+        Log.w(HOUSEKEEPING_TAG, "schedule failed: ${err.javaClass.simpleName}: ${err.message}")
+    }
+}
+
+/**
+ * Deferrable, reboot-surviving daily housekeeping worker (logs > 30 days + stale/excess
+ * `address-cache` files). Real-time automotive pipelines (USB-CAN 19200 baud, GPS speed,
+ * MediaSession, Camera2 ADAS) stay strictly outside WorkManager.
+ */
+class HousekeepingWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val logsDir = File(applicationContext.filesDir, "logs")
+        val cacheDir = File(applicationContext.filesDir, "address-cache")
+        val prunedLogs = pruneExpiredLogs(logsDir)
+        val prunedCache = pruneAddressCacheDir(cacheDir)
+        if (prunedLogs > 0 || prunedCache > 0) {
+            AppLog.shared(applicationContext).writeProbe(
+                "housekeeping pruned logs=$prunedLogs addressCache=$prunedCache",
+            )
+        }
+        Result.success()
+    }
+}

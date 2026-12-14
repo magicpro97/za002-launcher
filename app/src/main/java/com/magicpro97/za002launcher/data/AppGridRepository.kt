@@ -4,8 +4,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import com.magicpro97.za002launcher.mainScreen
 import kotlinx.coroutines.CoroutineDispatcher
@@ -14,13 +17,18 @@ import kotlinx.coroutines.withContext
 import java.text.Collator
 import java.util.Locale
 
-/** One grid tile: a package, its launching component, and its icon. */
+/**
+ * One grid tile: a package, its launching component, and its pre-decoded [iconBitmap] (decoded once
+ * on `Dispatchers.IO` so Compose never runs `Drawable.toBitmap()` on the main thread during
+ * scrolling or recomposition).
+ */
 @Immutable
 data class AppEntry(
     val packageName: String,
     val label: String,
     val component: ComponentName?,
-    val icon: Drawable?,
+    val icon: Drawable? = null,
+    val iconBitmap: ImageBitmap? = null,
 )
 
 interface AppGridRepository {
@@ -82,50 +90,63 @@ internal class DefaultAppGridRepository(
 
     private fun pinnedTile(pkg: String, label: String): AppEntry {
         val component = pm.getLaunchIntentForPackage(pkg)?.component
-        val icon = component?.let { runCatching { pm.getApplicationIcon(pkg) }.getOrNull() }
-        return AppEntry(pkg, label, component, icon)
+        val raw = component?.let { runCatching { pm.getApplicationIcon(pkg) }.getOrNull() }
+        val bmp = raw?.toScaledIconBitmap()
+        return AppEntry(pkg, label, component, icon = null, iconBitmap = bmp?.asImageBitmap())
     }
 
     private fun installedApps(): List<AppEntry> {
         val collator = Collator.getInstance(Locale.forLanguageTag("vi-VN"))
             .apply { strength = Collator.PRIMARY }
         val seen = HashSet<String>()
-        return pm.queryIntentActivities(
+        val candidates = pm.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
             0,
         ).asSequence()
             .map { it.activityInfo }
             .filter { it.packageName != appContext.packageName && seen.add(it.packageName) }
-            .map {
-                AppEntry(
-                    packageName = it.packageName,
-                    label = it.loadLabel(pm).toString().ifBlank { it.packageName },
-                    component = ComponentName(it.packageName, it.name),
-                    icon = it.loadIcon(pm),
+            .map { info ->
+                val rawIcon = runCatching { info.loadIcon(pm) }.getOrNull()
+                val bmp = rawIcon?.toScaledIconBitmap()
+                DecodedEntry(
+                    entry = AppEntry(
+                        packageName = info.packageName,
+                        label = info.loadLabel(pm).toString().ifBlank { info.packageName },
+                        component = ComponentName(info.packageName, info.name),
+                        icon = null,
+                        iconBitmap = bmp?.asImageBitmap(),
+                    ),
+                    bitmap = bmp,
                 )
             }
-            .sortedWith(compareBy(collator) { it.label })
+            .sortedWith(compareBy(collator) { it.entry.label })
             .toList()
-            .oneTilePerApp()
+        return candidates.oneTilePerApp()
     }
 
-    private fun List<AppEntry>.oneTilePerApp(): List<AppEntry> {
-        val bitmaps = associateWith { entry ->
-            entry.icon?.let { runCatching { it.toBitmap() }.getOrNull() }
+    private fun List<DecodedEntry>.oneTilePerApp(): List<AppEntry> {
+        val kept = mutableListOf<DecodedEntry>()
+        for (candidate in this) {
+            val icon = candidate.bitmap
+            val twin = kept.any { prev ->
+                prev.entry.label == candidate.entry.label && icon != null && prev.bitmap != null && icon.sameAs(prev.bitmap)
+            }
+            if (!twin) kept.add(candidate)
         }
-        val tiles = mutableListOf<AppEntry>()
-        for (entry in this) {
-            val icon = bitmaps[entry]
-            val twin = tiles.any { kept -> kept.label == entry.label && icon != null && icon.sameAs(bitmaps[kept]) }
-            if (!twin) tiles.add(entry)
-        }
-        return tiles
+        return kept.map { it.entry }
     }
+
+    private fun Drawable.toScaledIconBitmap(): Bitmap? = runCatching {
+        toBitmap(width = ICON_DECODE_PX, height = ICON_DECODE_PX, config = Bitmap.Config.ARGB_8888)
+    }.getOrNull()
+
+    private class DecodedEntry(val entry: AppEntry, val bitmap: Bitmap?)
 
     internal companion object {
+        private const val ICON_DECODE_PX = 96
         const val RADIO_PACKAGE = "com.hcn.autoradio"
         const val CAM360_PACKAGE = "ivicar.cn.ivicaravm"
-        val NAV_PACKAGES = listOf("com.autonavi.amapauto", "com.google.android.apps.maps")
+        val NAV_PACKAGES = listOf("vn.vietmap.live", "com.autonavi.amapauto", "com.google.android.apps.maps")
         val PINNED = listOf(
             "com.google.android.apps.youtube.music" to "YouTube Music",
             "com.apple.android.music" to "Apple Music",

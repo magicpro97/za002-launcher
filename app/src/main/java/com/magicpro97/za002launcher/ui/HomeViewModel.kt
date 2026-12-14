@@ -1,16 +1,44 @@
 package com.magicpro97.za002launcher.ui
 
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.net.Uri
+import android.os.SystemClock
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.magicpro97.za002launcher.AppLog
+import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.BuildConfig
 import com.magicpro97.za002launcher.CarSign
 import com.magicpro97.za002launcher.ClimateState
+import com.magicpro97.za002launcher.FloatingPaneState
 import com.magicpro97.za002launcher.ImportedModel
+import com.magicpro97.za002launcher.LiveCanBus
+import com.magicpro97.za002launcher.PaneLaunchMode
+import com.magicpro97.za002launcher.PaneSlot
+import com.magicpro97.za002launcher.QuickLaunchSlot
 import com.magicpro97.za002launcher.R
+import com.magicpro97.za002launcher.SPEED_HOLD_MS
+import com.magicpro97.za002launcher.SpeedHold
+import com.magicpro97.za002launcher.Vf3CanFrame
+import com.magicpro97.za002launcher.afterFloatingLaunch
+import com.magicpro97.za002launcher.afterFullScreenTransition
+import com.magicpro97.za002launcher.isAutoRestoreBlockedPackage
+import com.magicpro97.za002launcher.resolveActivePaneLabel
+import com.magicpro97.za002launcher.resolveFloatingLaunchSlot
+import com.magicpro97.za002launcher.resolveRestoredTargetPane
+import com.magicpro97.za002launcher.activitycenter.ActivityCenterNotificationRepository
+import com.magicpro97.za002launcher.activitycenter.ActivityNotification
+import com.magicpro97.za002launcher.activitycenter.HEALTH_POLL_INTERVAL_MS
+import com.magicpro97.za002launcher.activitycenter.ScreenToolsRepository
+import com.magicpro97.za002launcher.activitycenter.TpmsPressureUnit
+import com.magicpro97.za002launcher.activitycenter.TpmsRepository
+import com.magicpro97.za002launcher.activitycenter.VehicleHealthRepository
+import com.magicpro97.za002launcher.activitycenter.VehicleHealthSnapshot
+import com.magicpro97.za002launcher.activitycenter.WheelPosition
 import com.magicpro97.za002launcher.carColor
 import com.magicpro97.za002launcher.carDrawable
 import com.magicpro97.za002launcher.carModel
@@ -22,9 +50,25 @@ import com.magicpro97.za002launcher.data.OFFLINE_CARD
 import com.magicpro97.za002launcher.data.RESTART_CARD
 import com.magicpro97.za002launcher.data.Weather
 import com.magicpro97.za002launcher.data.WeatherRepository
+import com.magicpro97.za002launcher.data.shouldAttemptPaneRestore
+import com.magicpro97.za002launcher.detect.AdasViewMode
+import com.magicpro97.za002launcher.detect.CameraFeedMode
+import com.magicpro97.za002launcher.detect.CameraPreviewBridge
+import com.magicpro97.za002launcher.detect.TurnCameraTrial
+import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
+import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
+import com.magicpro97.za002launcher.detect.SideCamOverlay
+import com.magicpro97.za002launcher.detect.cycleQuadRotation
+import com.magicpro97.za002launcher.detect.normalizeQuadRotation
+import com.magicpro97.za002launcher.detect.loadIviCameraMapOnce
+import com.magicpro97.za002launcher.detect.quadSlotForAngle
+import com.magicpro97.za002launcher.detect.remapQuadOrderSlot
+import com.magicpro97.za002launcher.detect.remapQuadRotationSlot
 import com.magicpro97.za002launcher.di.VehicleRuntimeFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -35,6 +79,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -43,8 +91,10 @@ import javax.inject.Inject
 
 /**
  * Hilt-injected state holder for the launcher home screen (Google Guide to App Architecture).
- * Owns vehicle signal bindings, preferences, weather refresh loop, and tile loading so they
- * survive configuration changes and stay decoupled from Activity lifecycle churn.
+ *
+ * Splits high-frequency vehicle telemetry ([telemetry]) and minute clock ([clock]) out of
+ * [uiState] so 20 Hz CAN frames never recompose rails, app grid, or widgets. Owns [SpeedHold]
+ * + GPS speed fallback, DataStore preferences, crash-loop-guarded pane restore, and weather loop.
  */
 @HiltViewModel
 class HomeViewModel @Inject constructor(
@@ -52,14 +102,20 @@ class HomeViewModel @Inject constructor(
     private val carPrefs: CarPrefsRepository,
     private val weatherRepo: WeatherRepository,
     private val appGrid: AppGridRepository,
-    runtimeFactory: VehicleRuntimeFactory,
+    private val runtimeFactory: VehicleRuntimeFactory,
+    private val notificationRepo: ActivityCenterNotificationRepository,
+    private val screenToolsRepo: ScreenToolsRepository,
+    private val healthRepo: VehicleHealthRepository,
+    private val tpmsRepo: TpmsRepository,
 ) : ViewModel() {
 
+    private val _pendingPaneRestore = MutableStateFlow<Pair<ComponentName, PaneSlot>?>(null)
+    internal val pendingPaneRestore = _pendingPaneRestore.asStateFlow()
     private val _events = MutableSharedFlow<HomeEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<HomeEvent> = _events.asSharedFlow()
 
     private val carSignals = runtimeFactory.createCarSignals()
-    private val carProbe = runtimeFactory.createCarProbe(carSignals)
+    private val carProbe = if (BuildConfig.DEBUG) runtimeFactory.createCarProbe(carSignals) else null
     private val media = runtimeFactory.createMediaWatcher()
     private val address = runtimeFactory.createAddressProvider { msg ->
         _events.tryEmit(HomeEvent.Toast(msg))
@@ -68,28 +124,121 @@ class HomeViewModel @Inject constructor(
     private val _weather = MutableStateFlow<Weather?>(null)
     private val _tiles = MutableStateFlow<List<AppEntry>>(emptyList())
     private val _columnTaken = MutableStateFlow(false)
+    private val _targetPane = MutableStateFlow(PaneLaunchMode.LEFT)
+    private val _isDefaultHome = MutableStateFlow(true)
+    private val _activePane = MutableStateFlow<Pair<PaneSlot?, String?>>(null to null)
     private val _hasFineLocation = MutableStateFlow(false)
     private val _hasCoarseLocation = MutableStateFlow(false)
+    private val _gpsSpeed = MutableStateFlow<Int?>(null)
+    private val _displaySpeed = MutableStateFlow<Int?>(null)
     private val _clock = MutableStateFlow(currentClock())
     val clock: StateFlow<ClockNow> = _clock.asStateFlow()
 
+    private val _activityCenterOpen = MutableStateFlow(false)
+    private val _health = MutableStateFlow(VehicleHealthSnapshot())
+    private val _overlayFallback = MutableStateFlow(OverlayFallbackSnapshot())
+
+    private val speedHold = SpeedHold()
+    private var gpsJob: Job? = null
+    private var speedExpiryJob: Job? = null
     private var weatherJob: Job? = null
+    private var healthPollJob: Job? = null
+    private var paneRestoreAttempted = false
+    private var targetPaneTouched = false
 
-    private val prefsFlow: StateFlow<CarPreferences> = carPrefs.preferences.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.Eagerly,
-        initialValue = CarPreferences(),
-    )
+    /**
+     * Live floating-pane runtime state held in the ViewModel so Activity recreation never drops
+     * which app/slot is active, and persisted to DataStore for cold-start/reboot recovery.
+     */
+    var paneUp: Boolean = false
+    var activePaneSlot: PaneSlot? = null
+    var activePaneComponent: ComponentName? = null
+    var leftPaneComponent: ComponentName? = null
+    var rightPaneComponent: ComponentName? = null
+    var paneRect: Rect? = null
 
-    private val vehicleFlow = combine(
+    private val prefsFlow: StateFlow<CarPreferences> = carPrefs.preferences
+        .onEach { prefs ->
+            DetectGate.enabled = prefs.adasEnabled
+            CameraPreviewBridge.turnCameraDvrLayout = prefs.turnCameraDvrLayout
+            BootHomeGuard.setEnabled(prefs.returnHomeAfterBootEnabled)
+            CameraPreviewBridge.updateUserConfig(
+                feedMode = prefs.adasCameraFeedMode,
+                frontQuadrantOverride = prefs.adasFrontQuadrant,
+                viewAngle = prefs.adasCameraAngle,
+                surroundEnabled = prefs.adasSurroundEnabled,
+                customQuadOrder = prefs.adasCustomQuadOrder,
+                customQuadRotations = prefs.adasCustomQuadRotations,
+            )
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = CarPreferences(),
+        )
+
+    /** Authoritative persisted ADAS toggle from DataStore, observed by MainActivity for auto-resume. */
+    val adasEnabled: StateFlow<Boolean> = prefsFlow
+        .map { it.adasEnabled }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = false,
+        )
+
+    private val baseVehicleFlow = combine(
         carSignals.climate,
         carSignals.battery,
         carSignals.canSpeed,
         carSignals.gear,
         carSignals.parking,
     ) { climate, battery, canSpeed, gear, parking ->
-        VehicleSnapshot(climate, battery, canSpeed, gear, parking)
+        TelemetryState(
+            climate = climate,
+            battery = battery,
+            canSpeed = canSpeed,
+            gear = gear,
+            parkingOn = parking,
+        )
     }
+
+    private val rawVehicleFlow = combine(
+        baseVehicleFlow,
+        carSignals.usbFrame,
+        LiveCanBus.reverseChanges,
+    ) { base, usb, reversing ->
+        val vehicle = mergeVehicleWithUsb(base, usb)
+        if (reversing) vehicle.copy(gear = "R") else vehicle
+    }
+
+    /** Dedicated high-frequency telemetry StateFlow collected ONLY by [CarStatusPane] / Settings. */
+    val telemetry: StateFlow<TelemetryState> = combine(
+        rawVehicleFlow,
+        _displaySpeed,
+        carSignals.usbStatus,
+    ) { vehicle, displaySpeed, usbStatus ->
+        if (BuildConfig.FAKE_SIGNALS) {
+            vehicle.copy(
+                climate = FakeSignals.climate,
+                battery = FakeSignals.battery,
+                rangeKm = FakeSignals.rangeKm,
+                canSpeed = FakeSignals.speed,
+                displaySpeed = FakeSignals.speed,
+                gear = FakeSignals.gear,
+                usbCanStatus = usbStatus,
+            )
+        } else {
+            vehicle.copy(
+                displaySpeed = displaySpeed,
+                usbCanStatus = usbStatus,
+            )
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = TelemetryState(),
+    )
 
     private val locationFlow = combine(
         address.address,
@@ -104,17 +253,27 @@ class HomeViewModel @Inject constructor(
     private val chromeFlow = combine(
         _columnTaken,
         DetectGate.liveFlow,
-    ) { columnTaken, adasActive ->
-        columnTaken to adasActive
+        _targetPane,
+        _isDefaultHome,
+        _activePane,
+    ) { columnTaken, adasActive, targetPane, isDefaultHome, activePane ->
+        ChromeSnapshot(
+            columnTaken = columnTaken,
+            adasActive = adasActive,
+            targetPane = targetPane,
+            isDefaultHome = isDefaultHome,
+            activePaneSlot = activePane.first,
+            activePanePackage = activePane.second,
+        )
     }
 
     val uiState: StateFlow<HomeUiState> = combine(
         prefsFlow,
-        vehicleFlow,
         locationFlow,
         media.now,
         chromeFlow,
-    ) { prefs, vehicle, loc, mediaNow, (columnTaken, adasActive) ->
+        _overlayFallback,
+    ) { prefs, loc, mediaNow, chrome, ovl ->
         val fake = BuildConfig.FAKE_SIGNALS
         val selectedImported = prefs.importedModels.firstOrNull { it.id == prefs.carModelId }
         val baseModel = carModel(prefs.carModelId)
@@ -122,12 +281,35 @@ class HomeViewModel @Inject constructor(
         HomeUiState(
             weather = loc.weather,
             tiles = loc.tiles,
-            climate = if (fake) FakeSignals.climate else vehicle.climate,
-            battery = if (fake) FakeSignals.battery else vehicle.battery,
-            canSpeed = if (fake) FakeSignals.speed else vehicle.canSpeed,
-            gear = if (fake) FakeSignals.gear else vehicle.gear,
-            parkingOn = vehicle.parkingOn,
-            adasActive = adasActive,
+            adasActive = chrome.adasActive,
+            adasEnabled = prefs.adasEnabled,
+            adasViewMode = prefs.adasViewMode,
+            adasAudioAlert = prefs.adasAudioAlert,
+            adasCameraFeedMode = prefs.adasCameraFeedMode,
+            adasFrontQuadrant = prefs.adasFrontQuadrant,
+            adasCustomQuadOrder = prefs.adasCustomQuadOrder,
+            adasCustomQuadRotations = prefs.adasCustomQuadRotations,
+            adasCameraAngle = prefs.adasCameraAngle,
+            adasSurroundEnabled = prefs.adasSurroundEnabled,
+            turnSignalCamEnabled = prefs.turnSignalCamEnabled,
+            turnCameraDvrLayout = prefs.turnCameraDvrLayout,
+            turnSignalLeftCamIndex = prefs.turnSignalLeftCamIndex,
+            turnSignalLeftRotation = prefs.turnSignalLeftRotation,
+            turnSignalRightCamIndex = prefs.turnSignalRightCamIndex,
+            turnSignalRightRotation = prefs.turnSignalRightRotation,
+            replaceStock360Enabled = prefs.replaceStock360Enabled,
+            returnHomeAfterBootEnabled = prefs.returnHomeAfterBootEnabled,
+            startupNavigatorEnabled = ovl.startupNavigatorEnabled,
+            quickApps = prefs.quickApps,
+            canDrawOverlays = ovl.canDrawOverlays,
+            fallbackSideOverlay = ovl.sideOverlay,
+            fallbackFull360Open = ovl.full360Open,
+            fallbackFull360Angle = ovl.full360Angle,
+            isDefaultHome = chrome.isDefaultHome,
+            targetPane = chrome.targetPane,
+            activePaneSlot = chrome.activePaneSlot,
+            activePanePackage = chrome.activePanePackage,
+            activePaneLabel = resolveActivePaneLabel(chrome.activePanePackage, loc.tiles),
             mediaNow = mediaNow,
             address = if (fake) FakeSignals.address else loc.address,
             speedLimit = if (fake) FakeSignals.speedLimit else loc.speedLimit,
@@ -145,34 +327,216 @@ class HomeViewModel @Inject constructor(
             bubbleY = prefs.bubbleY,
             showMedia = prefs.showMedia,
             showCalendar = prefs.showCalendar,
-            columnTaken = columnTaken,
+            columnTaken = chrome.columnTaken,
             hasFineLocation = loc.hasFineLocation,
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
+        // Persistent automotive HOME launcher: keep UI state hot while backgrounded (e.g. during
+        // >5 s Cam 360 turns or Settings) so returning to Home NEVER flashes blank HomeUiState().
+        started = SharingStarted.Eagerly,
         initialValue = HomeUiState(),
+    )
+
+    private val notifSummaryFlow = combine(
+        notificationRepo.notifications,
+        notificationRepo.unreadCount,
+        notificationRepo.autoClearStatusBar,
+        notificationRepo.hasNotificationAccess,
+    ) { items, unread, autoClear, hasAccess ->
+        NotificationSnapshot(items, unread, autoClear, hasAccess)
+    }
+
+    /** Dedicated Activity Center StateFlow so 3s health / 1s REC / BLE TPMS updates never recompose HomeScreen. */
+    internal val activityCenter: StateFlow<ActivityCenterUiState> = combine(
+        _activityCenterOpen,
+        notifSummaryFlow,
+        screenToolsRepo.state,
+        _health,
+        tpmsRepo.state,
+    ) { open, notif, tools, health, tpms ->
+        ActivityCenterUiState(
+            open = open,
+            notifications = notif.items,
+            unreadCount = notif.unreadCount,
+            autoClearStatusBar = notif.autoClear,
+            hasNotificationAccess = notif.hasAccess,
+            screenTools = tools,
+            health = health,
+            tpms = tpms,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = ActivityCenterUiState(),
     )
 
     init {
         carSignals.start()
-        carProbe.start()
+        carProbe?.start()
         refreshTiles()
         startClockTicker()
+        observeSpeedSources()
+        viewModelScope.launch {
+            screenToolsRepo.toastMessages.collect { msg ->
+                _events.emit(HomeEvent.Toast(msg))
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            loadIviCameraMapOnce(appLog)
+        }
         viewModelScope.launch {
             _weather.value = weatherRepo.cachedWeather()
             restartWeatherLoop()
         }
     }
 
+    /**
+     * Owns GPS fallback collection + [SpeedHold] in the ViewModel so [CarStatusPane] has zero
+     * `produceState` / `LaunchedEffect` churn on every CAN speed update.
+     */
+    private fun observeSpeedSources() {
+        viewModelScope.launch {
+            combine(
+                _hasFineLocation,
+                rawVehicleFlow.map { it.canSpeed != null }.distinctUntilChanged(),
+            ) { fine, hasCan -> fine && !hasCan }
+                .distinctUntilChanged()
+                .collect { needGps ->
+                    gpsJob?.cancel()
+                    gpsJob = null
+                    if (needGps) {
+                        gpsJob = viewModelScope.launch {
+                            runtimeFactory.gpsSpeedFlow().collect { _gpsSpeed.value = it }
+                        }
+                    } else {
+                        _gpsSpeed.value = null
+                    }
+                }
+        }
+        viewModelScope.launch {
+            combine(
+                rawVehicleFlow.map { it.canSpeed }.distinctUntilChanged(),
+                _gpsSpeed,
+            ) { canSpeed, gps -> canSpeed to gps }
+                .collect { (canSpeed, gps) ->
+                    val now = SystemClock.elapsedRealtime()
+                    val held = speedHold.sample(canSpeed, gps, now)
+                    _displaySpeed.value = held
+                    speedExpiryJob?.cancel()
+                    if (canSpeed == null && gps == null && held != null) {
+                        speedExpiryJob = viewModelScope.launch {
+                            delay(SPEED_HOLD_MS + 50L)
+                            _displaySpeed.value = speedHold.display(SystemClock.elapsedRealtime())
+                        }
+                    }
+                }
+        }
+    }
+
     fun onForegroundStart() {
         media.start()
         address.start()
+        notificationRepo.refreshAccessState()
+        tpmsRepo.refreshAvailability()
+        if (_activityCenterOpen.value) {
+            startHealthPolling()
+        }
     }
 
     fun onForegroundStop() {
         media.stop()
         address.stop()
+        stopHealthPolling()
+        tpmsRepo.stopScan()
+    }
+
+    fun openActivityCenter() {
+        if (_activityCenterOpen.value) return
+        _activityCenterOpen.value = true
+        notificationRepo.refreshAccessState()
+        notificationRepo.markAllRead()
+        tpmsRepo.refreshAvailability()
+        startHealthPolling()
+    }
+
+    fun dismissActivityCenter() {
+        if (!_activityCenterOpen.value) return
+        _activityCenterOpen.value = false
+        stopHealthPolling()
+    }
+
+    fun toggleNotificationAutoClear() {
+        notificationRepo.setAutoClearStatusBar(!notificationRepo.autoClearStatusBar.value)
+    }
+
+    fun dismissNotification(key: String) {
+        notificationRepo.dismiss(key)
+    }
+
+    fun clearAllNotifications() {
+        notificationRepo.clearAll()
+    }
+
+    fun notificationPendingIntent(key: String): PendingIntent? =
+        notificationRepo.pendingIntentFor(key)
+
+    suspend fun loadNotificationIcon(packageName: String): ImageBitmap? =
+        notificationRepo.loadAppIcon(packageName)
+
+    fun toggleTpmsScan() {
+        if (tpmsRepo.state.value.scanning) {
+            tpmsRepo.stopScan()
+        } else {
+            tpmsRepo.startBoundedScan()
+        }
+    }
+
+    fun toggleTpmsMonitoring() {
+        tpmsRepo.setMonitoringEnabled(!tpmsRepo.state.value.monitoringEnabled)
+    }
+
+    fun onTpmsPermissionResult() {
+        tpmsRepo.refreshAvailability()
+        if (!tpmsRepo.state.value.scanning) {
+            tpmsRepo.startBoundedScan()
+        }
+    }
+
+    fun selectTpmsUnit(unit: TpmsPressureUnit) {
+        tpmsRepo.setUnit(unit)
+    }
+
+    fun bindTpmsSensor(position: WheelPosition, sensorId: String) {
+        if (tpmsRepo.bindSensor(position, sensorId)) {
+            _events.tryEmit(HomeEvent.Toast("Đã gán cảm biến $sensorId cho bánh ${position.code}"))
+        } else {
+            _events.tryEmit(HomeEvent.Toast("Mã cảm biến không hợp lệ"))
+        }
+    }
+
+    fun unbindTpmsWheel(position: WheelPosition) {
+        tpmsRepo.unbindWheel(position)
+    }
+
+    fun swapTpmsWheels(a: WheelPosition, b: WheelPosition) {
+        tpmsRepo.swapWheels(a, b)
+        _events.tryEmit(HomeEvent.Toast("Đã đổi vị trí bánh ${a.code} ↔ ${b.code}"))
+    }
+
+    private fun startHealthPolling() {
+        healthPollJob?.cancel()
+        healthPollJob = viewModelScope.launch {
+            while (isActive) {
+                _health.value = healthRepo.readSnapshot()
+                delay(HEALTH_POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun stopHealthPolling() {
+        healthPollJob?.cancel()
+        healthPollJob = null
     }
 
     fun onLocationPermissionsChanged(coarse: Boolean, fine: Boolean) {
@@ -189,6 +553,66 @@ class HomeViewModel @Inject constructor(
 
     fun onColumnTakenChanged(taken: Boolean) {
         _columnTaken.value = taken
+    }
+
+    fun selectTargetPane(mode: PaneLaunchMode) {
+        targetPaneTouched = true
+        _targetPane.value = mode
+        viewModelScope.launch { carPrefs.setTargetPane(mode) }
+    }
+
+    fun resolveFloatingSlot(fallbackSlot: PaneSlot = PaneSlot.LEFT): PaneSlot =
+        resolveFloatingLaunchSlot(
+            activeSlot = if (paneUp) activePaneSlot else null,
+            targetMode = _targetPane.value,
+            fallbackSlot = fallbackSlot,
+        )
+
+    fun onDefaultHomeChanged(defaultHome: Boolean) {
+        _isDefaultHome.value = defaultHome
+    }
+
+    fun onActivePaneChanged(slot: PaneSlot?, component: ComponentName?, persist: Boolean = true) {
+        val extraFullscreen = prefsFlow.value.quickApps.extraFullscreenPackages()
+        val blockedFromPane = component != null && isAutoRestoreBlockedPackage(component.packageName, extraFullscreen)
+        val effectiveSlot = if (blockedFromPane) null else slot
+        val effectiveComponent = if (blockedFromPane) null else component
+        val current = FloatingPaneState(
+            activeSlot = activePaneSlot,
+            activePackage = activePaneComponent?.packageName,
+            columnTaken = _columnTaken.value,
+            targetMode = _targetPane.value,
+        )
+        val next = if (effectiveSlot != null && effectiveComponent != null) {
+            current.afterFloatingLaunch(effectiveSlot, effectiveComponent.packageName)
+        } else {
+            current.afterFullScreenTransition()
+        }
+        activePaneSlot = next.activeSlot
+        activePaneComponent = if (next.isActive) effectiveComponent else null
+        paneUp = next.isActive
+        _columnTaken.value = next.columnTaken
+        if (_targetPane.value != next.targetMode) {
+            targetPaneTouched = true
+            _targetPane.value = next.targetMode
+        }
+        if (effectiveSlot == PaneSlot.LEFT && effectiveComponent != null) {
+            leftPaneComponent = effectiveComponent
+            if (rightPaneComponent == effectiveComponent) rightPaneComponent = null
+        } else if (effectiveSlot == PaneSlot.RIGHT && effectiveComponent != null) {
+            rightPaneComponent = effectiveComponent
+            if (leftPaneComponent == effectiveComponent) leftPaneComponent = null
+        }
+        _activePane.value = next.activeSlot to next.activePackage
+        if (persist) {
+            viewModelScope.launch {
+                carPrefs.setActivePane(
+                    slot = next.activeSlot,
+                    flattenedComponent = if (next.isActive) effectiveComponent?.flattenToString() else null,
+                    syncedTargetPane = if (next.isActive) next.targetMode else null,
+                )
+            }
+        }
     }
 
     fun refreshTiles() {
@@ -226,6 +650,251 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { carPrefs.setShowBubble(next) }
     }
 
+    fun setAdasEnabled(enabled: Boolean) {
+        DetectGate.enabled = enabled
+        viewModelScope.launch { carPrefs.setAdasEnabled(enabled) }
+    }
+
+    fun setAdasViewMode(mode: AdasViewMode) {
+        viewModelScope.launch { carPrefs.setAdasViewMode(mode) }
+    }
+
+    fun toggleAdasAudio() {
+        val next = !prefsFlow.value.adasAudioAlert
+        viewModelScope.launch { carPrefs.setAdasAudioAlert(next) }
+    }
+
+    fun setAdasCameraFeedMode(mode: CameraFeedMode) {
+        val cur = prefsFlow.value
+        CameraPreviewBridge.updateUserConfig(
+            feedMode = mode,
+            frontQuadrantOverride = cur.adasFrontQuadrant,
+            viewAngle = cur.adasCameraAngle,
+            surroundEnabled = cur.adasSurroundEnabled,
+            customQuadOrder = cur.adasCustomQuadOrder,
+        )
+        viewModelScope.launch { carPrefs.setAdasCameraFeedMode(mode) }
+    }
+
+    fun setAdasFrontQuadrant(quadrant: CameraQuadrant?) {
+        val cur = prefsFlow.value
+        CameraPreviewBridge.updateUserConfig(
+            feedMode = cur.adasCameraFeedMode,
+            frontQuadrantOverride = quadrant,
+            viewAngle = cur.adasCameraAngle,
+            surroundEnabled = cur.adasSurroundEnabled,
+            customQuadOrder = null,
+        )
+        viewModelScope.launch {
+            carPrefs.setAdasCustomQuadOrder(null)
+            carPrefs.setAdasFrontQuadrant(quadrant)
+        }
+    }
+
+    fun setQuadAngleQuadrant(angle: CameraViewAngle, quadrant: CameraQuadrant) {
+        val cur = prefsFlow.value
+        val currentEffective = CameraPreviewBridge.quadConfig.effectiveQuadOrder()
+        val updated = remapQuadOrderSlot(currentEffective, angle, quadrant)
+        CameraPreviewBridge.updateUserConfig(
+            feedMode = cur.adasCameraFeedMode,
+            frontQuadrantOverride = null,
+            viewAngle = cur.adasCameraAngle,
+            surroundEnabled = cur.adasSurroundEnabled,
+            customQuadOrder = updated,
+            customQuadRotations = cur.adasCustomQuadRotations,
+        )
+        viewModelScope.launch { carPrefs.setAdasCustomQuadOrder(updated) }
+    }
+
+    fun cycleQuadAngleRotation(angle: CameraViewAngle) {
+        val slot = quadSlotForAngle(angle) ?: return
+        val cur = prefsFlow.value
+        val currentRots = CameraPreviewBridge.quadConfig.effectiveQuadRotations()
+        val nextDeg = cycleQuadRotation(currentRots[slot])
+        val updated = remapQuadRotationSlot(currentRots, angle, nextDeg)
+        CameraPreviewBridge.updateUserConfig(
+            feedMode = cur.adasCameraFeedMode,
+            frontQuadrantOverride = cur.adasFrontQuadrant,
+            viewAngle = cur.adasCameraAngle,
+            surroundEnabled = cur.adasSurroundEnabled,
+            customQuadOrder = cur.adasCustomQuadOrder,
+            customQuadRotations = updated,
+        )
+        viewModelScope.launch { carPrefs.setAdasCustomQuadRotations(updated) }
+    }
+
+    /** Rotates one view angle CCW (−90°) — AR camera ⟲ button. */
+    fun cycleQuadAngleRotationCCW(angle: CameraViewAngle) {
+        val slot = quadSlotForAngle(angle) ?: return
+        val cur = prefsFlow.value
+        val currentRots = CameraPreviewBridge.quadConfig.effectiveQuadRotations()
+        // CCW = subtract 90°, normalised; cycleQuadRotation goes CW so apply it three times.
+        val nextDeg = normalizeQuadRotation(currentRots[slot] - 90)
+        val updated = remapQuadRotationSlot(currentRots, angle, nextDeg)
+        CameraPreviewBridge.updateUserConfig(
+            feedMode = cur.adasCameraFeedMode,
+            frontQuadrantOverride = cur.adasFrontQuadrant,
+            viewAngle = cur.adasCameraAngle,
+            surroundEnabled = cur.adasSurroundEnabled,
+            customQuadOrder = cur.adasCustomQuadOrder,
+            customQuadRotations = updated,
+        )
+        viewModelScope.launch { carPrefs.setAdasCustomQuadRotations(updated) }
+    }
+
+    fun resetQuadCameraOrder() {
+        val cur = prefsFlow.value
+        CameraPreviewBridge.updateUserConfig(
+            feedMode = cur.adasCameraFeedMode,
+            frontQuadrantOverride = null,
+            viewAngle = cur.adasCameraAngle,
+            surroundEnabled = cur.adasSurroundEnabled,
+            customQuadOrder = null,
+            customQuadRotations = null,
+        )
+        viewModelScope.launch {
+            carPrefs.setAdasCustomQuadOrder(null)
+            carPrefs.setAdasCustomQuadRotations(null)
+        }
+    }
+
+    fun setAdasCameraAngle(angle: CameraViewAngle) {
+        val cur = prefsFlow.value
+        CameraPreviewBridge.updateUserConfig(
+            feedMode = cur.adasCameraFeedMode,
+            frontQuadrantOverride = cur.adasFrontQuadrant,
+            viewAngle = angle,
+            surroundEnabled = cur.adasSurroundEnabled,
+            customQuadOrder = cur.adasCustomQuadOrder,
+        )
+        viewModelScope.launch { carPrefs.setAdasCameraAngle(angle) }
+    }
+
+    fun toggleAdasSurround() {
+        val cur = prefsFlow.value
+        val next = !cur.adasSurroundEnabled
+        CameraPreviewBridge.updateUserConfig(
+            feedMode = cur.adasCameraFeedMode,
+            frontQuadrantOverride = cur.adasFrontQuadrant,
+            viewAngle = cur.adasCameraAngle,
+            surroundEnabled = next,
+            customQuadOrder = cur.adasCustomQuadOrder,
+        )
+        viewModelScope.launch { carPrefs.setAdasSurroundEnabled(next) }
+    }
+
+    fun toggleTurnSignalCam() {
+        val next = !prefsFlow.value.turnSignalCamEnabled
+        viewModelScope.launch { carPrefs.setTurnSignalCamEnabled(next) }
+    }
+
+    internal fun confirmTurnCameraLayout(trial: TurnCameraTrial) {
+        if (!isParkedForTurnCamera()) return
+        viewModelScope.launch {
+            carPrefs.confirmTurnCameraLayout(trial.dvrLayout) {
+                isParkedForTurnCamera() && !CameraPreviewBridge.fullScreen360Open &&
+                    CameraPreviewBridge.turnCameraTrial.value === trial
+            }
+        }
+    }
+
+    fun saveTurnSignalCamOverride(isLeft: Boolean, camIndex: Int, rotation: Int) {
+        val cur = prefsFlow.value
+        val c = CameraPreviewBridge.quadConfig
+        CameraPreviewBridge.updateUserConfig(
+            feedMode = cur.adasCameraFeedMode,
+            frontQuadrantOverride = cur.adasFrontQuadrant,
+            viewAngle = cur.adasCameraAngle,
+            surroundEnabled = cur.adasSurroundEnabled,
+            customQuadOrder = cur.adasCustomQuadOrder,
+            customQuadRotations = cur.adasCustomQuadRotations,
+            turnSignalLeftCamIndex = if (isLeft) camIndex else c.turnSignalLeftCamIndex,
+            turnSignalLeftRotation = if (isLeft) rotation else c.turnSignalLeftRotation,
+            turnSignalRightCamIndex = if (!isLeft) camIndex else c.turnSignalRightCamIndex,
+            turnSignalRightRotation = if (!isLeft) rotation else c.turnSignalRightRotation,
+        )
+        viewModelScope.launch { carPrefs.setTurnSignalCamOverride(isLeft, camIndex, rotation) }
+    }
+
+    fun resetTurnSignalCamOverrides() {
+        val cur = prefsFlow.value
+        CameraPreviewBridge.updateUserConfig(
+            feedMode = cur.adasCameraFeedMode,
+            frontQuadrantOverride = cur.adasFrontQuadrant,
+            viewAngle = cur.adasCameraAngle,
+            surroundEnabled = cur.adasSurroundEnabled,
+            customQuadOrder = cur.adasCustomQuadOrder,
+            customQuadRotations = cur.adasCustomQuadRotations,
+            turnSignalLeftCamIndex = null,
+            turnSignalLeftRotation = null,
+            turnSignalRightCamIndex = null,
+            turnSignalRightRotation = null,
+        )
+        viewModelScope.launch { carPrefs.resetTurnSignalCamOverrides() }
+    }
+
+    fun toggleReplaceStock360() {
+        val next = !prefsFlow.value.replaceStock360Enabled
+        viewModelScope.launch { carPrefs.setReplaceStock360Enabled(next) }
+    }
+
+    fun toggleReturnHomeAfterBoot() {
+        val next = !prefsFlow.value.returnHomeAfterBootEnabled
+        BootHomeGuard.setEnabled(next)
+        viewModelScope.launch { carPrefs.setReturnHomeAfterBootEnabled(next) }
+    }
+
+    fun onStartupNavigatorChanged(enabled: Boolean) {
+        if (_overlayFallback.value.startupNavigatorEnabled != enabled) {
+            _overlayFallback.value = _overlayFallback.value.copy(startupNavigatorEnabled = enabled)
+        }
+    }
+
+    fun setQuickSlotPackage(slot: QuickLaunchSlot, packageName: String?) {
+        viewModelScope.launch { carPrefs.setQuickSlotPackage(slot, packageName) }
+    }
+
+    fun toggleQuickSlotFullscreen(slot: QuickLaunchSlot) {
+        val next = !prefsFlow.value.quickApps.isFullscreen(slot)
+        viewModelScope.launch { carPrefs.setQuickSlotFullscreen(slot, next) }
+    }
+
+    fun resetQuickApps() {
+        viewModelScope.launch {
+            carPrefs.resetQuickApps()
+            _events.emit(HomeEvent.Toast("Đã khôi phục phím tắt mặc định"))
+        }
+    }
+
+    fun onOverlayPermissionChanged(canDraw: Boolean) {
+        if (_overlayFallback.value.canDrawOverlays != canDraw) {
+            _overlayFallback.value = _overlayFallback.value.copy(canDrawOverlays = canDraw)
+        }
+    }
+
+    fun setFallbackOverlayState(
+        sideOverlay: SideCamOverlay,
+        full360Open: Boolean,
+        full360Angle: CameraViewAngle,
+    ) {
+        val cur = _overlayFallback.value
+        if (cur.sideOverlay == sideOverlay && cur.full360Open == full360Open && cur.full360Angle == full360Angle) {
+            return
+        }
+        _overlayFallback.value = cur.copy(
+            sideOverlay = sideOverlay,
+            full360Open = full360Open,
+            full360Angle = full360Angle,
+        )
+    }
+
+    fun reconnectUsbCan(forcePermissionPrompt: Boolean) {
+        carSignals.reconnectUsbCan(forcePermissionPrompt)
+        if (forcePermissionPrompt) {
+            _events.tryEmit(HomeEvent.Toast("Đang quét & kết nối lại USB CAN…"))
+        }
+    }
+
     fun moveBubble(x: Float, y: Float) {
         viewModelScope.launch { carPrefs.setBubblePosition(x, y) }
     }
@@ -244,40 +913,84 @@ class HomeViewModel @Inject constructor(
 
     suspend fun decodeModelBitmap(file: File): Bitmap? = carPrefs.decodeModelBitmap(file)
 
-    fun rememberPaneApp(component: ComponentName) {
-        viewModelScope.launch { carPrefs.setPaneApp(component.flattenToString()) }
-    }
-
+    /**
+     * Restores persisted pane preferences and, when [freeformAvailable] (default HOME), re-opens
+     * the last active floating pane after ~500 ms with a 15 s crash-loop guard and package check.
+     */
     fun restorePaneApp(freeformAvailable: Boolean) {
-        if (!freeformAvailable) return
+        if (paneRestoreAttempted) return
+        paneRestoreAttempted = true
         viewModelScope.launch {
-            val flattened = carPrefs.getPaneApp() ?: return@launch
+            val saved = carPrefs.getPersistedPane()
+            val extraFullscreen = prefsFlow.value.quickApps.extraFullscreenPackages()
+            if (!targetPaneTouched) {
+                _targetPane.value = resolveRestoredTargetPane(
+                    savedTarget = saved.targetPane,
+                    savedActiveSlot = saved.activeSlot,
+                    savedActiveApp = saved.activeApp,
+                )
+            }
+            saved.leftApp
+                ?.let(ComponentName::unflattenFromString)
+                ?.takeUnless { isAutoRestoreBlockedPackage(it.packageName, extraFullscreen) }
+                ?.let { leftPaneComponent = it }
+            saved.rightApp
+                ?.let(ComponentName::unflattenFromString)
+                ?.takeUnless { isAutoRestoreBlockedPackage(it.packageName, extraFullscreen) }
+                ?.let { rightPaneComponent = it }
+            if (!freeformAvailable || paneUp) return@launch
+            val flattened = saved.activeApp ?: return@launch
             val component = ComponentName.unflattenFromString(flattened) ?: return@launch
-            if (!appGrid.isLaunchable(component.packageName)) {
-                carPrefs.setPaneApp(null)
+            if (isAutoRestoreBlockedPackage(component.packageName, extraFullscreen)) {
+                appLog.writeProbe("restore pane skipped reason=always-fullscreen pkg=${component.packageName}")
+                carPrefs.setActivePane(null, null)
                 return@launch
             }
-            _events.emit(HomeEvent.LaunchPane(component, "widget"))
+            val slot = saved.activeSlot ?: PaneSlot.RIGHT
+            if (!appGrid.isLaunchable(component.packageName)) {
+                appLog.writeProbe("restore pane skipped reason=uninstalled pkg=${component.packageName}")
+                carPrefs.setActivePane(null, null)
+                return@launch
+            }
+            val nowMs = System.currentTimeMillis()
+            if (!shouldAttemptPaneRestore(saved.lastRestoreAttemptMs, saved.lastRestoreSuccessMs, nowMs)) {
+                appLog.writeProbe("restore pane skipped reason=crash-loop-guard pkg=${component.packageName}")
+                carPrefs.setActivePane(null, null)
+                return@launch
+            }
+            delay(PANE_RESTORE_DELAY_MS)
+            if (paneUp) return@launch
+            _pendingPaneRestore.value = component to slot
         }
+    }
+
+    internal fun takePendingPaneRestore(): Pair<ComponentName, PaneSlot>? {
+        val request = _pendingPaneRestore.getAndUpdate { null } ?: return null
+        if (paneUp) return null
+        viewModelScope.launch {
+            carPrefs.recordPaneRestoreAttempt(System.currentTimeMillis())
+            appLog.writeProbe("restore pane launching pkg=${request.first.packageName} slot=${request.second}")
+            delay(PANE_RESTORE_CONFIRM_MS)
+            carPrefs.recordPaneRestoreSuccess(System.currentTimeMillis())
+        }
+        return request
     }
 
     fun open360() {
-        val component = appGrid.find360Component()
-        if (component == null) {
-            viewModelScope.launch {
-                carPrefs.setShowBubble(false)
-                _events.emit(HomeEvent.Toast("Chưa cài camera 360"))
-            }
-            return
-        }
-        _events.tryEmit(HomeEvent.LaunchPane(component, "rail"))
+        _events.tryEmit(HomeEvent.Open360FullScreen)
     }
 
+    /**
+     * Minute-aligned clock ticker: wakes at the next minute boundary (~60× fewer wakeups than a
+     * 1 s loop) and caches [MonthCard] + lunar labels once per day.
+     */
     private fun startClockTicker() {
         viewModelScope.launch {
             while (isActive) {
-                _clock.value = currentClock()
-                delay(1_000L)
+                _clock.value = currentClock(cachedMonth = _clock.value.month)
+                val remainder = System.currentTimeMillis() % 60_000L
+                val sleepMs = (60_000L - remainder + 50L).coerceIn(1_000L, 60_050L)
+                delay(sleepMs)
             }
         }
     }
@@ -305,19 +1018,24 @@ class HomeViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        stopHealthPolling()
+        tpmsRepo.close()
+        gpsJob?.cancel()
+        speedExpiryJob?.cancel()
         address.close()
-        media.stop()
-        carProbe.stop()
+        media.close()
+        carProbe?.stop()
         carSignals.stop()
         super.onCleared()
     }
 
-    private data class VehicleSnapshot(
-        val climate: ClimateState,
-        val battery: Int?,
-        val canSpeed: Int?,
-        val gear: String?,
-        val parkingOn: Boolean?,
+    private data class ChromeSnapshot(
+        val columnTaken: Boolean,
+        val adasActive: Boolean,
+        val targetPane: PaneLaunchMode,
+        val isDefaultHome: Boolean,
+        val activePaneSlot: PaneSlot?,
+        val activePanePackage: String?,
     )
 
     private data class LocationSnapshot(
@@ -328,10 +1046,26 @@ class HomeViewModel @Inject constructor(
         val hasFineLocation: Boolean,
     )
 
+    private data class NotificationSnapshot(
+        val items: List<ActivityNotification>,
+        val unreadCount: Int,
+        val autoClear: Boolean,
+        val hasAccess: Boolean,
+    )
+
+    private data class OverlayFallbackSnapshot(
+        val canDrawOverlays: Boolean = true,
+        val sideOverlay: SideCamOverlay = SideCamOverlay.NONE,
+        val full360Open: Boolean = false,
+        val full360Angle: CameraViewAngle = CameraViewAngle.FRONT,
+        val startupNavigatorEnabled: Boolean = false,
+    )
+
     /** Emulator-only stand-in for the CAN bus, compiled in with `-PfakeSignals=true`. */
     private object FakeSignals {
         val climate = ClimateState(acOn = true, fanLevel = 3, airFlow = 2, leftTemp = "22", rightTemp = "24")
         const val battery = 73
+        const val rangeKm = 171
         const val speed = BuildConfig.FAKE_SPEED
         const val gear = "D"
         const val address = "495 Nguyễn Khang, Phường Quan Hoa, Quận Cầu Giấy, Thành Phố Hà Nội"
@@ -345,5 +1079,46 @@ class HomeViewModel @Inject constructor(
     private companion object {
         const val REFRESH_MS = 15 * 60 * 1000L
         const val RETRY_MS = 20 * 1000L
+        const val PANE_RESTORE_DELAY_MS = 500L
+        const val PANE_RESTORE_CONFIRM_MS = 3_000L
     }
+}
+
+/**
+ * Pure telemetry merger combining AutoCan/Settings/MCU fallback [base] with a live VF3 USB-CAN
+ * [usb] frame. When [usb] is `null` (USB detached or stale), cleanly yields back to [base] so
+ * Settings.System gear/battery and GPS speed fallback resume immediately.
+ */
+internal fun mergeVehicleWithUsb(base: TelemetryState, usb: Vf3CanFrame?): TelemetryState {
+    if (usb == null) return base
+    // USB CAN is the authoritative climate source on VF3: when the blower is switched OFF
+    // (`usb.fanLevel == null`), do NOT resurrect a stale `base.climate.fanLevel` via mergeWith().
+    val liveClimate = ClimateState(
+        acOn = usb.acOn,
+        leftTemp = base.climate.leftTemp,
+        rightTemp = base.climate.rightTemp,
+        fanLevel = usb.fanLevel,
+        airFlow = usb.climateFlow,
+    )
+    return TelemetryState(
+        climate = liveClimate,
+        battery = usb.batteryPercent ?: base.battery,
+        rangeKm = usb.rangeKm,
+        canSpeed = usb.speedKmh,
+        gear = usb.gear ?: base.gear,
+        parkingOn = usb.parkingBrake,
+        doorMask = usb.doorMask,
+        doorOpen = usb.doorOpen,
+        trunkOpen = usb.trunkOpen,
+        seatbeltWarn = usb.seatbeltWarn,
+        turnLeft = usb.turnLeft,
+        turnRight = usb.turnRight,
+        hazard = usb.hazard,
+        highBeam = usb.highBeam,
+        lowBeam = usb.lowBeam,
+        fogLight = usb.fogLight,
+        readyOn = usb.ready,
+        ecoOn = usb.eco,
+        usbCanLive = true,
+    )
 }

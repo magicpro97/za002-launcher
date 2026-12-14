@@ -20,6 +20,41 @@ const val YELLOW_S = 2.5f
 const val ORANGE_S = 1.5f
 const val RED_S = 1f
 
+/**
+ * Maximum fraction of frame area a valid detection may occupy.
+ * Full-frame artifacts from SSD when input is corrupted or threshold is too low will exceed this.
+ */
+internal const val MAX_BOX_AREA_FRAC = 0.55f
+
+/**
+ * Edge tolerance: a box hugging 3+ frame edges within this fraction is a full-frame artifact.
+ * SSD anchors never produce legitimate objects touching all four walls simultaneously.
+ */
+internal const val BOX_EDGE_FRAC = 0.02f
+
+/**
+ * Returns true when this Warning is a geometrically plausible detection.
+ * Rejects: (1) box area > [MAX_BOX_AREA_FRAC] of frame, (2) box hugging 3+ edges within
+ * [BOX_EDGE_FRAC], (3) box smaller than [MIN_OBJECT_PX] in either dimension.
+ *
+ * Apply after NMS and before the tracker to prevent ghost RED tracks from full-frame artifacts.
+ * Root cause: `NEAR_THRESHOLD = 0.32f` (FrameDetector.kt:22) lets spurious detections through;
+ * this filter is the shared guard used by both FrameDetector and overlay renderers.
+ */
+internal fun Warning.isValidBox(frameW: Float, frameH: Float): Boolean {
+    if (right - left < MIN_OBJECT_PX || bottom - top < MIN_OBJECT_PX) return false
+    val frac = ((right - left) * (bottom - top)) / (frameW * frameH)
+    if (frac > MAX_BOX_AREA_FRAC) return false
+    val ex = frameW * BOX_EDGE_FRAC
+    val ey = frameH * BOX_EDGE_FRAC
+    var edgeHits = 0
+    if (left < ex) edgeHits++
+    if (top < ey) edgeHits++
+    if (right > frameW - ex) edgeHits++
+    if (bottom > frameH - ey) edgeHits++
+    return edgeHits < 3
+}
+
 /** Pinhole depth: `distance = f * real_height / box_height_px`. Infinity when the box is empty. */
 fun distanceMeters(
     boxHeightPx: Float,

@@ -39,9 +39,34 @@ class LaneTest {
     }
 
     @Test
-    fun stripesOnlyAboveTheBottomBandAreIgnored() {
-        // Paint in the top half only: the scanned band is 40% of 144 px, so rows 0..80 never count.
-        assertNull(findLane(frame(left = 100, right = 214, toY = 80), w, h))
+    fun stripesOnlyAboveTheBottomBandOrOnTheBumperAreIgnored() {
+        assertEquals(20, LANE_MIN_CONTRAST)
+        assertEquals(2, LANE_SCAN_STEP)
+        assertEquals(5, LANE_MIN_ROWS)
+        // Paint above Y = 0.55 (rows 0..76 on h=144) never counts.
+        assertNull(findLane(frame(left = 100, right = 214, fromY = 0, toY = 76), w, h))
+        // Paint only on the bottom 16% VF3 hood/bumper band (Y > 0.84, rows 123..143 on h=144) is ignored.
+        assertNull(findLane(frame(left = 100, right = 214, fromY = 123, toY = 143), w, h))
+        assertNull(findLane(frame(left = 100, right = 214, fromY = 134, toY = 143), w, h))
+    }
+
+    @Test
+    fun glareCrossedXLinesInsideRoadBandAreRejected() {
+        val gray = IntArray(w * h) { 40 }
+        val topY = (h * LANE_SCAN_TOP_FRACTION).toInt()
+        val botY = (h * LANE_SCAN_BOTTOM_FRACTION).toInt()
+        // Construct two bright glare streaks that meet/cross at topY (gap = 2 px < 0.04 * 320).
+        for (y in topY..botY) {
+            val t = (y - topY).toFloat() / (botY - topY).coerceAtLeast(1)
+            val crossLx = (159 - (t * 80f)).toInt().coerceIn(20, 159)
+            val crossRx = (161 + (t * 80f)).toInt().coerceIn(160, w - 21)
+            for (dx in 0 until 4) {
+                gray[y * w + crossLx + dx] = 230
+                gray[y * w + crossRx + dx] = 230
+            }
+        }
+        // At topY, left=159 and right=161 -> gap is only 2 px (< 0.04 * 320 = 12.8 px) -> rejected!
+        assertNull(findLane(gray, w, h))
     }
 
     @Test
@@ -59,7 +84,7 @@ class LaneTest {
 
     @Test
     fun offsetColoursFollowTheLadder() {
-        fun fit(offset: Float) = LaneFit(0f, 0f, 0f, w.toFloat(), 86f, 143f, offset, 10)
+        fun fit(offset: Float) = LaneFit(0f, 0f, 0f, w.toFloat(), 86f, 132f, offset, 10)
         assertEquals(LaneLevel.GREEN, fit(0.1f).level)
         assertEquals(LaneLevel.GREEN, fit(-0.15f).level)
         assertEquals(LaneLevel.YELLOW, fit(0.3f).level)
@@ -67,16 +92,29 @@ class LaneTest {
     }
 
     @Test
-    fun aLaneIsShownOnlyAfterThreeAgreeingFrames() {
+    fun stabilizerLocksInTwoFramesAndSurvivesTwoDashedLineMisses() {
         val stabilizer = LaneStabilizer()
-        fun fit(offset: Float) = LaneFit(0f, 0f, 0f, w.toFloat(), 86f, 143f, offset, 10)
+        fun fit(offset: Float) = LaneFit(0f, 0f, 0f, w.toFloat(), 86f, 132f, offset, 10)
         assertNull(stabilizer.update(fit(0.1f)))
-        assertNull(stabilizer.update(fit(0.12f)))
+        val locked = stabilizer.update(fit(0.12f))
+        assertNotNull("need=2 should lock on second agreeing frame", locked)
+
+        // Dashed-line gaps: up to 2 consecutive missed frames keep the locked lane alive.
+        assertNotNull("miss 1 holds locked lane", stabilizer.update(null))
+        assertNotNull("miss 2 holds locked lane", stabilizer.update(null))
+        // A fresh hit recovers immediately without dropping out.
+        assertNotNull("resumed dashed paint stays locked", stabilizer.update(fit(0.11f)))
+
+        // 3 consecutive misses exceed graceMisses=2 and clear the lane cleanly.
+        assertNotNull(stabilizer.update(null))
+        assertNotNull(stabilizer.update(null))
+        assertNull("miss 3 drops lane", stabilizer.update(null))
+
+        // After drop, requires 2 agreeing frames again.
+        assertNull(stabilizer.update(fit(0.1f)))
         assertNotNull(stabilizer.update(fit(0.11f)))
-        // A jump resets the window: the lane disappears instead of lagging behind a turn.
-        assertNull(stabilizer.update(fit(0.4f)))
-        // Losing the fit drops it at once, and the window restarts from scratch.
-        assertNull(stabilizer.update(null))
-        assertNull(stabilizer.update(fit(0.1f)))
+
+        // A large jump resets the window immediately.
+        assertNull(stabilizer.update(fit(0.5f)))
     }
 }

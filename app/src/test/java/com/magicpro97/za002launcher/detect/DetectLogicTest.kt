@@ -12,11 +12,13 @@ class DetectLogicTest {
     @Test
     fun cocoHeadIndicesFoldIntoFourClasses() {
         assertEquals(ObjectClass.PEDESTRIAN, ObjectClass.COCO_INDEX[0]) // person
-        assertEquals(ObjectClass.CAR, ObjectClass.COCO_INDEX[2]) // car
+        assertEquals(ObjectClass.MOTORCYCLE, ObjectClass.COCO_INDEX[1]) // bicycle -> two-wheeler
+        assertEquals(ObjectClass.CAR, ObjectClass.COCO_INDEX[2])        // car
         assertEquals(ObjectClass.MOTORCYCLE, ObjectClass.COCO_INDEX[3]) // motorcycle
-        assertEquals(ObjectClass.TRUCK, ObjectClass.COCO_INDEX[7]) // truck
-        // Everything else in the 90-class head is noise for this pane (bicycle and bus included).
-        val used = setOf(0, 2, 3, 7)
+        assertEquals(ObjectClass.TRUCK, ObjectClass.COCO_INDEX[5])      // bus -> heavy vehicle
+        assertEquals(ObjectClass.TRUCK, ObjectClass.COCO_INDEX[7])      // truck
+        // Everything outside the 6 COCO road-user classes is dropped.
+        val used = setOf(0, 1, 2, 3, 5, 7)
         for (index in 0..89) {
             if (index !in used) assertTrue("index $index must be dropped", index !in ObjectClass.COCO_INDEX)
         }

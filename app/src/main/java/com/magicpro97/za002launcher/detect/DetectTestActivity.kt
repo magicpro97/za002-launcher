@@ -36,7 +36,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.magicpro97.za002launcher.AppLog
+import com.magicpro97.za002launcher.data.writePersistedAdasEnabled
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -60,7 +63,8 @@ class DetectTestActivity : ComponentActivity() {
             // The projection grant is only usable inside this process; the standing choice is the
             // pref, so a later resume can restart without another Allow dialog.
             DetectGate.consent = data
-            DetectGate.setEnabled(this, true)
+            DetectGate.enabled = true
+            lifecycleScope.launch { applicationContext.writePersistedAdasEnabled(true) }
             log("cap consent granted trigger=test")
             ContextCompat.startForegroundService(
                 this,
@@ -106,7 +110,8 @@ class DetectTestActivity : ComponentActivity() {
                         if (capture != null) consent.launch(capture) else log("cap no MediaProjectionManager")
                     },
                     onStop = {
-                        DetectGate.setEnabled(this, false)
+                        DetectGate.enabled = false
+                        lifecycleScope.launch { applicationContext.writePersistedAdasEnabled(false) }
                         startService(
                             Intent(this, ScreenCaptureService::class.java)
                                 .setAction(ScreenCaptureService.ACTION_STOP)
@@ -134,7 +139,7 @@ class DetectTestActivity : ComponentActivity() {
      */
     private fun runProof(paths: List<String>, speedKmh: Float?, dtMs: Long, laneFrames: Int) {
         Thread {
-            val detector = FrameDetector(this)
+            val detector = FrameDetector(applicationContext)
             val tracker = Tracker()
             val lanes = LaneStabilizer()
             var last: Bitmap? = null
@@ -152,6 +157,8 @@ class DetectTestActivity : ComponentActivity() {
                     val hits = detector.detect(bitmap, crop)
                     scene = tracker.update(hits, nowMs = i * dtMs, frameWidth = bitmap.width.toFloat())
                     detectMs = SystemClock.elapsedRealtime() - started
+                    val prev = last
+                    if (prev != null && prev !== bitmap && !prev.isRecycled) prev.recycle()
                     last = bitmap
                     log(
                         "proof path=$path speed=${speedKmh?.toInt() ?: "none"} band=${crop.distanceM.toInt()} " +

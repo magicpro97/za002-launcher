@@ -589,13 +589,14 @@ internal fun selectCarProps(dump: String?): List<String> = dump.orEmpty().lineSe
  * job. Move the dumps to a worker queue if a ROM ever notifies per key on thousands of keys.
  */
 class CarProbe(
-    private val context: Context,
+    context: Context,
     private val appLog: AppLog,
     private val carSignals: CarSignals,
 ) {
 
-    private val thread = HandlerThread("carprobe").apply { start() }
-    private val handler = Handler(thread.looper)
+    private val appContext = context.applicationContext
+    private var thread: HandlerThread? = null
+    private var handler: Handler? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Last dump per namespace, so only changed values are written. */
@@ -638,24 +639,11 @@ class CarProbe(
                 lastPushCount = pushCount
                 log(canLayerLine("push", "ok"))
             }
-            handler.postDelayed(this, TICK_MS)
+            handler?.postDelayed(this, TICK_MS)
         }
     }
 
-    private val observer = object : ContentObserver(handler) {
-        override fun onChange(selfChange: Boolean, uri: Uri?) {
-            // One bad read must not kill the probe thread; the reason lands in the log instead.
-            runCatching {
-                ensureChunk()
-                val changed = uri?.lastPathSegment?.takeIf { it in PROBE_NAMESPACES }
-                if (changed == null) {
-                    PROBE_NAMESPACES.forEach { writeDelta(it) }
-                } else {
-                    writeDelta(changed)
-                }
-            }.onFailure { log("observer failed ${it.javaClass.simpleName}: ${it.message}") }
-        }
-    }
+    private var observer: ContentObserver? = null
 
     private val dataCallback = object : ICustomDataCallBack.Stub() {
         override fun CallBackDatatEventByte(value: ByteArray?) {
@@ -696,8 +684,8 @@ class CarProbe(
                 }
                 // The AIDL this build holds is a copy; the unit's own proxy is read here so a getter
                 // this file never declared still gets called and logged.
-                handler.post {
-                    inspectBinder(context, b, DATA_IFACE, remote, ::log) { key, value ->
+                handler?.post {
+                    inspectBinder(appContext, b, DATA_IFACE, remote, ::log) { key, value ->
                         carSignals.absorbCan(key, value, RANK_POLL)
                     }
                 }
@@ -717,32 +705,52 @@ class CarProbe(
      * (`Settings$System.putInt`, e.g. RaiseChery5XDomesticDataDecoder writing `car_speed_value`),
      * so one observer reports every change without polling and the value is readable by any app.
      */
-    private val carObserver = object : ContentObserver(handler) {
-        override fun onChange(selfChange: Boolean, uri: Uri?) {
-            val key = uri?.lastPathSegment ?: return
-            val value = runCatching { Settings.System.getString(context.contentResolver, key) }.getOrNull()
-            log("can sys $key=${value ?: "unset"}")
-        }
-    }
+    private var carObserver: ContentObserver? = null
 
     fun start() {
         if (started) return
         started = true
-        handler.post {
+        val probeThread = HandlerThread("carprobe").apply { start() }
+        val probeHandler = Handler(probeThread.looper)
+        thread = probeThread
+        handler = probeHandler
+        val nsObserver = object : ContentObserver(probeHandler) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                runCatching {
+                    ensureChunk()
+                    val changed = uri?.lastPathSegment?.takeIf { it in PROBE_NAMESPACES }
+                    if (changed == null) {
+                        PROBE_NAMESPACES.forEach { writeDelta(it) }
+                    } else {
+                        writeDelta(changed)
+                    }
+                }.onFailure { log("observer failed ${it.javaClass.simpleName}: ${it.message}") }
+            }
+        }
+        val sysCarObserver = object : ContentObserver(probeHandler) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                val key = uri?.lastPathSegment ?: return
+                val value = runCatching { Settings.System.getString(appContext.contentResolver, key) }.getOrNull()
+                log("can sys $key=${value ?: "unset"}")
+            }
+        }
+        observer = nsObserver
+        carObserver = sysCarObserver
+        probeHandler.post {
             runCatching {
                 ensureChunk()
                 PROBE_NAMESPACES.forEach {
-                    context.contentResolver.registerContentObserver(
+                    appContext.contentResolver.registerContentObserver(
                         Uri.parse("content://${Settings.AUTHORITY}/$it"),
                         true,
-                        observer,
+                        nsObserver,
                     )
                 }
                 // One observer per mirrored car key: AutoCan writes them into Settings.System.
                 CAR_SYS_KEYS.forEach { key ->
                     try {
-                        context.contentResolver.registerContentObserver(
-                            Settings.System.getUriFor(key), false, carObserver,
+                        appContext.contentResolver.registerContentObserver(
+                            Settings.System.getUriFor(key), false, sysCarObserver,
                         )
                     } catch (_: Throwable) {}
                 }
@@ -750,9 +758,9 @@ class CarProbe(
                 logDecoder()
                 probeSerialPort()
             }.onFailure { log("probe start failed ${it.javaClass.simpleName}: ${it.message}") }
-            handler.postDelayed(tick, TICK_MS)
+            probeHandler.postDelayed(tick, TICK_MS)
         }
-        handler.postDelayed(silentCheck, CAN_SILENT_MS)
+        probeHandler.postDelayed(silentCheck, CAN_SILENT_MS)
         discoverCan()
         climateJob = scope.launch {
             var initial = true
@@ -774,16 +782,26 @@ class CarProbe(
     fun stop() {
         stopped = true
         scope.cancel()
-        try { context.contentResolver.unregisterContentObserver(observer) } catch (_: Throwable) {}
-        try { context.contentResolver.unregisterContentObserver(carObserver) } catch (_: Throwable) {}
-        handler.removeCallbacksAndMessages(null)
+        observer?.let { obs ->
+            try { appContext.contentResolver.unregisterContentObserver(obs) } catch (_: Throwable) {}
+        }
+        carObserver?.let { obs ->
+            try { appContext.contentResolver.unregisterContentObserver(obs) } catch (_: Throwable) {}
+        }
+        observer = null
+        carObserver = null
+        handler?.removeCallbacksAndMessages(null)
+        handler = null
         try {
             dataService?.unRegisterDataCallBack(dataCallback)
-            if (dataBound) context.applicationContext.unbindService(dataConnection)
+            if (dataBound) appContext.unbindService(dataConnection)
         } catch (_: Throwable) {}
         dataBound = false
         dataService = null
-        thread.quitSafely()
+        synchronized(pushed) { pushed.clear() }
+        lastDump.clear()
+        thread?.quitSafely()
+        thread = null
     }
 
     /** New 15-minute chunk: header, a full dump of all three namespaces and the property dump. */
@@ -808,7 +826,7 @@ class CarProbe(
      */
     private fun probeAppLink() {
         val caps = runCatching {
-            val manager = context.getSystemService(ConnectivityManager::class.java)
+            val manager = appContext.getSystemService(ConnectivityManager::class.java)
             manager?.getNetworkCapabilities(manager.activeNetwork)
         }.getOrNull()
         log(
@@ -818,17 +836,17 @@ class CarProbe(
             ),
         )
         scope.launch {
-            log(context.netDiag())
-            log(context.netDiag2())
-            log(context.netInfo())
-            log(netSettingsLine(context.netSettings()))
+            log(appContext.netDiag())
+            log(appContext.netDiag2())
+            log(appContext.netInfo())
+            log(netSettingsLine(appContext.netSettings()))
             val started = SystemClock.elapsedRealtime()
             val reply = Http.call(APP_PROBE_URL, log = ::log)
             if (reply.failure != null) {
                 // The reason a card keeps its cache, in the log: no network, DNS, a 4xx, malformed JSON.
                 log(appHttpFailLine(IOException(reply.failure), APP_PROBE_URL))
-                log(context.netDiag())
-                log(context.netDiag2())
+                log(appContext.netDiag())
+                log(appContext.netDiag2())
             } else {
                 log(appHttpLine(reply.status, SystemClock.elapsedRealtime() - started))
             }
@@ -862,7 +880,7 @@ class CarProbe(
             else -> Settings.Secure.CONTENT_URI
         }
         val values = LinkedHashMap<String, String>()
-        context.contentResolver.query(uri, arrayOf("name", "value"), null, null, null)?.use { cursor ->
+        appContext.contentResolver.query(uri, arrayOf("name", "value"), null, null, null)?.use { cursor ->
             while (cursor.moveToNext()) {
                 val name = cursor.getString(0) ?: continue
                 values[name] = cursor.getString(1).orEmpty()
@@ -932,7 +950,7 @@ class CarProbe(
     /** Every service of a vendor package; the packages are matched by prefix, not guessed by name. */
     private fun vendorServices(): List<ComponentName> {
         val packages = runCatching {
-            context.packageManager.getInstalledPackages(PackageManager.GET_SERVICES)
+            appContext.packageManager.getInstalledPackages(PackageManager.GET_SERVICES)
         }.getOrElse { emptyList() }
         return packages
             .filter { info -> CAN_VENDOR_PREFIXES.any { info.packageName.startsWith(it) } }
@@ -956,7 +974,7 @@ class CarProbe(
             override fun onServiceDisconnected(name: ComponentName?) = Unit
         }
         val bound = runCatching {
-            context.applicationContext.bindService(
+            appContext.bindService(
                 Intent().setComponent(component), connection, Context.BIND_AUTO_CREATE,
             )
         }.getOrElse { e ->
@@ -968,7 +986,7 @@ class CarProbe(
             return false
         }
         val answered = runCatching { latch.await(CAN_BIND_MS, TimeUnit.MILLISECONDS) }.getOrDefault(false)
-        try { context.applicationContext.unbindService(connection) } catch (_: Throwable) {}
+        try { appContext.unbindService(connection) } catch (_: Throwable) {}
         log(
             if (answered) "can bind ${component.className} ok descriptor=$descriptor"
             else "can bind ${component.className} fail=no callback in ${CAN_BIND_MS}ms",
@@ -1002,13 +1020,13 @@ class CarProbe(
     private fun bindDataService() {
         val intent = Intent(DATA_CTRL_ACTION)
             .setComponent(ComponentName(AUTOCAN_PACKAGE, AUTOCAN_SERVICE))
-        if (context.packageManager.resolveService(intent, 0) == null) {
+        if (appContext.packageManager.resolveService(intent, 0) == null) {
             log("data service: no $AUTOCAN_SERVICE on this build")
             return
         }
         log(procGroupsLine("$AUTOCAN_PACKAGE/$AUTOCAN_SERVICE"))
         dataBound = runCatching {
-            context.applicationContext.bindService(intent, dataConnection, Context.BIND_AUTO_CREATE)
+            appContext.bindService(intent, dataConnection, Context.BIND_AUTO_CREATE)
         }.getOrElse {
             log("data service bind refused ${it.javaClass.simpleName}: ${it.message}")
             false
@@ -1023,7 +1041,7 @@ class CarProbe(
      * `present=false` alone cannot tell a missing class from a broken dex.
      */
     private fun logDecoder() {
-        val resolver = context.contentResolver
+        val resolver = appContext.contentResolver
         val type = runCatching {
             Settings.System.getString(resolver, "hcnhw/can_type_settings")
         }.getOrNull().orEmpty()
@@ -1033,7 +1051,7 @@ class CarProbe(
         val name = vendorDecoder(type, model)
         var error = "no mapping for type/model"
         val present = name != null && runCatching {
-            val loader = context.createPackageContext(AUTOCAN_PACKAGE, 0).classLoader
+            val loader = appContext.createPackageContext(AUTOCAN_PACKAGE, 0).classLoader
             Class.forName(name, false, loader)
         }.onFailure { error = "${it.javaClass.name}: ${it.message}" }.isSuccess
         log(
@@ -1043,11 +1061,11 @@ class CarProbe(
     }
 
     private fun readCarSpeed(): Int? = runCatching {
-        Settings.System.getInt(context.contentResolver, CAR_SYS_KEYS.first(), Int.MIN_VALUE)
+        Settings.System.getInt(appContext.contentResolver, CAR_SYS_KEYS.first(), Int.MIN_VALUE)
     }.getOrNull()?.takeIf { it != Int.MIN_VALUE }
 
     private fun readCarGear(): Int? = runCatching {
-        Settings.System.getInt(context.contentResolver, CAR_SYS_KEYS[1], Int.MIN_VALUE)
+        Settings.System.getInt(appContext.contentResolver, CAR_SYS_KEYS[1], Int.MIN_VALUE)
     }.getOrNull()?.takeIf { it != Int.MIN_VALUE }
 
     /**

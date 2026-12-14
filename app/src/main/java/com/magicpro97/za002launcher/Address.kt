@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher
 
 import android.content.Context
+import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -11,6 +12,7 @@ import android.util.Log
 import androidx.core.location.LocationListenerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,7 +24,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.IOException
+import java.util.Locale
 import kotlin.math.floor
 
 internal const val ADDRESS_LOG = "Za002Address"
@@ -37,12 +39,109 @@ internal const val NOMINATIM_USER_AGENT = "za002-launcher/0.1 (magicpro97@users.
 /** VietMap reverse geocoding. The key rides in BuildConfig.VIETMAP_APIKEY, never in source. */
 internal const val VIETMAP_ENDPOINT = "https://maps.vietmap.vn/api/reverse/v3"
 
-/** Provider ids. Also the cache-key prefix, so a VietMap hit is not reused as a Nominatim one. */
+/** Provider ids. Also the cache-key prefix, so a Geocoder/VietMap hit is not reused as a Nominatim one. */
+internal const val ANDROID_GEOCODER = "geocoder"
 internal const val VIETMAP = "vietmap"
 internal const val NOMINATIM = "nominatim"
 
-/** One cache cell: 0.001° ≈ 107 m at Đà Nẵng's longitude and 111 m of latitude. */
-internal const val ADDRESS_CELL_DEG = 0.001
+/** Cache namespace version so finer 55 m cells never read legacy 111 m poisoned disk entries. */
+private const val ADDRESS_CACHE_VERSION = "v2"
+
+/** One cache cell: 0.0005° ≈ 53 m at Đà Nẵng's longitude and 55 m of latitude (separates parallel urban roads). */
+internal const val ADDRESS_CELL_DEG = 0.0005
+
+/** Distance (m) beyond which a cached address is evicted if the new cell has not resolved yet. */
+internal const val ADDRESS_STALE_EVICT_M = 250.0
+
+/** Location quality & provider arbitration thresholds (pure, JVM-testable). */
+internal const val LOCATION_MAX_AGE_MS = 60_000L
+internal const val LOCATION_MAX_ACCURACY_M = 120f
+internal const val LOCATION_MAX_NETWORK_ACCURACY_M = 80f
+internal const val LOCATION_GPS_PREFERENCE_WINDOW_MS = 20_000L
+private const val GPS_UPDATE_MIN_TIME_MS = 2_000L
+private const val GPS_UPDATE_MIN_DIST_M = 25f
+private const val NET_UPDATE_MIN_TIME_MS = 5_000L
+private const val NET_UPDATE_MIN_DIST_M = 40f
+
+/** Minimal location fix value type so provider/accuracy/age filtering is unit-testable on JVM. */
+internal data class LocationFix(
+    val provider: String,
+    val lat: Double,
+    val lon: Double,
+    val accuracyM: Float,
+    val timeMs: Long,
+)
+
+/**
+ * Pure location quality gate ensuring live `gps` fixes always win over coarse Wi-Fi/Cell
+ * `network` fixes, and stale or low-accuracy fixes never overwrite the displayed street address.
+ */
+internal class LocationQualityFilter(
+    private val maxAgeMs: Long = LOCATION_MAX_AGE_MS,
+    private val maxAccuracyM: Float = LOCATION_MAX_ACCURACY_M,
+    private val maxNetworkAccuracyM: Float = LOCATION_MAX_NETWORK_ACCURACY_M,
+    private val gpsPreferenceWindowMs: Long = LOCATION_GPS_PREFERENCE_WINDOW_MS,
+) {
+    private var lastGpsAcceptedAtMs: Long = Long.MIN_VALUE
+
+    fun accept(fix: LocationFix, nowWallMs: Long): Boolean {
+        if (!fix.lat.isFinite() || !fix.lon.isFinite()) return false
+        if (fix.lat == 0.0 && fix.lon == 0.0) return false
+        if (fix.timeMs > 0L && nowWallMs - fix.timeMs > maxAgeMs) return false
+        val isGps = fix.provider == LocationManager.GPS_PROVIDER || fix.provider.equals("gps", ignoreCase = true)
+        if (fix.accuracyM > 0f && fix.accuracyM > maxAccuracyM) return false
+        if (isGps) {
+            lastGpsAcceptedAtMs = nowWallMs
+            return true
+        }
+        // While a fresh GPS fix has been seen recently, NEVER let Wi-Fi/Cell override it.
+        if (lastGpsAcceptedAtMs != Long.MIN_VALUE && nowWallMs - lastGpsAcceptedAtMs <= gpsPreferenceWindowMs) {
+            return false
+        }
+        // Without GPS, only accept network fixes with tight accuracy (reject cell-tower guesses).
+        if (fix.accuracyM <= 0f || fix.accuracyM > maxNetworkAccuracyM) return false
+        return true
+    }
+
+    fun reset() {
+        lastGpsAcceptedAtMs = Long.MIN_VALUE
+    }
+}
+
+/** Picks the freshest, most accurate valid last-known fix, strictly preferring GPS over Network. */
+internal fun pickBestLastKnownFix(
+    candidates: List<LocationFix>,
+    nowWallMs: Long,
+    maxAgeMs: Long = LOCATION_MAX_AGE_MS,
+): LocationFix? {
+    val valid = candidates.filter { fix ->
+        if (!fix.lat.isFinite() || !fix.lon.isFinite()) return@filter false
+        if (fix.lat == 0.0 && fix.lon == 0.0) return@filter false
+        if (fix.timeMs > 0L && nowWallMs - fix.timeMs > maxAgeMs) return@filter false
+        val isGps = fix.provider == LocationManager.GPS_PROVIDER || fix.provider.equals("gps", ignoreCase = true)
+        if (isGps) {
+            fix.accuracyM <= 0f || fix.accuracyM <= LOCATION_MAX_ACCURACY_M
+        } else {
+            fix.accuracyM > 0f && fix.accuracyM <= LOCATION_MAX_NETWORK_ACCURACY_M
+        }
+    }
+    if (valid.isEmpty()) return null
+    val gpsFixes = valid.filter {
+        it.provider == LocationManager.GPS_PROVIDER || it.provider.equals("gps", ignoreCase = true)
+    }
+    val pool = gpsFixes.ifEmpty { valid }
+    return pool.minWithOrNull(
+        compareBy<LocationFix> { if (it.accuracyM > 0f) it.accuracyM else Float.MAX_VALUE }
+            .thenByDescending { it.timeMs },
+    )
+}
+
+/** True when the vehicle moved further than [thresholdM] from the displayed address's coordinate. */
+internal fun shouldEvictStaleAddress(
+    displayedFix: LatLng?,
+    currentFix: LatLng,
+    thresholdM: Double = ADDRESS_STALE_EVICT_M,
+): Boolean = displayedFix != null && metersBetween(displayedFix, currentFix) > thresholdM
 
 /** One reverse-geocode request answers within 5 s, and never past the refresh budget below. */
 internal const val ADDRESS_TIMEOUT_MS = 5_000L
@@ -57,36 +156,131 @@ internal const val ADDRESS_TOAST_INTERVAL_MS = 60_000L
 internal fun gridCell(lat: Double, lon: Double): String =
     "${floor(lat / ADDRESS_CELL_DEG).toInt()}_${floor(lon / ADDRESS_CELL_DEG).toInt()}"
 
+/** Maximum on-disk reverse-geocoding cache files kept in `filesDir/address-cache`. */
+internal const val ADDRESS_CACHE_MAX_FILES = 1_000
+
 /**
  * One address per grid cell and provider, on disk: a cell is ~100 m, so driving around a city
  * mostly re-reads what was already fetched instead of calling the API again. A failed read means a
  * miss, not a crash.
  */
 internal class AddressCache(private val dir: File) {
+    private val memory = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 64
+    }
+    private var writesSincePrune = 0
 
-    fun get(key: String): String? = runCatching {
-        File(dir, "$key.txt").takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null }
-    }.getOrNull()
+    @Synchronized
+    fun clearMemory() {
+        memory.clear()
+    }
+
+    @Synchronized
+    fun getMemory(key: String): String? = memory[key]
+
+    fun get(key: String): String? {
+        getMemory(key)?.let { return it }
+        val hit = runCatching {
+            File(dir, "$key.txt").takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null }
+        }.getOrNull()
+        if (hit != null) {
+            synchronized(this) { memory[key] = hit }
+        }
+        return hit
+    }
 
     fun put(key: String, address: String) {
+        synchronized(this) { memory[key] = address }
         runCatching {
             dir.mkdirs()
             File(dir, "$key.txt").writeText(address)
+            if (++writesSincePrune >= 50) {
+                writesSincePrune = 0
+                pruneIfNeeded()
+            }
         }.onFailure { Log.w(ADDRESS_LOG, "cache write failed: ${it.message}") }
+    }
+
+    private fun pruneIfNeeded() {
+        val files = dir.listFiles() ?: return
+        if (files.size <= ADDRESS_CACHE_MAX_FILES) return
+        files.sortBy { it.lastModified() }
+        val excess = files.size - ADDRESS_CACHE_MAX_FILES
+        for (i in 0 until excess) {
+            files[i].delete()
+        }
     }
 }
 
 /**
- * Providers to try for one fix, in order: VietMap first, Nominatim always as the fallback. A blank
- * key (property missing at build time) skips VietMap, so a keyless build behaves exactly as before.
- * Pure, so the missing-key path is pinned by a test with no network and no BuildConfig.
+ * Providers to try for one fix, in order:
+ * - When [useAndroidGeocoder] is true (ZA002 with GMS / Google Maps), Android `Geocoder` runs first
+ *   so street names (`thoroughfare`) match Google Maps directly, then VietMap (if keyed), then Nominatim.
+ * - Default overload keeps `[VIETMAP, NOMINATIM]` / `[NOMINATIM]` for pure HTTP fallback tests.
  */
-internal fun providerOrder(apiKey: String): List<String> =
-    if (apiKey.isBlank()) listOf(NOMINATIM) else listOf(VIETMAP, NOMINATIM)
+internal fun providerOrder(apiKey: String, useAndroidGeocoder: Boolean = false): List<String> = buildList(3) {
+    if (useAndroidGeocoder) add(ANDROID_GEOCODER)
+    if (apiKey.isNotBlank()) add(VIETMAP)
+    add(NOMINATIM)
+}
 
-/** The display_name of a Nominatim reply, or null when the body has none. */
+private val PLUS_CODE_REGEX = Regex("^[23456789CFGHJMPQRVWX]{4,8}\\+[23456789CFGHJMPQRVWX]{2,3}$", RegexOption.IGNORE_CASE)
+
+/** Formats an Android `Geocoder` result prioritizing the actual road/thoroughfare name. */
+internal fun formatAndroidAddress(
+    thoroughfare: String?,
+    subLocality: String?,
+    subAdminArea: String?,
+    adminArea: String?,
+    addressLine: String?,
+): String? {
+    val road = thoroughfare?.trim()?.takeIf { it.isNotEmpty() && !PLUS_CODE_REGEX.matches(it) }
+    if (road != null) {
+        val parts = LinkedHashSet<String>()
+        parts += road
+        subLocality?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
+        subAdminArea?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
+        adminArea?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
+        return parts.joinToString(", ")
+    }
+    val rawLine = addressLine?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val cleanedParts = rawLine.split(',').map { it.trim() }.filter { part ->
+        part.isNotEmpty() &&
+            !PLUS_CODE_REGEX.matches(part) &&
+            !part.equals("Việt Nam", ignoreCase = true) &&
+            !part.equals("Vietnam", ignoreCase = true)
+    }
+    return cleanedParts.joinToString(", ").ifEmpty { rawLine }
+}
+
+/**
+ * Formats a Nominatim reverse reply: prefers the structured `address.road` (actual street under
+ * the GPS fix) + ward/district/city when `addressdetails=1` is present, falling back to `display_name`.
+ */
 internal fun parseAddress(json: String): String? = runCatching {
-    JSONObject(json).optString("display_name").trim().ifEmpty { null }
+    val obj = JSONObject(json)
+    val addr = obj.optJSONObject("address")
+    val road = addr?.optString("road")?.trim()?.ifEmpty { null }
+        ?: addr?.optString("pedestrian")?.trim()?.ifEmpty { null }
+        ?: addr?.optString("highway")?.trim()?.ifEmpty { null }
+    if (road != null && addr != null) {
+        val parts = LinkedHashSet<String>()
+        parts += road
+        val ward = addr.optString("suburb").trim().ifEmpty {
+            addr.optString("quarter").trim().ifEmpty {
+                addr.optString("neighbourhood").trim().ifEmpty { addr.optString("village").trim() }
+            }
+        }
+        val district = addr.optString("city_district").trim().ifEmpty {
+            addr.optString("county").trim().ifEmpty { addr.optString("town").trim() }
+        }
+        val city = addr.optString("city").trim().ifEmpty { addr.optString("state").trim() }
+        if (ward.isNotEmpty()) parts += ward
+        if (district.isNotEmpty()) parts += district
+        if (city.isNotEmpty()) parts += city
+        return@runCatching parts.joinToString(", ")
+    }
+    obj.optString("display_name").trim().ifEmpty { null }
 }.getOrNull()
 
 /**
@@ -132,9 +326,13 @@ internal data class AddressOutcome(val hit: AddressHit?, val failures: Map<Strin
  * throws or answers empty falls through to the next, so a dead VietMap key still shows a Nominatim
  * address and a null hit only means "nothing replied in time". Pure for the fallback tests.
  */
-internal fun resolveAddress(apiKey: String, fetch: (String) -> Pair<Int, String?>?): AddressOutcome {
+internal fun resolveAddress(
+    apiKey: String,
+    useAndroidGeocoder: Boolean = false,
+    fetch: (String) -> Pair<Int, String?>?,
+): AddressOutcome {
     val failures = LinkedHashMap<String, Int>()
-    for (provider in providerOrder(apiKey)) {
+    for (provider in providerOrder(apiKey, useAndroidGeocoder)) {
         val reply = runCatching { fetch(provider) }.getOrNull()
         if (reply == null) {
             failures[provider] = 0
@@ -142,7 +340,11 @@ internal fun resolveAddress(apiKey: String, fetch: (String) -> Pair<Int, String?
         }
         val (code, body) = reply
         val address = if (code in 200..299) {
-            if (provider == VIETMAP) body?.let(::parseVietMapAddress) else body?.let(::parseAddress)
+            when (provider) {
+                ANDROID_GEOCODER -> body?.trim()?.ifEmpty { null }
+                VIETMAP -> body?.let(::parseVietMapAddress)
+                else -> body?.let(::parseAddress)
+            }
         } else {
             null
         }
@@ -152,8 +354,12 @@ internal fun resolveAddress(apiKey: String, fetch: (String) -> Pair<Int, String?
     return AddressOutcome(null, failures)
 }
 
-/** VietMap / Nominatim, the way a toast says them. */
-private fun sourceLabel(provider: String) = if (provider == VIETMAP) "VietMap" else "Nominatim"
+/** Geocoder / VietMap / Nominatim, the way a toast says them. */
+private fun sourceLabel(provider: String) = when (provider) {
+    ANDROID_GEOCODER -> "Geocoder"
+    VIETMAP -> "VietMap"
+    else -> "Nominatim"
+}
 
 /**
  * The toast line for a refresh that had a failure, or null when nothing failed. One source down
@@ -162,7 +368,12 @@ private fun sourceLabel(provider: String) = if (provider == VIETMAP) "VietMap" e
  * Pure, so the wording and the "no toast on success" rule are pinned by a test.
  */
 internal fun addressErrorText(outcome: AddressOutcome): String? {
-    val (provider, code) = outcome.failures.entries.firstOrNull() ?: return null
+    val (provider, code) = outcome.failures.entries
+        .firstOrNull { it.key != ANDROID_GEOCODER }
+        ?: outcome.failures.entries.firstOrNull()
+        ?: return null
+    // Silent fallback from Android Geocoder to VietMap/Nominatim is normal on units without GMS.
+    if (provider == ANDROID_GEOCODER && outcome.hit != null) return null
     val hit = outcome.hit ?: return "Không lấy được địa chỉ (kiểm tra mạng hoặc API key)"
     // 0 = no reply, 2xx = answered empty; neither has a status worth printing.
     val status = if (code in 200..299 || code == 0) "" else " ($code)"
@@ -179,6 +390,10 @@ internal class AddressToastGate(private val intervalMs: Long = ADDRESS_TOAST_INT
     fun shouldShow(text: String, now: Long): Boolean {
         val shownAt = lastAt[text]
         if (shownAt != null && now - shownAt < intervalMs) return false
+        if (lastAt.size >= 32) {
+            lastAt.entries.removeAll { (_, at) -> now - at >= intervalMs }
+            if (lastAt.size >= 32) lastAt.clear()
+        }
         lastAt[text] = now
         return true
     }
@@ -197,7 +412,7 @@ internal class AddressToastGate(private val intervalMs: Long = ADDRESS_TOAST_INT
  * unit); a fix is only as fresh as the 5 s / 100 m request allows.
  */
 class AddressProvider(
-    private val context: Context,
+    context: Context,
     /** Shows one error line on the UI thread; the activity passes its own `Toast` helper. */
     private val onToast: (String) -> Unit = {},
 ) {
@@ -207,16 +422,30 @@ class AddressProvider(
 
     private val appContext = context.applicationContext
     private val cache = AddressCache(File(appContext.filesDir, "address-cache"))
+    private val trimCallback: () -> Unit = { cache.clearMemory() }
     private val appLog = AppLog.shared(appContext)
+
+    init {
+        Za002App.registerTrimCallback(trimCallback)
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gate = Mutex()
     private val toastGate = AddressToastGate()
     private val goongToastGate = AddressToastGate()
     private val speedToastGate = AddressToastGate()
     private val main = Handler(Looper.getMainLooper())
+    private val locationFilter = LocationQualityFilter()
+    private val geocoderAvailable: Boolean by lazy { runCatching { Geocoder.isPresent() }.getOrDefault(false) }
     private var lastRequestAt = 0L
-    private var listener: LocationListener? = null
+    private var gpsListener: LocationListener? = null
+    private var netListener: LocationListener? = null
+    private var lookupJob: Job? = null
+    private var speedLimitJob: Job? = null
     @Volatile private var lastCell: String? = null
+    @Volatile private var displayedFix: LatLng? = null
+    @Volatile private var latestFix: LatLng? = null
+    @Volatile private var speedLimitFix: LatLng? = null
+    private var lastSpeedRequestFix: LatLng? = null
     private var previousFix: LatLng? = null
 
     private val _speedLimit = MutableStateFlow<Int?>(null)
@@ -225,80 +454,240 @@ class AddressProvider(
     val speedLimit: StateFlow<Int?> = _speedLimit.asStateFlow()
 
     fun start() {
-        if (listener != null) return
+        if (gpsListener != null || netListener != null) return
         val manager = appContext.getSystemService(LocationManager::class.java) ?: return
-        val provider = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            .firstOrNull { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
-            ?: return
-        // LocationListenerCompat implements API-29 abstract callbacks (onStatusChanged/ProviderEnabled/Disabled).
-        val l = LocationListenerCompat { location -> onFix(location) }
-        listener = try {
-            manager.requestLocationUpdates(provider, 5_000L, 100f, l, Looper.getMainLooper())
-            l
-        } catch (e: SecurityException) {
-            Log.w(ADDRESS_LOG, "location updates refused on $provider")
-            null
-        } catch (e: IllegalArgumentException) {
-            Log.w(ADDRESS_LOG, "location provider unavailable: $provider")
-            null
+        val hasGps = runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+        val hasNet = runCatching { manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
+
+        if (hasGps) {
+            val l = LocationListenerCompat { location -> onFix(location) }
+            gpsListener = try {
+                manager.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER,
+                    GPS_UPDATE_MIN_TIME_MS,
+                    GPS_UPDATE_MIN_DIST_M,
+                    l,
+                    Looper.getMainLooper(),
+                )
+                l
+            } catch (e: SecurityException) {
+                Log.w(ADDRESS_LOG, "location updates refused on gps")
+                null
+            } catch (e: IllegalArgumentException) {
+                Log.w(ADDRESS_LOG, "location provider unavailable: gps")
+                null
+            }
         }
-        // A cached fix shows an address before the first live update arrives.
-        try {
-            manager.getLastKnownLocation(provider)?.let(::onFix)
-        } catch (e: SecurityException) {
-            Log.w(ADDRESS_LOG, "lastKnownLocation refused on $provider")
-        } catch (e: IllegalArgumentException) {
-            Log.w(ADDRESS_LOG, "lastKnownLocation provider unavailable: $provider")
+        if (hasNet) {
+            val l = LocationListenerCompat { location -> onFix(location) }
+            netListener = try {
+                manager.requestLocationUpdates(
+                    LocationManager.NETWORK_PROVIDER,
+                    NET_UPDATE_MIN_TIME_MS,
+                    NET_UPDATE_MIN_DIST_M,
+                    l,
+                    Looper.getMainLooper(),
+                )
+                l
+            } catch (e: SecurityException) {
+                Log.w(ADDRESS_LOG, "location updates refused on network")
+                null
+            } catch (e: IllegalArgumentException) {
+                Log.w(ADDRESS_LOG, "location provider unavailable: network")
+                null
+            }
+        }
+
+        // Seed only from a fresh, accurate last-known fix (strictly preferring GPS over Network).
+        val lastKnownCandidates = buildList {
+            for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                val loc = try {
+                    manager.getLastKnownLocation(p)
+                } catch (_: SecurityException) {
+                    null
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+                if (loc != null) {
+                    add(
+                        LocationFix(
+                            provider = loc.provider ?: p,
+                            lat = loc.latitude,
+                            lon = loc.longitude,
+                            accuracyM = if (loc.hasAccuracy()) loc.accuracy else 0f,
+                            timeMs = loc.time,
+                        ),
+                    )
+                }
+            }
+        }
+        val best = pickBestLastKnownFix(lastKnownCandidates, System.currentTimeMillis())
+        if (best != null) {
+            val seeded = Location(best.provider).apply {
+                latitude = best.lat
+                longitude = best.lon
+                accuracy = best.accuracyM
+                time = best.timeMs
+            }
+            onFix(seeded)
         }
     }
 
     fun stop() {
-        val l = listener ?: return
-        appContext.getSystemService(LocationManager::class.java)?.removeUpdates(l)
-        listener = null
+        val manager = appContext.getSystemService(LocationManager::class.java)
+        gpsListener?.let { manager?.removeUpdates(it) }
+        netListener?.let { manager?.removeUpdates(it) }
+        gpsListener = null
+        netListener = null
     }
 
-    /** Release coroutines and pending UI callbacks when the owning activity is destroyed. */
+    /** Release coroutines, trim callback, and pending UI callbacks when the owning ViewModel clears. */
     fun close() {
         stop()
+        lookupJob?.cancel()
+        lookupJob = null
+        speedLimitJob?.cancel()
+        speedLimitJob = null
+        Za002App.unregisterTrimCallback(trimCallback)
+        cache.clearMemory()
         scope.cancel()
         main.removeCallbacksAndMessages(null)
     }
 
+    private fun cacheKey(provider: String, cell: String): String = "$ADDRESS_CACHE_VERSION:$provider:$cell"
+
     private fun onFix(location: Location) {
-        val cell = gridCell(location.latitude, location.longitude)
-        if (cell == lastCell) return
-        lastCell = cell
+        val fix = LocationFix(
+            provider = location.provider.orEmpty(),
+            lat = location.latitude,
+            lon = location.longitude,
+            accuracyM = if (location.hasAccuracy()) location.accuracy else 0f,
+            timeMs = location.time,
+        )
+        if (!locationFilter.accept(fix, System.currentTimeMillis())) return
+
         val lat = location.latitude
         val lon = location.longitude
-        // A cached name from either provider shows at once; without one the last shown address stays
-        // until the new cell answers, so a failed refresh never blanks the line.
-        cache.get("$VIETMAP:$cell")?.let { _address.value = it }
-            ?: cache.get("$NOMINATIM:$cell")?.let { _address.value = it }
-        scope.launch {
+        val currentLatLng = LatLng(lat, lon)
+        val bearing = location.bearing.toDouble().takeIf { location.hasBearing() }
+        val trace = previousFix?.takeIf { metersBetween(it, currentLatLng) in 5.0..300.0 }?.let { listOf(it) }
+            ?: emptyList()
+        latestFix = currentLatLng
+
+        // Evict stale speed limit only if the vehicle travelled >800 m without a fresh limit answer.
+        val prevLimitFix = speedLimitFix
+        if (prevLimitFix != null && metersBetween(prevLimitFix, currentLatLng) > 800.0) {
+            _speedLimit.value = null
+            speedLimitFix = null
+        }
+
+        // Fetch speed limit on its own coroutine so fast driving across 55 m cells NEVER cancels
+        // an in-flight speed-limit lookup or stalls behind Nominatim's 1 s reverse-geocode gate.
+        val speedInFlight = speedLimitJob?.isActive == true
+        val lastSpeedReq = lastSpeedRequestFix
+        if (!speedInFlight && (lastSpeedReq == null || metersBetween(lastSpeedReq, currentLatLng) >= 45.0)) {
+            lastSpeedRequestFix = currentLatLng
+            speedLimitJob = scope.launch {
+                fetchSpeedLimit(lat, lon, currentLatLng, bearing, trace)
+            }
+        }
+
+        val cell = gridCell(lat, lon)
+        if (cell == lastCell) return
+        lastCell = cell
+        previousFix = currentLatLng
+
+        // Fast zero-I/O memory hit on Main Thread; if we moved >250 m past the old address and have
+        // no immediate cache hit for the new cell, evict the stale street name instead of lying.
+        val memHit = cache.getMemory(cacheKey(ANDROID_GEOCODER, cell))
+            ?: cache.getMemory(cacheKey(VIETMAP, cell))
+            ?: cache.getMemory(cacheKey(NOMINATIM, cell))
+        if (memHit != null) {
+            _address.value = memHit
+            displayedFix = currentLatLng
+        } else if (shouldEvictStaleAddress(displayedFix, currentLatLng)) {
+            _address.value = null
+            displayedFix = null
+        }
+
+        // Cancel superseded in-flight street lookup so fast driving never queues stale street names.
+        lookupJob?.cancel()
+        lookupJob = scope.launch {
+            if (lastCell == cell && memHit == null) {
+                val diskHit = cache.get(cacheKey(ANDROID_GEOCODER, cell))
+                    ?: cache.get(cacheKey(VIETMAP, cell))
+                    ?: cache.get(cacheKey(NOMINATIM, cell))
+                if (diskHit != null && lastCell == cell) {
+                    _address.value = diskHit
+                    displayedFix = currentLatLng
+                }
+            }
             val outcome = reverseGeocode(lat, lon)
             outcome.hit?.let { hit ->
-                cache.put("${hit.provider}:$cell", hit.address)
+                cache.put(cacheKey(hit.provider, cell), hit.address)
                 Log.i(ADDRESS_LOG, "address from ${hit.provider} at $cell: ${hit.address}")
-                if (lastCell == cell) _address.value = hit.address
+                if (lastCell == cell) {
+                    _address.value = hit.address
+                    displayedFix = currentLatLng
+                }
             }
             addressErrorText(outcome)?.let { notifyOnce(toastGate, it) }
-            val fix = LatLng(lat, lon)
-            // The previous fix is a shape point only while it is close enough to be the same road.
-            val trace = previousFix?.takeIf { metersBetween(it, fix) in 5.0..300.0 }?.let { listOf(it) }
-                ?: emptyList()
-            previousFix = fix
-            fetchSpeedLimit(
-                lat, lon, cell,
-                location.bearing.toDouble().takeIf { location.hasBearing() }, trace,
-            )
         }
     }
 
-    /** One request a second process-wide across both providers; one refresh gets ~6 s in total. */
+    /** One request a second process-wide across HTTP providers; Android Geocoder runs first when present. */
     private suspend fun reverseGeocode(lat: Double, lon: Double): AddressOutcome = gate.withLock {
         val deadline = SystemClock.elapsedRealtime() + ADDRESS_BUDGET_MS
-        resolveAddress(BuildConfig.VIETMAP_APIKEY) { provider -> request(provider, lat, lon, deadline) }
+        resolveAddress(
+            apiKey = BuildConfig.VIETMAP_APIKEY,
+            useAndroidGeocoder = geocoderAvailable,
+        ) { provider ->
+            if (provider == ANDROID_GEOCODER) {
+                requestAndroidGeocoder(lat, lon)
+            } else {
+                request(provider, lat, lon, deadline)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestAndroidGeocoder(lat: Double, lon: Double): Pair<Int, String?> {
+        val started = SystemClock.elapsedRealtime()
+        return try {
+            val geocoder = Geocoder(appContext, Locale.forLanguageTag("vi-VN"))
+            val results = geocoder.getFromLocation(lat, lon, 1)
+            val first = results?.firstOrNull()
+            val formatted = first?.let { addr ->
+                formatAndroidAddress(
+                    thoroughfare = addr.thoroughfare,
+                    subLocality = addr.subLocality,
+                    subAdminArea = addr.subAdminArea,
+                    adminArea = addr.adminArea,
+                    addressLine = addr.getAddressLine(0),
+                )
+            }
+            appLog.write(
+                level = if (formatted != null) "INFO" else "WARN",
+                provider = ANDROID_GEOCODER,
+                status = if (formatted != null) "200" else "204",
+                latencyMs = SystemClock.elapsedRealtime() - started,
+                lat = lat,
+                lon = lon,
+                result = if (formatted != null) "address ok" else "empty geocoder",
+            )
+            if (formatted != null) 200 to formatted else 204 to null
+        } catch (e: Throwable) {
+            appLog.write(
+                level = "WARN",
+                provider = ANDROID_GEOCODER,
+                status = e.javaClass.simpleName,
+                latencyMs = SystemClock.elapsedRealtime() - started,
+                lat = lat,
+                lon = lon,
+                result = "geocoder fallback",
+            )
+            0 to null
+        }
     }
 
     private val speedSources by lazy {
@@ -314,7 +703,7 @@ class AddressProvider(
     private suspend fun fetchSpeedLimit(
         lat: Double,
         lon: Double,
-        cell: String,
+        requestedFix: LatLng,
         bearing: Double?,
         trace: List<LatLng>,
     ) {
@@ -332,7 +721,14 @@ class AddressProvider(
                 break
             }
         }
-        if (lastCell == cell) _speedLimit.value = limit?.maxSpeed
+        val distFromLatest = latestFix?.let { metersBetween(requestedFix, it) } ?: 0.0
+        if (limit != null && distFromLatest <= 350.0) {
+            _speedLimit.value = limit.maxSpeed
+            speedLimitFix = requestedFix
+        } else if (limit == null && answered && distFromLatest <= 150.0) {
+            _speedLimit.value = null
+            speedLimitFix = null
+        }
         limit?.let { Log.i(ADDRESS_LOG, "speed limit ${it.maxSpeed} from ${it.source}") }
         goongToast?.let { notifyOnce(goongToastGate, it) }
         if (limit == null && !answered && speedSources.isNotEmpty() && goongToast == null) {
@@ -356,7 +752,7 @@ class AddressProvider(
         if (timeout <= 0) return 0 to null
         val url = when (provider) {
             VIETMAP -> "$VIETMAP_ENDPOINT?apikey=${BuildConfig.VIETMAP_APIKEY}&lat=$lat&lng=$lon"
-            else -> "$NOMINATIM_ENDPOINT/reverse?format=jsonv2&lat=$lat&lon=$lon&zoom=18&accept-language=vi"
+            else -> "$NOMINATIM_ENDPOINT/reverse?format=jsonv2&lat=$lat&lon=$lon&zoom=18&addressdetails=1&accept-language=vi"
         }
         val started = SystemClock.elapsedRealtime()
         val reply = Http.callBlocking(

@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.RemoteException
@@ -90,8 +91,8 @@ private const val MCU_ACTION = "android.carsource.IMcuManager"
 private const val BATTERY_KEY = "car_battery_volume"
 internal const val CAN_SPEED_KEY = "car_speed_value"
 internal const val CAN_SPEED_SHOW_KEY = "car_speed_show"
-private const val GEAR_KEY = "key_can_gear"
-private const val ACTION_MCU_REVSTATUS = "android.mcu.device.action.REVSTATUS"
+internal const val GEAR_KEY = "key_can_gear"
+internal const val ACTION_MCU_REVSTATUS = "android.mcu.device.action.REVSTATUS"
 private const val ACTION_MCU_PARKING = "android.mcu.device.action.PARKING"
 private const val ACTION_START_AIR = "StartAirCondition"
 private const val POLL_MS = 1_000L
@@ -137,14 +138,12 @@ internal fun openVendorCanScreen(context: Context): String {
  * they are not modelled here.
  */
 class CarSignals(
-    private val context: Context,
+    context: Context,
     /** Same file probe as [CarProbe]: a bind that never delivers must be visible off-device. */
     private val probe: (String) -> Unit = {},
 ) {
 
-    private val _climate = MutableStateFlow(
-        decodeClimate(context.getSharedPreferences(LAST_PREFS, Context.MODE_PRIVATE).getString(LAST_KEY, null)),
-    )
+    private val _climate = MutableStateFlow(ClimateState())
     val climate: StateFlow<ClimateState> = _climate.asStateFlow()
 
     /** Battery percent from a real source, or null when neither one answers (the pane shows a dash). */
@@ -163,10 +162,21 @@ class CarSignals(
     private val _parking = MutableStateFlow<Boolean?>(null)
     val parking: StateFlow<Boolean?> = _parking.asStateFlow()
 
-    @Volatile private var reverseActive = false
-
     private val appContext: Context = context.applicationContext
-    private val handler = Handler(Looper.getMainLooper())
+    private val usbCan = Vf3UsbCan(appContext, probe)
+
+    /** Live VF3 CAN frame from the ZA002 internal USB-Serial adapter (19200 8N1), null if absent. */
+    val usbFrame: StateFlow<Vf3CanFrame?> = usbCan.frame
+
+    /** Live diagnostic status of the VF3 USB-Serial CAN connection. */
+    val usbStatus: StateFlow<UsbCanStatus> = usbCan.status
+
+    /** Wakes the USB-CAN reader and optionally re-prompts for USB host permission. */
+    fun reconnectUsbCan(forcePermissionPrompt: Boolean = false) {
+        usbCan.requestReconnect(forcePermissionPrompt)
+    }
+    private val workerThread = HandlerThread("car-signals").apply { start() }
+    private val handler = Handler(workerThread.looper)
     private var bound = false
     private var retryMs = RETRY_MIN_MS
     private var service: IAirCtrlServices? = null
@@ -245,7 +255,13 @@ class CarSignals(
                 }
                 // The unit's own AIDL is read here, not this file's copy: a getter this app never
                 // declared is still called once and logged. Blocking binder calls, so off the main thread.
-                Thread({ inspectBinder(context, b, AIR_IFACE, remote, probe) { k, v -> absorbCan(k, v, RANK_POLL) } }, "air-inspect").start()
+                Thread(
+                    {
+                        if (!active) return@Thread
+                        inspectBinder(appContext, b, AIR_IFACE, remote, probe) { k, v -> absorbCan(k, v, RANK_POLL) }
+                    },
+                    "air-inspect",
+                ).start()
             } catch (e: Exception) {
                 probe(binderCallLine("air onServiceConnected", e))
                 retryLater()
@@ -289,14 +305,7 @@ class CarSignals(
                     probe("air broadcast ${fields.entries.joinToString(" ") { "${it.key}=${it.value}" }}")
                     for ((name, value) in fields) absorbCan(name, value, RANK_PUSH)
                 }
-                ACTION_MCU_REVSTATUS -> {
-                    val rev = intent.readMcuFlag()
-                    if (rev != null) {
-                        reverseActive = rev
-                        if (rev) _gear.value = "R"
-                        probe("mcu rev=$rev")
-                    }
-                }
+
                 ACTION_MCU_PARKING -> {
                     val park = intent.readMcuFlag()
                     if (park != null) {
@@ -311,6 +320,12 @@ class CarSignals(
 
     private val startTask = Runnable {
         if (!active) return@Runnable
+        if (_climate.value.isEmpty()) {
+            val cached = decodeClimate(
+                appContext.getSharedPreferences(LAST_PREFS, Context.MODE_PRIVATE).getString(LAST_KEY, null),
+            )
+            if (!cached.isEmpty()) _climate.value = cached
+        }
         bind()
         bindMcu()
         readMirrors()
@@ -318,7 +333,6 @@ class CarSignals(
             airBroadcastOn = runCatching {
                 val filter = IntentFilter().apply {
                     addAction("ACTION_AIR_INFO")
-                    addAction(ACTION_MCU_REVSTATUS)
                     addAction(ACTION_MCU_PARKING)
                 }
                 ContextCompat.registerReceiver(
@@ -337,23 +351,32 @@ class CarSignals(
 
     fun start() {
         active = true
+        usbCan.start()
         handler.removeCallbacks(startTask)
         handler.post(startTask)
     }
 
     fun stop() {
         active = false
+        usbCan.stop()
         handler.removeCallbacks(startTask)
         handler.removeCallbacks(retry)
         handler.removeCallbacks(poll)
-        unbind()
-        unbindMcu()
-        if (airBroadcastOn) {
-            try { appContext.unregisterReceiver(airBroadcast) } catch (_: Throwable) {}
-            airBroadcastOn = false
+        handler.post {
+            unbind()
+            unbindMcu()
+            if (airBroadcastOn) {
+                try { appContext.unregisterReceiver(airBroadcast) } catch (_: Throwable) {}
+                airBroadcastOn = false
+            }
+            workerThread.quitSafely()
         }
         fieldRank.clear()
         mcuLayerLogged = false
+        LiveCanBus.speedKmh = null
+        LiveCanBus.gear = null
+        LiveCanBus.leftSignal = false
+        LiveCanBus.rightSignal = false
         _climate.value = ClimateState()
         _battery.value = null
         _canSpeed.value = null
@@ -390,14 +413,14 @@ class CarSignals(
         // Explicit component, and the action kept: CanService.onBind reads getAction() to decide
         // which binder it hands back (DATA_CTRL_SERVICE, or IAirCtrlServices for anything else).
         val intent = Intent(AUTOCAN_ACTION).setComponent(ComponentName(AUTOCAN_PACKAGE, AUTOCAN_SERVICE))
-        if (context.packageManager.resolveService(intent, 0) == null) {
+        if (appContext.packageManager.resolveService(intent, 0) == null) {
             Log.i(CAR_LOG, "no AutoCan CanService on this build")
             probe("air no CanService on this build")
             return
         }
         bound = try {
             probe(procGroupsLine("$AUTOCAN_PACKAGE/$AUTOCAN_SERVICE air"))
-            context.applicationContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+            appContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
         } catch (e: SecurityException) {
             Log.w(CAR_LOG, "bindService refused", e)
             probe("air bind refused ${e.javaClass.name}: ${e.message}")
@@ -410,7 +433,7 @@ class CarSignals(
         if (!bound) return
         binderCall("unRegisterCallBack", { probe(it) }) { service?.unRegisterCallBack(callback) }
         try {
-            context.applicationContext.unbindService(connection)
+            appContext.unbindService(connection)
         } catch (e: IllegalArgumentException) {
             // Not registered (the bind failed): nothing to release.
         }
@@ -424,19 +447,16 @@ class CarSignals(
         retryMs = (retryMs * 2).coerceAtMost(RETRY_MAX_MS)
     }
 
-    /** Best-effort bind to the vendor MCU battery service (ServiceManager first, then bindService). */
+    /**
+     * Best-effort bind to a manifest-declared MCU battery service.
+     *
+     * Do NOT bind `ServiceManager.getService("mcu_service")` here: on ZA002 (`ivicar.apk`),
+     * `android.carsource.IMcuManager` transaction 1 is `setcallback(IMcuListener, int)` (calling our
+     * 1-method stub throws remote `NullPointerException` on the main thread), and transaction 8
+     * `getBattery()` returns 12V accessory voltage (`12.0f` V), not EV battery percent.
+     */
     private fun bindMcu() {
         if (mcu != null || mcuBound) return
-        // On SPRD/HCN Android 10 units, `mcu_service` lives in ServiceManager rather than a manifest Service.
-        val sysBinder = runCatching {
-            val sm = Class.forName("android.os.ServiceManager")
-            sm.getMethod("getService", String::class.java).invoke(null, "mcu_service") as? IBinder
-        }.getOrNull()
-        if (sysBinder != null && binderMatches(sysBinder, MCU_IFACE, { probe(it) })) {
-            mcu = IMcuManager.Stub.asInterface(sysBinder)
-            probe("mcu bound via ServiceManager")
-            return
-        }
         val query = Intent(MCU_ACTION)
         val resolved = appContext.packageManager.resolveService(query, 0)?.serviceInfo
         if (resolved == null) {
@@ -456,7 +476,7 @@ class CarSignals(
     private fun unbindMcu() {
         if (!mcuBound) return
         try {
-            context.applicationContext.unbindService(mcuConnection)
+            appContext.unbindService(mcuConnection)
         } catch (e: IllegalArgumentException) {
             // Not registered: nothing to release.
         }
@@ -471,11 +491,21 @@ class CarSignals(
      * call (a normal app does not hold uid system) is skipped and the settings value stands.
      */
     private fun readMirrors() {
+        // Keep the reverse fallback fresh even while USB supplies the other telemetry.
+        val sysGear = appContext.readSettingsInt(GEAR_KEY)?.let(::gearText)
+        LiveCanBus.setMirroredGear(sysGear)
+        _gear.value = sysGear
+        // When USB-CAN is delivering live VF3 frames, skip redundant 1 Hz Settings/MCU Binder polling
+        // and recheck every 2 s so Settings.System fallback resumes promptly if USB detaches or stales.
+        if (usbFrame.value != null) {
+            handler.removeCallbacks(poll)
+            handler.postDelayed(poll, 2_000L)
+            return
+        }
         val rawSpeed = appContext.readSettingsInt(CAN_SPEED_KEY)
         val speedShow = appContext.readSettingsInt(CAN_SPEED_SHOW_KEY)
         _canSpeed.value = resolveCanSpeed(rawSpeed, speedShow)
-        val sysGear = appContext.readSettingsInt(GEAR_KEY)?.let { gearText(it) }
-        _gear.value = sysGear ?: if (reverseActive) "R" else null
+
         val fromSettings = appContext.readBatteryPercent()
         val fromMcu = try {
             mcu?.getBattery()?.takeIf { it in 0..100 }
@@ -484,8 +514,13 @@ class CarSignals(
             null // A normal app does not hold uid system; the vendor service refuses it.
         } catch (e: RemoteException) {
             null // The MCU service died between the bind and the call.
-        } catch (e: IllegalArgumentException) {
-            null // The binder answered as another interface: the guard skipped it, this is the last one.
+        } catch (e: Throwable) {
+            // Binder can propagate remote NPE / BadParcelableException / IllegalStateException on
+            // transaction mismatch; never let a vendor binder crash the launcher main thread.
+            probe(binderCallLine("mcu getBattery", e))
+            mcuLayer("err")
+            mcu = null
+            null
         }
         if (fromMcu != null) mcuLayer("ok")
         val fromA11yBat = CanAccessibilityBridge.battery.value
@@ -598,14 +633,21 @@ internal fun Context.speedFrom(metersPerSecond: Float): Int {
 
 /** GPS at 1 Hz with the stock card's 0.1 m minimum distance. Caller already holds fine location. */
 internal fun Context.gpsSpeed(): Flow<Int> = callbackFlow {
-    val manager = getSystemService(LocationManager::class.java)
+    val appCtx = applicationContext
+    val manager = appCtx.getSystemService(LocationManager::class.java)
     if (manager == null) {
         close()
         return@callbackFlow
     }
+    // Cache unit & correction settings once per stream instead of 2 Settings.System IPC reads/sec.
+    val useMph = (appCtx.readSettingsInt(SPEED_UNIT) ?: 0) != 0
+    val correction = appCtx.readSettingsInt(SPEED_CORRECTION) ?: 0
     // LocationListenerCompat implements API-29 abstract callbacks (onStatusChanged/ProviderEnabled/Disabled).
     val listener = LocationListenerCompat { location ->
-        trySend(speedFrom(location.speed))
+        var speed = (location.speed * 3.6f).toInt()
+        if (useMph) speed = (speed * 0.6213711f).toInt()
+        val adjusted = if (correction == 0) speed else (speed * (1f + correction / 100f)).toInt()
+        trySend(adjusted.coerceAtLeast(0))
     }
     try {
         manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0.1f, listener, Looper.getMainLooper())

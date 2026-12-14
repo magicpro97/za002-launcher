@@ -131,4 +131,31 @@ class DetectMapTest {
         assertEquals(m1600.leftBottom, m320.leftBottom, 0.01f)
         assertEquals(m1600.rightBottom, m320.rightBottom, 0.01f)
     }
+
+    @Test
+    fun displayRangeAndBoostZoomInForCityTrafficAndZoomOutOnHighway() {
+        // City crawl (0..15 km/h): tight 16 m horizon + 1.45x boost so nearby vehicles look big & clear.
+        assertEquals(16f, displayMapRangeM(0f), 0.01f)
+        assertEquals(16f, displayMapRangeM(15f), 0.01f)
+        assertEquals(1.45f, displayBlobBoost(10f), 0.01f)
+
+        // Urban 35 km/h: 24 m horizon; arterial 60 km/h: 38 m; highway 100 km/h: 75 m; fast 130+: 100 m.
+        assertEquals(24f, displayMapRangeM(35f), 0.01f)
+        assertEquals(38f, displayMapRangeM(60f), 0.01f)
+        assertEquals(55f, displayMapRangeM(80f), 0.01f)
+        assertEquals(75f, displayMapRangeM(100f), 0.01f)
+        assertEquals(100f, displayMapRangeM(130f), 0.01f)
+        assertEquals(100f, displayMapRangeM(160f), 0.01f)
+
+        // Monotonic increase in range and monotonic decrease in close-up boost as speed rises.
+        assertTrue(displayMapRangeM(25f) > displayMapRangeM(10f))
+        assertTrue(displayMapRangeM(50f) > displayMapRangeM(25f))
+        assertTrue(displayBlobBoost(20f) > displayBlobBoost(50f))
+        assertEquals(1.0f, displayBlobBoost(90f), 0.01f)
+
+        // Readable minimum silhouette sizes ensure motorcycles & cars never shrink into tiny specks.
+        assertTrue(minDisplayBlobDp(ObjectClass.MOTORCYCLE).first >= 12f)
+        assertTrue(minDisplayBlobDp(ObjectClass.CAR).first >= 20f)
+        assertTrue(minDisplayBlobDp(ObjectClass.TRUCK).second > minDisplayBlobDp(ObjectClass.CAR).second)
+    }
 }

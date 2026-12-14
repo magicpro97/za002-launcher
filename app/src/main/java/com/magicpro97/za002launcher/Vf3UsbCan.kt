@@ -1,0 +1,757 @@
+package com.magicpro97.za002launcher
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbManager
+import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import androidx.compose.runtime.Immutable
+import androidx.core.content.ContextCompat
+import com.hoho.android.usbserial.driver.FtdiSerialDriver
+import com.hoho.android.usbserial.driver.ProbeTable
+import com.hoho.android.usbserial.driver.UsbSerialDriver
+import com.hoho.android.usbserial.driver.UsbSerialPort
+import com.hoho.android.usbserial.driver.UsbSerialProber
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Decoded frame from the VinFast VF3 internal USB-Serial CAN adapter (19200 8N1) used by the
+ * vendor TMAS launcher (`TMAS_T500_VF3_ODO_v1_5.apk`).
+ *
+ * Flat primitive-only data class (automatically stable under Compose Strong Skipping Mode).
+ */
+data class Vf3CanFrame(
+    val speedKmh: Int,
+    val gear: String?,
+    val parkingBrake: Boolean,
+    val doorMask: Int,
+    val trunkOpen: Boolean,
+    val seatbeltWarn: Boolean,
+    val climateFlow: Int?,
+    val fanLevel: Int?,
+    val acOn: Boolean,
+    val ready: Boolean,
+    val eco: Boolean,
+    val batteryPercent: Int?,
+    val rangeKm: Int?,
+    val powerPercent: Int?,
+    val turnLeft: Boolean,
+    val turnRight: Boolean,
+    val hazard: Boolean,
+    val highBeam: Boolean,
+    val lowBeam: Boolean,
+    val fogLight: Boolean,
+) {
+    /** True when any side door bit (`b6 & 0x0F`) is open. */
+    val doorOpen: Boolean get() = doorMask != 0
+
+    /** Left side door(s) open (bit 0 = front-left, bit 2 = rear-left). */
+    val leftDoorOpen: Boolean get() = (doorMask and 0x05) != 0
+
+    /** Right side door(s) open (bit 1 = front-right, bit 3 = rear-right). */
+    val rightDoorOpen: Boolean get() = (doorMask and 0x0A) != 0
+}
+
+/**
+ * Live diagnostic status for the VF3 USB-Serial CAN link, surfaced in Launcher Settings and
+ * periodic coalesced `AppLog` heartbeats.
+ */
+@Immutable
+data class UsbCanStatus(
+    val detectedDevices: String = "none",
+    val targetVidPid: String? = null,
+    val hasPermission: Boolean = false,
+    val connected: Boolean = false,
+    val framesReceived: Long = 0L,
+    val lastFrameAtMs: Long = 0L,
+    val lastError: String? = null,
+)
+
+/**
+ * Lightweight process-wide holder for the live VF3 CAN speed so [com.magicpro97.za002launcher.detect.ScreenCaptureService]
+ * can compute speed-dependent ADAS range bands directly from USB CAN without reading static `Settings.System` keys.
+ */
+internal object LiveCanBus {
+    @Volatile var parkedFrameAtMs: Long = 0L
+        private set
+
+    fun updateParkedFrame(gear: String?, speedKmh: Int, nowMs: Long) {
+        parkedFrameAtMs = if (gear == "P" && speedKmh == 0) nowMs else 0L
+    }
+
+    @Volatile var speedKmh: Int? = null
+    private val reverseInputs = MutableStateFlow(ReverseInputs())
+    val reversing: Boolean get() = reverseInputs.value.active
+    val mcuReversing: Boolean get() = reverseInputs.value.mcuReverse
+    val reverseChanges = reverseInputs.map { it.active }.distinctUntilChanged()
+    var gear: String?
+        get() = reverseInputs.value.usbGear
+        set(value) {
+            reverseInputs.update { if (it.usbGear == value) it else it.copy(usbGear = value) }
+        }
+
+    fun setMcuReverse(active: Boolean) {
+        reverseInputs.update { it.copy(mcuReverse = active) }
+    }
+
+    fun setMirroredGear(gear: String?) {
+        reverseInputs.update { it.copy(mirroredGear = gear) }
+    }
+    @Volatile var leftSignal: Boolean = false
+    @Volatile var rightSignal: Boolean = false
+
+    fun clear() {
+        parkedFrameAtMs = 0L
+        speedKmh = null
+        gear = null
+        leftSignal = false
+        rightSignal = false
+    }
+}
+
+/** USB gear supersedes the Settings mirror; a positive MCU reverse is independent of both. */
+internal data class ReverseInputs(
+    val usbGear: String? = null,
+    val mirroredGear: String? = null,
+    val mcuReverse: Boolean = false,
+) {
+    val active: Boolean get() = mcuReverse || (usbGear ?: mirroredGear) == "R"
+}
+
+internal const val VF3_USB_HEADER_BYTES = 3
+internal const val VF3_USB_MIN_PAYLOAD = 17
+internal const val VF3_USB_MIN_FRAME = VF3_USB_HEADER_BYTES + VF3_USB_MIN_PAYLOAD // 20 bytes
+internal const val VF3_USB_BAUD = 19200
+internal const val VID_FTDI = 1027       // 0x0403
+internal const val VID_PROLIFIC = 1659   // 0x067B
+internal const val VID_CH340_IGNORE = 6790 // 0x1A86 (ignored by TMAS launcher)
+private const val CUSTOM_FTDI_VID = 4660 // 0x1234
+private const val CUSTOM_FTDI_PID = 43981 // 0xABCD
+
+/** Silence window (ms) after which USB CAN is considered stale so Settings/GPS fallbacks resume. */
+internal const val USB_CAN_STALE_TIMEOUT_MS = 5_000L
+
+/** Inter-frame silence gap (ms) separating consecutive 19200-baud VF3 packets (~10-13 ms on wire). */
+internal const val VF3_FRAME_GAP_MS = 25L
+
+/** Returns true when no USB CAN frame has arrived within [staleMs] of [nowMs]. */
+internal fun isUsbCanFrameStale(
+    lastFrameAtMs: Long,
+    nowMs: Long,
+    staleMs: Long = USB_CAN_STALE_TIMEOUT_MS,
+): Boolean = lastFrameAtMs > 0L && nowMs - lastFrameAtMs >= staleMs
+
+/**
+ * Pure, zero-allocation byte-stream packetizer for the 19200-baud VF3 USB-Serial adapter.
+ *
+ * Uses inter-packet silence ([VF3_FRAME_GAP_MS]) rather than flushing as soon as `accLen >= 20`,
+ * preventing >20-byte frames split across two USB bulk transfers (e.g. 16 + 8 bytes) from leaking
+ * trailing bytes into the next frame's header and shifting every byte offset.
+ */
+internal class Vf3FrameAssembler(
+    capacity: Int = 128,
+    private val frameGapMs: Long = VF3_FRAME_GAP_MS,
+) {
+    private val accBuf = ByteArray(capacity)
+    private var accLen = 0
+    private var lastByteAtMs = 0L
+
+    val hasBufferedBytes: Boolean get() = accLen > 0
+
+    fun reset() {
+        accLen = 0
+        lastByteAtMs = 0L
+    }
+
+    /** Called when a read times out (`n <= 0`), signalling inter-frame silence on the serial wire. */
+    fun onReadTimeout(onFrame: (ByteArray, Int) -> Unit) {
+        if (accLen >= VF3_USB_MIN_FRAME) {
+            onFrame(accBuf, accLen)
+        }
+        accLen = 0
+    }
+
+    /** Feeds `data[0 until length]` received at monotonic [nowMs]; emits complete frames via [onFrame]. */
+    fun onBytes(data: ByteArray, length: Int, nowMs: Long, onFrame: (ByteArray, Int) -> Unit) {
+        if (length <= 0) return
+        if (accLen > 0 && nowMs - lastByteAtMs >= frameGapMs) {
+            if (accLen >= VF3_USB_MIN_FRAME) {
+                onFrame(accBuf, accLen)
+            }
+            accLen = 0
+        }
+        lastByteAtMs = nowMs
+        if (accLen + length > accBuf.size) {
+            if (accLen >= VF3_USB_MIN_FRAME) {
+                onFrame(accBuf, accLen)
+            }
+            accLen = 0
+        }
+        val toCopy = length.coerceAtMost(accBuf.size - accLen)
+        System.arraycopy(data, 0, accBuf, accLen, toCopy)
+        accLen += toCopy
+        if (accLen >= accBuf.size) {
+            onFrame(accBuf, accLen)
+            accLen = 0
+        }
+    }
+}
+
+/**
+ * Pure, zero-allocation decoder for one VF3 USB-Serial CAN frame (`raw[0 until length]`).
+ *
+ * Matches `RendererActivity.receive()` + `MainFragment` byte offsets in `TMAS_T500_VF3_ODO_v1_5.apk`:
+ * strips the 3-byte frame prefix (`raw[0..2]`) and requires `> 16` payload bytes (`length >= 20`).
+ */
+internal fun parseVf3CanFrame(raw: ByteArray, length: Int = raw.size): Vf3CanFrame? {
+    if (length < VF3_USB_MIN_FRAME || raw.size < length) return null
+    val off = VF3_USB_HEADER_BYTES
+    val b0 = raw[off + 0].toInt() and 0xFF
+    val b1 = raw[off + 1].toInt() and 0xFF
+    val b2 = raw[off + 2].toInt() and 0xFF
+    val b6 = raw[off + 6].toInt() and 0xFF
+    val b8 = raw[off + 8].toInt() and 0xFF
+    val b9 = raw[off + 9].toInt() and 0xFF
+    val b10 = raw[off + 10].toInt() and 0xFF
+    val b11 = raw[off + 11].toInt() and 0xFF
+    val b12 = raw[off + 12].toInt() and 0xFF
+    val b13 = raw[off + 13].toInt() and 0xFF
+    val b14 = raw[off + 14].toInt() and 0xFF
+    val b15 = raw[off + 15].toInt() and 0xFF
+
+    val gear = when ((b0 ushr 4) and 0x0F) {
+        0 -> "P"
+        1 -> "R"
+        2 -> "N"
+        3 -> "D"
+        else -> null
+    }
+    val rawFan = b8 and 0x0F
+    val acOn = (b8 and 0x80) != 0
+    val climateFlow = b9.takeIf { it in 1..7 }
+    // VF3 CAN encodes fan speed as 1..4 (fresh air) or 8..5 (recirculation: 8=lv1 .. 5=lv4),
+    // and 0 / 9 when off. Some VF3 BCM states also report rawFan=5 with ac=false and flow=0
+    // when the climate panel is switched completely OFF; treat that as OFF as well.
+    val fanLevel = when {
+        rawFan == 0 || rawFan == 9 -> null
+        rawFan in 1..4 -> rawFan
+        rawFan == 5 && !acOn && climateFlow == null -> null
+        rawFan in 5..8 -> 9 - rawFan
+        else -> null
+    }
+    val rangeTenths = (b14 shl 8) or b13
+    val rangeKm = (rangeTenths / 10).takeIf { it in 0..999 }
+    val batteryPercent = b11.takeIf { it in 0..100 }
+    val driverUnbuckled = (b10 and 1) != 0
+    val passengerUnbuckled = (b10 and 2) != 0 && (b10 and 4) != 0
+
+    // Verified from TMAS_T500_VF3_ODO_v1_5.apk MainFragment.updateCAR(speed, phanhtay, gear)
+    // (classes10.dex 0x01638e..0x0163c8) and live VF3 driving capture:
+    // byte 6 bit 7 (0x80) is ACTIVE-LOW — 0 = parking brake engaged (red P), 1 = released.
+    return Vf3CanFrame(
+        speedKmh = b2,
+        gear = gear,
+        parkingBrake = (b6 and 0x80) == 0,
+        doorMask = b6 and 0x0F,
+        trunkOpen = (b6 and 0x10) != 0,
+        seatbeltWarn = driverUnbuckled || passengerUnbuckled,
+        climateFlow = climateFlow,
+        fanLevel = fanLevel,
+        acOn = acOn,
+        ready = (b8 and 0x20) != 0,
+        eco = (b8 and 0x10) != 0,
+        batteryPercent = batteryPercent,
+        rangeKm = rangeKm,
+        powerPercent = b15.takeIf { it in 0..100 },
+        // Verified against TMAS_T500_VF3_ODO_v1_5.apk (classes10.dex):
+        // RendererActivity.receive (0x01beac..0x01bf22) + MainFragment.updateLight (0x0165a2..0x01667c):
+        // b1 & 0x01 = left turn signal (viewXnTrai, active-high), b1 & 0x02 = right turn signal
+        // (viewXnPhai, active-high), b1 & 0x04 = hazard (blinks both), b12 & 0x04 || b1 & 0x08 = high beam.
+        turnLeft = (b1 and 1) != 0,
+        turnRight = (b1 and 2) != 0,
+        hazard = (b1 and 4) != 0,
+        highBeam = (b12 and 4) != 0 || (b1 and 8) != 0,
+        lowBeam = (b12 and 1) != 0,
+        fogLight = (b12 and 2) != 0,
+    )
+}
+
+/** Picks the preferred VF3 CAN USB device from [devices]: FTDI (1027) first, then Prolific (1659). */
+internal fun selectVf3UsbDevice(devices: Collection<UsbDevice>): UsbDevice? =
+    devices.firstOrNull { it.vendorId == VID_FTDI }
+        ?: devices.firstOrNull { it.vendorId == VID_PROLIFIC }
+        ?: devices.firstOrNull { it.vendorId == CUSTOM_FTDI_VID && it.productId == CUSTOM_FTDI_PID }
+
+/**
+ * Lifecycle-managed USB-Serial CAN reader for the ZA002 head unit (8–10h/day continuous operation).
+ *
+ * - Runs on a single daemon I/O thread with a 250 ms blocking read timeout (zero busy-spin).
+ * - Deduplicates identical consecutive frames so Compose only recomposes on actual vehicle changes.
+ * - Reconnects automatically on USB attach/detach or transient I/O errors with exponential backoff
+ *   (3 s → 30 s) and releases both the [UsbSerialPort] and [UsbDeviceConnection] cleanly on [stop].
+ */
+class Vf3UsbCan(
+    context: Context,
+    private val probe: (String) -> Unit = {},
+) {
+    private val appContext = context.applicationContext
+    private val running = AtomicBoolean(false)
+
+    private val _frame = MutableStateFlow<Vf3CanFrame?>(null)
+    val frame: StateFlow<Vf3CanFrame?> = _frame.asStateFlow()
+
+    private val _status = MutableStateFlow(UsbCanStatus())
+    val status: StateFlow<UsbCanStatus> = _status.asStateFlow()
+
+    @Volatile private var worker: Thread? = null
+    @Volatile private var activePort: UsbSerialPort? = null
+    @Volatile private var activeConn: UsbDeviceConnection? = null
+    @Volatile private var permissionRequestedFor: Int? = null
+    @Volatile private var lastPermPromptAtMs = 0L
+    @Volatile private var firstFrameLogged = false
+    @Volatile private var lastRawSignature = 0L
+    @Volatile private var deltaLogsRemaining = MAX_DELTA_RAW_LOGS
+    @Volatile private var totalFramesReceived = 0L
+    @Volatile private var lastFrameAtMs = 0L
+    @Volatile private var lastHeartbeatAtMs = 0L
+    private var receiverRegistered = false
+    private val wakeLockMonitor = Any()
+
+    private val customProber: UsbSerialProber by lazy {
+        val table = ProbeTable()
+        table.addProduct(CUSTOM_FTDI_VID, CUSTOM_FTDI_PID, FtdiSerialDriver::class.java)
+        UsbSerialProber(table)
+    }
+
+    private val usbReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_USB_PERMISSION -> {
+                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    probe("usb can permission granted=$granted")
+                    if (granted) {
+                        updateStatus { it.copy(hasPermission = true, lastError = null) }
+                        wakeWorker()
+                    } else {
+                        permissionRequestedFor = null
+                        updateStatus { it.copy(hasPermission = false, lastError = "Chưa cấp quyền USB") }
+                    }
+                }
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    permissionRequestedFor = null
+                    lastPermPromptAtMs = 0L
+                    probe("usb can device attached")
+                    wakeWorker()
+                }
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    permissionRequestedFor = null
+                    lastPermPromptAtMs = 0L
+                    probe("usb can device detached")
+                    clearLiveTelemetry()
+                    closeQuietly()
+                    updateStatus { it.copy(connected = false, lastError = "Đã ngắt USB CAN") }
+                    wakeWorker()
+                }
+            }
+        }
+    }
+
+    fun start() {
+        if (!running.compareAndSet(false, true)) return
+        registerUsbReceiver()
+        val t = Thread(::ioLoop, "vf3-usb-can").apply { isDaemon = true }
+        worker = t
+        t.start()
+    }
+
+    /**
+     * Wakes the USB worker immediately to re-scan devices / reconnect.
+     * When [forcePermissionPrompt] is true (owner tapped the 1-tap button in Settings), clears
+     * the permission guard so `UsbManager.requestPermission` fires immediately.
+     */
+    fun requestReconnect(forcePermissionPrompt: Boolean = false) {
+        if (!running.get()) {
+            start()
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (forcePermissionPrompt) {
+            permissionRequestedFor = null
+            lastPermPromptAtMs = 0L
+            probe("usb can manual reconnect requested")
+            closeQuietly()
+            wakeWorker()
+            return
+        }
+        // On ON_RESUME: if not currently connected, wake worker (and allow a fresh permission
+        // prompt if a previous cold-start prompt was missed/shadowed by location dialogs).
+        if (activePort == null) {
+            if (now - lastPermPromptAtMs >= AUTO_PERM_RETRY_COOLDOWN_MS) {
+                permissionRequestedFor = null
+            }
+            wakeWorker()
+        }
+    }
+
+    fun stop() {
+        if (!running.compareAndSet(true, false)) return
+        unregisterUsbReceiver()
+        clearLiveTelemetry()
+        closeQuietly()
+        updateStatus { it.copy(connected = false) }
+        wakeWorker()
+        worker?.interrupt()
+        worker = null
+    }
+
+    private inline fun updateStatus(transform: (UsbCanStatus) -> UsbCanStatus) {
+        val prev = _status.value
+        val next = transform(prev)
+        if (next != prev) _status.value = next
+    }
+
+    private fun clearLiveTelemetry() {
+        if (_frame.value != null) _frame.value = null
+        LiveCanBus.clear()
+    }
+
+    private fun registerUsbReceiver() {
+        if (receiverRegistered) return
+        receiverRegistered = runCatching {
+            val filter = IntentFilter().apply {
+                addAction(ACTION_USB_PERMISSION)
+                addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            }
+            ContextCompat.registerReceiver(appContext, usbReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+            true
+        }.getOrElse {
+            probe("usb can receiver fail ${it.javaClass.simpleName}: ${it.message}")
+            false
+        }
+    }
+
+    private fun unregisterUsbReceiver() {
+        if (!receiverRegistered) return
+        try {
+            appContext.unregisterReceiver(usbReceiver)
+        } catch (_: Throwable) {
+        }
+        receiverRegistered = false
+    }
+
+    private fun wakeWorker() {
+        synchronized(wakeLockMonitor) {
+            @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+            (wakeLockMonitor as java.lang.Object).notifyAll()
+        }
+    }
+
+    private fun sleepBackoff(ms: Long) {
+        synchronized(wakeLockMonitor) {
+            if (!running.get()) return
+            try {
+                @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+                (wakeLockMonitor as java.lang.Object).wait(ms)
+            } catch (_: InterruptedException) {
+            }
+        }
+    }
+
+    private fun ioLoop() {
+        var backoffMs = RETRY_MIN_MS
+        var lastScanSummary: String? = null
+        val readBuf = ByteArray(128)
+        val assembler = Vf3FrameAssembler(capacity = 128)
+
+        while (running.get()) {
+            val usbManager = appContext.getSystemService(UsbManager::class.java)
+            if (usbManager == null) {
+                probe("usb can no UsbManager")
+                updateStatus { it.copy(connected = false, lastError = "Không có UsbManager") }
+                return
+            }
+            val devices = runCatching { usbManager.deviceList.values }.getOrDefault(emptyList())
+            val summary = devices.joinToString(",") { "${it.vendorId}:${it.productId}" }.ifEmpty { "none" }
+            if (summary != lastScanSummary) {
+                lastScanSummary = summary
+                probe("usb can devices=$summary")
+            }
+
+            val target = selectVf3UsbDevice(devices)
+            if (target == null) {
+                clearLiveTelemetry()
+                updateStatus {
+                    it.copy(
+                        detectedDevices = summary,
+                        targetVidPid = null,
+                        hasPermission = false,
+                        connected = false,
+                        lastError = if (summary == "none") "Chưa thấy USB CAN" else "Không khớp VID FTDI/Prolific",
+                    )
+                }
+                sleepBackoff(backoffMs)
+                backoffMs = (backoffMs * 2).coerceAtMost(RETRY_MAX_MS)
+                continue
+            }
+
+            val vidPid = "${target.vendorId}:${target.productId}"
+            val hasPerm = runCatching { usbManager.hasPermission(target) }.getOrDefault(false)
+            if (!hasPerm) {
+                clearLiveTelemetry()
+                updateStatus {
+                    it.copy(
+                        detectedDevices = summary,
+                        targetVidPid = vidPid,
+                        hasPermission = false,
+                        connected = false,
+                        lastError = "Chưa có quyền USB ($vidPid)",
+                    )
+                }
+                if (permissionRequestedFor != target.deviceId) {
+                    permissionRequestedFor = target.deviceId
+                    lastPermPromptAtMs = SystemClock.elapsedRealtime()
+                    requestPermission(usbManager, target)
+                }
+                sleepBackoff(backoffMs)
+                backoffMs = (backoffMs * 2).coerceAtMost(RETRY_MAX_MS)
+                continue
+            }
+
+            val driver = probeDriver(target)
+            if (driver == null || driver.ports.isEmpty()) {
+                probe("usb can no driver vid=${target.vendorId} pid=${target.productId}")
+                updateStatus {
+                    it.copy(
+                        detectedDevices = summary,
+                        targetVidPid = vidPid,
+                        hasPermission = true,
+                        connected = false,
+                        lastError = "Không tìm thấy driver ($vidPid)",
+                    )
+                }
+                sleepBackoff(RETRY_MAX_MS)
+                continue
+            }
+
+            val conn = runCatching { usbManager.openDevice(target) }.getOrNull()
+            if (conn == null) {
+                probe("usb can openDevice null vid=${target.vendorId} pid=${target.productId}")
+                updateStatus {
+                    it.copy(
+                        detectedDevices = summary,
+                        targetVidPid = vidPid,
+                        hasPermission = true,
+                        connected = false,
+                        lastError = "openDevice trả về null ($vidPid)",
+                    )
+                }
+                sleepBackoff(backoffMs)
+                backoffMs = (backoffMs * 2).coerceAtMost(RETRY_MAX_MS)
+                continue
+            }
+
+            val port = driver.ports[0]
+            try {
+                port.open(conn)
+                port.setParameters(
+                    VF3_USB_BAUD,
+                    UsbSerialPort.DATABITS_8,
+                    UsbSerialPort.STOPBITS_1,
+                    UsbSerialPort.PARITY_NONE,
+                )
+                try {
+                    port.dtr = true
+                    port.rts = true
+                } catch (_: UnsupportedOperationException) {
+                }
+                activeConn = conn
+                activePort = port
+                backoffMs = RETRY_MIN_MS
+                assembler.reset()
+                updateStatus {
+                    it.copy(
+                        detectedDevices = summary,
+                        targetVidPid = vidPid,
+                        hasPermission = true,
+                        connected = true,
+                        lastError = null,
+                    )
+                }
+                probe("usb can opened vid=${target.vendorId} pid=${target.productId} baud=$VF3_USB_BAUD")
+
+                readStream(port, readBuf, assembler, vidPid)
+            } catch (e: IOException) {
+                if (running.get()) {
+                    Log.w(CAR_LOG, "VF3 USB CAN I/O error: ${e.message}")
+                    probe("usb can io err ${e.javaClass.simpleName}: ${e.message}")
+                    updateStatus { it.copy(connected = false, lastError = "I/O: ${e.message ?: e.javaClass.simpleName}") }
+                }
+            } catch (e: Throwable) {
+                if (running.get()) {
+                    Log.w(CAR_LOG, "VF3 USB CAN error: ${e.message}")
+                    probe("usb can err ${e.javaClass.simpleName}: ${e.message}")
+                    updateStatus { it.copy(connected = false, lastError = "${e.javaClass.simpleName}: ${e.message}") }
+                }
+            } finally {
+                clearLiveTelemetry()
+                closeQuietly()
+                updateStatus { it.copy(connected = false) }
+            }
+
+            if (running.get()) {
+                sleepBackoff(backoffMs)
+                backoffMs = (backoffMs * 2).coerceAtMost(RETRY_MAX_MS)
+            }
+        }
+    }
+
+    private fun readStream(
+        port: UsbSerialPort,
+        readBuf: ByteArray,
+        assembler: Vf3FrameAssembler,
+        vidPid: String,
+    ) {
+        while (running.get() && activePort === port) {
+            val timeoutMs = if (assembler.hasBufferedBytes) FRAME_END_TIMEOUT_MS else READ_TIMEOUT_MS
+            val n = port.read(readBuf, timeoutMs)
+            val now = SystemClock.elapsedRealtime()
+            if (n <= 0) {
+                assembler.onReadTimeout(::emitDecoded)
+                if (_frame.value != null && isUsbCanFrameStale(lastFrameAtMs, now)) {
+                    probe("usb can stale timeout ageMs=${now - lastFrameAtMs} frames=$totalFramesReceived")
+                    clearLiveTelemetry()
+                }
+            } else {
+                assembler.onBytes(readBuf, n, now, ::emitDecoded)
+            }
+            if (now - lastHeartbeatAtMs >= HEARTBEAT_LOG_MS) {
+                lastHeartbeatAtMs = now
+                val age = if (lastFrameAtMs > 0L) now - lastFrameAtMs else -1L
+                probe("usb can hb vid=$vidPid perm=true conn=true frames=$totalFramesReceived ageMs=$age")
+                updateStatus {
+                    it.copy(
+                        framesReceived = totalFramesReceived,
+                        lastFrameAtMs = lastFrameAtMs,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun emitDecoded(buf: ByteArray, len: Int) {
+        val parsed = parseVf3CanFrame(buf, len) ?: return
+        val now = SystemClock.elapsedRealtime()
+        totalFramesReceived++
+        lastFrameAtMs = now
+        LiveCanBus.updateParkedFrame(parsed.gear, parsed.speedKmh, now)
+        LiveCanBus.speedKmh = parsed.speedKmh
+        LiveCanBus.gear = parsed.gear
+        LiveCanBus.leftSignal = parsed.turnLeft && !parsed.hazard
+        LiveCanBus.rightSignal = parsed.turnRight && !parsed.hazard
+        val b6 = buf[VF3_USB_HEADER_BYTES + 6].toInt() and 0xFF
+        val b8 = buf[VF3_USB_HEADER_BYTES + 8].toInt() and 0xFF
+        val b9 = buf[VF3_USB_HEADER_BYTES + 9].toInt() and 0xFF
+        val b15 = buf[VF3_USB_HEADER_BYTES + 15].toInt() and 0xFF
+        val sig = (b6.toLong() shl 24) or (b8.toLong() shl 16) or (b9.toLong() shl 8) or b15.toLong()
+        if (!firstFrameLogged) {
+            firstFrameLogged = true
+            lastRawSignature = sig
+            lastHeartbeatAtMs = now
+            updateStatus {
+                it.copy(
+                    framesReceived = totalFramesReceived,
+                    lastFrameAtMs = now,
+                    lastError = null,
+                )
+            }
+            probe(
+                "usb can first frame spd=${parsed.speedKmh} gear=${parsed.gear} bat=${parsed.batteryPercent} " +
+                    "km=${parsed.rangeKm} fan=${parsed.fanLevel} ac=${parsed.acOn} ready=${parsed.ready} " +
+                    "park=${parsed.parkingBrake} door=0x${parsed.doorMask.toString(16)} pwr=${parsed.powerPercent} " +
+                    "len=$len raw=${hexBytes(buf, len)}",
+            )
+        } else if (sig != lastRawSignature && deltaLogsRemaining > 0) {
+            lastRawSignature = sig
+            deltaLogsRemaining--
+            probe(
+                "usb can delta b6=0x${b6.toString(16)} b8=0x${b8.toString(16)} b9=$b9 b15=$b15 " +
+                    "park=${parsed.parkingBrake} door=0x${parsed.doorMask.toString(16)} fan=${parsed.fanLevel} ac=${parsed.acOn} " +
+                    "len=$len raw=${hexBytes(buf, len)}",
+            )
+        }
+        if (_frame.value != parsed) {
+            _frame.value = parsed
+        }
+    }
+
+    private fun hexBytes(buf: ByteArray, len: Int): String {
+        val count = len.coerceAtMost(24)
+        val sb = StringBuilder(count * 2)
+        for (i in 0 until count) {
+            val v = buf[i].toInt() and 0xFF
+            sb.append(HEX_CHARS[v ushr 4]).append(HEX_CHARS[v and 0x0F])
+        }
+        return sb.toString()
+    }
+
+    private fun probeDriver(device: UsbDevice): UsbSerialDriver? =
+        UsbSerialProber.getDefaultProber().probeDevice(device)
+            ?: customProber.probeDevice(device)
+
+    private fun requestPermission(usbManager: UsbManager, device: UsbDevice) {
+        runCatching {
+            val intent = Intent(ACTION_USB_PERMISSION).setPackage(appContext.packageName)
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val pending = PendingIntent.getBroadcast(appContext, 0, intent, flags)
+            usbManager.requestPermission(device, pending)
+            probe("usb can requested permission vid=${device.vendorId} pid=${device.productId}")
+        }.onFailure {
+            probe("usb can permission request fail ${it.javaClass.simpleName}: ${it.message}")
+            updateStatus { s -> s.copy(lastError = "Lỗi xin quyền USB: ${it.message}") }
+        }
+    }
+
+    private fun closeQuietly() {
+        val port = activePort
+        val conn = activeConn
+        activePort = null
+        activeConn = null
+        if (port != null) {
+            try { port.dtr = false; port.rts = false } catch (_: Throwable) {}
+            try { port.close() } catch (_: Throwable) {}
+        }
+        if (conn != null) {
+            try { conn.close() } catch (_: Throwable) {}
+        }
+    }
+
+    private companion object {
+        const val ACTION_USB_PERMISSION = "com.magicpro97.za002launcher.USB_CAN_PERMISSION"
+        const val READ_TIMEOUT_MS = 250
+        const val FRAME_END_TIMEOUT_MS = 25
+        const val HEARTBEAT_LOG_MS = 10_000L
+        const val AUTO_PERM_RETRY_COOLDOWN_MS = 30_000L
+        const val RETRY_MIN_MS = 3_000L
+        const val RETRY_MAX_MS = 30_000L
+        const val MAX_DELTA_RAW_LOGS = 40
+        const val HEX_CHARS = "0123456789ABCDEF"
+    }
+}

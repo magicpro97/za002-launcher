@@ -6,12 +6,21 @@ import com.magicpro97.za002launcher.AppLog
 import com.magicpro97.za002launcher.CarProbe
 import com.magicpro97.za002launcher.CarSignals
 import com.magicpro97.za002launcher.MediaWatcher
+import com.magicpro97.za002launcher.activitycenter.ActivityCenterNotificationRepository
+import com.magicpro97.za002launcher.activitycenter.DefaultActivityCenterNotificationRepository
+import com.magicpro97.za002launcher.activitycenter.DefaultScreenToolsRepository
+import com.magicpro97.za002launcher.activitycenter.DefaultTpmsRepository
+import com.magicpro97.za002launcher.activitycenter.DefaultVehicleHealthRepository
+import com.magicpro97.za002launcher.activitycenter.ScreenToolsRepository
+import com.magicpro97.za002launcher.activitycenter.TpmsRepository
+import com.magicpro97.za002launcher.activitycenter.VehicleHealthRepository
 import com.magicpro97.za002launcher.data.AppGridRepository
 import com.magicpro97.za002launcher.data.CarPrefsRepository
 import com.magicpro97.za002launcher.data.DefaultAppGridRepository
 import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
 import com.magicpro97.za002launcher.data.DefaultWeatherRepository
 import com.magicpro97.za002launcher.data.WeatherRepository
+import com.magicpro97.za002launcher.gpsSpeed
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -19,6 +28,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import javax.inject.Qualifier
 import javax.inject.Singleton
 
@@ -35,6 +45,7 @@ interface VehicleRuntimeFactory {
     fun createCarProbe(signals: CarSignals): CarProbe
     fun createMediaWatcher(): MediaWatcher
     fun createAddressProvider(onToast: (String) -> Unit): AddressProvider
+    fun gpsSpeedFlow(): Flow<Int>
 }
 
 @Module
@@ -73,6 +84,35 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideActivityCenterNotificationRepository(
+        @ApplicationContext context: Context,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
+    ): ActivityCenterNotificationRepository =
+        DefaultActivityCenterNotificationRepository(context, ioDispatcher)
+
+    @Provides
+    @Singleton
+    fun provideScreenToolsRepository(): ScreenToolsRepository =
+        DefaultScreenToolsRepository()
+
+    @Provides
+    @Singleton
+    fun provideVehicleHealthRepository(
+        @ApplicationContext context: Context,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
+    ): VehicleHealthRepository =
+        DefaultVehicleHealthRepository(context, ioDispatcher)
+
+    @Provides
+    @Singleton
+    fun provideTpmsRepository(
+        @ApplicationContext context: Context,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
+    ): TpmsRepository =
+        DefaultTpmsRepository(context, ioDispatcher)
+
+    @Provides
+    @Singleton
     fun provideVehicleRuntimeFactory(
         @ApplicationContext context: Context,
         appLog: AppLog,
@@ -82,5 +122,6 @@ object AppModule {
         override fun createMediaWatcher(): MediaWatcher = MediaWatcher(context)
         override fun createAddressProvider(onToast: (String) -> Unit): AddressProvider =
             AddressProvider(context, onToast)
+        override fun gpsSpeedFlow(): Flow<Int> = context.gpsSpeed()
     }
 }

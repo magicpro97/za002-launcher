@@ -107,4 +107,34 @@ class AppLogTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun writeCrashSyncFlushesStackTraceAndMirrors() {
+        val dir = Files.createTempDirectory("crashlog").toFile()
+        try {
+            var mirrored = 0
+            val log = AppLog(dir) { _, _ -> mirrored++; null }
+            log.writeCrashSync("main", IllegalStateException("boom"))
+            val text = dir.listFiles()!!.single().readText()
+            assertTrue(text, text.contains("FATAL thread=main java.lang.IllegalStateException: boom"))
+            assertTrue(text, text.contains("AppLogTest"))
+            assertEquals(1, mirrored)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun urgentMirrorAllowlistOnlyFlushesCriticalLinesImmediately() {
+        assertTrue(isUrgentMirrorLine("FATAL thread=main boom"))
+        assertTrue(isUrgentMirrorLine("tag=carprobe cap started"))
+        assertTrue(isUrgentMirrorLine("tag=carprobe cam open id=0"))
+        assertTrue(isUrgentMirrorLine("tag=carprobe usb can first frame spd=0"))
+        assertTrue(isUrgentMirrorLine("tag=carprobe boot action=android.intent.action.BOOT_COMPLETED"))
+        assertTrue(isUrgentMirrorLine("tag=carprobe restore pane launching pkg=vn.vietmap.live"))
+
+        assertFalse(isUrgentMirrorLine("tag=carprobe detect frames=10 avgMs=45"))
+        assertFalse(isUrgentMirrorLine("tag=carprobe home default=true"))
+        assertFalse(isUrgentMirrorLine("tag=carprobe settings ns=system key=foo value=1"))
+    }
 }

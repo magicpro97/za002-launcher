@@ -31,11 +31,43 @@ class RoiTest {
     }
 
     @Test
-    fun nearTileScalesToThreeTenthsAndKeepsTheKerbs() {
-        val near = nearRoi(1600, 720)
-        assertEquals(0.3f, near.scale(300), 0.001f)
+    fun nearTileWidensToFisheyeAndCoversAllFourDirections() {
+        // Empirically calibrated VF3 ROIs trimming bumper/hood (Y=0.84 front/rear, Y=0.80 left/right).
+        val front = nearRoi(1600, 720, SurroundSide.FRONT)
+        assertEquals(96, front.x)       // 0.06 * 1600
+        assertEquals(1408, front.w)     // 0.88 * 1600
+        assertEquals(86, front.y)       // round(0.12 * 720)
+        assertEquals(519, front.h)      // round(0.84 * 720) - 86
         assertEquals(25.2f, distanceMeters(40f, 1.5f, 1600f), 0.3f)
-        assertTrue(near.x < 550 && near.x + near.w > 1150)
+        assertTrue(front.x <= 100 && front.x + front.w >= 1500)
+
+        val rear = nearRoi(1000, 500, SurroundSide.REAR)
+        assertEquals(60, rear.x)
+        assertEquals(880, rear.w)
+        assertEquals(60, rear.y)
+        assertEquals(360, rear.h)
+
+        for (side in listOf(SurroundSide.LEFT, SurroundSide.RIGHT)) {
+            val sideRoi = nearRoi(1000, 500, side)
+            assertEquals("$side X start", 60, sideRoi.x)
+            assertEquals("$side width", 880, sideRoi.w)
+            assertEquals("$side Y start", 50, sideRoi.y)
+            assertEquals("$side height", 350, sideRoi.h)
+        }
+    }
+
+    @Test
+    fun cocoRoadClassMapAndThresholdsCoverAllSixRoadClasses() {
+        assertEquals(0.32f, NEAR_THRESHOLD, 1e-4f)
+        assertEquals(0.28f, FAR_THRESHOLD, 1e-4f)
+        assertEquals(ObjectClass.PEDESTRIAN, ObjectClass.COCO_INDEX[0])
+        assertEquals(ObjectClass.MOTORCYCLE, ObjectClass.COCO_INDEX[1]) // bicycle
+        assertEquals(ObjectClass.CAR, ObjectClass.COCO_INDEX[2])
+        assertEquals(ObjectClass.MOTORCYCLE, ObjectClass.COCO_INDEX[3])
+        assertEquals(ObjectClass.TRUCK, ObjectClass.COCO_INDEX[5])      // bus
+        assertEquals(ObjectClass.TRUCK, ObjectClass.COCO_INDEX[7])      // truck
+        assertEquals(6, ObjectClass.COCO_INDEX.size)
+        assertNull(ObjectClass.COCO_INDEX[4]) // airplane ignored
     }
 
     @Test

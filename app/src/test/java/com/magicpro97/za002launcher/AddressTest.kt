@@ -13,15 +13,107 @@ import java.nio.file.Files
 class AddressTest {
 
     @Test
-    fun fixesWithinOneCellShareACacheKey() {
-        // ~45 m apart: same 0.001° cell, so one Nominatim request covers both.
+    fun fixesWithinOneCellShareACacheKeyAndParallelRoadsStayDistinct() {
+        // ~25 m apart: same 0.0005° (~55 m) cell, so one reverse-geocode request covers both.
         val a = gridCell(16.0500, 108.2000)
-        val b = gridCell(16.0504, 108.2004)
+        val b = gridCell(16.0502, 108.2002)
         assertEquals(a, b)
-        // ~170 m north: another cell, so it must fetch again.
-        assertNotEquals(a, gridCell(16.0515, 108.2000))
+        // ~75 m apart (e.g. Võ Chí Công vs Lưu Đình Chất in Hòa Hải, Đà Nẵng): MUST NOT share cache key.
+        val voChiCong = gridCell(15.9785, 108.2520)
+        val luuDinhChat = gridCell(15.9778, 108.2520)
+        assertNotEquals(voChiCong, luuDinhChat)
         // Negative coordinates must not collapse onto cell 0 by truncation towards zero.
-        assertNotEquals(gridCell(-0.0009, 0.0), gridCell(0.0009, 0.0))
+        assertNotEquals(gridCell(-0.0004, 0.0), gridCell(0.0004, 0.0))
+    }
+
+    @Test
+    fun locationQualityFilterPrefersFreshGpsOverCoarseOrDelayedNetworkFix() {
+        val filter = LocationQualityFilter()
+        val t0 = 1_700_000_000_000L
+
+        // Reject zero/invalid coordinates and stale (> 60 s) fixes.
+        assertFalse(filter.accept(LocationFix("gps", 0.0, 0.0, 5f, t0), nowWallMs = t0))
+        assertFalse(filter.accept(LocationFix("gps", 15.9785, 108.2520, 8f, t0 - 61_000L), nowWallMs = t0))
+        // Reject inaccurate network triangulation (> 80 m accuracy) even without GPS.
+        assertFalse(filter.accept(LocationFix("network", 15.9778, 108.2520, 150f, t0), nowWallMs = t0))
+        // Accept tight network fix (45 m) when no GPS fix has arrived yet.
+        assertTrue(filter.accept(LocationFix("network", 15.9778, 108.2520, 45f, t0), nowWallMs = t0))
+
+        // Fresh GPS fix on Võ Chí Công is accepted and locks out network fixes for 20 s.
+        assertTrue(filter.accept(LocationFix("gps", 15.9785, 108.2520, 6f, t0 + 1_000L), nowWallMs = t0 + 1_000L))
+        assertFalse(
+            "network fix must not overwrite recent GPS fix",
+            filter.accept(LocationFix("network", 15.9778, 108.2520, 25f, t0 + 5_000L), nowWallMs = t0 + 5_000L),
+        )
+        // Once GPS has been silent > 20 s, tight network fix is allowed again as fallback.
+        assertTrue(filter.accept(LocationFix("network", 15.9778, 108.2520, 35f, t0 + 25_000L), nowWallMs = t0 + 25_000L))
+    }
+
+    @Test
+    fun pickBestLastKnownFixPrefersFreshGpsOverNetworkAndIgnoresStaleFixes() {
+        val now = 1_700_000_000_000L
+        val gps = LocationFix("gps", 15.9785, 108.2520, 10f, now - 8_000L)
+        val net = LocationFix("network", 15.9778, 108.2520, 30f, now - 1_000L)
+        val staleGps = LocationFix("gps", 15.9700, 108.2500, 5f, now - 120_000L)
+
+        assertEquals(gps, pickBestLastKnownFix(listOf(net, gps, staleGps), nowWallMs = now))
+        assertEquals(net, pickBestLastKnownFix(listOf(net, staleGps), nowWallMs = now))
+        assertNull(pickBestLastKnownFix(listOf(staleGps), nowWallMs = now))
+    }
+
+    @Test
+    fun staleAddressEvictsWhenVehicleMovesBeyond250Metres() {
+        val origin = LatLng(15.9785, 108.2520)
+        // ~110 m away: keep displayed address while new lookup runs.
+        assertFalse(shouldEvictStaleAddress(origin, LatLng(15.9795, 108.2520)))
+        // ~330 m away (> 250 m): must evict stale address so old street never lingers.
+        assertTrue(shouldEvictStaleAddress(origin, LatLng(15.9815, 108.2520)))
+        assertFalse(shouldEvictStaleAddress(null, LatLng(15.9815, 108.2520)))
+    }
+
+    @Test
+    fun androidGeocoderRunsFirstWhenPresentAndFormatsRoadMatchingGoogleMaps() {
+        assertEquals(listOf(ANDROID_GEOCODER, VIETMAP, NOMINATIM), providerOrder("key", useAndroidGeocoder = true))
+        assertEquals(listOf(ANDROID_GEOCODER, NOMINATIM), providerOrder("", useAndroidGeocoder = true))
+
+        assertEquals(
+            "Võ Chí Công, Hòa Hải, Ngũ Hành Sơn, Đà Nẵng",
+            formatAndroidAddress(
+                thoroughfare = "Võ Chí Công",
+                subLocality = "Hòa Hải",
+                subAdminArea = "Ngũ Hành Sơn",
+                adminArea = "Đà Nẵng",
+                addressLine = "X7H2+CR, Võ Chí Công, Hòa Hải, Ngũ Hành Sơn, Đà Nẵng, Việt Nam",
+            ),
+        )
+        // Strips leading Plus Code and country suffix when falling back to addressLine.
+        assertEquals(
+            "Võ Chí Công, Hòa Hải, Đà Nẵng",
+            formatAndroidAddress(
+                thoroughfare = null,
+                subLocality = null,
+                subAdminArea = null,
+                adminArea = null,
+                addressLine = "X7H2+CR, Võ Chí Công, Hòa Hải, Đà Nẵng, Việt Nam",
+            ),
+        )
+        // Structured Nominatim address.road avoids wrong house numbers.
+        assertEquals(
+            "Võ Chí Công, Hòa Hải, Ngũ Hành Sơn, Đà Nẵng",
+            parseAddress(
+                """{"display_name":"27 Lưu Đình Chất, Hòa Hải","address":{"road":"Võ Chí Công","suburb":"Hòa Hải","city_district":"Ngũ Hành Sơn","city":"Đà Nẵng"}}""",
+            ),
+        )
+        // Silent fallback when Android Geocoder is empty/unavailable should NOT show an error toast.
+        val outcome = resolveAddress("key", useAndroidGeocoder = true) { provider ->
+            when (provider) {
+                ANDROID_GEOCODER -> 204 to null
+                VIETMAP -> 200 to vietMapReply
+                else -> 0 to null
+            }
+        }
+        assertEquals(VIETMAP, outcome.hit?.provider)
+        assertNull(addressErrorText(outcome))
     }
 
     @Test

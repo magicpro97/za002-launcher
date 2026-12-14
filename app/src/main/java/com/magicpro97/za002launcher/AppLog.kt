@@ -29,6 +29,18 @@ internal fun logChunkName(at: Instant, zone: ZoneId = ZoneId.systemDefault()): S
 internal fun logExpired(ageMs: Long): Boolean = ageMs > LOG_RETENTION_MS
 
 /**
+ * Strict allowlist of critical crash/lifecycle/capture lines that flush immediately to the
+ * Downloads mirror; all routine telemetry/heartbeat lines coalesce on [MIRROR_COALESCE_MS].
+ */
+internal fun isUrgentMirrorLine(body: String): Boolean =
+    body.startsWith("FATAL ") ||
+        body.startsWith("tag=carprobe cap ") ||
+        body.startsWith("tag=carprobe cam ") ||
+        body.startsWith("tag=carprobe usb can first ") ||
+        body.startsWith("tag=carprobe boot ") ||
+        body.startsWith("tag=carprobe restore ")
+
+/**
  * Append-only app log under `filesDir/logs`, chunked per day and pruned to 30 days whenever a new
  * chunk opens. One short line per API attempt — ISO time, level, provider, HTTP status or
  * exception class, latency, lat/lon at 3 decimals, result. Never the key, the URL or the body.
@@ -50,6 +62,8 @@ class AppLog private constructor(
 
     private var lastChunk: String? = null
     private var lastMirrorError: String? = null
+    private var lastMirrorAtMs: Long = 0L
+    private var unmirroredCount: Int = 0
 
     fun write(
         level: String,
@@ -70,16 +84,39 @@ class AppLog private constructor(
     /** One car-probe line: `ISO tag=carprobe <text>` in the same day chunk. */
     fun writeProbe(text: String) = enqueue("tag=carprobe $text")
 
+    /**
+     * Synchronously appends and mirrors an uncaught crash stack trace on the calling thread before
+     * the process terminates (the background `applog-io` daemon thread would otherwise be killed
+     * before flushing).
+     */
+    fun writeCrashSync(threadName: String, throwable: Throwable) {
+        val trace = throwable.stackTraceToString().trimEnd().replace("\r\n", "\n")
+        append(
+            Instant.now(),
+            "FATAL thread=$threadName ${throwable.javaClass.name}: ${throwable.message}\n$trace",
+            forceMirror = true,
+        )
+    }
+
     private fun enqueue(body: String) {
         val now = Instant.now()
-        val task = Runnable { append(now, body) }
+        val urgent = isUrgentMirrorLine(body)
+        val task = Runnable { append(now, body, forceMirror = urgent) }
         val exec = executor
         if (exec != null) exec.execute(task) else task.run()
     }
 
-    /** Append one physical line, rolling to a new day (and pruning) first when the day changed. */
+    /**
+     * Append one physical line, rolling to a new day (and pruning) first when the day changed.
+     *
+     * On the async production executor, burst lines (such as the 60-key `settings ns=` startup
+     * dump) coalesce mirror copies to at most once per second (or every 12 lines), drastically
+     * reducing flash wear and `MediaProvider` IPC during 8–10 h/day operation while still mirroring
+     * urgent lifecycle/CAN/ADAS/crash events immediately. Synchronous unit-test instances
+     * (`executor == null`) always mirror every line.
+     */
     @Synchronized
-    private fun append(now: Instant, body: String) {
+    private fun append(now: Instant, body: String, forceMirror: Boolean = false) {
         runCatching {
             val name = logChunkName(now)
             dir.mkdirs()
@@ -89,13 +126,22 @@ class AppLog private constructor(
             }
             val file = File(dir, name)
             file.appendText("${DateTimeFormatter.ISO_INSTANT.format(now)} $body\n")
-            mirror?.invoke(name, file)?.let { reason ->
-                // One line per distinct failure: the mirror cannot log into the file it mirrors.
-                if (reason != lastMirrorError) {
-                    lastMirrorError = reason
-                    Log.w(ADDRESS_LOG, "log mirror failed: $reason")
-                }
-            } ?: run { lastMirrorError = null }
+            unmirroredCount++
+            val nowMs = now.toEpochMilli()
+            val shouldMirror = executor == null || forceMirror ||
+                unmirroredCount >= MIRROR_COALESCE_LINES ||
+                nowMs - lastMirrorAtMs >= MIRROR_COALESCE_MS
+            if (shouldMirror) {
+                unmirroredCount = 0
+                lastMirrorAtMs = nowMs
+                mirror?.invoke(name, file)?.let { reason ->
+                    // One line per distinct failure: the mirror cannot log into the file it mirrors.
+                    if (reason != lastMirrorError) {
+                        lastMirrorError = reason
+                        Log.w(ADDRESS_LOG, "log mirror failed: $reason")
+                    }
+                } ?: run { lastMirrorError = null }
+            }
         }.onFailure { Log.w(ADDRESS_LOG, "log write failed: ${it.message}") }
     }
 
@@ -108,6 +154,9 @@ class AppLog private constructor(
     }
 
     companion object {
+        internal const val MIRROR_COALESCE_MS = 8_000L
+        internal const val MIRROR_COALESCE_LINES = 24
+
         /** One log per process: two AppLogs appending to the same day file duplicated every line. */
         @Volatile
         private var shared: AppLog? = null

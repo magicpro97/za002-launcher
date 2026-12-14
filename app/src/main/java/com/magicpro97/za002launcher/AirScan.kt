@@ -197,6 +197,8 @@ internal object AirScan {
         bound = false
         service = null
         if (wasRunning) emit()
+        hits.clear()
+        last.clear()
         appContext = null
         log = null
         return "air-scan stopped"

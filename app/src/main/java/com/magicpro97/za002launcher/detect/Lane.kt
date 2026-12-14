@@ -2,17 +2,30 @@ package com.magicpro97.za002launcher.detect
 
 import kotlin.math.abs
 
-/** Only this bottom slice is road: the rest of the 360 frame is sky, bonnet and the stock UI. */
-const val LANE_BOTTOM_FRACTION = 0.40f
+/**
+ * Clean road band for lane scanning: Y `0.55..0.84` skips sky above and the 16% VF3 hood/bumper
+ * specular rim (empirically measured at Y=85.3..92% with 52..83 luma glare vs 21..32 on asphalt).
+ */
+const val LANE_SCAN_TOP_FRACTION = 0.55f
+const val LANE_SCAN_BOTTOM_FRACTION = 0.84f
 
-/** A pixel must beat its own row's mean by this many 8-bit levels to count as painted paint. */
-const val LANE_MIN_CONTRAST = 30
+/** Horizontal margin excluded from row mean & stripe search to avoid dark circular fisheye corners. */
+const val LANE_SCAN_X_MARGIN = 0.06f
+
+/** Minimum separation at [LANE_SCAN_TOP_FRACTION] (fraction of width) so glare-crossed X lines are rejected. */
+const val LANE_MIN_TOP_GAP = 0.04f
+
+/** Kept for backward reference: vertical span of the road band below the horizon. */
+const val LANE_BOTTOM_FRACTION = 1f - LANE_SCAN_TOP_FRACTION
+
+/** A pixel must beat its own row's mean by this many 8-bit levels to count as painted paint (fisheye AHD tuned). */
+const val LANE_MIN_CONTRAST = 20
 
 /** Fewer rows than this on either side is glare, not a lane. */
-const val LANE_MIN_ROWS = 6
+const val LANE_MIN_ROWS = 5
 
-/** Scan every 4th row from the bottom up: cheap, and still ~14 rows on a 144-px frame. */
-const val LANE_SCAN_STEP = 4
+/** Scan every 2nd row across the clean road band for dense dashed-line sampling. */
+const val LANE_SCAN_STEP = 2
 
 /** Lane width at the bottom row, in frame widths: a real lane is never narrower/wider than this. */
 const val LANE_MIN_WIDTH = 0.15f
@@ -60,21 +73,25 @@ data class LaneFit(
  */
 fun findLane(gray: IntArray, width: Int, height: Int): LaneFit? {
     if (width < 4 || height < 4 || gray.size < width * height) return null
-    val topY = (height * (1f - LANE_BOTTOM_FRACTION)).toInt().coerceIn(0, height - 1)
+    val topY = (height * LANE_SCAN_TOP_FRACTION).toInt().coerceIn(0, height - 1)
+    val bottomY = (height * LANE_SCAN_BOTTOM_FRACTION).toInt().coerceIn(topY, height - 1)
     val left = Fit()
     val right = Fit()
     val half = width / 2
-    for (y in height - 1 downTo topY step LANE_SCAN_STEP) {
+    val xMin = (width * LANE_SCAN_X_MARGIN).toInt().coerceIn(0, half - 1)
+    val xMax = (width - xMin).coerceIn(half + 1, width)
+    val span = (xMax - xMin).coerceAtLeast(1)
+    for (y in bottomY downTo topY step LANE_SCAN_STEP) {
         val base = y * width
         var sum = 0L
-        for (x in 0 until width) sum += gray[base + x]
-        val need = sum.toFloat() / width + LANE_MIN_CONTRAST
+        for (x in xMin until xMax) sum += gray[base + x]
+        val need = sum.toFloat() / span + LANE_MIN_CONTRAST
         // Nearest stripe to the centre on each side, not the globally brightest: the far kerb and
         // oncoming headlights are brighter and would steal the fit.
         var leftX = -1
-        for (x in half - 1 downTo 0) if (gray[base + x] >= need) { leftX = x; break }
+        for (x in half - 1 downTo xMin) if (gray[base + x] >= need) { leftX = x; break }
         var rightX = -1
-        for (x in half until width) if (gray[base + x] >= need) { rightX = x; break }
+        for (x in half until xMax) if (gray[base + x] >= need) { rightX = x; break }
         if (leftX < 0 || rightX < 0) continue
         left.add(y.toFloat(), leftX.toFloat())
         right.add(y.toFloat(), rightX.toFloat())
@@ -82,15 +99,20 @@ fun findLane(gray: IntArray, width: Int, height: Int): LaneFit? {
     if (left.n < LANE_MIN_ROWS || right.n < LANE_MIN_ROWS) return null
     val (leftSlope, leftIntercept) = left.line() ?: return null
     val (rightSlope, rightIntercept) = right.line() ?: return null
-    val bottom = (height - 1).toFloat()
+    val bottom = bottomY.toFloat()
+    val top = topY.toFloat()
     val leftBottom = leftSlope * bottom + leftIntercept
     val rightBottom = rightSlope * bottom + rightIntercept
     val laneWidth = rightBottom - leftBottom
     if (laneWidth < width * LANE_MIN_WIDTH || laneWidth > width * LANE_MAX_WIDTH) return null
+    // Reject glare-crossed X lines where left and right edges intersect inside the scanned road band.
+    val leftTop = leftSlope * top + leftIntercept
+    val rightTop = rightSlope * top + rightIntercept
+    if (leftTop >= rightTop - width * LANE_MIN_TOP_GAP) return null
     val offset = ((leftBottom + rightBottom) / 2f - width / 2f) / (width / 2f)
     return LaneFit(
         leftSlope, leftIntercept, rightSlope, rightIntercept,
-        topY.toFloat(), bottom, offset, minOf(left.n, right.n),
+        top, bottom, offset, minOf(left.n, right.n),
     )
 }
 
@@ -122,28 +144,41 @@ private class Fit {
 }
 
 /**
- * Lane is only shown once [need] consecutive frames agree on the offset within [tolerance]: a single
- * frame of white road markings at night is not a lane, and a lane that flickers is worse than none.
- * Losing the fit once resets the window, so it also disappears immediately when the view leaves the
- * road (map, menu, 360 grid view).
+ * Lane is shown once [need] consecutive frames agree on the offset within [tolerance], and survives
+ * up to [graceMisses] consecutive missed frames without dropping [latest] (critical for dashed
+ * highway/urban lane markings in Vietnam). More than [graceMisses] misses resets cleanly.
  */
 class LaneStabilizer(
-    private val need: Int = 3,
+    private val need: Int = 2,
     private val tolerance: Float = 0.15f,
+    private val graceMisses: Int = 2,
 ) {
     private val recent = ArrayDeque<Float>()
+    private var missCount = 0
     var latest: LaneFit? = null
         private set
 
     fun update(fit: LaneFit?): LaneFit? {
         if (fit == null) {
+            if (latest != null && missCount < graceMisses) {
+                missCount++
+                return latest
+            }
+            missCount = 0
             recent.clear()
             latest = null
             return null
         }
+        missCount = 0
         recent.addLast(fit.offset)
         if (recent.size > need) recent.removeFirst()
         latest = if (recent.size == need && recent.max() - recent.min() <= tolerance) fit else null
         return latest
+    }
+
+    fun reset() {
+        missCount = 0
+        recent.clear()
+        latest = null
     }
 }

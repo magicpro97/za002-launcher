@@ -5,28 +5,50 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.magicpro97.za002launcher.CAR_MODELS
 import com.magicpro97.za002launcher.CarColor
 import com.magicpro97.za002launcher.DEFAULT_PLATE
 import com.magicpro97.za002launcher.ImportedModel
+import com.magicpro97.za002launcher.PaneLaunchMode
+import com.magicpro97.za002launcher.PaneSlot
+import com.magicpro97.za002launcher.QuickAppsConfig
+import com.magicpro97.za002launcher.QuickLaunchSlot
 import com.magicpro97.za002launcher.carColor
 import com.magicpro97.za002launcher.clampBubble
 import com.magicpro97.za002launcher.decodeImportedModels
+import com.magicpro97.za002launcher.detect.AdasViewMode
+import com.magicpro97.za002launcher.detect.CameraFeedMode
+import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.detect.CameraViewAngle
+import com.magicpro97.za002launcher.detect.encodeQuadOrder
+import com.magicpro97.za002launcher.detect.encodeQuadRotations
+import com.magicpro97.za002launcher.detect.isValidQuadOrder
+import com.magicpro97.za002launcher.detect.isValidQuadRotations
+import com.magicpro97.za002launcher.detect.parseQuadOrderOrNull
+import com.magicpro97.za002launcher.detect.parseQuadRotationsOrNull
+import com.magicpro97.za002launcher.encodeFullscreenQuickSlots
 import com.magicpro97.za002launcher.encodeImportedModels
 import com.magicpro97.za002launcher.importedFile
 import com.magicpro97.za002launcher.importedFileName
 import com.magicpro97.za002launcher.inSampleSizeFor
+import com.magicpro97.za002launcher.isAutoRestoreBlockedPackage
 import com.magicpro97.za002launcher.modelSizeOk
+import com.magicpro97.za002launcher.parseFullscreenQuickSlots
+import com.magicpro97.za002launcher.parsePaneLaunchMode
 import com.magicpro97.za002launcher.resolveModelId
 import com.magicpro97.za002launcher.sanitizePlate
 import kotlinx.coroutines.CoroutineDispatcher
@@ -34,13 +56,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.UUID
 
-/** Persisted user preferences for widgets, car pane, and remembered column app. */
+/** Persisted user preferences for widgets, car pane, ADAS, and remembered floating apps. */
 @Immutable
 data class CarPreferences(
     val showMedia: Boolean = true,
@@ -53,17 +76,120 @@ data class CarPreferences(
     val bubbleX: Float = DEFAULT_BUBBLE_X,
     val bubbleY: Float = DEFAULT_BUBBLE_Y,
     val paneApp: String? = null,
+    val targetPane: PaneLaunchMode = PaneLaunchMode.LEFT,
+    val activePaneSlot: PaneSlot? = null,
+    val leftPaneApp: String? = null,
+    val rightPaneApp: String? = null,
+    val adasEnabled: Boolean = false,
+    val adasViewMode: AdasViewMode = AdasViewMode.AR,
+    val adasAudioAlert: Boolean = true,
+    val adasCameraFeedMode: CameraFeedMode = CameraFeedMode.QUAD_2X2,
+    val adasFrontQuadrant: CameraQuadrant? = null,
+    val adasCustomQuadOrder: List<Int>? = null,
+    val adasCustomQuadRotations: List<Int>? = null,
+    val adasCameraAngle: CameraViewAngle = CameraViewAngle.FRONT,
+    val adasSurroundEnabled: Boolean = true,
+    val turnSignalCamEnabled: Boolean = true,
+    val turnCameraDvrLayout: Boolean = false,
+    /** User-selected quadrant index (0-3) for LEFT turn-signal camera; null = use quad order default. */
+    val turnSignalLeftCamIndex: Int? = null,
+    /** User-selected CW rotation for LEFT turn-signal camera; null = use slot default. */
+    val turnSignalLeftRotation: Int? = null,
+    /** User-selected quadrant index (0-3) for RIGHT turn-signal camera; null = use quad order default. */
+    val turnSignalRightCamIndex: Int? = null,
+    /** User-selected CW rotation for RIGHT turn-signal camera; null = use slot default. */
+    val turnSignalRightRotation: Int? = null,
+    val replaceStock360Enabled: Boolean = true,
+    val returnHomeAfterBootEnabled: Boolean = true,
+    val quickApps: QuickAppsConfig = QuickAppsConfig(),
+)
+
+/** Snapshot of persisted quad-camera preferences used on service cold/sticky restart. */
+internal data class PersistedQuadCameraPrefs(
+    val feedMode: CameraFeedMode = CameraFeedMode.QUAD_2X2,
+    val frontQuadrant: CameraQuadrant? = null,
+    val customQuadOrder: List<Int>? = null,
+    val customQuadRotations: List<Int>? = null,
+    val viewAngle: CameraViewAngle = CameraViewAngle.FRONT,
+    val surroundEnabled: Boolean = true,
+    val turnSignalLeftCamIndex: Int? = null,
+    val turnSignalLeftRotation: Int? = null,
+    val turnSignalRightCamIndex: Int? = null,
+    val turnSignalRightRotation: Int? = null,
+)
+
+/** Snapshot of persisted floating-pane state + crash-loop timestamps restored on cold start. */
+data class PersistedPaneState(
+    val targetPane: PaneLaunchMode = PaneLaunchMode.LEFT,
+    val activeSlot: PaneSlot? = null,
+    val activeApp: String? = null,
+    val leftApp: String? = null,
+    val rightApp: String? = null,
+    val lastRestoreAttemptMs: Long = 0L,
+    val lastRestoreSuccessMs: Long = 0L,
 )
 
 internal const val BUBBLE_SIZE_DP = 56
-internal const val DEFAULT_BUBBLE_X = 1538f
-internal const val DEFAULT_BUBBLE_Y = 10f
+internal const val DEFAULT_BUBBLE_X = 1524f
+internal const val DEFAULT_BUBBLE_Y = 650f
+
+/** If the previous cold-start pane restore crashed within 15 s (before confirming), abort restore. */
+internal const val PANE_RESTORE_CRASH_WINDOW_MS = 15_000L
+
+/**
+ * Pure crash-loop guard for cold-start floating-pane restoration:
+ * returns `false` when a previous restore attempt was started within [windowMs] and never reached
+ * stability confirmation (`lastSuccessMs < lastAttemptMs`).
+ */
+internal fun shouldAttemptPaneRestore(
+    lastAttemptMs: Long,
+    lastSuccessMs: Long,
+    nowMs: Long,
+    windowMs: Long = PANE_RESTORE_CRASH_WINDOW_MS,
+): Boolean {
+    if (lastAttemptMs <= 0L) return true
+    if (lastSuccessMs >= lastAttemptMs) return true
+    val elapsed = nowMs - lastAttemptMs
+    // Guard against clock jump backwards after RTC loss on cold boot: treat negative elapsed as safe.
+    if (elapsed < 0L) return true
+    return elapsed >= windowMs
+}
 
 interface CarPrefsRepository {
     val preferences: Flow<CarPreferences>
 
     suspend fun getPaneApp(): String?
     suspend fun setPaneApp(flattenedComponent: String?)
+    suspend fun getPersistedPane(): PersistedPaneState
+    suspend fun recordPaneRestoreAttempt(nowMs: Long)
+    suspend fun recordPaneRestoreSuccess(nowMs: Long)
+    suspend fun setTargetPane(mode: PaneLaunchMode)
+    suspend fun setActivePane(
+        slot: PaneSlot?,
+        flattenedComponent: String?,
+        syncedTargetPane: PaneLaunchMode? = null,
+    )
+    suspend fun setAdasEnabled(enabled: Boolean)
+    suspend fun isAdasEnabled(): Boolean
+    suspend fun setAdasViewMode(mode: AdasViewMode)
+    suspend fun setAdasAudioAlert(enabled: Boolean)
+    suspend fun setAdasCameraFeedMode(mode: CameraFeedMode)
+    suspend fun setAdasFrontQuadrant(quadrant: CameraQuadrant?)
+    suspend fun setAdasCustomQuadOrder(order: List<Int>?)
+    suspend fun setAdasCustomQuadRotations(rotations: List<Int>?)
+    suspend fun setAdasCameraAngle(angle: CameraViewAngle)
+    suspend fun setAdasSurroundEnabled(enabled: Boolean)
+    suspend fun setTurnSignalCamEnabled(enabled: Boolean)
+    suspend fun confirmTurnCameraLayout(dvr: Boolean, canSave: () -> Boolean)
+    /** Saves per-side camera index + rotation override. [isLeft] = true for LEFT signal, false for RIGHT. */
+    suspend fun setTurnSignalCamOverride(isLeft: Boolean, camIndex: Int, rotation: Int)
+    /** Clears all per-side camera index + rotation overrides (reverts to quad-order defaults). */
+    suspend fun resetTurnSignalCamOverrides()
+    suspend fun setReplaceStock360Enabled(enabled: Boolean)
+    suspend fun setReturnHomeAfterBootEnabled(enabled: Boolean)
+    suspend fun setQuickSlotPackage(slot: QuickLaunchSlot, packageName: String?)
+    suspend fun setQuickSlotFullscreen(slot: QuickLaunchSlot, fullscreen: Boolean)
+    suspend fun resetQuickApps()
     suspend fun setShowMedia(shown: Boolean)
     suspend fun setShowCalendar(shown: Boolean)
     suspend fun setCarModel(id: String)
@@ -77,17 +203,101 @@ interface CarPrefsRepository {
     suspend fun decodeModelBitmap(file: File): Bitmap?
 }
 
+private const val PREFS_LOG = "Za002Prefs"
+
+private val KEY_ADAS_ENABLED_SHARED = booleanPreferencesKey("capture_enabled")
+private val KEY_ADAS_CAMERA_FEED_MODE_SHARED = stringPreferencesKey("adas_camera_feed_mode")
+private val KEY_ADAS_FRONT_QUADRANT_SHARED = stringPreferencesKey("adas_front_quadrant")
+private val KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED = stringPreferencesKey("adas_custom_quad_order")
+private val KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED = stringPreferencesKey("adas_custom_quad_rotations")
+private val KEY_ADAS_CAMERA_ANGLE_SHARED = stringPreferencesKey("adas_camera_angle")
+private val KEY_ADAS_SURROUND_ENABLED_SHARED = booleanPreferencesKey("adas_surround_enabled")
+
+internal fun parseCameraFeedMode(raw: String?): CameraFeedMode = when (raw) {
+    CameraFeedMode.SINGLE_FULL.name -> CameraFeedMode.SINGLE_FULL
+    else -> CameraFeedMode.QUAD_2X2
+}
+
+internal fun parseCameraQuadrantOrNull(raw: String?): CameraQuadrant? = when (raw) {
+    CameraQuadrant.TOP_LEFT.name -> CameraQuadrant.TOP_LEFT
+    CameraQuadrant.TOP_RIGHT.name -> CameraQuadrant.TOP_RIGHT
+    CameraQuadrant.BOTTOM_LEFT.name -> CameraQuadrant.BOTTOM_LEFT
+    CameraQuadrant.BOTTOM_RIGHT.name -> CameraQuadrant.BOTTOM_RIGHT
+    else -> null
+}
+
+internal fun parseCameraViewAngle(raw: String?): CameraViewAngle = when (raw) {
+    CameraViewAngle.REAR.name -> CameraViewAngle.REAR
+    CameraViewAngle.LEFT.name -> CameraViewAngle.LEFT
+    CameraViewAngle.RIGHT.name -> CameraViewAngle.RIGHT
+    CameraViewAngle.ALL_4.name -> CameraViewAngle.ALL_4
+    else -> CameraViewAngle.FRONT
+}
+
 private val Context.launcherDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "launcher_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { err ->
+        Log.w(PREFS_LOG, "launcher_prefs corrupted (ACC power loss?), resetting cleanly", err)
+        emptyPreferences()
+    },
     produceMigrations = { context ->
         // Migrate existing SharedPreferences cleanly on upgrade without losing owner settings.
         listOf(
             SharedPreferencesMigration(context, "car"),
             SharedPreferencesMigration(context, "widgets"),
             SharedPreferencesMigration(context, "windows"),
+            SharedPreferencesMigration(context, "detect"),
         )
     },
 )
+
+/** Reads the authoritative persisted ADAS toggle from DataStore (used by START_STICKY restarts). */
+internal suspend fun Context.readPersistedAdasEnabled(): Boolean = withContext(Dispatchers.IO) {
+    runCatching {
+        applicationContext.launcherDataStore.data
+            .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+            .first()[KEY_ADAS_ENABLED_SHARED] ?: false
+    }.getOrDefault(false)
+}
+
+/** Reads persisted `return_home_after_boot_enabled` toggle on `Dispatchers.IO` (defaults to `true`). */
+internal suspend fun Context.readPersistedReturnHomeAfterBootEnabled(): Boolean = withContext(Dispatchers.IO) {
+    runCatching {
+        applicationContext.launcherDataStore.data
+            .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+            .first()[KEY_RETURN_HOME_AFTER_BOOT_ENABLED] ?: true
+    }.getOrDefault(true)
+}
+
+/** Reads persisted quad-camera routing preferences on `Dispatchers.IO` (used on START_STICKY). */
+internal suspend fun Context.readPersistedQuadCameraPrefs(): PersistedQuadCameraPrefs = withContext(Dispatchers.IO) {
+    runCatching {
+        val p = applicationContext.launcherDataStore.data
+            .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+            .first()
+        PersistedQuadCameraPrefs(
+            feedMode = parseCameraFeedMode(p[KEY_ADAS_CAMERA_FEED_MODE_SHARED]),
+            frontQuadrant = parseCameraQuadrantOrNull(p[KEY_ADAS_FRONT_QUADRANT_SHARED]),
+            customQuadOrder = parseQuadOrderOrNull(p[KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED]),
+            customQuadRotations = parseQuadRotationsOrNull(p[KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED]),
+            viewAngle = parseCameraViewAngle(p[KEY_ADAS_CAMERA_ANGLE_SHARED]),
+            surroundEnabled = p[KEY_ADAS_SURROUND_ENABLED_SHARED] ?: true,
+            turnSignalLeftCamIndex = p[KEY_TURN_LEFT_CAM_INDEX],
+            turnSignalLeftRotation = p[KEY_TURN_LEFT_ROTATION],
+            turnSignalRightCamIndex = p[KEY_TURN_RIGHT_CAM_INDEX],
+            turnSignalRightRotation = p[KEY_TURN_RIGHT_ROTATION],
+        )
+    }.getOrDefault(PersistedQuadCameraPrefs())
+}
+
+/** Writes the authoritative persisted ADAS toggle directly to DataStore (for auxiliary activities). */
+internal suspend fun Context.writePersistedAdasEnabled(enabled: Boolean) = withContext(Dispatchers.IO) {
+    try {
+        applicationContext.launcherDataStore.edit { it[KEY_ADAS_ENABLED_SHARED] = enabled }
+    } catch (_: Throwable) {
+    }
+    Unit
+}
 
 internal class DefaultCarPrefsRepository(
     context: Context,
@@ -102,8 +312,14 @@ internal class DefaultCarPrefsRepository(
             if (e is IOException) emit(emptyPreferences()) else throw e
         }
         .map { p ->
-            val dir = modelsDir()
+            val dir = modelsDirReadOnly()
             val imports = decodeImportedModels(p[KEY_IMPORTED]).filter { importedFile(dir, it).exists() }
+            val quickApps = readQuickAppsFromPreferences(p)
+            val extraFullscreen = quickApps.extraFullscreenPackages()
+            val rawActiveApp = p[KEY_PANE_APP]
+            val activeBlocked = isFlattenedComponentBlockedFromPane(rawActiveApp, extraFullscreen)
+            val rawLeftApp = p[KEY_LEFT_PANE_APP]
+            val rawRightApp = p[KEY_RIGHT_PANE_APP]
             CarPreferences(
                 showMedia = p[KEY_SHOW_MEDIA] ?: true,
                 showCalendar = p[KEY_SHOW_CALENDAR] ?: true,
@@ -114,16 +330,179 @@ internal class DefaultCarPrefsRepository(
                 showBubble = p[KEY_BUBBLE] ?: true,
                 bubbleX = p[KEY_BUBBLE_X] ?: DEFAULT_BUBBLE_X,
                 bubbleY = p[KEY_BUBBLE_Y] ?: DEFAULT_BUBBLE_Y,
-                paneApp = p[KEY_PANE_APP],
+                paneApp = if (activeBlocked) null else rawActiveApp,
+                targetPane = parsePaneLaunchMode(p[KEY_TARGET_PANE]),
+                activePaneSlot = if (activeBlocked) null else parseSlot(p[KEY_ACTIVE_PANE_SLOT]),
+                leftPaneApp = if (isFlattenedComponentBlockedFromPane(rawLeftApp, extraFullscreen)) null else rawLeftApp,
+                rightPaneApp = if (isFlattenedComponentBlockedFromPane(rawRightApp, extraFullscreen)) null else rawRightApp,
+                adasEnabled = p[KEY_ADAS_ENABLED_SHARED] ?: false,
+                adasViewMode = parseAdasViewMode(p[KEY_ADAS_VIEW_MODE]),
+                adasAudioAlert = p[KEY_ADAS_AUDIO_ALERT] ?: true,
+                adasCameraFeedMode = parseCameraFeedMode(p[KEY_ADAS_CAMERA_FEED_MODE_SHARED]),
+                adasFrontQuadrant = parseCameraQuadrantOrNull(p[KEY_ADAS_FRONT_QUADRANT_SHARED]),
+                adasCustomQuadOrder = parseQuadOrderOrNull(p[KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED]),
+                adasCustomQuadRotations = parseQuadRotationsOrNull(p[KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED]),
+                adasCameraAngle = parseCameraViewAngle(p[KEY_ADAS_CAMERA_ANGLE_SHARED]),
+                adasSurroundEnabled = p[KEY_ADAS_SURROUND_ENABLED_SHARED] ?: true,
+                turnSignalCamEnabled = p[KEY_TURN_SIGNAL_CAM_ENABLED] ?: true,
+                turnCameraDvrLayout = p[KEY_TURN_CAMERA_DVR_LAYOUT] ?: false,
+                turnSignalLeftCamIndex = p[KEY_TURN_LEFT_CAM_INDEX],
+                turnSignalLeftRotation = p[KEY_TURN_LEFT_ROTATION],
+                turnSignalRightCamIndex = p[KEY_TURN_RIGHT_CAM_INDEX],
+                turnSignalRightRotation = p[KEY_TURN_RIGHT_ROTATION],
+                replaceStock360Enabled = p[KEY_REPLACE_STOCK_360_ENABLED] ?: true,
+                returnHomeAfterBootEnabled = p[KEY_RETURN_HOME_AFTER_BOOT_ENABLED] ?: true,
+                quickApps = quickApps,
             )
         }
+        .flowOn(ioDispatcher)
 
     override suspend fun getPaneApp(): String? = preferences.first().paneApp
 
     override suspend fun setPaneApp(flattenedComponent: String?) {
+        val extraFullscreen = readPersistedCam360AndQuickPrefs(dataStore).quickApps.extraFullscreenPackages()
         dataStore.edit { p ->
-            if (flattenedComponent == null) p.remove(KEY_PANE_APP) else p[KEY_PANE_APP] = flattenedComponent
+            if (flattenedComponent == null || isFlattenedComponentBlockedFromPane(flattenedComponent, extraFullscreen)) {
+                p.remove(KEY_PANE_APP)
+            } else {
+                p[KEY_PANE_APP] = flattenedComponent
+            }
         }
+    }
+
+    override suspend fun getPersistedPane(): PersistedPaneState = withContext(ioDispatcher) {
+        val extraFullscreen = readPersistedCam360AndQuickPrefs(dataStore).quickApps.extraFullscreenPackages()
+        sanitizePersistedPaneState(dataStore, extraFullscreen)
+    }
+
+    override suspend fun recordPaneRestoreAttempt(nowMs: Long) {
+        dataStore.edit { it[KEY_LAST_RESTORE_ATTEMPT_MS] = nowMs }
+    }
+
+    override suspend fun recordPaneRestoreSuccess(nowMs: Long) {
+        dataStore.edit { it[KEY_LAST_RESTORE_SUCCESS_MS] = nowMs }
+    }
+
+    override suspend fun setTargetPane(mode: PaneLaunchMode) {
+        writeTargetPaneState(dataStore, mode)
+    }
+
+    override suspend fun setActivePane(
+        slot: PaneSlot?,
+        flattenedComponent: String?,
+        syncedTargetPane: PaneLaunchMode?,
+    ) {
+        val extraFullscreen = readPersistedCam360AndQuickPrefs(dataStore).quickApps.extraFullscreenPackages()
+        writeActivePaneState(dataStore, slot, flattenedComponent, syncedTargetPane, extraFullscreen)
+    }
+
+    override suspend fun setAdasEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_ADAS_ENABLED_SHARED] = enabled }
+    }
+
+    override suspend fun isAdasEnabled(): Boolean = appContext.readPersistedAdasEnabled()
+
+    override suspend fun setAdasViewMode(mode: AdasViewMode) {
+        dataStore.edit { it[KEY_ADAS_VIEW_MODE] = mode.name }
+    }
+
+    override suspend fun setAdasAudioAlert(enabled: Boolean) {
+        dataStore.edit { it[KEY_ADAS_AUDIO_ALERT] = enabled }
+    }
+
+    override suspend fun setAdasCameraFeedMode(mode: CameraFeedMode) {
+        dataStore.edit { it[KEY_ADAS_CAMERA_FEED_MODE_SHARED] = mode.name }
+    }
+
+    override suspend fun setAdasFrontQuadrant(quadrant: CameraQuadrant?) {
+        dataStore.edit { p ->
+            if (quadrant == null) {
+                p.remove(KEY_ADAS_FRONT_QUADRANT_SHARED)
+            } else {
+                p[KEY_ADAS_FRONT_QUADRANT_SHARED] = quadrant.name
+            }
+        }
+    }
+
+    override suspend fun setAdasCustomQuadOrder(order: List<Int>?) {
+        dataStore.edit { p ->
+            if (order == null || !isValidQuadOrder(order)) {
+                p.remove(KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED)
+                p.remove(KEY_ADAS_FRONT_QUADRANT_SHARED)
+            } else {
+                p[KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED] = encodeQuadOrder(order)
+                p.remove(KEY_ADAS_FRONT_QUADRANT_SHARED)
+            }
+        }
+    }
+
+    override suspend fun setAdasCustomQuadRotations(rotations: List<Int>?) {
+        dataStore.edit { p ->
+            if (rotations == null || !isValidQuadRotations(rotations)) {
+                p.remove(KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED)
+            } else {
+                p[KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED] = encodeQuadRotations(rotations)
+            }
+        }
+    }
+
+    override suspend fun setAdasCameraAngle(angle: CameraViewAngle) {
+        dataStore.edit { it[KEY_ADAS_CAMERA_ANGLE_SHARED] = angle.name }
+    }
+
+    override suspend fun setAdasSurroundEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_ADAS_SURROUND_ENABLED_SHARED] = enabled }
+    }
+
+    override suspend fun setTurnSignalCamEnabled(enabled: Boolean) {
+        writeTurnSignalCamEnabled(dataStore, enabled)
+    }
+
+    override suspend fun confirmTurnCameraLayout(dvr: Boolean, canSave: () -> Boolean) {
+        dataStore.edit { prefs ->
+            if (canSave()) prefs[KEY_TURN_CAMERA_DVR_LAYOUT] = dvr
+        }
+    }
+
+    override suspend fun setTurnSignalCamOverride(isLeft: Boolean, camIndex: Int, rotation: Int) {
+        dataStore.edit { p ->
+            if (isLeft) {
+                p[KEY_TURN_LEFT_CAM_INDEX] = camIndex
+                p[KEY_TURN_LEFT_ROTATION] = rotation
+            } else {
+                p[KEY_TURN_RIGHT_CAM_INDEX] = camIndex
+                p[KEY_TURN_RIGHT_ROTATION] = rotation
+            }
+        }
+    }
+
+    override suspend fun resetTurnSignalCamOverrides() {
+        dataStore.edit { p ->
+            p.remove(KEY_TURN_LEFT_CAM_INDEX)
+            p.remove(KEY_TURN_LEFT_ROTATION)
+            p.remove(KEY_TURN_RIGHT_CAM_INDEX)
+            p.remove(KEY_TURN_RIGHT_ROTATION)
+        }
+    }
+
+    override suspend fun setReplaceStock360Enabled(enabled: Boolean) {
+        writeReplaceStock360Enabled(dataStore, enabled)
+    }
+
+    override suspend fun setReturnHomeAfterBootEnabled(enabled: Boolean) {
+        writeReturnHomeAfterBootEnabled(dataStore, enabled)
+    }
+
+    override suspend fun setQuickSlotPackage(slot: QuickLaunchSlot, packageName: String?) {
+        writeQuickSlotPackage(dataStore, slot, packageName)
+    }
+
+    override suspend fun setQuickSlotFullscreen(slot: QuickLaunchSlot, fullscreen: Boolean) {
+        writeQuickSlotFullscreen(dataStore, slot, fullscreen)
+    }
+
+    override suspend fun resetQuickApps() {
+        resetQuickAppsInDataStore(dataStore)
     }
 
     override suspend fun setShowMedia(shown: Boolean) {
@@ -135,9 +514,13 @@ internal class DefaultCarPrefsRepository(
     }
 
     override suspend fun setCarModel(id: String) {
-        dataStore.edit { p ->
-            val imports = decodeImportedModels(p[KEY_IMPORTED]).filter { importedFile(modelsDir(), it).exists() }
-            p[KEY_MODEL] = resolveModelId(id, imports)
+        withContext(ioDispatcher) {
+            dataStore.edit { p ->
+                val imports = decodeImportedModels(p[KEY_IMPORTED]).filter {
+                    importedFile(modelsDirReadOnly(), it).exists()
+                }
+                p[KEY_MODEL] = resolveModelId(id, imports)
+            }
         }
     }
 
@@ -164,7 +547,9 @@ internal class DefaultCarPrefsRepository(
     override suspend fun importModel(uri: Uri): Result<ImportedModel> = withContext(ioDispatcher) {
         runCatching { copyImport(uri) }.onSuccess { model ->
             dataStore.edit { p ->
-                val current = decodeImportedModels(p[KEY_IMPORTED]).filter { importedFile(modelsDir(), it).exists() }
+                val current = decodeImportedModels(p[KEY_IMPORTED]).filter {
+                    importedFile(modelsDirReadOnly(), it).exists()
+                }
                 p[KEY_IMPORTED] = encodeImportedModels(current + model)
                 p[KEY_MODEL] = model.id
             }
@@ -172,7 +557,7 @@ internal class DefaultCarPrefsRepository(
     }
 
     override suspend fun deleteImportedModel(model: ImportedModel) = withContext(ioDispatcher) {
-        importedFile(modelsDir(), model).delete()
+        importedFile(modelsDirReadOnly(), model).delete()
         dataStore.edit { p ->
             val updated = decodeImportedModels(p[KEY_IMPORTED]).filterNot { it.id == model.id }
             p[KEY_IMPORTED] = encodeImportedModels(updated)
@@ -183,7 +568,8 @@ internal class DefaultCarPrefsRepository(
         Unit
     }
 
-    override fun modelFile(model: ImportedModel): File = importedFile(modelsDir(), model)
+    override fun modelFile(model: ImportedModel): File =
+        importedFile(modelsDirReadOnly(), model)
 
     override suspend fun decodeModelBitmap(file: File): Bitmap? = withContext(ioDispatcher) {
         if (!file.exists()) return@withContext null
@@ -196,12 +582,14 @@ internal class DefaultCarPrefsRepository(
         BitmapFactory.decodeFile(file.path, opts)
     }
 
-    private fun modelsDir(): File = File(appContext.filesDir, "models").apply { mkdirs() }
+    private fun modelsDirReadOnly(): File = File(appContext.filesDir, "models")
+
+    private fun ensureModelsDir(): File = modelsDirReadOnly().apply { mkdirs() }
 
     private fun copyImport(uri: Uri): ImportedModel {
         val name = queryName(uri) ?: "model"
         val id = UUID.randomUUID().toString()
-        val target = File(modelsDir(), importedFileName(id))
+        val target = File(ensureModelsDir(), importedFileName(id))
         var total = 0L
         try {
             val input = appContext.contentResolver.openInputStream(uri) ?: error("Không mở được ảnh")
@@ -239,6 +627,11 @@ internal class DefaultCarPrefsRepository(
         return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
     }
 
+    private fun parseAdasViewMode(raw: String?): AdasViewMode = when (raw) {
+        AdasViewMode.SIMULATION.name -> AdasViewMode.SIMULATION
+        else -> AdasViewMode.AR
+    }
+
     private companion object {
         val KEY_SHOW_MEDIA = booleanPreferencesKey("show_media")
         val KEY_SHOW_CALENDAR = booleanPreferencesKey("show_calendar")
@@ -249,6 +642,233 @@ internal class DefaultCarPrefsRepository(
         val KEY_BUBBLE = booleanPreferencesKey("show_bubble")
         val KEY_BUBBLE_X = floatPreferencesKey("bubble_x")
         val KEY_BUBBLE_Y = floatPreferencesKey("bubble_y")
-        val KEY_PANE_APP = stringPreferencesKey("pane_app")
+        val KEY_ADAS_VIEW_MODE = stringPreferencesKey("adas_view_mode")
+        val KEY_ADAS_AUDIO_ALERT = booleanPreferencesKey("adas_audio_alert")
+    }
+}
+
+private val KEY_PANE_APP = stringPreferencesKey("pane_app")
+private val KEY_TARGET_PANE = stringPreferencesKey("target_pane")
+private val KEY_ACTIVE_PANE_SLOT = stringPreferencesKey("active_pane_slot")
+private val KEY_LEFT_PANE_APP = stringPreferencesKey("left_pane_app")
+private val KEY_RIGHT_PANE_APP = stringPreferencesKey("right_pane_app")
+private val KEY_LAST_RESTORE_ATTEMPT_MS = longPreferencesKey("last_restore_attempt_ms")
+private val KEY_LAST_RESTORE_SUCCESS_MS = longPreferencesKey("last_restore_success_ms")
+private val KEY_TURN_SIGNAL_CAM_ENABLED = booleanPreferencesKey("turn_signal_cam_enabled")
+private val KEY_TURN_CAMERA_DVR_LAYOUT = booleanPreferencesKey("turn_camera_dvr_layout")
+private val KEY_TURN_LEFT_CAM_INDEX = intPreferencesKey("turn_signal_left_cam_index")
+private val KEY_TURN_LEFT_ROTATION = intPreferencesKey("turn_signal_left_rotation")
+private val KEY_TURN_RIGHT_CAM_INDEX = intPreferencesKey("turn_signal_right_cam_index")
+private val KEY_TURN_RIGHT_ROTATION = intPreferencesKey("turn_signal_right_rotation")
+private val KEY_REPLACE_STOCK_360_ENABLED = booleanPreferencesKey("replace_stock_360_enabled")
+private val KEY_RETURN_HOME_AFTER_BOOT_ENABLED = booleanPreferencesKey("return_home_after_boot_enabled")
+private val KEY_QUICK_NAV_PKG = stringPreferencesKey("quick_slot_nav_pkg")
+private val KEY_QUICK_MEDIA1_PKG = stringPreferencesKey("quick_slot_media1_pkg")
+private val KEY_QUICK_BROWSER_PKG = stringPreferencesKey("quick_slot_browser_pkg")
+private val KEY_QUICK_AUDIO_PKG = stringPreferencesKey("quick_slot_audio_pkg")
+private val KEY_QUICK_VOICE_PKG = stringPreferencesKey("quick_slot_voice_pkg")
+private val KEY_QUICK_RADIO_PKG = stringPreferencesKey("quick_slot_radio_pkg")
+private val KEY_QUICK_FULLSCREEN_SLOTS = stringPreferencesKey("quick_slot_fullscreen_slots")
+
+internal data class PersistedCam360AndQuickPrefs(
+    val turnSignalCamEnabled: Boolean = true,
+    val replaceStock360Enabled: Boolean = true,
+    val returnHomeAfterBootEnabled: Boolean = true,
+    val quickApps: QuickAppsConfig = QuickAppsConfig(),
+)
+
+private fun quickSlotKey(slot: QuickLaunchSlot) = when (slot) {
+    QuickLaunchSlot.NAV -> KEY_QUICK_NAV_PKG
+    QuickLaunchSlot.MEDIA1 -> KEY_QUICK_MEDIA1_PKG
+    QuickLaunchSlot.BROWSER -> KEY_QUICK_BROWSER_PKG
+    QuickLaunchSlot.AUDIO -> KEY_QUICK_AUDIO_PKG
+    QuickLaunchSlot.VOICE -> KEY_QUICK_VOICE_PKG
+    QuickLaunchSlot.RADIO -> KEY_QUICK_RADIO_PKG
+}
+
+internal fun readQuickAppsFromPreferences(p: Preferences): QuickAppsConfig = QuickAppsConfig(
+    navPkg = p[KEY_QUICK_NAV_PKG]?.trim()?.takeIf { it.isNotEmpty() },
+    media1Pkg = p[KEY_QUICK_MEDIA1_PKG]?.trim()?.takeIf { it.isNotEmpty() },
+    browserPkg = p[KEY_QUICK_BROWSER_PKG]?.trim()?.takeIf { it.isNotEmpty() },
+    audioPkg = p[KEY_QUICK_AUDIO_PKG]?.trim()?.takeIf { it.isNotEmpty() },
+    voicePkg = p[KEY_QUICK_VOICE_PKG]?.trim()?.takeIf { it.isNotEmpty() },
+    radioPkg = p[KEY_QUICK_RADIO_PKG]?.trim()?.takeIf { it.isNotEmpty() },
+    fullscreenSlots = parseFullscreenQuickSlots(p[KEY_QUICK_FULLSCREEN_SLOTS]),
+)
+
+internal suspend fun readPersistedCam360AndQuickPrefs(
+    dataStore: DataStore<Preferences>,
+): PersistedCam360AndQuickPrefs {
+    val p = dataStore.data
+        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+        .first()
+    return PersistedCam360AndQuickPrefs(
+        turnSignalCamEnabled = p[KEY_TURN_SIGNAL_CAM_ENABLED] ?: true,
+        replaceStock360Enabled = p[KEY_REPLACE_STOCK_360_ENABLED] ?: true,
+        returnHomeAfterBootEnabled = p[KEY_RETURN_HOME_AFTER_BOOT_ENABLED] ?: true,
+        quickApps = readQuickAppsFromPreferences(p),
+    )
+}
+
+internal suspend fun writeTurnSignalCamEnabled(
+    dataStore: DataStore<Preferences>,
+    enabled: Boolean,
+) {
+    dataStore.edit { it[KEY_TURN_SIGNAL_CAM_ENABLED] = enabled }
+}
+
+internal suspend fun writeReplaceStock360Enabled(
+    dataStore: DataStore<Preferences>,
+    enabled: Boolean,
+) {
+    dataStore.edit { it[KEY_REPLACE_STOCK_360_ENABLED] = enabled }
+}
+
+internal suspend fun writeReturnHomeAfterBootEnabled(
+    dataStore: DataStore<Preferences>,
+    enabled: Boolean,
+) {
+    dataStore.edit { it[KEY_RETURN_HOME_AFTER_BOOT_ENABLED] = enabled }
+}
+
+internal suspend fun writeQuickSlotPackage(
+    dataStore: DataStore<Preferences>,
+    slot: QuickLaunchSlot,
+    packageName: String?,
+) {
+    val clean = packageName?.trim()?.takeIf { it.isNotEmpty() }
+    val key = quickSlotKey(slot)
+    dataStore.edit { p ->
+        if (clean == null) p.remove(key) else p[key] = clean
+    }
+}
+
+internal suspend fun writeQuickSlotFullscreen(
+    dataStore: DataStore<Preferences>,
+    slot: QuickLaunchSlot,
+    fullscreen: Boolean,
+) {
+    dataStore.edit { p ->
+        val current = parseFullscreenQuickSlots(p[KEY_QUICK_FULLSCREEN_SLOTS])
+        val updated = if (fullscreen) current + slot else current - slot
+        p[KEY_QUICK_FULLSCREEN_SLOTS] = encodeFullscreenQuickSlots(updated)
+    }
+}
+
+internal suspend fun resetQuickAppsInDataStore(dataStore: DataStore<Preferences>) {
+    dataStore.edit { p ->
+        p.remove(KEY_QUICK_NAV_PKG)
+        p.remove(KEY_QUICK_MEDIA1_PKG)
+        p.remove(KEY_QUICK_BROWSER_PKG)
+        p.remove(KEY_QUICK_AUDIO_PKG)
+        p.remove(KEY_QUICK_VOICE_PKG)
+        p.remove(KEY_QUICK_RADIO_PKG)
+        p.remove(KEY_QUICK_FULLSCREEN_SLOTS)
+    }
+}
+
+private fun parseSlot(raw: String?): PaneSlot? = when (raw) {
+    PaneSlot.LEFT.name -> PaneSlot.LEFT
+    PaneSlot.RIGHT.name -> PaneSlot.RIGHT
+    else -> null
+}
+
+internal suspend fun readPersistedPaneState(dataStore: DataStore<Preferences>): PersistedPaneState {
+    val p = dataStore.data
+        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+        .first()
+    return PersistedPaneState(
+        targetPane = parsePaneLaunchMode(p[KEY_TARGET_PANE]),
+        activeSlot = parseSlot(p[KEY_ACTIVE_PANE_SLOT]),
+        activeApp = p[KEY_PANE_APP],
+        leftApp = p[KEY_LEFT_PANE_APP],
+        rightApp = p[KEY_RIGHT_PANE_APP],
+        lastRestoreAttemptMs = p[KEY_LAST_RESTORE_ATTEMPT_MS] ?: 0L,
+        lastRestoreSuccessMs = p[KEY_LAST_RESTORE_SUCCESS_MS] ?: 0L,
+    )
+}
+
+internal suspend fun writeTargetPaneState(
+    dataStore: DataStore<Preferences>,
+    mode: PaneLaunchMode,
+) {
+    dataStore.edit { it[KEY_TARGET_PANE] = mode.name }
+}
+
+internal fun isFlattenedComponentBlockedFromPane(
+    flattenedComponent: String?,
+    extraFullscreenPackages: Set<String> = emptySet(),
+): Boolean {
+    val pkg = flattenedComponent?.substringBefore('/')?.trim().orEmpty()
+    if (pkg.isEmpty()) return false
+    return isAutoRestoreBlockedPackage(pkg, extraFullscreenPackages)
+}
+
+/**
+ * Reads persisted floating-pane state and actively scrubs any stale legacy entries (e.g.
+ * `ivicar.cn.ivicaravm`, `com.hcn.autoeq`, `com.hcn.autosetting`, `com.termux`,
+ * `com.android.settings`, or fullscreen quick-slot apps left over from an older APK install)
+ * directly from [dataStore] so they can NEVER be `auto-restore`d into a floating slot.
+ */
+internal suspend fun sanitizePersistedPaneState(
+    dataStore: DataStore<Preferences>,
+    extraFullscreenPackages: Set<String> = emptySet(),
+): PersistedPaneState {
+    val raw = readPersistedPaneState(dataStore)
+    val activeBlocked = isFlattenedComponentBlockedFromPane(raw.activeApp, extraFullscreenPackages)
+    val leftBlocked = isFlattenedComponentBlockedFromPane(raw.leftApp, extraFullscreenPackages)
+    val rightBlocked = isFlattenedComponentBlockedFromPane(raw.rightApp, extraFullscreenPackages)
+    if (activeBlocked || leftBlocked || rightBlocked) {
+        dataStore.edit { p ->
+            if (activeBlocked) {
+                p.remove(KEY_ACTIVE_PANE_SLOT)
+                p.remove(KEY_PANE_APP)
+            }
+            if (leftBlocked) {
+                p.remove(KEY_LEFT_PANE_APP)
+            }
+            if (rightBlocked) {
+                p.remove(KEY_RIGHT_PANE_APP)
+            }
+        }
+    }
+    return raw.copy(
+        activeSlot = if (activeBlocked) null else raw.activeSlot,
+        activeApp = if (activeBlocked) null else raw.activeApp,
+        leftApp = if (leftBlocked) null else raw.leftApp,
+        rightApp = if (rightBlocked) null else raw.rightApp,
+    )
+}
+
+internal suspend fun writeActivePaneState(
+    dataStore: DataStore<Preferences>,
+    slot: PaneSlot?,
+    flattenedComponent: String?,
+    syncedTargetPane: PaneLaunchMode? = null,
+    extraFullscreenPackages: Set<String> = emptySet(),
+) {
+    val blocked = isFlattenedComponentBlockedFromPane(flattenedComponent, extraFullscreenPackages)
+    dataStore.edit { p ->
+        if (slot == null || flattenedComponent == null || blocked) {
+            p.remove(KEY_ACTIVE_PANE_SLOT)
+            p.remove(KEY_PANE_APP)
+        } else {
+            p[KEY_ACTIVE_PANE_SLOT] = slot.name
+            p[KEY_PANE_APP] = flattenedComponent
+            if (slot == PaneSlot.LEFT) {
+                p[KEY_LEFT_PANE_APP] = flattenedComponent
+                if (p[KEY_RIGHT_PANE_APP] == flattenedComponent) {
+                    p.remove(KEY_RIGHT_PANE_APP)
+                }
+            } else {
+                p[KEY_RIGHT_PANE_APP] = flattenedComponent
+                if (p[KEY_LEFT_PANE_APP] == flattenedComponent) {
+                    p.remove(KEY_LEFT_PANE_APP)
+                }
+            }
+            if (syncedTargetPane != null) {
+                p[KEY_TARGET_PANE] = syncedTargetPane.name
+            }
+        }
     }
 }

@@ -1,8 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Internal USB-Serial CAN adapter (FTDI/Prolific 19200 8N1) on TMAS ZA002; optional on emulators. -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+    <!-- Front AHD/Camera2 feed for direct launcher-UI ADAS; optional on emulators without camera. -->
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- Optional BLE hardware for Pingwang/TMAS TPMS sensors; launcher still runs without BLE. -->
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
     <!-- Needed on API 30+ to enumerate all installed launcher apps. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- Direct Camera2 front-road feed for drawing ADAS directly on the launcher UI. -->
+    <uses-permission android:name="android.permission.CAMERA" />
     <!-- The weather card reads Open-Meteo over HTTPS. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The card asks ConnectivityManager which network this uid was handed, and requests one. -->
@@ -11,14 +21,28 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- The weather card asks Open-Meteo for the unit's own position; coarse is enough. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- Detection pane mirrors the screen (the stock 360 view) instead of opening the camera. -->
+    <!-- BLE TPMS advertisement scan: API 29-30 uses legacy BT + fine location; API 31+ uses BLUETOOTH_SCAN. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s" />
+    <!-- Detection service supports both direct Camera2 and MediaProjection fallback. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <!-- The warnings are drawn over whatever app is in front (the 360 view), not inside this one. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Freeform: the launcher flips enable_freeform_support itself (system uid only; a normal
          install is refused and falls back to a full-screen launch). -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <!-- Re-ensure periodic housekeeping and restore markers cleanly after ACC reboot. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Guards exported diagnostic endpoints (ProbeReceiver, DetectTestActivity) so third-party
          apps cannot abuse the launcher's HOME / SYSTEM_ALERT_WINDOW privileges. Root (tailnet SSH)
@@ -43,11 +67,15 @@
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:clearTaskOnLaunch="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
             android:exported="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleInstance"
             android:screenOrientation="landscape"
-            android:supportsPictureInPicture="true">
+            android:stateNotNeeded="true"
+            android:supportsPictureInPicture="true"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustPan">
 
             <!-- Normal app launch entry -->
             <intent-filter>
@@ -61,6 +89,14 @@
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+
+            <!-- Auto-attach to the ZA002 internal FTDI/Prolific USB-Serial CAN adapter -->
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/usb_device_filter" />
         </activity>
 
         <!-- Experimental screen-mirror detection pane: opens from `am start` only, not the launcher.
@@ -75,6 +111,33 @@
             android:screenOrientation="landscape"
             android:supportsPictureInPicture="true" />
 
+        <!-- Ordered cold-start bootstrap via Jetpack App Startup; WorkManager initializes on-demand
+             via Za002App.workManagerConfiguration off the cold-start Main Thread. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="com.magicpro97.za002launcher.startup.HousekeepingInitializer"
+                android:value="androidx.startup" />
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
+
+        <receiver
+            android:name=".BootRestoreReceiver"
+            android:directBootAware="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Diagnostic receiver for the tailnet, addressed by component because a manifest receiver
              never sees an implicit broadcast since API 26:
              (see ProbeReceiver for the exact am broadcast line: a double dash cannot appear here)
@@ -86,6 +149,12 @@
 
         <service
             android:name=".detect.ScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|camera" />
+
+        <!-- Isolated MediaProjection service for Quick Screenshot & Quick Screen Record (never touches Camera2 ADAS). -->
+        <service
+            android:name=".activitycenter.ScreenToolsService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 

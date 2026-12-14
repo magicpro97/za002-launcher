@@ -1,10 +1,17 @@
 package com.magicpro97.za002launcher.detect
 
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
-/** IoU a warning needs against a live track to inherit its id. */
+/** IoU a warning needs against a live (velocity-predicted) track to inherit its id. */
 const val TRACK_IOU = 0.25f
+
+/**
+ * Fallback normalized center-distance threshold when a fast-moving object (e.g. motorcycle
+ * across a 350 ms gap on UIS8581A) moves slightly past the IoU overlap floor.
+ */
+const val TRACK_CENTER_FACTOR = 0.85f
 
 /** How long a box that left the frame keeps fading out as a ghost. */
 const val GHOST_MS = 1000L
@@ -12,15 +19,35 @@ const val GHOST_MS = 1000L
 /** Past boxes kept per id, drawn as the motion smear. */
 const val TRAIL_LEN = 3
 
-/**
- * How long a track that missed a frame keeps being drawn before it becomes a ghost. The detector at
- * 3 fps drops a box for one frame often enough that deleting it immediately made boxes blink; at
- * 300 ms a single miss is invisible and a real departure still clears in a third of a second.
- */
+/** Default short hold window used by unit tests (300 ms). */
 const val HOLD_MS = 300L
 
-/** Weight of the new box in the position/size smoothing: half old, half new, no lag to speak of. */
-const val BOX_EMA = 0.5f
+/**
+ * Live automotive hold window (1150 ms) for UIS8581A where each inference takes ~250–450 ms and
+ * `FAR_STEP = 2` alternates near+far with near-only: bridges 2–3 missed frames without blinking.
+ */
+const val LIVE_HOLD_MS = 1150L
+
+/**
+ * Hold window (2800 ms) for secondary surround cameras (`LEFT`, `RIGHT`, `REAR`) in time-sliced
+ * 4-way ADAS mode where each side camera is revisited every ~6–9 ticks. Prevents blind-spot / rear
+ * tracks from expiring between scheduled slots.
+ */
+const val SURROUND_HOLD_MS = 2800L
+
+/** Live confirmation hits for FRONT tracker (filters weak far 1-frame night glare). */
+const val LIVE_MIN_HITS = 2
+
+/** Secondary surround trackers confirm on the 1st valid hit (`conf >= SURROUND_MIN_CONF`) to avoid starvation. */
+const val SURROUND_MIN_HITS = 1
+const val SURROUND_MIN_CONF = 0.34f
+
+/** Weight of the new box in position/size EMA smoothing: responsive tracking with minimal lag. */
+const val BOX_EMA = 0.68f
+
+/** Confidence/distance shortcut so real hazards in 18 m or `conf >= 0.42` appear on the very 1st frame. */
+internal const val INSTANT_CONFIRM_CONF = 0.42f
+internal const val INSTANT_CONFIRM_M = 18f
 
 /** One id this frame, with the velocity the direction arrow is drawn from (frame px / s). */
 data class Track(
@@ -56,22 +83,30 @@ fun iou(a: Warning, b: Warning): Float {
 }
 
 /**
- * Frame-to-frame ids by IoU, no Kalman: at 3 fps a filter only adds lag to boxes the model already
- * jitters by the same amount. Greedy match per warning, same class only, so a pedestrian never
- * inherits a car's id; unmatched live tracks become ghosts that fade out over one second.
+ * Velocity-assisted frame-to-frame tracker tuned for ~2.5–3 fps automotive inference:
+ * - Predicts each live box forward using its smoothed velocity before matching, so moving traffic
+ *   keeps a stable ID across 300–450 ms frame intervals.
+ * - Matches primarily by IoU (`>= iouThreshold`), falling back to proximity for small/fast vehicles.
+ * - Holds missed tracks across [holdMs] (coasting gently) so `FAR_STEP` alternation or a single
+ *   dropped detection never causes ghost flickering.
+ * - Optional [minHits] confirmation suppresses 1-frame night/glare false positives while passing
+ *   high-confidence or close (`<= 8 m`) hazards immediately.
  */
 class Tracker(
     private val iouThreshold: Float = TRACK_IOU,
     private val ghostMs: Long = GHOST_MS,
     private val trailLen: Int = TRAIL_LEN,
     private val holdMs: Long = HOLD_MS,
+    private val minHits: Int = 1,
+    private val minConfidence: Float = 0f,
 ) {
-    private class Live(val id: Int, var warning: Warning, var lastMs: Long) {
+    private class Live(val id: Int, var warning: Warning, var lastMs: Long, var hits: Int) {
         val trail = ArrayList<Warning>()
         var vx = 0f
         var vy = 0f
         var closing = 0f
         var hold = 1f
+        var lastTickMs = lastMs
     }
 
     private class Lost(val warning: Warning, val deathMs: Long)
@@ -83,23 +118,46 @@ class Tracker(
     /** Ids handed out since construction: the heartbeat's `ids=` counter. */
     val issuedIds: Int get() = nextId - 1
 
+    /** Clears all live/ghost tracks when pausing ADAS (e.g. gear P, camera yield, or surround off). */
+    fun reset() {
+        live.clear()
+        lost.clear()
+    }
+
     fun update(warnings: List<Warning>, nowMs: Long, frameWidth: Float = 0f): Scene {
         val matched = HashSet<Int>()
         val next = ArrayList<Live>(warnings.size)
         for (w in warnings) {
+            if (w.confidence < minConfidence) continue
             var best = -1
-            var bestIou = iouThreshold
+            var bestScore = Float.NEGATIVE_INFINITY
             for (i in live.indices) {
                 val l = live[i]
                 if (i in matched || l.warning.objectClass != w.objectClass) continue
-                val overlap = iou(l.warning, w)
-                if (overlap >= bestIou) {
+                val pred = predict(l, nowMs)
+                val overlap = max(iou(pred, w), iou(l.warning, w))
+                val score = if (overlap >= iouThreshold) {
+                    1f + overlap
+                } else {
+                    val dist = hypot(centerX(w) - centerX(pred), centerY(w) - centerY(pred))
+                    val diagA = hypot(pred.right - pred.left, pred.bottom - pred.top)
+                    val diagB = hypot(w.right - w.left, w.bottom - w.top)
+                    val maxDist = ((diagA + diagB) * 0.5f) * TRACK_CENTER_FACTOR
+                    if (maxDist > 1f && dist <= maxDist) {
+                        1f - dist / maxDist
+                    } else {
+                        Float.NEGATIVE_INFINITY
+                    }
+                }
+                if (score > bestScore) {
                     best = i
-                    bestIou = overlap
+                    bestScore = score
                 }
             }
             if (best < 0) {
-                next += Live(nextId++, annotate(w, 0f, frameWidth), nowMs)
+                val instant = w.confidence >= INSTANT_CONFIRM_CONF || w.distanceM <= INSTANT_CONFIRM_M
+                val initialHits = if (instant) minHits else 1
+                next += Live(nextId++, annotate(w, 0f, frameWidth), nowMs, hits = initialHits)
                 continue
             }
             matched += best
@@ -115,37 +173,64 @@ class Tracker(
             l.closing = if (l.trail.isEmpty()) closing else (l.closing + closing) / 2f
             l.trail += l.warning
             while (l.trail.size > trailLen) l.trail.removeAt(0)
-            // The model jitters a box by a few px every frame; half old half new keeps the outline
-            // still without lagging behind a car that is really moving.
             l.warning = annotate(smooth(l.warning, w), l.closing, frameWidth)
             l.hold = 1f
+            l.hits = (l.hits + 1).coerceAtMost(minHits + 10)
             l.lastMs = nowMs
+            l.lastTickMs = nowMs
             next += l
         }
-        // A miss is not a departure: hold the box, fading, for holdMs before it becomes a ghost.
+        // A miss is not a departure: hold & gently coast the box for holdMs before turning ghost.
         for (i in live.indices) {
             if (i in matched) continue
             val l = live[i]
             val goneMs = nowMs - l.lastMs
             if (goneMs <= holdMs) {
-                l.hold = 1f - goneMs.toFloat() / holdMs
+                val stepDt = ((nowMs - l.lastTickMs).coerceIn(0L, 400L)) / 1000f
+                if (stepDt > 0f && l.hits >= minHits) {
+                    val dx = l.vx * stepDt * 0.35f
+                    val dy = l.vy * stepDt * 0.35f
+                    l.warning = l.warning.copy(
+                        left = l.warning.left + dx,
+                        top = l.warning.top + dy,
+                        right = l.warning.right + dx,
+                        bottom = l.warning.bottom + dy,
+                    )
+                }
+                l.lastTickMs = nowMs
+                l.hold = (1f - goneMs.toFloat() / holdMs).coerceIn(0.15f, 1f)
                 next += l
-            } else {
+            } else if (l.hits >= minHits) {
                 lost += Lost(l.warning, nowMs + ghostMs)
             }
         }
         live.clear()
         live += next
         lost.removeAll { it.deathMs <= nowMs }
+        val confirmed = live.filter { it.hits >= minHits }
         return Scene(
-            tracks = live.map {
+            tracks = confirmed.map {
                 Track(it.id, it.warning, it.vx, it.vy, it.trail.toList(), it.closing, it.hold)
             },
-            ghosts = lost.map { Ghost(it.warning, ((it.deathMs - nowMs).toFloat() / ghostMs).coerceIn(0f, 1f)) }
+            ghosts = lost.map { Ghost(it.warning, ((it.deathMs - nowMs).toFloat() / ghostMs).coerceIn(0f, 1f)) },
         )
     }
 
-    /** Half old half new on the four edges and on the distance: the box stops shivering, not moving. */
+    /** Predicts where a live box is likely to be at [nowMs] using its smoothed velocity. */
+    private fun predict(l: Live, nowMs: Long): Warning {
+        val dt = ((nowMs - l.lastMs).coerceIn(0L, 600L)) / 1000f
+        if (dt <= 0f || (l.vx == 0f && l.vy == 0f)) return l.warning
+        val dx = l.vx * dt
+        val dy = l.vy * dt
+        return l.warning.copy(
+            left = l.warning.left + dx,
+            top = l.warning.top + dy,
+            right = l.warning.right + dx,
+            bottom = l.warning.bottom + dy,
+        )
+    }
+
+    /** EMA smoothing on the four edges and distance so the box stops shivering while still tracking motion. */
     private fun smooth(old: Warning, new: Warning): Warning {
         val k = BOX_EMA
         return new.copy(

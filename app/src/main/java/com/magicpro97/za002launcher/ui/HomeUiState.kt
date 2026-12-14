@@ -12,10 +12,22 @@ import com.magicpro97.za002launcher.DEFAULT_PLATE
 import com.magicpro97.za002launcher.Home
 import com.magicpro97.za002launcher.ImportedModel
 import com.magicpro97.za002launcher.NowPlaying
+import com.magicpro97.za002launcher.PaneLaunchMode
+import com.magicpro97.za002launcher.PaneSlot
+import com.magicpro97.za002launcher.QuickAppsConfig
+import com.magicpro97.za002launcher.QuickLaunchSlot
+import com.magicpro97.za002launcher.UsbCanStatus
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.DEFAULT_BUBBLE_X
 import com.magicpro97.za002launcher.data.DEFAULT_BUBBLE_Y
 import com.magicpro97.za002launcher.data.Weather
+import com.magicpro97.za002launcher.detect.AdasViewMode
+import com.magicpro97.za002launcher.detect.CameraFeedMode
+import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.detect.CameraViewAngle
+import com.magicpro97.za002launcher.detect.SideCamOverlay
+import com.magicpro97.za002launcher.detect.TurnCameraTrial
+import com.magicpro97.za002launcher.lunarLabel
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -23,12 +35,13 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** One month of the calendar card: title, Sunday-first cells (nulls lead in), and today. */
+/** One month of the calendar card: title, Sunday-first cells (nulls lead in), precomputed lunar labels, and today. */
 @Immutable
 data class MonthCard(
     val title: String,
     val cells: List<LocalDate?>,
     val today: LocalDate,
+    val lunarLabels: List<String> = cells.map { it?.lunarLabel().orEmpty() },
 )
 
 /**
@@ -43,30 +56,90 @@ data class ClockNow(
     val month: MonthCard,
 )
 
-/** Fixed rail entries; SOUND..CHROME sit on the left, RADIO..VOLUME on the right. */
+/**
+ * High-frequency vehicle CAN / GPS telemetry decoupled from [HomeUiState] so CAN bus ticks only
+ * recompose the cluster widgets in [CarStatusPane] and never recompose rails, app grid, or widgets.
+ */
+@Immutable
+data class TelemetryState(
+    val climate: ClimateState = ClimateState(),
+    val battery: Int? = null,
+    val rangeKm: Int? = null,
+    val canSpeed: Int? = null,
+    val displaySpeed: Int? = null,
+    val gear: String? = null,
+    val parkingOn: Boolean? = null,
+    val doorMask: Int = 0,
+    val doorOpen: Boolean = false,
+    val trunkOpen: Boolean = false,
+    val seatbeltWarn: Boolean = false,
+    val turnLeft: Boolean = false,
+    val turnRight: Boolean = false,
+    val hazard: Boolean = false,
+    val highBeam: Boolean = false,
+    val lowBeam: Boolean = false,
+    val fogLight: Boolean = false,
+    val readyOn: Boolean = false,
+    val ecoOn: Boolean = false,
+    val usbCanLive: Boolean = false,
+    val usbCanStatus: UsbCanStatus = UsbCanStatus(),
+)
+
+/** Fixed rail entries; LAUNCHER_SETTINGS..SOUND sit on the left, GRID..VOLUME on the right. */
 internal enum class Rail(val label: String) {
-    SOUND("Âm thanh"),
-    SETTINGS("Cài đặt"),
-    GRID("Ứng dụng"),
+    LAUNCHER_SETTINGS("Cài đặt launcher"),
+    VOICE("Trợ lý giọng nói"),
     MAP("Bản đồ"),
     YOUTUBE("YouTube"),
     CHROME("Chrome"),
+    SOUND("Âm thanh"),
+    GRID("Ứng dụng"),
+    SWAP_PANE("Đổi khung trái/phải"),
+    EXPAND_PANE("Phóng to toàn màn hình"),
+    CLOSE_PANE("Đóng khung nổi"),
     RADIO("Radio"),
     VOLUME_UP("Tăng âm lượng"),
     VOLUME_DOWN("Giảm âm lượng"),
 }
 
-/** Single immutable UI state for the launcher home screen (Google Guide to App Architecture / UDF). */
+/**
+ * Slow-changing immutable UI state for the launcher home screen (prefs, app grid, media, weather,
+ * address/signs, pane chrome). Fast CAN/GPS telemetry lives separately in [TelemetryState].
+ */
 @Immutable
 data class HomeUiState(
     val weather: Weather? = null,
     val tiles: List<AppEntry> = emptyList(),
-    val climate: ClimateState = ClimateState(),
-    val battery: Int? = null,
-    val canSpeed: Int? = null,
-    val gear: String? = null,
-    val parkingOn: Boolean? = null,
     val adasActive: Boolean = false,
+    val adasEnabled: Boolean = false,
+    val adasViewMode: AdasViewMode = AdasViewMode.AR,
+    val adasAudioAlert: Boolean = true,
+    val adasCameraFeedMode: CameraFeedMode = CameraFeedMode.QUAD_2X2,
+    val adasFrontQuadrant: CameraQuadrant? = null,
+    val adasCustomQuadOrder: List<Int>? = null,
+    val adasCustomQuadRotations: List<Int>? = null,
+    val adasCameraAngle: CameraViewAngle = CameraViewAngle.FRONT,
+    val adasSurroundEnabled: Boolean = true,
+    val turnSignalCamEnabled: Boolean = true,
+    val turnCameraDvrLayout: Boolean = false,
+    /** Null = use default (effectiveQuadOrder-based) for that side. */
+    val turnSignalLeftCamIndex: Int? = null,
+    val turnSignalLeftRotation: Int? = null,
+    val turnSignalRightCamIndex: Int? = null,
+    val turnSignalRightRotation: Int? = null,
+    val replaceStock360Enabled: Boolean = true,
+    val returnHomeAfterBootEnabled: Boolean = true,
+    val startupNavigatorEnabled: Boolean = false,
+    val quickApps: QuickAppsConfig = QuickAppsConfig(),
+    val canDrawOverlays: Boolean = true,
+    val fallbackSideOverlay: SideCamOverlay = SideCamOverlay.NONE,
+    val fallbackFull360Open: Boolean = false,
+    val fallbackFull360Angle: CameraViewAngle = CameraViewAngle.FRONT,
+    val isDefaultHome: Boolean = true,
+    val targetPane: PaneLaunchMode = PaneLaunchMode.LEFT,
+    val activePaneSlot: PaneSlot? = null,
+    val activePanePackage: String? = null,
+    val activePaneLabel: String? = null,
     val mediaNow: NowPlaying = NowPlaying(),
     val address: String? = null,
     val speedLimit: Int? = null,
@@ -92,7 +165,13 @@ data class HomeUiState(
 @Immutable
 internal data class HomeActions(
     val onRail: (Rail) -> Unit,
-    val onTile: (AppEntry) -> Unit,
+    val onTile: (AppEntry, PaneLaunchMode) -> Unit,
+    val onSelectPane: (PaneLaunchMode) -> Unit,
+    val onRequestDefaultHome: () -> Unit,
+    val onOpenSystemSettings: () -> Unit,
+    val onSwapPane: () -> Unit,
+    val onExpandPane: () -> Unit,
+    val onClosePane: () -> Unit,
     val onMedia: (Int) -> Unit,
     val onVolume: (Int) -> Unit,
     val onGrantMedia: () -> Unit,
@@ -107,6 +186,36 @@ internal data class HomeActions(
     val onPlate: (String) -> Unit,
     val onToggleBubble: () -> Unit,
     val onToggleAdas: () -> Unit,
+    val onSetAdasViewMode: (AdasViewMode) -> Unit,
+    val onToggleAdasAudio: () -> Unit,
+    val onSetAdasCameraFeedMode: (CameraFeedMode) -> Unit,
+    val onSetAdasFrontQuadrant: (CameraQuadrant?) -> Unit,
+    val onSetQuadAngleQuadrant: (CameraViewAngle, CameraQuadrant) -> Unit,
+    val onCycleQuadAngleRotation: (CameraViewAngle) -> Unit,
+    /** Rotate CCW (counter-clockwise −90°) for one view angle — used by AR camera ⟲ button. */
+    val onCycleQuadAngleRotationCCW: (CameraViewAngle) -> Unit,
+    val onResetQuadCameraOrder: () -> Unit,
+    val onSetAdasCameraAngle: (CameraViewAngle) -> Unit,
+    val onToggleAdasSurround: () -> Unit,
+    val onToggleTurnSignalCam: () -> Unit = {},
+    val onTurnCameraTrial: (TurnCameraTrial?) -> Unit = {},
+    val onConfirmTurnCameraLayout: (Boolean) -> Unit = {},
+    val onSaveTurnSignalCamOverride: (isLeft: Boolean, camIndex: Int, rotation: Int) -> Unit = { _, _, _ -> },
+    val onResetTurnSignalCamOverrides: () -> Unit = {},
+    val onToggleReplaceStock360: () -> Unit = {},
+    val onToggleReturnHomeAfterBoot: () -> Unit = {},
+    val onOpenCarSettings: () -> Unit = {},
+    val onRequestOverlayPermission: () -> Unit = {},
+    val onSetQuickSlotPackage: (QuickLaunchSlot, String?) -> Unit = { _, _ -> },
+    val onToggleQuickSlotFullscreen: (QuickLaunchSlot) -> Unit = {},
+    val onResetQuickApps: () -> Unit = {},
+    val onDismissFallbackSideCam: () -> Unit = {},
+    val onExpandFallbackSideTo360: (CameraViewAngle) -> Unit = {},
+    val onSelectFull360Angle: (CameraViewAngle) -> Unit = {},
+    val onCloseFull360: () -> Unit = {},
+    val onOpenStock360: () -> Unit = {},
+    val onReconnectUsbCan: () -> Unit,
+    val onRetryCamera: () -> Unit,
     val onBubbleMove: (Float, Float) -> Unit,
     val onOpen360: () -> Unit,
     val onImportModel: (Uri) -> Unit,
@@ -117,13 +226,24 @@ internal data class HomeActions(
 /** One-shot UI events emitted from [HomeViewModel] to the host Activity. */
 sealed interface HomeEvent {
     data class Toast(val message: String) : HomeEvent
-    data class LaunchPane(val component: ComponentName, val from: String) : HomeEvent
+    data object Open360FullScreen : HomeEvent
 }
 
-internal fun currentClock(at: LocalDateTime = LocalDateTime.now()): ClockNow {
-    val time = at.format(DateTimeFormatter.ofPattern("HH:mm", Locale.US))
+private val CLOCK_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
+
+/**
+ * Formats the minute clock and reuses [cachedMonth] whenever the calendar date has not changed
+ * (avoids recomputing ~400 lunar trigonometry `sin()` calls every minute over 8–10 h/day).
+ */
+internal fun currentClock(
+    at: LocalDateTime = LocalDateTime.now(),
+    cachedMonth: MonthCard? = null,
+): ClockNow {
+    val time = at.format(CLOCK_TIME_FORMATTER)
     val status = "${Home.VI_WEEKDAY[at.dayOfWeek.value - 1]}, ${at.dayOfMonth}/${at.monthValue}"
-    return ClockNow(time, status, monthCard(at.toLocalDate()))
+    val today = at.toLocalDate()
+    val month = if (cachedMonth != null && cachedMonth.today == today) cachedMonth else monthCard(today)
+    return ClockNow(time, status, month)
 }
 
 /** Sunday-first grid, like the screenshot's CN..T7 header. */

@@ -2,7 +2,8 @@ package com.magicpro97.za002launcher
 
 import android.Manifest
 import android.app.Activity
-import android.app.ActivityOptions
+import android.app.PendingIntent
+import android.app.role.RoleManager
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -14,11 +15,18 @@ import android.content.res.Configuration
 import android.graphics.Rect
 import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
-import android.util.Log
 import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
 import android.widget.Toast
+import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -27,7 +35,9 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -36,19 +46,34 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.magicpro97.za002launcher.activitycenter.ActivityNotification
+import com.magicpro97.za002launcher.activitycenter.SCREENSHOT_MODAL_DISMISS_DELAY_MS
+import com.magicpro97.za002launcher.activitycenter.ScreenToolsService
+import com.magicpro97.za002launcher.activitycenter.requiredTpmsPermissions
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.AppGridRepository
-import com.magicpro97.za002launcher.data.DefaultAppGridRepository
+import com.magicpro97.za002launcher.detect.AdasSource
+import com.magicpro97.za002launcher.detect.CameraOverlayHost
+import com.magicpro97.za002launcher.detect.CameraPreviewBridge
+import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.ScreenCaptureService
+import com.magicpro97.za002launcher.detect.SideCamOverlay
+import com.magicpro97.za002launcher.detect.TurnCameraTrial
+import com.magicpro97.za002launcher.detect.CameraFeedMode
+import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
+import com.magicpro97.za002launcher.detect.TurnSignalCameraController
 import com.magicpro97.za002launcher.detect.launcherWindowLine
+import com.magicpro97.za002launcher.detect.shouldRunCameraPreviewOnly
+import com.magicpro97.za002launcher.ui.ActivityCenterActions
 import com.magicpro97.za002launcher.ui.HomeActions
 import com.magicpro97.za002launcher.ui.HomeEvent
 import com.magicpro97.za002launcher.ui.HomeScreen
 import com.magicpro97.za002launcher.ui.HomeViewModel
 import com.magicpro97.za002launcher.ui.Rail
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -67,19 +92,165 @@ class MainActivity : AppCompatActivity() {
 
     private val viewModel: HomeViewModel by viewModels()
 
-    private val isNight by lazy { resources.getBoolean(R.bool.launcher_night) }
-
-    /** True while a pane this launcher started is still up; the home sends `stop` when it is not. */
-    private var paneUp = false
+    /** Reactive day/night state updated in [onConfigurationChanged] without recreating the Activity. */
+    private var isNight by mutableStateOf(false)
 
     /** True while an app was launched into a PiP pane (PiP keeps launcher window focus active). */
     private var pipActive = false
 
-    /** Screen-px rect of the freeform/PiP window the pane opened in; null until one is launched. */
-    private var paneRect: Rect? = null
-
     /** Prevents spamming `cap idle` on every resume before MediaProjection consent is granted. */
     private var capIdleLogged = false
+
+    /** Prevents re-dispatching CATEGORY_HOME in a loop if the ROM ignores it. */
+    private var homeRedirectAttempted = false
+
+    /** Remember once if non-system install is denied writing global policy_control. */
+    private var policyControlDenied = false
+
+    /**
+     * Set in [onPause] (e.g. when turn-signal Camera 360 pops full-screen over Home).
+     * ZA002's `services.jar` puts floating freeform tasks to sleep whenever a full-screen activity
+     * opens, so on the next [onResume] we re-show the active floating pane after 400 ms (matching
+     * vendor TMAS `RendererActivity.java:1265`) and resume Camera2 ADAS after 600 ms.
+     */
+    private var pausedByExternalApp = false
+    private var packageReceiverRegistered = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val turnSignalController = TurnSignalCameraController()
+    private var cameraOverlayHost: CameraOverlayHost? = null
+    private var currentSideOverlay: SideCamOverlay = SideCamOverlay.NONE
+    private var fullScreen360Open = false
+    private var fullScreen360Angle: CameraViewAngle = CameraViewAngle.FRONT
+
+    private var lastTelemetryTurnLeft = false
+    private var lastTelemetryTurnRight = false
+    private var lastTelemetryHazard = false
+    private var previewOnlyRequested = false
+    private val turnSignalExpiryRunnable = Runnable {
+        evaluateTurnSignalOverlay(
+            leftSignal = lastTelemetryTurnLeft,
+            rightSignal = lastTelemetryTurnRight,
+            hazard = lastTelemetryHazard,
+        )
+    }
+    private val restorePaneRunnable = Runnable {
+        if (LiveCanBus.reversing) return@Runnable
+        val comp = viewModel.activePaneComponent
+        val slot = viewModel.activePaneSlot
+        if (!shouldRestoreFloatingPane(
+                launcherVisible = LauncherWindow.visible,
+                paneUp = viewModel.paneUp,
+                hasActiveTarget = comp != null && slot != null,
+                isDefaultHome = isDefaultHome(this),
+                imeVisible = isImeVisible(),
+            )
+        ) {
+            return@Runnable
+        }
+        val activeComp = comp ?: return@Runnable
+        val activeSlot = slot ?: return@Runnable
+        if (isAutoRestoreBlockedPackage(
+                activeComp.packageName,
+                viewModel.uiState.value.quickApps.extraFullscreenPackages(),
+            )
+        ) {
+            appLog.writeProbe("pane auto-restore blocked pkg=${activeComp.packageName}")
+            viewModel.onActivePaneChanged(null, null, persist = true)
+            return@Runnable
+        }
+        appLog.writeProbe("pane auto-restore ${activeComp.packageName} slot=$activeSlot")
+        launchPane(
+            activeComp,
+            if (activeSlot == PaneSlot.RIGHT) "widget" else "rail",
+            activeSlot,
+            userInitiated = false,
+        )
+    }
+    private val resumeAdasAfter360Runnable = Runnable {
+        if (!DetectGate.enabled) return@Runnable
+        if (LiveCanBus.reversing) return@Runnable
+        when {
+            hasCameraPermission() && (
+                !DetectGate.live ||
+                    DetectGate.source == AdasSource.CAMERA_YIELDED ||
+                    DetectGate.source == AdasSource.CAMERA_ERROR
+                ) -> {
+                startCameraAdas("resume-after-360")
+            }
+            !DetectGate.live && DetectGate.consent != null -> startCapture("resume-after-360")
+        }
+    }
+    private val rehideSystemBarsRunnable = Runnable {
+        val imeVisible = isImeVisible()
+        if (shouldRehideSystemBars(
+                launcherVisible = LauncherWindow.visible,
+                hasWindowFocus = hasWindowFocus(),
+                imeVisible = imeVisible,
+                paneActive = viewModel.paneUp,
+            )
+        ) {
+            applyStatusBar(statusBarOnly = false)
+        } else if (shouldHideStatusBarOnly(
+                launcherVisible = LauncherWindow.visible,
+                hasWindowFocus = hasWindowFocus(),
+                imeVisible = imeVisible,
+            )
+        ) {
+            applyStatusBar(statusBarOnly = true)
+        }
+    }
+
+    private val homeRoleRequest = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        syncHomeRole()
+    }
+
+    private val cameraPermissionRequest = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            appLog.writeProbe("cam permission granted trigger=home")
+            viewModel.setAdasEnabled(true)
+            startCameraAdas("home")
+        } else {
+            appLog.writeProbe("cam permission denied trigger=home fallback=projection")
+            requestMediaProjectionConsent()
+        }
+    }
+
+    private val turnCameraPermissionRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) toast(getString(R.string.turn_cam_permission_ready))
+    }
+
+    /** Pending ScreenTools MediaProjection action awaiting Android user consent. */
+    private var pendingScreenToolAction: String? = null
+
+    private val screenToolsProjectionConsent = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val action = pendingScreenToolAction
+        pendingScreenToolAction = null
+        val data = result.data
+        if (action == null) return@registerForActivityResult
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            appLog.writeProbe("tools consent granted action=$action")
+            // Wait ~250 ms after consent/modal dismissal so the dialog is completely gone from compositor.
+            mainHandler.postDelayed(
+                { dispatchScreenToolsService(action, result.resultCode, data) },
+                SCREENSHOT_MODAL_DISMISS_DELAY_MS,
+            )
+        } else {
+            appLog.writeProbe("tools consent denied action=$action code=${result.resultCode}")
+            toast("Đã huỷ quyền chụp/quay màn hình")
+        }
+    }
+
+    private val tpmsPermissionRequest = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        viewModel.onTpmsPermissionResult()
+    }
 
     private val projectionConsent = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -87,7 +258,7 @@ class MainActivity : AppCompatActivity() {
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
             DetectGate.consent = data
-            DetectGate.setEnabled(this, true)
+            viewModel.setAdasEnabled(true)
             appLog.writeProbe("cap consent granted trigger=home")
             startCapture("home")
         } else {
@@ -103,8 +274,65 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        isNight = isNightConfig(resources.configuration)
         enableEdgeToEdge()
-        applyStatusBar()
+        applyStatusBar(statusBarOnly = false)
+        // Auto-rehide status bar cleanly without ever interfering with IME insets on ZA002 Android 10.
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
+            val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            val statusVisible = insets.isVisible(WindowInsetsCompat.Type.statusBars())
+            val navVisible = insets.isVisible(WindowInsetsCompat.Type.navigationBars())
+            if (imeVisible) {
+                mainHandler.removeCallbacks(rehideSystemBarsRunnable)
+            } else if (
+                shouldScheduleStatusBarRehide(
+                    launcherVisible = LauncherWindow.visible,
+                    hasWindowFocus = hasWindowFocus(),
+                    imeVisible = false,
+                    statusBarVisible = statusVisible,
+                ) || (
+                    navVisible && shouldRehideSystemBars(
+                        launcherVisible = LauncherWindow.visible,
+                        hasWindowFocus = hasWindowFocus(),
+                        imeVisible = false,
+                        paneActive = viewModel.paneUp,
+                    )
+                    )
+            ) {
+                mainHandler.removeCallbacks(rehideSystemBarsRunnable)
+                mainHandler.postDelayed(rehideSystemBarsRunnable, 1_200L)
+            }
+            ViewCompat.onApplyWindowInsets(view, insets)
+        }
+        // Android 10 (API 29) DisplayPolicy clears SYSTEM_UI_FLAG_FULLSCREEN on transient swipes or
+        // floating-pane transitions without always re-firing WindowInsets; listen directly too.
+        @Suppress("DEPRECATION")
+        window.decorView.setOnSystemUiVisibilityChangeListener { visibility ->
+            val statusVisible = (visibility and View.SYSTEM_UI_FLAG_FULLSCREEN) == 0
+            if (shouldScheduleStatusBarRehide(
+                    launcherVisible = LauncherWindow.visible,
+                    hasWindowFocus = hasWindowFocus(),
+                    imeVisible = isImeVisible(),
+                    statusBarVisible = statusVisible,
+                )
+            ) {
+                mainHandler.removeCallbacks(rehideSystemBarsRunnable)
+                mainHandler.postDelayed(rehideSystemBarsRunnable, 1_200L)
+            }
+        }
+
+        cameraOverlayHost = CameraOverlayHost(
+            context = this,
+            scope = lifecycleScope,
+            onDismissTurnSignal = ::dismissTurnSignalOverlay,
+            onExpandSideToFull360 = ::openFullScreen360,
+            onSelectFull360Angle = ::selectFullScreen360Angle,
+            onDismissFull360 = ::closeFullScreen360,
+            onOpenStock360 = ::launchStock360FromOverlay,
+        ).also { host ->
+            host.setNightMode(isNight)
+            viewModel.onOverlayPermissionChanged(host.canDrawOverlays())
+        }
 
         ContextCompat.registerReceiver(
             this, packageReceiver,
@@ -116,23 +344,100 @@ class MainActivity : AppCompatActivity() {
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        packageReceiverRegistered = true
 
         syncLocationPermissions()
+        syncHomeRole()
+        viewModel.onStartupNavigatorChanged(readStartupNavigatorEnabled(this))
+        ensureHomeStackIfDefault(intent)
         appLog.writeProbe(
             paneFeatureLine(
                 packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT),
                 packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS),
             ),
         )
-        logPipCapability(this)
+        lifecycleScope.launch(Dispatchers.IO) { logPipCapability(applicationContext) }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.events.collect { event ->
                     when (event) {
                         is HomeEvent.Toast -> toast(event.message)
-                        is HomeEvent.LaunchPane -> launchPane(event.component, event.from)
+                        HomeEvent.Open360FullScreen -> open360Entry()
                     }
+                }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.pendingPaneRestore.collect { restorePendingPane() }
+            }
+        }
+        // Cold-start / post-reboot ADAS auto-resume once DataStore emits persisted `adasEnabled=true`.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.adasEnabled.collect { enabled ->
+                    if (
+                        enabled &&
+                        !DetectGate.live &&
+                        !LiveCanBus.reversing &&
+                        hasCameraPermission()
+                    ) {
+                        startCameraAdas("datastore-restore")
+                    }
+                }
+            }
+        }
+        // The vendor daemon owns the R launch. Never start a competing activity or overlay.
+        lifecycleScope.launch {
+            var wasReversing = false
+            LiveCanBus.reverseChanges.collect { reversing ->
+                if (reversing) {
+                    fullScreen360Open = false
+                    currentSideOverlay = SideCamOverlay.NONE
+                    turnSignalController.reset()
+                    CameraPreviewBridge.setTurnCameraTrial(null)
+                    mainHandler.removeCallbacks(turnSignalExpiryRunnable)
+                    mainHandler.removeCallbacks(resumeAdasAfter360Runnable)
+                    applyCameraOverlayVisibility()
+                } else if (wasReversing && LauncherWindow.visible) {
+                    restorePendingPane()
+                    mainHandler.removeCallbacks(restorePaneRunnable)
+                    mainHandler.postDelayed(restorePaneRunnable, 400L)
+                    mainHandler.removeCallbacks(resumeAdasAfter360Runnable)
+                    mainHandler.postDelayed(resumeAdasAfter360Runnable, 600L)
+                }
+                wasReversing = reversing
+                evaluateTurnSignalOverlay(lastTelemetryTurnLeft, lastTelemetryTurnRight, lastTelemetryHazard)
+            }
+        }
+        // Keep observing turn signals even when a floating app has focus.
+        lifecycleScope.launch {
+            viewModel.telemetry.collect { t ->
+                lastTelemetryTurnLeft = t.turnLeft
+                lastTelemetryTurnRight = t.turnRight
+                lastTelemetryHazard = t.hazard
+                if (CameraPreviewBridge.turnCameraTrial.value != null &&
+                    (!isParkedForTurnCamera() || t.gear != "P" || t.turnLeft || t.turnRight || t.hazard)
+                ) {
+                    setTurnCameraTrial(null)
+                }
+
+                evaluateTurnSignalOverlay(
+                    leftSignal = t.turnLeft,
+                    rightSignal = t.turnRight,
+                    hazard = t.hazard,
+                )
+            }
+        }
+        lifecycleScope.launch {
+            viewModel.uiState.collect { st ->
+                if (!st.turnSignalCamEnabled && currentSideOverlay != SideCamOverlay.NONE) {
+                    evaluateTurnSignalOverlay(
+                        leftSignal = lastTelemetryTurnLeft,
+                        rightSignal = lastTelemetryTurnRight,
+                        hazard = lastTelemetryHazard,
+                    )
                 }
             }
         }
@@ -151,6 +456,12 @@ class MainActivity : AppCompatActivity() {
                 HomeActions(
                     onRail = ::rail,
                     onTile = ::openTile,
+                    onSelectPane = viewModel::selectTargetPane,
+                    onRequestDefaultHome = ::requestDefaultHome,
+                    onOpenSystemSettings = ::openSystemSettings,
+                    onSwapPane = ::swapPane,
+                    onExpandPane = ::expandActivePane,
+                    onClosePane = ::closeActivePane,
                     onMedia = ::mediaKey,
                     onVolume = ::volume,
                     onGrantMedia = ::openNotificationSettings,
@@ -165,26 +476,79 @@ class MainActivity : AppCompatActivity() {
                     onPlate = viewModel::savePlate,
                     onToggleBubble = viewModel::toggleBubble,
                     onToggleAdas = ::toggleAdas,
+                    onSetAdasViewMode = viewModel::setAdasViewMode,
+                    onToggleAdasAudio = viewModel::toggleAdasAudio,
+                    onSetAdasCameraFeedMode = viewModel::setAdasCameraFeedMode,
+                    onSetAdasFrontQuadrant = viewModel::setAdasFrontQuadrant,
+                    onSetQuadAngleQuadrant = viewModel::setQuadAngleQuadrant,
+                    onCycleQuadAngleRotation = viewModel::cycleQuadAngleRotation,
+                    onCycleQuadAngleRotationCCW = viewModel::cycleQuadAngleRotationCCW,
+                    onResetQuadCameraOrder = viewModel::resetQuadCameraOrder,
+                    onSetAdasCameraAngle = viewModel::setAdasCameraAngle,
+                    onToggleAdasSurround = viewModel::toggleAdasSurround,
+                    onToggleTurnSignalCam = viewModel::toggleTurnSignalCam,
+                     onTurnCameraTrial = ::setTurnCameraTrial,
+                     onConfirmTurnCameraLayout = ::confirmTurnCameraLayout,
+                     onSaveTurnSignalCamOverride = viewModel::saveTurnSignalCamOverride,
+                     onResetTurnSignalCamOverrides = viewModel::resetTurnSignalCamOverrides,
+                    onToggleReplaceStock360 = viewModel::toggleReplaceStock360,
+                    onToggleReturnHomeAfterBoot = viewModel::toggleReturnHomeAfterBoot,
+                    onOpenCarSettings = ::openCarSettings,
+                    onRequestOverlayPermission = ::requestOverlayPermission,
+                    onSetQuickSlotPackage = viewModel::setQuickSlotPackage,
+                    onToggleQuickSlotFullscreen = viewModel::toggleQuickSlotFullscreen,
+                    onResetQuickApps = viewModel::resetQuickApps,
+                    onDismissFallbackSideCam = ::dismissTurnSignalOverlay,
+                    onExpandFallbackSideTo360 = ::openFullScreen360,
+                    onSelectFull360Angle = ::selectFullScreen360Angle,
+                    onCloseFull360 = ::closeFullScreen360,
+                    onOpenStock360 = ::launchStock360FromOverlay,
+                    onReconnectUsbCan = { viewModel.reconnectUsbCan(forcePermissionPrompt = true) },
+                    onRetryCamera = ::retryCameraAdas,
                     onBubbleMove = viewModel::moveBubble,
-                    onOpen360 = viewModel::open360,
+                    onOpen360 = ::open360Entry,
                     onImportModel = viewModel::importModel,
                     onDeleteModel = viewModel::deleteImportedModel,
                     decodeModelFile = viewModel::decodeModelBitmap,
                 )
             }
 
+            val activityActions = remember(viewModel) {
+                ActivityCenterActions(
+                    onOpen = viewModel::openActivityCenter,
+                    onDismiss = viewModel::dismissActivityCenter,
+                    onQuickScreenshot = ::triggerQuickScreenshot,
+                    onToggleScreenRecord = ::toggleQuickScreenRecord,
+                    onStopScreenRecord = ::stopQuickScreenRecord,
+                    onToggleAutoClear = viewModel::toggleNotificationAutoClear,
+                    onClearAllNotifications = viewModel::clearAllNotifications,
+                    onDismissNotification = viewModel::dismissNotification,
+                    onClickNotification = ::openNotification,
+                    onGrantNotificationAccess = ::openNotificationSettings,
+                    onToggleTpmsScan = viewModel::toggleTpmsScan,
+                    onToggleTpmsMonitoring = viewModel::toggleTpmsMonitoring,
+                    onRequestTpmsPermission = { tpmsPermissionRequest.launch(requiredTpmsPermissions()) },
+                    onSelectTpmsUnit = viewModel::selectTpmsUnit,
+                    onBindTpmsSensor = viewModel::bindTpmsSensor,
+                    onUnbindTpmsWheel = viewModel::unbindTpmsWheel,
+                    onSwapTpmsWheels = viewModel::swapTpmsWheels,
+                    loadAppIcon = viewModel::loadNotificationIcon,
+                )
+            }
+
             Za002Theme(darkTheme = isNight) {
                 HomeScreen(
                     state = uiState,
+                    telemetryFlow = viewModel.telemetry,
                     clockFlow = viewModel.clock,
+                    activityCenterFlow = viewModel.activityCenter,
                     actions = actions,
+                    activityActions = activityActions,
                 )
             }
         }
 
-        if (savedInstanceState == null) {
-            window.decorView.post { viewModel.restorePaneApp(freeformAvailable()) }
-        }
+        viewModel.restorePaneApp(isDefaultHome(this))
     }
 
     override fun onStart() {
@@ -192,30 +556,70 @@ class MainActivity : AppCompatActivity() {
         viewModel.onForegroundStart()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        syncHomeRole()
+    }
+
     override fun onResume() {
         super.onResume()
-        applyStatusBar()
+        if (!isImeVisible()) {
+            applyStatusBar(statusBarOnly = viewModel.paneUp)
+        }
+        cameraOverlayHost?.let { viewModel.onOverlayPermissionChanged(it.canDrawOverlays()) }
+        viewModel.onStartupNavigatorChanged(readStartupNavigatorEnabled(this))
         syncLocationPermissions()
-        if (!paneUp) {
-            vendorFreeform("stop")
+        syncHomeRole()
+        BootHomeGuard.onLauncherResumed()
+        viewModel.reconnectUsbCan(forcePermissionPrompt = false)
+        val returningFromExternal = pausedByExternalApp
+        pausedByExternalApp = false
+        if (!viewModel.paneUp) {
             LauncherWindow.appPane = null
             appLog.writeProbe(launcherWindowLine("resume-home", null))
         }
         LauncherWindow.visible = true
         appLog.writeProbe(launcherWindowLine("foreground", LauncherWindow.appPane))
+        restorePendingPane()
+
+        // Restore the floating pane app that ZA002's WindowManager hid when Cam 360 / turn signal opened.
+        mainHandler.removeCallbacks(restorePaneRunnable)
+        if (returningFromExternal && viewModel.paneUp && viewModel.activePaneComponent != null &&
+            viewModel.activePaneSlot != null && isDefaultHome(this)
+        ) {
+            mainHandler.postDelayed(restorePaneRunnable, 400L)
+        }
+
+        // Resume ADAS immediately (600 ms grace period after Cam 360 releases Camera2).
+        mainHandler.removeCallbacks(resumeAdasAfter360Runnable)
         when {
-            !DetectGate.enabled(this) -> Unit
-            DetectGate.consent == null -> if (!capIdleLogged) {
+            !DetectGate.enabled -> Unit
+            LiveCanBus.reversing -> Unit
+            returningFromExternal -> mainHandler.postDelayed(resumeAdasAfter360Runnable, 600L)
+            DetectGate.live &&
+                (DetectGate.source == AdasSource.CAMERA_YIELDED || DetectGate.source == AdasSource.CAMERA_ERROR) &&
+                hasCameraPermission() -> {
+                mainHandler.postDelayed(resumeAdasAfter360Runnable, 600L)
+            }
+            DetectGate.live -> Unit
+            hasCameraPermission() -> startCameraAdas("resume")
+            DetectGate.consent != null -> startCapture("resume")
+            else -> if (!capIdleLogged) {
                 capIdleLogged = true
                 appLog.writeProbe("cap idle reason=no-consent enabled=true")
             }
-            !DetectGate.live -> startCapture("resume")
         }
     }
 
     override fun onPause() {
+        pausedByExternalApp = true
+        mainHandler.removeCallbacks(restorePaneRunnable)
+        mainHandler.removeCallbacks(resumeAdasAfter360Runnable)
+        mainHandler.removeCallbacks(rehideSystemBarsRunnable)
         LauncherWindow.visible = false
         appLog.writeProbe(launcherWindowLine("hidden", LauncherWindow.appPane))
+        if (CameraPreviewBridge.turnCameraTrial.value != null) setTurnCameraTrial(null)
         super.onPause()
     }
 
@@ -225,34 +629,130 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        unregisterReceiver(packageReceiver)
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView, null)
+        @Suppress("DEPRECATION")
+        window.decorView.setOnSystemUiVisibilityChangeListener(null)
+        mainHandler.removeCallbacksAndMessages(null)
+        CameraPreviewBridge.requestedSideOverlay = SideCamOverlay.NONE
+        CameraPreviewBridge.setTurnCameraTrial(null)
+        CameraPreviewBridge.fullScreen360Open = false
+        CameraPreviewBridge.onCameraReleasedForStock360 = null
+        cameraOverlayHost?.destroy()
+        cameraOverlayHost = null
+        if (packageReceiverRegistered) {
+            try { unregisterReceiver(packageReceiver) } catch (_: Throwable) {}
+            packageReceiverRegistered = false
+        }
         super.onDestroy()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        applyStatusBar()
+        isNight = isNightConfig(newConfig)
+        cameraOverlayHost?.setNightMode(isNight)
+        if (!isImeVisible()) {
+            applyStatusBar(statusBarOnly = viewModel.paneUp)
+        }
     }
+
+    private fun isNightConfig(config: Configuration): Boolean =
+        (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    private fun isImeVisible(): Boolean =
+        ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        viewModel.onColumnTakenChanged(!hasFocus)
+        viewModel.onColumnTakenChanged(viewModel.paneUp && viewModel.activePaneSlot == PaneSlot.RIGHT)
         if (hasFocus) {
-            if (!pipActive) {
-                paneUp = false
-                LauncherWindow.appPane = null
-                appLog.writeProbe(launcherWindowLine("focus-home", null))
-            } else {
-                paneRect?.let {
+            // On ZA002 (`ro.auto.homefreeform=true`), tapping the launcher (e.g. ADAS toggle,
+            // volume, or dismissing the MediaProjection consent dialog) brings focus back to
+            // MainActivity while the floating pane window stays visible on top of Home.
+            // Keep `paneUp` and `LauncherWindow.appPane` intact until the user explicitly closes
+            // the pane (Rail.GRID) or switches away full-screen.
+            val active = if (viewModel.paneUp) viewModel.paneRect else null
+            LauncherWindow.appPane = active?.let { Rect(it) }
+            appLog.writeProbe(
+                launcherWindowLine(if (active != null) "focus-home-with-pane" else "focus-home", LauncherWindow.appPane),
+            )
+            val imeVisible = isImeVisible()
+            if (shouldRehideSystemBars(
+                    launcherVisible = LauncherWindow.visible,
+                    hasWindowFocus = true,
+                    imeVisible = imeVisible,
+                    paneActive = viewModel.paneUp,
+                )
+            ) {
+                applyStatusBar(statusBarOnly = false)
+            } else if (shouldHideStatusBarOnly(
+                    launcherVisible = LauncherWindow.visible,
+                    hasWindowFocus = true,
+                    imeVisible = imeVisible,
+                )
+            ) {
+                applyStatusBar(statusBarOnly = true)
+            }
+        } else {
+            // Immediately cancel any pending system-bar rehide so a focused floating pane app or
+            // IME session is never disturbed by a delayed WindowManager relayout from Home.
+            mainHandler.removeCallbacks(rehideSystemBarsRunnable)
+            if (viewModel.paneUp) {
+                viewModel.paneRect?.let {
                     LauncherWindow.appPane = Rect(it)
-                    appLog.writeProbe(launcherWindowLine("focus-pip", LauncherWindow.appPane))
+                    appLog.writeProbe(launcherWindowLine("pane", LauncherWindow.appPane))
                 }
             }
-            applyStatusBar()
-        } else if (paneUp) {
-            paneRect?.let {
-                LauncherWindow.appPane = Rect(it)
-                appLog.writeProbe(launcherWindowLine("pane", LauncherWindow.appPane))
+        }
+    }
+
+    private fun syncHomeRole() {
+        val defaultHome = isDefaultHome(this)
+        viewModel.onDefaultHomeChanged(defaultHome)
+        val cats = intent?.categories?.joinToString(",") ?: "none"
+        appLog.writeProbe("home default=$defaultHome cats=$cats")
+    }
+
+    /**
+     * If this app is already the default Home launcher but was launched via `CATEGORY_LAUNCHER`
+     * (e.g. tapping "Mở" from the APK installer or app drawer), re-launch via `CATEGORY_HOME`
+     * so Android moves [MainActivity] into `homeStack` (`ACTIVITY_TYPE_HOME`). ZA002's
+     * `ActivityStarter` requires `getHomeStack().shouldBeVisible(null) == true` for bounded
+     * floating pane apps.
+     */
+    private fun ensureHomeStackIfDefault(launchIntent: Intent?) {
+        if (homeRedirectAttempted) return
+        if (!isDefaultHome(this)) return
+        if (launchIntent?.hasCategory(Intent.CATEGORY_HOME) == true) return
+        homeRedirectAttempted = true
+        appLog.writeProbe("home redirect to CATEGORY_HOME")
+        try {
+            startActivity(
+                Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_HOME)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun requestDefaultHome() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val rm = getSystemService(RoleManager::class.java)
+            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME) && !rm.isRoleHeld(RoleManager.ROLE_HOME)) {
+                val ok = runCatching {
+                    homeRoleRequest.launch(rm.createRequestRoleIntent(RoleManager.ROLE_HOME))
+                    true
+                }.getOrDefault(false)
+                if (ok) return
+            }
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            } catch (_: ActivityNotFoundException) {
+                toast("Không mở được cài đặt màn hình chính")
             }
         }
     }
@@ -264,20 +764,41 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun applyStatusBar() {
+    private fun applyStatusBar(statusBarOnly: Boolean = false) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = !isNight
             isAppearanceLightNavigationBars = !isNight
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.systemBars())
-        }
-        try {
-            if (Settings.Global.getString(contentResolver, POLICY_CONTROL) != IMMERSIVE_ALL) {
-                Settings.Global.putString(contentResolver, POLICY_CONTROL, IMMERSIVE_ALL)
+            if (statusBarOnly) {
+                hide(WindowInsetsCompat.Type.statusBars())
+            } else {
+                hide(WindowInsetsCompat.Type.systemBars())
             }
-        } catch (_: Throwable) {
-            // Non-system installs cannot write global policy_control.
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (statusBarOnly) {
+                LEGACY_STATUS_ONLY_IMMERSIVE_FLAGS
+            } else {
+                LEGACY_FULL_IMMERSIVE_FLAGS
+            }
+        }
+        if (!policyControlDenied) {
+            try {
+                // Keep top System Status Bar hidden across Home and focused floating freeform apps
+                // (Maps/YouTube/Chrome/Tailscale), while scoping navigation hiding strictly to this
+                // launcher package so IME keyboards in third-party apps are NEVER disturbed.
+                val policy = resolveStatusBarPolicyControl(packageName)
+                if (Settings.Global.getString(contentResolver, POLICY_CONTROL) != policy) {
+                    Settings.Global.putString(contentResolver, POLICY_CONTROL, policy)
+                }
+            } catch (_: Throwable) {
+                // Non-system installs cannot write global policy_control; do not retry IPC on every focus.
+                policyControlDenied = true
+            }
         }
         @Suppress("DEPRECATION")
         window.isStatusBarContrastEnforced = false
@@ -285,24 +806,390 @@ class MainActivity : AppCompatActivity() {
 
     private fun rail(item: Rail) {
         when (item) {
-            Rail.SOUND -> openPackage("com.hcn.autoeq", "hiệu ứng âm thanh")
-            Rail.SETTINGS -> try {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            } catch (_: ActivityNotFoundException) {
-                toast("Không mở được cài đặt")
-            }
+            Rail.LAUNCHER_SETTINGS -> Unit // handled in HomeScreen to open LauncherSettingsDialog
+            Rail.VOICE -> launchQuickSlot(QuickLaunchSlot.VOICE, fallbackSlot = PaneSlot.LEFT)
+            Rail.SOUND -> launchQuickSlot(QuickLaunchSlot.AUDIO, fallbackSlot = PaneSlot.LEFT)
             Rail.GRID -> {
-                pipActive = false
-                paneUp = false
-                LauncherWindow.appPane = null
+                closeActivePane()
                 viewModel.refreshTiles()
             }
-            Rail.MAP -> startNavigation()
-            Rail.YOUTUBE -> openPackage("com.google.android.youtube", "YouTube")
-            Rail.CHROME -> openPackage("com.android.chrome", "Chrome")
-            Rail.RADIO -> openRadio()
+            Rail.SWAP_PANE -> swapPane()
+            Rail.EXPAND_PANE -> expandActivePane()
+            Rail.CLOSE_PANE -> closeActivePane()
+            Rail.MAP -> launchQuickSlot(QuickLaunchSlot.NAV, fallbackSlot = PaneSlot.LEFT)
+            Rail.YOUTUBE -> launchQuickSlot(QuickLaunchSlot.MEDIA1, fallbackSlot = PaneSlot.LEFT)
+            Rail.CHROME -> launchQuickSlot(QuickLaunchSlot.BROWSER, fallbackSlot = PaneSlot.LEFT)
+            Rail.RADIO -> launchQuickSlot(QuickLaunchSlot.RADIO, fallbackSlot = PaneSlot.RIGHT)
             Rail.VOLUME_UP, Rail.VOLUME_DOWN -> Unit
         }
+    }
+
+    private fun launchQuickSlot(slot: QuickLaunchSlot, fallbackSlot: PaneSlot) {
+        val config = viewModel.uiState.value.quickApps
+        val resolved = resolveQuickSlotTarget(
+            slot = slot,
+            config = config,
+            isInstalled = { pkg -> appGrid.mainActivity(pkg) != null || packageManager.getLaunchIntentForPackage(pkg) != null },
+        )
+        val pkg = resolved.packageName
+        if (pkg == null) {
+            if (slot == QuickLaunchSlot.VOICE) {
+                launchVoiceAssistantFallbackIntents()
+            } else {
+                toast("Chưa cài ${slot.label}")
+            }
+            return
+        }
+        // Camera 360 packages ALWAYS open full-screen after releasing Camera2 cleanly.
+        val cam360Comp = appGrid.find360Component()
+        if (pkg in ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES || pkg == cam360Comp?.packageName) {
+            open360Entry()
+            return
+        }
+        val info = appGrid.mainActivity(pkg)
+        val component = info?.let { ComponentName(it.packageName, it.name) }
+            ?: packageManager.getLaunchIntentForPackage(pkg)?.component
+        if (component == null) {
+            toast("Chưa cài ${slot.label}")
+            return
+        }
+        if (resolved.launchFullscreen) {
+            openFullScreen(component, "quick-${slot.name.lowercase()}", "always-fullscreen", clearPersistedPane = true)
+            return
+        }
+        if (viewModel.paneUp && viewModel.activePaneComponent?.packageName == pkg) {
+            closeActivePane()
+            return
+        }
+        val targetSlot = viewModel.resolveFloatingSlot(fallbackSlot)
+        val from = if (targetSlot == PaneSlot.RIGHT) "widget" else "rail"
+        launchPane(component, from, targetSlot)
+    }
+
+    private fun launchVoiceAssistantFallbackIntents() {
+        val fallbackIntents = listOf(
+            Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(Intent.ACTION_ASSIST).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        for (intent in fallbackIntents) {
+            val ok = try {
+                startActivity(intent)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            if (ok) {
+                appLog.writeProbe("voice open action=${intent.action}")
+                return
+            }
+        }
+        appLog.writeProbe("voice open failed=no-assistant")
+        toast("Chưa cài trợ lý giọng nói (Kiki / Google)")
+    }
+
+    private fun evaluateTurnSignalOverlay(
+        leftSignal: Boolean,
+        rightSignal: Boolean,
+        hazard: Boolean,
+    ) {
+        val now = SystemClock.elapsedRealtime()
+        val gear = if (LiveCanBus.reversing) "R" else viewModel.telemetry.value.gear
+        val next = turnSignalController.update(
+            leftSignal = leftSignal,
+            rightSignal = rightSignal,
+            hazard = hazard,
+            turnSignalCamEnabled = viewModel.uiState.value.turnSignalCamEnabled,
+            fullScreen360Open = fullScreen360Open,
+            nowMs = now,
+            gear = gear,
+        )
+        mainHandler.removeCallbacks(turnSignalExpiryRunnable)
+        turnSignalController.nextExpiryDelayMs(now)?.let { delayMs ->
+            mainHandler.postDelayed(turnSignalExpiryRunnable, delayMs)
+        }
+        if (next != currentSideOverlay) {
+            appLog.writeProbe(
+                "cam turn left=$leftSignal right=$rightSignal hazard=$hazard gear=$gear side=$next",
+            )
+            currentSideOverlay = next
+            applyCameraOverlayVisibility()
+        }
+    }
+
+    private fun dismissTurnSignalOverlay() {
+        val now = SystemClock.elapsedRealtime()
+        turnSignalController.dismissCurrentTurn(now)
+        currentSideOverlay = SideCamOverlay.NONE
+        mainHandler.removeCallbacks(turnSignalExpiryRunnable)
+        turnSignalController.nextExpiryDelayMs(now)?.let { delayMs ->
+            mainHandler.postDelayed(turnSignalExpiryRunnable, delayMs)
+        }
+        applyCameraOverlayVisibility()
+    }
+
+    private fun open360Entry() {
+        if (LiveCanBus.reversing) return
+        mainHandler.removeCallbacks(restorePaneRunnable)
+        if (viewModel.uiState.value.replaceStock360Enabled) {
+            openFullScreen360(CameraViewAngle.FRONT)
+        } else {
+            launchStock360AppFullScreen(overrideComponent = null)
+        }
+    }
+
+    private fun openFullScreen360(angle: CameraViewAngle) {
+        if (LiveCanBus.reversing) return
+        CameraPreviewBridge.setTurnCameraTrial(null)
+        val cleanAngle = if (angle == CameraViewAngle.ALL_4) CameraViewAngle.FRONT else angle
+        fullScreen360Open = true
+        fullScreen360Angle = cleanAngle
+
+        // Hide any active turn-signal side overlay while Full-Screen 360 is up.
+        currentSideOverlay = SideCamOverlay.NONE
+        turnSignalController.reset()
+        mainHandler.removeCallbacks(turnSignalExpiryRunnable)
+        applyCameraOverlayVisibility()
+    }
+
+    private fun selectFullScreen360Angle(angle: CameraViewAngle) {
+        val cleanAngle = if (angle == CameraViewAngle.ALL_4) CameraViewAngle.FRONT else angle
+        fullScreen360Angle = cleanAngle
+        CameraPreviewBridge.fullScreen360Angle = cleanAngle
+        applyCameraOverlayVisibility()
+    }
+
+    private fun closeFullScreen360() {
+        if (!fullScreen360Open) return
+        fullScreen360Open = false
+        applyCameraOverlayVisibility()
+        evaluateTurnSignalOverlay(
+            leftSignal = lastTelemetryTurnLeft,
+            rightSignal = lastTelemetryTurnRight,
+            hazard = lastTelemetryHazard,
+        )
+    }
+
+    private fun launchStock360FromOverlay() {
+        fullScreen360Open = false
+        currentSideOverlay = SideCamOverlay.NONE
+        applyCameraOverlayVisibility()
+        launchStock360AppFullScreen(overrideComponent = null)
+    }
+
+    /**
+     * Releases Camera2 cleanly (`onClosed` or 200 ms timeout) before launching stock App 360
+     * (`ivicar.cn.ivicaravm`) strictly in Full-Screen mode so it never opens black or squeezed into
+     * a 464×660 floating pane.
+     */
+    private fun launchStock360AppFullScreen(overrideComponent: ComponentName?) {
+        if (LiveCanBus.reversing) return
+        val component = overrideComponent ?: appGrid.find360Component()
+        if (component == null) {
+            toast("Chưa cài camera 360 gốc")
+            return
+        }
+        mainHandler.removeCallbacks(restorePaneRunnable)
+        var launched = false
+        val doLaunch = Runnable {
+            if (launched) return@Runnable
+            launched = true
+            CameraPreviewBridge.onCameraReleasedForStock360 = null
+            if (LiveCanBus.reversing) return@Runnable
+            openFullScreen(component, "360", "stock-360-fullscreen", clearPersistedPane = true)
+        }
+        if (DetectGate.live || previewOnlyRequested) {
+            CameraPreviewBridge.onCameraReleasedForStock360 = {
+                mainHandler.post(doLaunch)
+            }
+            try {
+                startService(
+                    Intent(this, ScreenCaptureService::class.java)
+                        .setAction(ScreenCaptureService.ACTION_YIELD_FOR_STOCK_360)
+                        .putExtra(ScreenCaptureService.EXTRA_TRIGGER, "stock-360"),
+                )
+            } catch (_: Throwable) {
+            }
+            mainHandler.postDelayed(doLaunch, 200L)
+        } else {
+            doLaunch.run()
+        }
+    }
+
+    private fun setTurnCameraTrial(trial: TurnCameraTrial?) {
+        if (trial == null && CameraPreviewBridge.turnCameraTrial.value == null) return
+        if (trial != null) {
+            val t = viewModel.telemetry.value
+            if (LiveCanBus.reversing || pausedByExternalApp || !isParkedForTurnCamera() || t.gear != "P" ||
+                t.turnLeft || t.turnRight || t.hazard || fullScreen360Open ||
+                currentSideOverlay != SideCamOverlay.NONE || CameraPreviewBridge.quadConfig.feedMode != CameraFeedMode.QUAD_2X2
+            ) return
+            if (!hasCameraPermission()) {
+                // Do not use the ADAS permission callback: it would enable detection.
+                turnCameraPermissionRequest.launch(Manifest.permission.CAMERA)
+                return
+            }
+        }
+        CameraPreviewBridge.setTurnCameraTrial(trial)
+        applyCameraOverlayVisibility()
+    }
+
+    private fun confirmTurnCameraLayout(dvr: Boolean) {
+        val trial = CameraPreviewBridge.turnCameraTrial.value ?: return
+        val frame = CameraPreviewBridge.sideCamPreviewFlow.value ?: return
+        if (LiveCanBus.reversing || trial.dvrLayout != dvr || fullScreen360Open || pausedByExternalApp ||
+            !isParkedForTurnCamera() || frame.calibration !== trial || frame.bitmap.isRecycled
+        ) return
+        viewModel.confirmTurnCameraLayout(trial)
+    }
+
+    private fun applyCameraOverlayVisibility() {
+        CameraPreviewBridge.requestedSideOverlay = if (fullScreen360Open) SideCamOverlay.NONE else currentSideOverlay
+        CameraPreviewBridge.fullScreen360Open = fullScreen360Open
+        CameraPreviewBridge.fullScreen360Angle = fullScreen360Angle
+
+        val host = cameraOverlayHost
+        val hasOverlayPerm = host?.canDrawOverlays() == true
+        viewModel.onOverlayPermissionChanged(hasOverlayPerm)
+
+        if (host != null && hasOverlayPerm) {
+            viewModel.setFallbackOverlayState(SideCamOverlay.NONE, false, fullScreen360Angle)
+            if (fullScreen360Open) {
+                host.hideSideOverlay()
+                host.showOrUpdateFull360(true, fullScreen360Angle)
+            } else {
+                host.hideFull360()
+                host.showOrUpdateSideOverlay(currentSideOverlay)
+            }
+        } else {
+            host?.hideSideOverlay()
+            host?.hideFull360()
+            viewModel.setFallbackOverlayState(
+                sideOverlay = if (fullScreen360Open) SideCamOverlay.NONE else currentSideOverlay,
+                full360Open = fullScreen360Open,
+                full360Angle = fullScreen360Angle,
+            )
+        }
+
+        // Start/stop camera preview-only mode automatically when ADAS AI is OFF.
+        val needPreviewOnly = shouldRunCameraPreviewOnly(
+            adasEnabled = DetectGate.enabled,
+            turnSignalOverlayActive = currentSideOverlay != SideCamOverlay.NONE || CameraPreviewBridge.turnCameraTrial.value != null,
+            fullScreen360Open = fullScreen360Open,
+        )
+        if (needPreviewOnly && !previewOnlyRequested && hasCameraPermission()) {
+            previewOnlyRequested = true
+            try {
+                ContextCompat.startForegroundService(
+                    this,
+                    Intent(this, ScreenCaptureService::class.java)
+                        .setAction(ScreenCaptureService.ACTION_START_CAMERA_PREVIEW_ONLY)
+                        .putExtra(ScreenCaptureService.EXTRA_TRIGGER, if (fullScreen360Open) "full-360" else "turn-signal"),
+                )
+            } catch (_: Throwable) {
+            }
+        } else if (!needPreviewOnly && previewOnlyRequested) {
+            previewOnlyRequested = false
+            if (!DetectGate.enabled) {
+                try {
+                    startService(
+                        Intent(this, ScreenCaptureService::class.java)
+                            .setAction(ScreenCaptureService.ACTION_RELEASE_PREVIEW_ONLY)
+                            .putExtra(ScreenCaptureService.EXTRA_TRIGGER, "overlay-closed"),
+                    )
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun requestOverlayPermission() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    "package:$packageName".toUri(),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (_: Throwable) {
+            openSystemSettings()
+        }
+    }
+
+    private fun openSystemSettings() {
+        BootHomeGuard.onUserOpenedApp()
+        try {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            toast("Không mở được cài đặt hệ thống")
+        }
+    }
+
+    /** Opens vendor head-unit Car Settings (`com.hcn.autosetting`) strictly in Full-Screen mode. */
+    private fun openCarSettings() {
+        BootHomeGuard.onUserOpenedApp()
+        val info = appGrid.mainActivity(CAR_SETTINGS_PACKAGE)
+        val component = info?.let { ComponentName(it.packageName, it.name) }
+            ?: packageManager.getLaunchIntentForPackage(CAR_SETTINGS_PACKAGE)?.component
+        if (component != null) {
+            openFullScreen(component, "settings", "car-settings-fullscreen", clearPersistedPane = true)
+            return
+        }
+        val fallbackIntent = packageManager.getLaunchIntentForPackage(CAR_SETTINGS_PACKAGE)
+        if (fallbackIntent != null) {
+            mainHandler.removeCallbacks(restorePaneRunnable)
+            fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                startActivity(fallbackIntent)
+                return
+            } catch (_: Throwable) {
+            }
+        }
+        openSystemSettings()
+    }
+
+    private fun closeActivePane() {
+        mainHandler.removeCallbacks(restorePaneRunnable)
+        val wasPaneUp = viewModel.paneUp
+        pipActive = false
+        viewModel.paneRect = null
+        LauncherWindow.appPane = null
+        viewModel.onColumnTakenChanged(false)
+        viewModel.onActivePaneChanged(null, null, persist = true)
+        if (wasPaneUp && isDefaultHome(this)) {
+            try {
+                moveTaskToBack(false)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun swapPane() {
+        val currentSlot = viewModel.activePaneSlot
+        val currentComp = viewModel.activePaneComponent
+        if (viewModel.paneUp && currentSlot != null && currentComp != null) {
+            val opposite = currentSlot.opposite()
+            launchPane(currentComp, if (opposite == PaneSlot.RIGHT) "widget" else "rail", opposite)
+            return
+        }
+        // No active pane yet: switch target slot (and re-open its remembered app if one exists).
+        val nextSlot = if (viewModel.uiState.value.targetPane == PaneLaunchMode.LEFT) PaneSlot.RIGHT else PaneSlot.LEFT
+        viewModel.selectTargetPane(nextSlot.toLaunchMode())
+        val remembered = if (nextSlot == PaneSlot.LEFT) viewModel.leftPaneComponent else viewModel.rightPaneComponent
+        if (remembered != null) {
+            launchPane(remembered, if (nextSlot == PaneSlot.RIGHT) "widget" else "rail", nextSlot)
+        }
+    }
+
+    /**
+     * 1-tap expand: relaunches the active floating-pane app in clean full-screen mode (no bounds,
+     * `FLAG_ACTIVITY_NEW_TASK` only) and clears active floating-pane state so IME / full keyboard
+     * works comfortably and the floating pane will not re-cover it on return.
+     */
+    private fun expandActivePane() {
+        val active = viewModel.activePaneComponent ?: return
+        if (!viewModel.paneUp) return
+        appLog.writeProbe("pane expand-fullscreen ${active.packageName}")
+        openFullScreen(active, "rail", "expand-fullscreen", clearPersistedPane = true)
     }
 
     private fun volume(direction: Int) {
@@ -323,20 +1210,122 @@ class MainActivity : AppCompatActivity() {
         try {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         } catch (_: ActivityNotFoundException) {
-            toast("Không mở được cài đặt quyền đọc nhạc")
+            toast("Không mở được cài đặt quyền đọc thông báo")
         }
     }
 
-    private fun startNavigation() {
-        val component = appGrid.findNavigationComponent()
-        if (component != null) {
-            launchPane(component, "rail")
+    private fun openNotification(item: ActivityNotification) {
+        viewModel.dismissActivityCenter()
+        val launchMode = resolveNotificationLaunchMode(
+            packageName = item.packageName,
+            activeSlot = if (viewModel.paneUp) viewModel.activePaneSlot else null,
+            targetMode = viewModel.uiState.value.targetPane,
+            extraFullscreenPackages = viewModel.uiState.value.quickApps.extraFullscreenPackages(),
+        )
+        val slot = launchMode.toPaneSlotOrNull()
+        val pi = viewModel.notificationPendingIntent(item.key)
+        if (pi != null) {
+            val boundsOptions = if (slot != null && isDefaultHome(this)) {
+                paneLaunchOptions(this, paneSlotBounds(slot))
+            } else {
+                null
+            }
+            val sent = try {
+                if (boundsOptions != null) {
+                    pi.send(this, 0, null, null, null, null, boundsOptions)
+                } else {
+                    pi.send()
+                }
+                true
+            } catch (_: PendingIntent.CanceledException) {
+                false
+            } catch (_: Throwable) {
+                try {
+                    pi.send()
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+            if (sent) return
+        }
+        val info = appGrid.mainActivity(item.packageName)
+        if (info != null) {
+            val component = ComponentName(info.packageName, info.name)
+            if (slot == null) {
+                openFullScreen(component, "notif", "mode-fullscreen", clearPersistedPane = true)
+            } else {
+                launchPane(component, "notif", slot)
+            }
+            return
+        }
+        val launch = packageManager.getLaunchIntentForPackage(item.packageName)
+        if (launch != null) {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try { startActivity(launch) } catch (_: Throwable) {}
         } else {
-            toast("Không mở được ứng dụng bản đồ")
+            toast("Không mở được ${item.appName}")
+        }
+    }
+
+    private fun triggerQuickScreenshot() {
+        viewModel.dismissActivityCenter()
+        requestScreenToolsProjection(ScreenToolsService.ACTION_SCREENSHOT)
+    }
+
+    private fun toggleQuickScreenRecord() {
+        if (viewModel.activityCenter.value.screenTools.isRecording) {
+            stopQuickScreenRecord()
+            return
+        }
+        viewModel.dismissActivityCenter()
+        requestScreenToolsProjection(ScreenToolsService.ACTION_START_RECORD)
+    }
+
+    private fun stopQuickScreenRecord() {
+        try {
+            startService(
+                Intent(this, ScreenToolsService::class.java)
+                    .setAction(ScreenToolsService.ACTION_STOP_RECORD),
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun requestScreenToolsProjection(action: String) {
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        val capture = manager?.createScreenCaptureIntent()
+        if (capture == null) {
+            toast("Thiết bị không hỗ trợ chụp/quay màn hình")
+            return
+        }
+        pendingScreenToolAction = action
+        screenToolsProjectionConsent.launch(capture)
+    }
+
+    private fun dispatchScreenToolsService(action: String, resultCode: Int, data: Intent) {
+        val ok = runCatching {
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, ScreenToolsService::class.java)
+                    .setAction(action)
+                    .putExtra(ScreenToolsService.EXTRA_RESULT_CODE, resultCode)
+                    .putExtra(ScreenToolsService.EXTRA_RESULT_DATA, data),
+            )
+            true
+        }.getOrElse { err ->
+            appLog.writeProbe("tools start fail action=$action ${err.javaClass.simpleName}: ${err.message}")
+            false
+        }
+        if (ok) {
+            mainHandler.postDelayed(rehideSystemBarsRunnable, 300L)
+        } else {
+            toast("Không khởi chạy được dịch vụ chụp/quay màn hình")
         }
     }
 
     private fun openTimeSettings() {
+        BootHomeGuard.onUserOpenedApp()
         try {
             startActivity(Intent(Settings.ACTION_DATE_SETTINGS))
         } catch (_: ActivityNotFoundException) {
@@ -346,144 +1335,120 @@ class MainActivity : AppCompatActivity() {
 
     private fun openCalendar() {
         val component = appGrid.findCalendarComponent()
-        if (component == null) openTimeSettings() else launchPane(component, "widget")
+        if (component == null) {
+            openTimeSettings()
+        } else {
+            val slot = viewModel.resolveFloatingSlot(PaneSlot.RIGHT)
+            val from = if (slot == PaneSlot.RIGHT) "widget" else "rail"
+            launchPane(component, from, slot)
+        }
     }
 
-    private fun openTile(entry: AppEntry) {
+    private fun openTile(entry: AppEntry, mode: PaneLaunchMode) {
         val component = entry.component
         if (component == null) {
             toast("Chưa cài ${entry.label}")
             return
         }
-        launchPane(component, "list")
-    }
-
-    private fun openPackage(pkg: String, label: String) {
-        val info = appGrid.mainActivity(pkg)
-        if (info == null) {
-            toast("Chưa cài $label")
+        // Camera 360 packages ALWAYS open Full-Screen (and release Camera2 cleanly first if opening stock 360).
+        val cam360Pkg = appGrid.find360Component()?.packageName
+        if (entry.packageName in ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES || entry.packageName == cam360Pkg) {
+            launchStock360AppFullScreen(overrideComponent = component)
             return
         }
-        launchPane(ComponentName(info.packageName, info.name), "rail")
-    }
-
-    private fun openRadio() {
-        val info = appGrid.mainActivity(DefaultAppGridRepository.RADIO_PACKAGE)
-        if (info == null) {
-            toast("Chưa cài Radio")
-            return
-        }
-        Log.i(CAR_LOG, "radio -> ${info.packageName}/${info.name}")
-        launchPane(ComponentName(info.packageName, info.name), "rail")
-    }
-
-    private fun captionPx(): Int = runCatching {
-        resources.getDimensionPixelSize(
-            resources.getIdentifier("status_bar_height", "dimen", "android"),
-        )
-    }.getOrDefault(0)
-
-    private fun freeformAvailable(): Boolean = freeformOn(this) && hasLaunchWindowingMode()
-
-    private fun launchPane(component: ComponentName, from: String) {
-        appLog.writeProbe(paneTapLine(component.packageName, component.className, from))
-        val bounds = paneRect(from, component)
-        val (mode, why) = paneMode(this, component)
-        if (mode == null) {
-            appLog.writeProbe(paneModeLine("fullscreen", why, bounds.left, bounds.top, bounds.right, bounds.bottom))
-            return openFullScreen(component, from, why)
-        }
-        if (mode == WINDOWING_MODE_PINNED) return openPip(component, from, bounds)
-        appLog.writeProbe(paneStockLine(bounds.left, bounds.top, bounds.right, bounds.bottom))
-        if (!startPane(component, from, bounds)) {
-            return openFullScreen(component, from, "start failed")
-        }
-        window.decorView.postDelayed({ checkPane(component, from, bounds, 1) }, PANE_FOCUS_MS)
-    }
-
-    private fun paneRect(from: String, component: ComponentName): Rect {
-        val density = resources.displayMetrics.density
-        return when (from) {
-            "widget" -> {
-                viewModel.rememberPaneApp(component)
-                val caption = captionPx()
-                val column = columnBounds(density)
-                Rect(column.left, column.top, column.right, column.bottom - caption)
-            }
-            else -> paneBounds(density)
-        }
-    }
-
-    private fun openPip(component: ComponentName, from: String, bounds: Rect) {
-        val (options, verdict) = paneOptions(bounds, WINDOWING_MODE_PINNED)
-        if (verdict != "ok") {
-            appLog.writeProbe(paneModeLine("fullscreen", "pip $verdict", bounds.left, bounds.top, bounds.right, bounds.bottom))
-            return openFullScreen(component, from, "pip $verdict")
-        }
-        appLog.writeProbe(paneModeLine("pip", verdict, bounds.left, bounds.top, bounds.right, bounds.bottom))
-        if (startOpen(component, from, options, pane = false) != "ok") {
-            openFullScreen(component, from, "pip start failed")
+        val extraFull = viewModel.uiState.value.quickApps.extraFullscreenPackages()
+        val effectiveMode = if (isAlwaysFullscreenPackage(entry.packageName, extraFull)) {
+            PaneLaunchMode.FULLSCREEN
         } else {
-            pipActive = true
-            paneUp = true
-            paneRect = bounds
-            LauncherWindow.appPane = Rect(bounds)
-            appLog.writeProbe(launcherWindowLine("pip-pane", LauncherWindow.appPane))
+            mode
+        }
+        val slot = effectiveMode.toPaneSlotOrNull()
+        if (slot == null) {
+            openFullScreen(component, "list", "mode-fullscreen", clearPersistedPane = true)
+        } else {
+            val from = if (slot == PaneSlot.RIGHT) "widget" else "list"
+            launchPane(component, from, slot)
         }
     }
 
-    private fun startPane(component: ComponentName, from: String, bounds: Rect): Boolean {
-        val (options, verdict) = paneOptions(bounds, WINDOWING_MODE_FREEFORM)
-        appLog.writeProbe(paneModeLine("freeform", verdict, bounds.left, bounds.top, bounds.right, bounds.bottom))
-        vendorFreeform("start")
-        if (startOpen(component, from, options, pane = true) != "ok") return false
-        vendorFreeform("move")
+    /**
+     * Launches [component] into [slot] (column 1 = [PaneSlot.LEFT], column 3 = [PaneSlot.RIGHT])
+     * using the exact bounded-window mechanism verified from ZA002's `/system/framework/services.jar`
+     * (`ActivityStarter.startActivityUnchecked`), `HLauncher` (`Workspace.startFreeformActivity`),
+     * and `TMAS_T500_VF3_ODO_v1_5.apk` (`RendererActivity.showPipViewDriverMode`):
+     * bare component `Intent` + `0x10001000` + `ActivityOptions.makeCustomAnimation(0, 0).setLaunchBounds(bounds)`.
+     *
+     * CRITICAL ZA002 WM RULE: `services.jar` checks `getHomeStack().shouldBeVisible(null)` before
+     * starting any bounded freeform activity and silently returns `START_SUCCESS` (no window!) when
+     * `homeStack` is hidden behind a non-default launcher. Therefore, when this app is NOT yet set as
+     * the default Home launcher, fall back cleanly to full-screen launch so apps always open.
+     */
+    private fun launchPane(
+        component: ComponentName,
+        from: String,
+        slot: PaneSlot = if (from == "widget") PaneSlot.RIGHT else PaneSlot.LEFT,
+        userInitiated: Boolean = true,
+    ) {
+        if (LiveCanBus.reversing) return
+        if (userInitiated) {
+            BootHomeGuard.onUserOpenedApp()
+        }
+        val extraFull = viewModel.uiState.value.quickApps.extraFullscreenPackages()
+        if (isAlwaysFullscreenPackage(component.packageName, extraFull)) {
+            openFullScreen(component, from, "always-fullscreen", clearPersistedPane = true)
+            return
+        }
+        mainHandler.removeCallbacks(restorePaneRunnable)
+        mainHandler.removeCallbacks(rehideSystemBarsRunnable)
+        appLog.writeProbe(paneTapLine(component.packageName, component.className, from))
+        val defaultHome = isDefaultHome(this)
+        viewModel.onDefaultHomeChanged(defaultHome)
+        if (!defaultHome) {
+            openFullScreen(component, from, "not-default-home", clearPersistedPane = false)
+            return
+        }
+        val bounds = paneSlotBounds(slot)
+        val options = paneLaunchOptions(this, bounds)
+        val route = if (slot == PaneSlot.RIGHT) "bounds-right" else "bounds-left"
+        appLog.writeProbe(paneModeLine(route, if (options != null) "ok" else "no-options", bounds.left, bounds.top, bounds.right, bounds.bottom))
+
+        val outcome = startOpen(component, from, options, pane = true)
+        if (outcome != "ok") {
+            openFullScreen(component, from, "bounds start failed: $outcome", clearPersistedPane = false)
+            return
+        }
         pipActive = false
-        paneUp = true
-        paneRect = bounds
-        if (!hasWindowFocus()) {
-            LauncherWindow.appPane = Rect(bounds)
-            appLog.writeProbe(launcherWindowLine("pane", LauncherWindow.appPane))
-        }
-        return true
+        viewModel.paneRect = Rect(bounds)
+        LauncherWindow.appPane = Rect(bounds)
+        viewModel.onActivePaneChanged(slot, component, persist = true)
+        appLog.writeProbe(launcherWindowLine(route, LauncherWindow.appPane))
     }
 
-    private fun paneOptions(bounds: Rect, windowingMode: Int): Pair<Bundle?, String> {
-        val options = runCatching {
-            ActivityOptions.makeCustomAnimation(this, 0, 0).apply { setLaunchBounds(bounds) }
-        }.getOrNull() ?: return null to "no options"
-        val verdict = options.applyPaneMode(windowingMode)
-        return options.toBundle() to verdict
-    }
-
-    private fun checkPane(component: ComponentName, from: String, bounds: Rect, attempt: Int) {
-        val focused = hasWindowFocus()
-        appLog.writeProbe("pane focus $from=${if (focused) "launcher" else "app"}")
-        if (!focused) return
-        appLog.writeProbe(paneNofocusLine(from, attempt))
-        if (attempt >= PANE_TRIES) return
-        if (startPane(component, from, bounds)) {
-            window.decorView.postDelayed({ checkPane(component, from, bounds, attempt + 1) }, PANE_FOCUS_MS)
-        }
-    }
-
-    private fun vendorFreeform(step: String) {
-        appLog.writeProbe(paneBcastLine(step))
-        sendBroadcast(Intent("action.hcn.launcher.freeform.$step"))
-    }
-
-    private fun openFullScreen(component: ComponentName, from: String, why: String) {
+    private fun openFullScreen(
+        component: ComponentName,
+        from: String,
+        why: String,
+        clearPersistedPane: Boolean = true,
+    ) {
+        if (LiveCanBus.reversing) return
+        BootHomeGuard.onUserOpenedApp()
+        mainHandler.removeCallbacks(restorePaneRunnable)
+        mainHandler.removeCallbacks(rehideSystemBarsRunnable)
         pipActive = false
-        paneUp = false
+        viewModel.paneRect = null
         LauncherWindow.appPane = null
+        viewModel.onColumnTakenChanged(false)
+        viewModel.onActivePaneChanged(null, null, persist = clearPersistedPane)
         appLog.writeProbe(paneFallbackLine("$from $why"))
         startOpen(component, from, options = null, pane = false)
     }
 
     private fun startOpen(component: ComponentName, from: String, options: Bundle?, pane: Boolean): String {
-        val intent = launcherIntent(component).addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK or (if (pane) Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT else 0),
-        )
+        val intent = if (pane) {
+            paneLaunchIntent(component)
+        } else {
+            fullScreenLaunchIntent(component)
+        }
         val outcome = try {
             startActivity(intent, options)
             "ok"
@@ -491,17 +1456,19 @@ class MainActivity : AppCompatActivity() {
             "${e.javaClass.name}: ${e.message}"
         }
         val vendor = VENDOR_APP_PREFIXES.any { component.packageName.startsWith(it) }
-        appLog.writeProbe(
-            openLine(
-                component.packageName, component.className, from, outcome,
-                resolve = runCatching {
-                    packageManager.resolveActivity(launcherIntent(component), 0)?.activityInfo?.name
-                }.getOrNull() ?: "none",
-                exported = if (vendor) {
-                    runCatching { packageManager.getActivityInfo(component, 0).exported }.getOrNull()
-                } else null,
-            ),
-        )
+        lifecycleScope.launch(Dispatchers.IO) {
+            appLog.writeProbe(
+                openLine(
+                    component.packageName, component.className, from, outcome,
+                    resolve = runCatching {
+                        packageManager.resolveActivity(launcherIntent(component), 0)?.activityInfo?.name
+                    }.getOrNull() ?: "none",
+                    exported = if (vendor) {
+                        runCatching { packageManager.getActivityInfo(component, 0).exported }.getOrNull()
+                    } else null,
+                ),
+            )
+        }
         return outcome
     }
 
@@ -510,7 +1477,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleAdas() {
         if (DetectGate.live) {
-            DetectGate.setEnabled(this, false)
+            viewModel.setAdasEnabled(false)
             startService(
                 Intent(this, ScreenCaptureService::class.java)
                     .setAction(ScreenCaptureService.ACTION_STOP)
@@ -520,8 +1487,66 @@ class MainActivity : AppCompatActivity() {
             toast("Đã tắt nhận diện ADAS")
             return
         }
+        // Prefer direct Camera2 front-road capture so ADAS draws directly on the launcher UI
+        // without opening Camera 360 or requesting a MediaProjection dialog.
+        if (hasCameraPermission()) {
+            viewModel.setAdasEnabled(true)
+            startCameraAdas("home")
+            return
+        }
+        cameraPermissionRequest.launch(Manifest.permission.CAMERA)
+    }
+
+    private fun hasCameraPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    private fun retryCameraAdas() {
+        if (!hasCameraPermission()) {
+            cameraPermissionRequest.launch(Manifest.permission.CAMERA)
+            return
+        }
+        viewModel.setAdasEnabled(true)
+        val started = runCatching {
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, ScreenCaptureService::class.java)
+                    .setAction(ScreenCaptureService.ACTION_RETRY_CAMERA)
+                    .putExtra(ScreenCaptureService.EXTRA_TRIGGER, "manual-retry"),
+            )
+            true
+        }.getOrElse {
+            appLog.writeProbe("cam retry fail ${it.javaClass.name}: ${it.message}")
+            false
+        }
+        if (started) {
+            appLog.writeProbe("cam retry request trigger=manual-retry")
+        }
+    }
+
+    private fun startCameraAdas(trigger: String) {
+        if (LiveCanBus.reversing) return
+        val started = runCatching {
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, ScreenCaptureService::class.java)
+                    .setAction(ScreenCaptureService.ACTION_START_CAMERA)
+                    .putExtra(ScreenCaptureService.EXTRA_TRIGGER, trigger),
+            )
+            true
+        }.getOrElse {
+            appLog.writeProbe("cam start fail trigger=$trigger ${it.javaClass.name}: ${it.message}")
+            false
+        }
+        if (started) {
+            capIdleLogged = false
+            appLog.writeProbe("cam start request trigger=$trigger")
+            mainHandler.postDelayed(rehideSystemBarsRunnable, 300L)
+        }
+    }
+
+    private fun requestMediaProjectionConsent() {
         if (DetectGate.consent != null) {
-            DetectGate.setEnabled(this, true)
+            viewModel.setAdasEnabled(true)
             startCapture("home")
             return
         }
@@ -536,6 +1561,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startCapture(trigger: String) {
+        if (LiveCanBus.reversing) return
         val data = DetectGate.consent ?: return
         val started = runCatching {
             ContextCompat.startForegroundService(
@@ -554,14 +1580,20 @@ class MainActivity : AppCompatActivity() {
         if (started) {
             capIdleLogged = false
             appLog.writeProbe("cap start request trigger=$trigger")
+            mainHandler.postDelayed(rehideSystemBarsRunnable, 300L)
+        }
+    }
+
+    private fun restorePendingPane() {
+        if (LiveCanBus.reversing || !LauncherWindow.visible) return
+        val (component, slot) = viewModel.takePendingPaneRestore() ?: return
+        if (!viewModel.paneUp) {
+            launchPane(component, if (slot == PaneSlot.RIGHT) "widget" else "rail", slot, userInitiated = false)
         }
     }
 
     private companion object {
-        const val PANE_FOCUS_MS = 1_200L
-        const val PANE_TRIES = 2
         const val POLICY_CONTROL = "policy_control"
-        const val IMMERSIVE_ALL = "immersive.full=*"
         val LOCATION_PERMISSIONS = arrayOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,

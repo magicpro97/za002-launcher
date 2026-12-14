@@ -10,6 +10,7 @@ import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -77,6 +78,10 @@ interface WeatherRepository {
 
 private val Context.weatherDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "weather_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { err ->
+        Log.w("Za002Weather", "weather_prefs corrupted (ACC power loss?), resetting cleanly", err)
+        emptyPreferences()
+    },
     produceMigrations = { context -> listOf(SharedPreferencesMigration(context, "weather")) },
 )
 

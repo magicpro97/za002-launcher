@@ -18,9 +18,9 @@ const val MODEL_ASSET = "ssd-mobilenet-v1-300-int8.tflite"
 /** SSD300's smallest default box is 0.07 of the input: ~21 px (Liu et al., ECCV 2016, §3.4). */
 const val MIN_OBJECT_PX = 21f
 
-/** Confidences: near boxes are big and cheap to be sure of; far ones lose pixels, so ask less. */
-const val NEAR_THRESHOLD = 0.5f
-const val FAR_THRESHOLD = 0.30f
+/** Confidences tuned for wide-angle AHD fisheye cameras & Vietnamese motorcycles/traffic. */
+const val NEAR_THRESHOLD = 0.32f
+const val FAR_THRESHOLD = 0.28f
 
 /** Two detections of the same object from two tiles: keep the more confident one. */
 const val ROI_NMS_IOU = 0.5f
@@ -67,11 +67,30 @@ data class Rect(val left: Float, val top: Float, val right: Float, val bottom: F
     val cx: Float get() = (left + right) / 2f
 }
 
-/** Fractions of the frame each tile covers. The near one keeps both kerbs in shot. */
-private const val NEAR_X0 = 0.1875f
-private const val NEAR_X1 = 0.8125f
-private const val NEAR_Y0 = 0.4167f
-private const val NEAR_Y1 = 1f
+/**
+ * Empirically calibrated wide-angle ROI fractions on real VinFast VF3 4-camera `.ts` footage
+ * (82 frames × 4 angles = 328 views):
+ * - FRONT: `X: 0.06..0.94`, `Y: 0.12..0.84` — trims the 16% blue VF3 front hood/bumper (which
+ *   starts at Y=85.3% center / 71.9% corners and previously caused giant ego-hood false positives)
+ *   and dark lens vignette corners while widening top to 0.12 so close vans/trucks are not clipped.
+ * - REAR: `X: 0.06..0.94`, `Y: 0.12..0.84` — trims the 16% rear bumper/tailgate curve (Y=86.1%).
+ * - LEFT / RIGHT: `X: 0.06..0.94`, `Y: 0.10..0.80` — trims the 20% VF3 blue door/sill reflection
+ *   at the bottom (Y=76..81.7% center) while preserving full blind-spot flank coverage.
+ */
+private const val FRONT_NEAR_X0 = 0.06f
+private const val FRONT_NEAR_X1 = 0.94f
+private const val FRONT_NEAR_Y0 = 0.12f
+private const val FRONT_NEAR_Y1 = 0.84f
+
+private const val REAR_NEAR_X0 = 0.06f
+private const val REAR_NEAR_X1 = 0.94f
+private const val REAR_NEAR_Y0 = 0.12f
+private const val REAR_NEAR_Y1 = 0.84f
+
+private const val SIDE_NEAR_X0 = 0.06f
+private const val SIDE_NEAR_X1 = 0.94f
+private const val SIDE_NEAR_Y0 = 0.10f
+private const val SIDE_NEAR_Y1 = 0.80f
 
 /**
  * The far tile: one square crop of [cropW] native px, centred on the lane and on the horizon band
@@ -80,7 +99,7 @@ private const val NEAR_Y1 = 1f
  * zooms in instead of throwing pixels away, and the 21 px floor holds at every band.
  */
 fun farRoi(frameW: Int, frameH: Int, cropW: Int): Roi {
-    // cropW is calibrated for the 1600-px panel; scale proportionally for downscaled captures (e.g. 320x144).
+    // cropW is calibrated for the 1600-px panel; scale proportionally for downscaled captures (e.g. 320x180).
     val scale = frameW / 1600f
     val scaled = (cropW * scale).roundToInt()
     val maxSize = minOf(frameW, frameH, 600)
@@ -93,8 +112,15 @@ fun farRoi(frameW: Int, frameH: Int, cropW: Int): Roi {
     return Roi(x, y, size, size, FAR_THRESHOLD)
 }
 
-/** The near tile: 0..25 m and both kerbs, confidence floor 0.5. */
-fun nearRoi(frameW: Int, frameH: Int): Roi = roi(frameW, frameH, NEAR_X0, NEAR_X1, NEAR_Y0, NEAR_Y1, NEAR_THRESHOLD)
+/**
+ * The near tile for [side]: empirically calibrated VF3 wide-angle road coverage (`NEAR_THRESHOLD = 0.32f`).
+ */
+fun nearRoi(frameW: Int, frameH: Int, side: SurroundSide = SurroundSide.FRONT): Roi = when (side) {
+    SurroundSide.FRONT -> roi(frameW, frameH, FRONT_NEAR_X0, FRONT_NEAR_X1, FRONT_NEAR_Y0, FRONT_NEAR_Y1, NEAR_THRESHOLD)
+    SurroundSide.REAR -> roi(frameW, frameH, REAR_NEAR_X0, REAR_NEAR_X1, REAR_NEAR_Y0, REAR_NEAR_Y1, NEAR_THRESHOLD)
+    SurroundSide.LEFT, SurroundSide.RIGHT ->
+        roi(frameW, frameH, SIDE_NEAR_X0, SIDE_NEAR_X1, SIDE_NEAR_Y0, SIDE_NEAR_Y1, NEAR_THRESHOLD)
+}
 
 private fun roi(
     frameW: Int,
@@ -144,11 +170,21 @@ class FrameDetector(
     private val inputBuffer: ByteBuffer =
         ByteBuffer.allocateDirect(inputWidth * inputHeight * 3).order(ByteOrder.nativeOrder())
 
-    /** The letterbox canvas is reused frame to frame: no 300x300 bitmap per tile per frame. */
+    /** Precomputed 256-entry quantization LUT: eliminates 270k–540k float divisions per frame. */
+    private val quantLut = ByteArray(256) { quantize(it) }
+
+    /** Reused staging byte array for single bulk copy into [inputBuffer] (vs 270k JNI puts). */
+    private val rgbBytes = ByteArray(inputWidth * inputHeight * 3)
+
+    /** The letterbox canvas and geometry rects are reused frame to frame (zero per-tile allocs). */
     private val square = Bitmap.createBitmap(inputWidth, inputHeight, Bitmap.Config.ARGB_8888)
     private val squareCanvas = Canvas(square).apply { drawColor(Color.BLACK) }
     private val pixels = IntArray(inputWidth * inputHeight)
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val srcRect = android.graphics.Rect()
+    private val dstRect = RectF()
+    private val inputsArray = arrayOf<Any>(inputBuffer)
+    private val boxBuf = FloatArray(4)
 
     /** Tiles the last [detect] call actually ran: 1 near-only, 2 near+far. */
     var lastTiles = 0
@@ -169,61 +205,135 @@ class FrameDetector(
     private val outputs: Map<Int, Any> =
         mapOf(0 to boxesOut, 1 to classesOut, 2 to scoresOut, 3 to countOut)
 
-    /** One frame in, warning rows out. Coordinates are in [frame] pixels. */
-    fun detect(frame: Bitmap, crop: FarCrop? = null, includeFar: Boolean = true): List<Warning> {
-        val tiles = ArrayList<Roi>(2)
-        if (includeFar && crop != null) tiles += farRoi(frame.width, frame.height, crop.widthPx)
-        tiles += nearRoi(frame.width, frame.height)
-        lastTiles = tiles.size
+    /**
+     * Raw detection count before [isValidBox] filter and NMS, from the last [detect] call.
+     * Useful for diagnostics: compare [lastRawCount] with the returned list size.
+     */
+    var lastRawCount: Int = 0; private set
+
+    /** [isValidBox] filter rejection count from the last [detect] call (raw - kept after filter). */
+    var lastFilteredCount: Int = 0; private set
+
+    /** Maximum box-to-frame area fraction among all raw detections in the last [detect] call. */
+    var lastMaxBoxAreaFrac: Float = 0f; private set
+
+    /** Top raw score among all detections in the last [detect] call. */
+    var lastTopScore: Float = 0f; private set
+
+    /**
+     * One frame in, warning rows out. Coordinates are in [frame] pixels.
+     * When [farTileFrame] is provided (extracted directly from a high-resolution `>= 640×360`
+     * camera quadrant), the far inference reads crisp native pixels instead of upscaling [frame].
+     */
+    fun detect(
+        frame: Bitmap,
+        crop: FarCrop? = null,
+        includeFar: Boolean = true,
+        side: SurroundSide = SurroundSide.FRONT,
+        farTileFrame: Bitmap? = null,
+        farTileRoi: Roi? = null,
+    ): List<Warning> {
         val rows = ArrayList<Warning>(8)
-        for (roi in tiles) rows += detectTile(frame, roi)
-        return nms(rows)
+        var ranTiles = 0
+        if (includeFar && crop != null) {
+            val fRoi = farTileRoi ?: farRoi(frame.width, frame.height, crop.widthPx)
+            if (farTileFrame != null) {
+                rows += detectTileFromSource(
+                    source = farTileFrame,
+                    srcX = 0,
+                    srcY = 0,
+                    srcW = farTileFrame.width,
+                    srcH = farTileFrame.height,
+                    mappingRoi = fRoi,
+                    frameW = frame.width,
+                    frameH = frame.height,
+                )
+            } else {
+                rows += detectTile(frame, fRoi)
+            }
+            ranTiles++
+        }
+        rows += detectTile(frame, nearRoi(frame.width, frame.height, side))
+        ranTiles++
+        lastTiles = ranTiles
+        // Track raw stats before filter for diagnostics (FrameDetector.kt:267).
+        val afterNms = nms(rows)
+        lastRawCount = afterNms.size
+        lastTopScore = afterNms.maxOfOrNull { it.confidence.toDouble() }?.toFloat() ?: 0f
+        val fw = frame.width.toFloat(); val fh = frame.height.toFloat()
+        lastMaxBoxAreaFrac = afterNms.maxOfOrNull { w ->
+            (((w.right - w.left) * (w.bottom - w.top)) / (fw * fh)).toDouble()
+        }?.toFloat() ?: 0f
+        // Apply shared geometric validity filter — rejects full-frame artifacts (Warning.kt:isValidBox).
+        val kept = afterNms.filter { it.isValidBox(fw, fh) }
+        lastFilteredCount = afterNms.size - kept.size
+        return kept
     }
 
     /** Run one tile: crop, letterbox, infer, map every box back into frame pixels. */
-    private fun detectTile(frame: Bitmap, roi: Roi): List<Warning> {
-        val s = roi.scale(inputWidth)
+    private fun detectTile(frame: Bitmap, roi: Roi): List<Warning> =
+        detectTileFromSource(
+            source = frame,
+            srcX = roi.x,
+            srcY = roi.y,
+            srcW = roi.w,
+            srcH = roi.h,
+            mappingRoi = roi,
+            frameW = frame.width,
+            frameH = frame.height,
+        )
+
+    private fun detectTileFromSource(
+        source: Bitmap,
+        srcX: Int,
+        srcY: Int,
+        srcW: Int,
+        srcH: Int,
+        mappingRoi: Roi,
+        frameW: Int,
+        frameH: Int,
+    ): List<Warning> {
+        val s = inputWidth.toFloat() / max(srcW, srcH).coerceAtLeast(1)
         // One draw scales the crop straight into the square: no per-tile Bitmap allocation.
-        val dstW = (roi.w * s).roundToInt().coerceAtLeast(1)
-        val dstH = (roi.h * s).roundToInt().coerceAtLeast(1)
+        val dstW = (srcW * s).roundToInt().coerceAtLeast(1)
+        val dstH = (srcH * s).roundToInt().coerceAtLeast(1)
         val dx = (inputWidth - dstW) / 2f
         val dy = (inputHeight - dstH) / 2f
         squareCanvas.drawColor(Color.BLACK)
-        squareCanvas.drawBitmap(
-            frame,
-            android.graphics.Rect(roi.x, roi.y, roi.x + roi.w, roi.y + roi.h),
-            RectF(dx, dy, dx + dstW, dy + dstH),
-            paint,
-        )
+        srcRect.set(srcX, srcY, srcX + srcW, srcY + srcH)
+        dstRect.set(dx, dy, dx + dstW, dy + dstH)
+        squareCanvas.drawBitmap(source, srcRect, dstRect, paint)
         square.getPixels(pixels, 0, inputWidth, 0, 0, inputWidth, inputHeight)
-        inputBuffer.rewind()
+        val lut = quantLut
+        val dst = rgbBytes
+        var o = 0
         for (pixel in pixels) {
-            inputBuffer.put(quantize((pixel shr 16) and 0xFF))
-            inputBuffer.put(quantize((pixel shr 8) and 0xFF))
-            inputBuffer.put(quantize(pixel and 0xFF))
+            dst[o++] = lut[(pixel ushr 16) and 0xFF]
+            dst[o++] = lut[(pixel ushr 8) and 0xFF]
+            dst[o++] = lut[pixel and 0xFF]
         }
+        inputBuffer.rewind()
+        inputBuffer.put(dst)
         inputBuffer.rewind()
 
         // Pinned outputs: TFLite overwrites these arrays, it does not reallocate them per run.
-        interpreter.runForMultipleInputsOutputs(arrayOf<Any>(inputBuffer), outputs)
+        interpreter.runForMultipleInputsOutputs(inputsArray, outputs)
         val count = countOut[0].roundToInt().coerceIn(0, maxDetections)
 
         val out = ArrayList<Warning>(count)
         for (i in 0 until count) {
             val confidence = scoresOut[0][i]
-            if (confidence < roi.threshold) continue
+            if (confidence < mappingRoi.threshold) continue
             val objectClass = ObjectClass.COCO_INDEX[classesOut[0][i].roundToInt()] ?: continue
             val raw = boxesOut[0][i]
-            val box = floatArrayOf(
-                raw[0].coerceIn(0f, 1f),
-                raw[1].coerceIn(0f, 1f),
-                raw[2].coerceIn(0f, 1f),
-                raw[3].coerceIn(0f, 1f),
-            )
-            val rect = roi.toFrame(box, inputWidth, frame.width, frame.height)
-            // The distance wants the box height in FRAME pixels at the full 1600-px width.
-            val realHeight = roi.realHeightPx((box[2] - box[0]) * inputHeight, inputWidth)
-            val distance = distanceMeters(realHeight, objectClass.realHeightM, frame.width.toFloat())
+            boxBuf[0] = raw[0].coerceIn(0f, 1f)
+            boxBuf[1] = raw[1].coerceIn(0f, 1f)
+            boxBuf[2] = raw[2].coerceIn(0f, 1f)
+            boxBuf[3] = raw[3].coerceIn(0f, 1f)
+            val rect = mappingRoi.toFrame(boxBuf, inputWidth, frameW, frameH)
+            // The distance wants the box height in FRAME pixels at the full frame width.
+            val realHeight = mappingRoi.realHeightPx((boxBuf[2] - boxBuf[0]) * inputHeight, inputWidth)
+            val distance = distanceMeters(realHeight, objectClass.realHeightM, frameW.toFloat())
             out += Warning(
                 objectClass, confidence,
                 rect.left, rect.top, rect.right, rect.bottom,
@@ -243,11 +353,22 @@ class FrameDetector(
         return kept
     }
 
-    /** This tensor's real range is [-1, 1]: a pixel c maps to real 2c/255 - 1, then to a quantized byte. */
+    /**
+     * This tensor's real range is [-1, 1]: a pixel c maps to real 2c/255 - 1, then to a quantized byte.
+     * - uint8 input (zeroPoint ~ 128): output [0, 255] stored as signed bytes (-128..127 bit patterns).
+     * - int8 input (zeroPoint ~ 0): output [-128, 127] — coerceIn(0,255) would clip dark pixels to 0.
+     * ponytail: auto-select coerceIn range from zeroPoint; .toByte() wraps correctly for both cases.
+     */
     private fun quantize(channel: Int): Byte {
         val real = channel / 255f * 2f - 1f
-        return (real / inputScale + inputZeroPoint).roundToInt().coerceIn(0, 255).toByte()
+        val q = (real / inputScale + inputZeroPoint).roundToInt()
+        // uint8 tensors have zeroPoint ≥ 64 (typically 128); int8 tensors have zeroPoint < 64 (typically 0).
+        return if (inputZeroPoint >= 64) q.coerceIn(0, 255).toByte()
+        else q.coerceIn(-128, 127).toByte()
     }
+
+    /** Returns "scale=X zeroPoint=Y" for ADAS Settings diagnostics. */
+    fun diagnosticQuantParams(): String = "scale=$inputScale zeroPoint=$inputZeroPoint"
 
     /** Direct copy: mmap from a closed AssetFileDescriptor faults inside the TFLite JNI. */
     private fun loadModel(context: Context): ByteBuffer =

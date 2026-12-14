@@ -105,6 +105,11 @@ class ContrastTest {
             Pair("ink on a light panel", day.ink, day.panel, text),
             Pair("label on the light card", day.onCard, day.appCard, text),
             Pair("gear / AC green on light background", day.green, day.background, large),
+            Pair("accent blue on light background", day.accent, day.background, text),
+            Pair("info blue on light background", day.info, day.background, text),
+            Pair("amber on light background", day.amber, day.background, large),
+            Pair("danger red on light background", day.danger, day.background, text),
+            Pair("active rail icon on Home.blue", inkOn(Home.blue), Home.blue, text),
         )
         val failures = checks.mapNotNull { p ->
             val ratio = p.fg.contrastOn(p.bg)

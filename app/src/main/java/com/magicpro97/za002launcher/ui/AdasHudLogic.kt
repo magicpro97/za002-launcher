@@ -1,0 +1,241 @@
+package com.magicpro97.za002launcher.ui
+
+import com.magicpro97.za002launcher.detect.Frame
+import com.magicpro97.za002launcher.detect.LaneFit
+import com.magicpro97.za002launcher.detect.LaneLevel
+import com.magicpro97.za002launcher.detect.WarnLevel
+import kotlin.math.roundToInt
+
+/** Minimum real driving speed (km/h) required before Lane Departure Warning activates. */
+internal const val LDW_MIN_SPEED_KMH = 30
+
+/** Hysteresis margin (km/h) below posted speed limit before clearing an active overspeed alert. */
+internal const val OVERSPEED_HYSTERESIS_KMH = 2
+
+/** Rate-limit cooldown for overspeed audible beeps (~12 s so it alerts clearly without nagging). */
+internal const val OVERSPEED_BEEP_COOLDOWN_MS = 12_000L
+
+/** High-priority emergency ADAS banner state triggered by 4-way surround hazards, LDW, or overspeed. */
+internal enum class AdasAlertKind(val isCritical: Boolean) {
+    COLLISION(true),
+    BLIND_SPOT_LEFT(true),
+    BLIND_SPOT_RIGHT(true),
+    REAR_WARNING(true),
+    BLIND_SPOT(false),
+    LANE_DEPARTURE(false),
+    OVERSPEED(false),
+}
+
+internal data class AdasEmergencyAlert(
+    val kind: AdasAlertKind,
+    val distanceM: Int? = null,
+    val speedLimitKmh: Int? = null,
+)
+
+/**
+ * Pure overspeed check with light downward hysteresis (`2 km/h`) to prevent flicker right on the
+ * posted limit boundary.
+ */
+internal fun isOverspeeding(
+    currentSpeedKmh: Int?,
+    speedLimitKmh: Int?,
+    wasOverspeeding: Boolean = false,
+    hysteresisKmh: Int = OVERSPEED_HYSTERESIS_KMH,
+): Boolean {
+    if (currentSpeedKmh == null || speedLimitKmh == null || speedLimitKmh <= 0) return false
+    return if (wasOverspeeding) {
+        currentSpeedKmh > (speedLimitKmh - hysteresisKmh).coerceAtLeast(0)
+    } else {
+        currentSpeedKmh > speedLimitKmh
+    }
+}
+
+/**
+ * Pure Lane Departure Warning check: fires only while driving at real road speed (`>= 30 km/h`),
+ * with a locked lane drifting into [LaneLevel.ORANGE], AND the driver is NOT signaling in the
+ * direction of drift (`offset > 0` = car drifting LEFT; `offset < 0` = car drifting RIGHT).
+ */
+internal fun isLaneDepartureAlert(
+    lane: LaneFit?,
+    currentSpeedKmh: Int?,
+    leftSignalActive: Boolean,
+    rightSignalActive: Boolean,
+): Boolean {
+    val fit = lane ?: return false
+    if (fit.level != LaneLevel.ORANGE) return false
+    if (currentSpeedKmh == null || currentSpeedKmh < LDW_MIN_SPEED_KMH) return false
+    val driftingLeft = fit.offset > 0f
+    val driftingRight = fit.offset < 0f
+    if (driftingLeft && leftSignalActive) return false
+    if (driftingRight && rightSignalActive) return false
+    return true
+}
+
+/**
+ * Compact live ADAS diagnostic summary displayed in Launcher Settings for on-road verification:
+ * `AI: 180ms · T:2 L:1 R:0 S:1 · Làn:OK · Giới hạn:50`
+ * Extended line 2: `Box: 3→1 (-2 lọc) · score:0.47 · maxArea:12%`
+ */
+internal fun formatAdasDiagnosticLine(frame: Frame?, speedLimitKmh: Int?): String {
+    val limitText = speedLimitKmh?.toString() ?: "–"
+    if (frame == null) {
+        return "AI: – · T:0 L:0 R:0 S:0 · Làn:– · Giới hạn:$limitText\nBox: – (chưa có frame)"
+    }
+    val f = frame.surround.front.objectCount.takeIf { it > 0 } ?: frame.tracks.size
+    val l = frame.surround.left.objectCount
+    val r = frame.surround.right.objectCount
+    val s = frame.surround.rear.objectCount
+    val laneText = when (frame.lane?.level) {
+        LaneLevel.GREEN -> "OK"
+        LaneLevel.YELLOW -> "Lệch nhẹ"
+        LaneLevel.ORANGE -> "LỆCH"
+        null -> "–"
+    }
+    val kept = frame.rawBoxCount - frame.filteredBoxCount
+    val filteredNote = if (frame.filteredBoxCount > 0) " (-${frame.filteredBoxCount} lọc)" else ""
+    val scoreStr = "%.2f".format(frame.topScore)
+    val areaStr = "${(frame.maxBoxAreaFrac * 100).toInt()}%"
+    val line2 = "Box: ${frame.rawBoxCount}→$kept$filteredNote · score:$scoreStr · maxArea:$areaStr"
+    return "AI: ${frame.detectMs}ms · T:$f L:$l R:$r S:$s · Làn:$laneText · Giới hạn:$limitText\n$line2"
+}
+
+/**
+ * Picks the single highest-severity active ADAS hazard for the unified emergency banner & beep:
+ * 1. Forward collision (`WarnLevel.RED`, non-blind-spot) — closest track wins.
+ * 2. Surround Left Blind Spot escalated to `RED` (turn signal OR critical `<= 4 m`).
+ * 3. Surround Right Blind Spot escalated to `RED` (turn signal OR critical `<= 4 m`).
+ * 4. Surround Rear hazard at `RED` (tailgating / close rear approach).
+ * 5. Front-frame corner blind spot (`blind == true` and `level >= WarnLevel.ORANGE`).
+ * 6. Lane departure (`LaneLevel.ORANGE`, `>= 30 km/h`, not signaling into the drift direction).
+ * 7. Active overspeed (`currentSpeedKmh > speedLimitKmh`, works even when camera ADAS is off).
+ * Pure function so unit tests pin alert precedence directly on the JVM.
+ */
+internal fun selectEmergencyAlert(
+    frame: Frame?,
+    currentSpeedKmh: Int? = null,
+    speedLimitKmh: Int? = null,
+    wasOverspeeding: Boolean = false,
+): AdasEmergencyAlert? {
+    if (frame != null) {
+        val redForward = frame.tracks
+            .filter { !it.warning.blind && it.warning.level == WarnLevel.RED }
+            .minByOrNull { it.warning.distanceM }
+        if (redForward != null) {
+            val dist = redForward.warning.distanceM.takeIf { it.isFinite() && it > 0f }?.roundToInt()
+            return AdasEmergencyAlert(AdasAlertKind.COLLISION, dist)
+        }
+        val surround = frame.surround
+        if (surround.left.level == WarnLevel.RED) {
+            return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT_LEFT, surround.left.closestRoundedM)
+        }
+        if (surround.right.level == WarnLevel.RED) {
+            return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT_RIGHT, surround.right.closestRoundedM)
+        }
+        if (surround.rear.level == WarnLevel.RED) {
+            return AdasEmergencyAlert(AdasAlertKind.REAR_WARNING, surround.rear.closestRoundedM)
+        }
+        val blindSpot = frame.tracks
+            .filter { it.warning.blind && it.warning.level >= WarnLevel.ORANGE }
+            .minByOrNull { it.warning.distanceM }
+        if (blindSpot != null) {
+            val dist = blindSpot.warning.distanceM.takeIf { it.isFinite() && it > 0f }?.roundToInt()
+            return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT, dist)
+        }
+        if (
+            isLaneDepartureAlert(
+                lane = frame.lane,
+                currentSpeedKmh = currentSpeedKmh,
+                leftSignalActive = surround.leftSignalActive,
+                rightSignalActive = surround.rightSignalActive,
+            )
+        ) {
+            return AdasEmergencyAlert(AdasAlertKind.LANE_DEPARTURE)
+        }
+    }
+    if (isOverspeeding(currentSpeedKmh, speedLimitKmh, wasOverspeeding)) {
+        return AdasEmergencyAlert(AdasAlertKind.OVERSPEED, speedLimitKmh = speedLimitKmh)
+    }
+    return null
+}
+
+/**
+ * Rate limiter for audible emergency ADAS beeps so continuous red tracks beep rhythmically rather
+ * than buzzing continuously on every frame, while overspeed respects a longer 12 s cooldown.
+ * Pure, testable on JVM.
+ */
+internal class AdasAlertRateLimiter(
+    private val collisionCooldownMs: Long = 1_800L,
+    private val warningCooldownMs: Long = 2_500L,
+    private val overspeedCooldownMs: Long = OVERSPEED_BEEP_COOLDOWN_MS,
+) {
+    private var lastBeepMs: Long = Long.MIN_VALUE
+    private var lastKind: AdasAlertKind? = null
+
+    fun shouldBeep(kind: AdasAlertKind, nowMs: Long): Boolean {
+        val cooldown = when {
+            kind.isCritical -> collisionCooldownMs
+            kind == AdasAlertKind.OVERSPEED -> overspeedCooldownMs
+            else -> warningCooldownMs
+        }
+        // Immediately escalate when moving from a lower-priority warning to an active RED hazard,
+        // or from passive overspeed to an active road/lane/blind-spot warning.
+        val escalated = (kind.isCritical && lastKind != null && lastKind?.isCritical == false) ||
+            (lastKind == AdasAlertKind.OVERSPEED && kind != AdasAlertKind.OVERSPEED)
+        if (!escalated && lastBeepMs != Long.MIN_VALUE && nowMs - lastBeepMs < cooldown) {
+            return false
+        }
+        lastBeepMs = nowMs
+        lastKind = kind
+        return true
+    }
+
+    fun reset() {
+        lastBeepMs = Long.MIN_VALUE
+        lastKind = null
+    }
+}
+
+/** Placed AR label rectangle used for zero-collision vertical de-overlapping in dense traffic. */
+internal data class PlacedPill(
+    var x: Float = 0f,
+    var y: Float = 0f,
+    var w: Float = 0f,
+    var h: Float = 0f,
+)
+
+/**
+ * Resolves a non-overlapping Y coordinate inside `[minY, maxY]` for an AR distance pill at
+ * `[pillX, pillX + pillW]`, stepping upward or downward around any already-placed [placed] pills
+ * (`0 until placedCount`). Zero allocations on the hot DrawScope path.
+ */
+internal fun resolvePillY(
+    preferredY: Float,
+    pillX: Float,
+    pillW: Float,
+    pillH: Float,
+    placed: List<PlacedPill>,
+    placedCount: Int,
+    minY: Float,
+    maxY: Float,
+    gapPx: Float = 4f,
+): Float {
+    var y = preferredY.coerceIn(minY, maxY)
+    val step = pillH + gapPx
+    repeat(6) {
+        var collided = false
+        for (i in 0 until placedCount) {
+            val other = placed[i]
+            val overlapX = pillX < other.x + other.w + gapPx && pillX + pillW + gapPx > other.x
+            val overlapY = y < other.y + other.h + gapPx && y + pillH + gapPx > other.y
+            if (overlapX && overlapY) {
+                collided = true
+                // Prefer shifting upward toward sky if room remains, else shift downward below other.
+                val up = other.y - step
+                y = if (up >= minY) up else (other.y + other.h + gapPx).coerceAtMost(maxY)
+                break
+            }
+        }
+        if (!collided) return y
+    }
+    return y.coerceIn(minY, maxY)
+}

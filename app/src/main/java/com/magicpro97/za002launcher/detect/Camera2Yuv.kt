@@ -6,8 +6,26 @@ internal data class TurnCameraCrop(val roi: NormalizedRoi, val rotation: Int)
 
 // ponytail: DVR override dropped — xi-nhan and ADAS both read effectiveQuadOrder(); separate
 // hardcoded BL/BR quadrants caused turn-signal to show different cameras from ADAS on this unit.
-internal fun turnCameraCrop(config: QuadCameraConfig, side: SurroundSide, dvr: Boolean): TurnCameraCrop =
-    TurnCameraCrop(config.roiFor(side), config.rotationFor(side))
+internal fun turnCameraCrop(
+    config: QuadCameraConfig,
+    side: SurroundSide,
+    @Suppress("UNUSED_PARAMETER") dvr: Boolean,
+    trialCamIndex: Int? = null,
+    trialRotation: Int? = null,
+): TurnCameraCrop {
+    // Override chain: trial draft → persisted user override → effectiveQuadOrder default.
+    val (storedCam, storedRot) = when (side) {
+        SurroundSide.LEFT -> config.turnSignalLeftCamIndex to config.turnSignalLeftRotation
+        SurroundSide.RIGHT -> config.turnSignalRightCamIndex to config.turnSignalRightRotation
+        else -> null to null
+    }
+    val finalCam = trialCamIndex ?: storedCam
+    val finalRot = trialRotation ?: storedRot
+    val roi = finalCam?.let { NormalizedRoi.forQuadrant(CameraQuadrant.fromIndex(it)) }
+        ?: config.roiFor(side)
+    val rotation = finalRot ?: config.rotationFor(side)
+    return TurnCameraCrop(roi, rotation)
+}
 
 /** Shared by the turn overlay and its parked preview; other camera consumers keep their own ROI. */
 internal fun renderTurnCameraYuv(

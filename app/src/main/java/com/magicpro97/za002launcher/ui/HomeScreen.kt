@@ -1,11 +1,17 @@
 package com.magicpro97.za002launcher.ui
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import android.media.AudioManager
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -15,12 +21,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,16 +37,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -47,6 +65,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.CAR_MODELS
@@ -56,50 +75,143 @@ import com.magicpro97.za002launcher.DEFAULT_PLATE
 import com.magicpro97.za002launcher.Home
 import com.magicpro97.za002launcher.LocalLauncherPalette
 import com.magicpro97.za002launcher.NowPlaying
+import com.magicpro97.za002launcher.PaneLaunchMode
+import com.magicpro97.za002launcher.PaneSlot
+import com.magicpro97.za002launcher.QuickAppsConfig
+import com.magicpro97.za002launcher.QuickLaunchSlot
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.Za002Theme
+import com.magicpro97.za002launcher.activitycenter.formatUnreadBadge
 import com.magicpro97.za002launcher.carDrawable
 import com.magicpro97.za002launcher.carModel
 import com.magicpro97.za002launcher.clampBubble
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.BUBBLE_SIZE_DP
 import com.magicpro97.za002launcher.data.Weather
+import com.magicpro97.za002launcher.detect.CameraPreviewBridge
+import com.magicpro97.za002launcher.detect.CameraViewAngle
+import com.magicpro97.za002launcher.detect.DetectionBus
+import com.magicpro97.za002launcher.detect.FullScreen360OverlayView
+import com.magicpro97.za002launcher.detect.SideCamOverlay
+import com.magicpro97.za002launcher.detect.WarnLevel
 import com.magicpro97.za002launcher.inkOn
+import com.magicpro97.za002launcher.isQuickSlotActive
+import com.magicpro97.za002launcher.resolveTileLaunchMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
-private const val PER_PAGE = 16
+private const val PER_PAGE = 12
+private const val GRID_CELL_H = 148
 
 @Composable
 internal fun HomeScreen(
     state: HomeUiState,
+    telemetryFlow: StateFlow<TelemetryState>,
     clockFlow: StateFlow<ClockNow>,
+    activityCenterFlow: StateFlow<ActivityCenterUiState>,
     actions: HomeActions,
+    activityActions: ActivityCenterActions,
 ) {
     val palette = LocalLauncherPalette.current
-    var editingPlate by remember { mutableStateOf(false) }
+    var editingPlate by rememberSaveable { mutableStateOf(false) }
+    var showLauncherSettings by rememberSaveable { mutableStateOf(false) }
+    var quickPickSlot by remember { mutableStateOf<QuickLaunchSlot?>(null) }
+    val activityCenter by activityCenterFlow.collectAsStateWithLifecycle()
+    val tilesByPackage = remember(state.tiles) { state.tiles.associateBy { it.packageName } }
+    val extraFullscreenPkgs = remember(state.quickApps) { state.quickApps.extraFullscreenPackages() }
 
-    Box(Modifier.fillMaxSize().background(palette.background)) {
+    val showTopWidgetSeam = state.showMedia || state.showCalendar
+    val showMidWidgetSeam = state.showMedia && state.showCalendar
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(palette.background)
+            .drawBehind {
+                // Single draw pass for all layout seams (theme-aware DAY/NIGHT contrast).
+                val seam = palette.seam
+                val w1 = 1.dp.toPx()
+                val hFull = Home.H.dp.toPx()
+                val headerSeamY = (Home.STATUS - 1).dp.toPx()
+                drawRect(seam, Offset(95.dp.toPx(), 0f), Size(w1, hFull))
+                drawRect(seam, Offset(559.dp.toPx(), 0f), Size(w1, hFull))
+                drawRect(seam, Offset(1039.dp.toPx(), 0f), Size(w1, hFull))
+                drawRect(seam, Offset(1503.dp.toPx(), 0f), Size(w1, hFull))
+                // Symmetric 60 dp header seams for Column 1 (StatusStrip) and Column 3 (RightPaneHeaderStrip).
+                drawRect(seam, Offset(96.dp.toPx(), headerSeamY), Size(Home.GRID.dp.toPx(), w1))
+                drawRect(seam, Offset(1040.dp.toPx(), headerSeamY), Size(Home.COL.dp.toPx(), w1))
+                if (showTopWidgetSeam) {
+                    val topWidgetSeamY = (Home.STATUS + Home.CARD_A - 1).dp.toPx()
+                    drawRect(seam, Offset(1040.dp.toPx(), topWidgetSeamY), Size(Home.COL.dp.toPx(), w1))
+                }
+                if (showMidWidgetSeam) {
+                    val midWidgetSeamY = (Home.STATUS + Home.CARD_A + Home.CARD_B - 1).dp.toPx()
+                    drawRect(seam, Offset(1040.dp.toPx(), midWidgetSeamY), Size(Home.COL.dp.toPx(), w1))
+                }
+            },
+    ) {
         Row(Modifier.fillMaxSize()) {
-            LeftRail(actions.onRail, Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-left"))
+            LeftRail(
+                activePanePackage = state.activePanePackage,
+                quickApps = state.quickApps,
+                tilesByPackage = tilesByPackage,
+                settingsOpen = showLauncherSettings,
+                onRail = { item ->
+                    if (item == Rail.LAUNCHER_SETTINGS) {
+                        showLauncherSettings = true
+                    } else {
+                        actions.onRail(item)
+                    }
+                },
+                onLongPressSlot = { slot -> quickPickSlot = slot },
+                modifier = Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-left"),
+            )
             GridPane(
                 clockFlow = clockFlow,
                 weather = state.weather,
                 tiles = state.tiles,
+                isDefaultHome = state.isDefaultHome,
+                targetPane = state.targetPane,
+                extraFullscreenPackages = extraFullscreenPkgs,
+                unreadNotifications = activityCenter.unreadCount,
+                isScreenRecording = activityCenter.screenTools.isRecording,
+                onOpenActivityCenter = activityActions.onOpen,
+                onSelectPane = actions.onSelectPane,
+                onRequestDefaultHome = actions.onRequestDefaultHome,
                 onTile = actions.onTile,
                 modifier = Modifier.width(Home.GRID.dp).fillMaxHeight().pane("grid"),
             )
             CarStatusPane(
                 state = state,
+                telemetryFlow = telemetryFlow,
                 actions = actions,
                 onEditPlate = { editingPlate = true },
                 modifier = Modifier.width(Home.CAR.dp).fillMaxHeight().pane("car-status"),
             )
-            if (state.columnTaken) {
-                Spacer(Modifier.width(Home.COL.dp).fillMaxHeight().pane("widgets"))
-            } else {
+            // Always keep RightPaneHeaderStrip (y=0..60 dp) + WidgetColumn (y=60..720 dp) rendered
+            // in Column 3 (mirroring StatusStrip + GridPane in Column 1): a floating app in
+            // PaneSlot.RIGHT draws cleanly from y=60..720 dp underneath the header, and when that
+            // app hides/closes (e.g. during Cam 360 turns), widgets appear immediately with zero
+            // blank/white hole and zero slicing at y=60 dp.
+            Column(Modifier.width(Home.COL.dp).fillMaxHeight()) {
+                RightPaneHeaderStrip(
+                    activePaneSlot = state.activePaneSlot,
+                    activePanePackage = state.activePanePackage,
+                    activePaneLabel = state.activePaneLabel,
+                    showMedia = state.showMedia,
+                    showCalendar = state.showCalendar,
+                    onSwapPane = actions.onSwapPane,
+                    onExpandPane = actions.onExpandPane,
+                    onClosePane = actions.onClosePane,
+                    onToggleMedia = actions.onToggleMedia,
+                    onToggleCalendar = actions.onToggleCalendar,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(Home.STATUS.dp)
+                        .pane("right-header"),
+                )
                 WidgetColumn(
                     clockFlow = clockFlow,
                     weather = state.weather,
@@ -107,22 +219,23 @@ internal fun HomeScreen(
                     showMedia = state.showMedia,
                     showCalendar = state.showCalendar,
                     actions = actions,
-                    modifier = Modifier.width(Home.COL.dp).fillMaxHeight().pane("widgets"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(Home.COLUMN_H.dp)
+                        .pane("widgets"),
                 )
             }
             RightRail(
+                activePaneSlot = state.activePaneSlot,
+                activePanePackage = state.activePanePackage,
+                quickApps = state.quickApps,
+                tilesByPackage = tilesByPackage,
                 onRail = actions.onRail,
+                onLongPressRadio = { quickPickSlot = QuickLaunchSlot.RADIO },
                 onVolume = actions.onVolume,
                 modifier = Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-right"),
             )
         }
-        Seam(95, 0, 1, 720)
-        Seam(559, 0, 1, 720)
-        Seam(1039, 0, 1, 720)
-        Seam(1503, 0, 1, 720)
-        if (!state.columnTaken && (state.showMedia || state.showCalendar)) Seam(1040, 179, 464, 1)
-        if (!state.columnTaken && state.showMedia && state.showCalendar) Seam(1040, 359, 464, 1)
-        Seam(96, 59, 464, 1)
 
         if (state.showBubble) {
             Car360Bubble(
@@ -132,6 +245,31 @@ internal fun HomeScreen(
                 onTap = actions.onOpen360,
             )
         }
+        if (activityCenter.screenTools.isRecording) {
+            // Anchored at top of Column 2 (x = 560..1040, y = 8 dp): always uncovered by both Left & Right panes.
+            FloatingRecordingStopPill(
+                elapsedText = activityCenter.screenTools.formattedElapsed,
+                onStop = activityActions.onStopScreenRecord,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 6.dp),
+            )
+        }
+        if (activityCenter.open) {
+            ActivityCenterSheet(
+                stateFlow = activityCenterFlow,
+                actions = activityActions,
+            )
+        }
+        if (showLauncherSettings) {
+            LauncherSettingsDialog(
+                state = state,
+                telemetryFlow = telemetryFlow,
+                actions = actions,
+                onEditPlate = { editingPlate = true },
+                onDismiss = { showLauncherSettings = false },
+            )
+        }
         if (editingPlate) {
             PlateDialog(
                 initial = state.plate,
@@ -139,26 +277,82 @@ internal fun HomeScreen(
                 onConfirm = { text -> actions.onPlate(text); editingPlate = false },
             )
         }
+        val activeQuickPick = quickPickSlot
+        if (activeQuickPick != null) {
+            QuickAppPickerDialog(
+                slot = activeQuickPick,
+                currentCustomPkg = state.quickApps.customPackageFor(activeQuickPick),
+                tiles = state.tiles,
+                onSelectPackage = { pkg ->
+                    actions.onSetQuickSlotPackage(activeQuickPick, pkg)
+                    quickPickSlot = null
+                },
+                onDismiss = { quickPickSlot = null },
+            )
+        }
+        // In-activity Compose fallbacks when SYSTEM_ALERT_WINDOW overlay permission is not granted.
+        if (!state.canDrawOverlays && state.fallbackSideOverlay != SideCamOverlay.NONE && !state.fallbackFull360Open) {
+            SideCamComposeFallback(
+                side = state.fallbackSideOverlay,
+                onDismiss = actions.onDismissFallbackSideCam,
+                onExpand360 = actions.onExpandFallbackSideTo360,
+            )
+        }
+        if (!state.canDrawOverlays && state.fallbackFull360Open) {
+            FullScreen360ComposeFallback(
+                angle = state.fallbackFull360Angle,
+                isNight = palette.isNight,
+                onSelectAngle = actions.onSelectFull360Angle,
+                onClose = actions.onCloseFull360,
+                onOpenStock360 = actions.onOpenStock360,
+            )
+        }
     }
 }
 
-@Composable
-private fun Seam(x: Int, y: Int, w: Int, h: Int) {
-    Box(Modifier.at(x, y, w, h).background(Home.seam))
+private fun quickSlotForRail(item: Rail): QuickLaunchSlot? = when (item) {
+    Rail.VOICE -> QuickLaunchSlot.VOICE
+    Rail.MAP -> QuickLaunchSlot.NAV
+    Rail.YOUTUBE -> QuickLaunchSlot.MEDIA1
+    Rail.CHROME -> QuickLaunchSlot.BROWSER
+    Rail.SOUND -> QuickLaunchSlot.AUDIO
+    Rail.RADIO -> QuickLaunchSlot.RADIO
+    else -> null
 }
 
 @Composable
-private fun LeftRail(onRail: (Rail) -> Unit, modifier: Modifier = Modifier) {
+private fun LeftRail(
+    activePanePackage: String?,
+    quickApps: QuickAppsConfig,
+    tilesByPackage: Map<String, AppEntry>,
+    settingsOpen: Boolean,
+    onRail: (Rail) -> Unit,
+    onLongPressSlot: (QuickLaunchSlot) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // Owner-specified left rail: Launcher Settings (not app grid) + Voice Assistant + quick car apps.
     val items = remember {
-        listOf(Rail.SOUND, Rail.SETTINGS, Rail.GRID, Rail.MAP, Rail.YOUTUBE, Rail.CHROME)
+        listOf(Rail.LAUNCHER_SETTINGS, Rail.VOICE, Rail.MAP, Rail.YOUTUBE, Rail.CHROME, Rail.SOUND)
     }
     Box(modifier) {
         items.forEachIndexed { index, item ->
+            val slot = quickSlotForRail(item)
+            val active = when {
+                item == Rail.LAUNCHER_SETTINGS -> settingsOpen
+                slot != null -> isQuickSlotActive(slot, activePanePackage, quickApps)
+                else -> false
+            }
+            val customEntry = slot?.let { quickApps.customPackageFor(it) }?.let { tilesByPackage[it] }
+            // Wide 68×64 dp automotive hit target (eliminates dead edge space on 96 dp rail).
             RailButton(
                 item = item,
-                active = item == Rail.GRID,
-                modifier = Modifier.at(26, Home.LEFT_RAIL_Y[index] - 22, 44, 44),
+                active = active,
+                customIcon = customEntry?.iconBitmap,
+                customLabel = customEntry?.label,
+                highlightBg = if (active) Home.blue else Color.Transparent,
+                modifier = Modifier.at(14, Home.LEFT_RAIL_Y[index] - 32, 68, 64),
                 onClick = { onRail(item) },
+                onLongClick = slot?.let { s -> { onLongPressSlot(s) } },
             )
         }
     }
@@ -166,44 +360,164 @@ private fun LeftRail(onRail: (Rail) -> Unit, modifier: Modifier = Modifier) {
 
 @Composable
 private fun RightRail(
+    activePaneSlot: PaneSlot?,
+    activePanePackage: String?,
+    quickApps: QuickAppsConfig,
+    tilesByPackage: Map<String, AppEntry>,
     onRail: (Rail) -> Unit,
+    onLongPressRadio: () -> Unit,
     onVolume: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLauncherPalette.current
+    val hasPane = activePaneSlot != null
+    val btnH = Home.RIGHT_RAIL_BTN_H
+    val btnHalf = btnH / 2
     Box(modifier) {
         RailButton(
-            Rail.RADIO, false, Modifier.at(26, Home.RIGHT_RAIL_Y[0] - 22, 44, 44),
-            onClick = { onRail(Rail.RADIO) },
-        )
-        RailButton(
-            Rail.GRID, true, Modifier.at(26, Home.RIGHT_RAIL_Y[1] - 22, 44, 43),
+            item = Rail.GRID,
+            active = !hasPane,
+            highlightBg = if (!hasPane) Home.blue else Color.Transparent,
+            modifier = Modifier.at(14, Home.RIGHT_RAIL_Y[0] - btnHalf, 68, btnH),
             onClick = { onRail(Rail.GRID) },
         )
+        Box(Modifier.at(14, Home.RIGHT_RAIL_Y[1] - btnHalf, 68, btnH)) {
+            RailButton(
+                item = Rail.SWAP_PANE,
+                active = hasPane,
+                highlightBg = if (hasPane) Home.blue else Color.Transparent,
+                modifier = Modifier.fillMaxSize(),
+                onClick = { onRail(Rail.SWAP_PANE) },
+            )
+            if (activePaneSlot != null) {
+                Text(
+                    text = if (activePaneSlot == PaneSlot.LEFT) "L" else "R",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = 6.dp)
+                        .background(Color(0xCC0B1221), CircleShape)
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                )
+            }
+        }
+        // 1-tap Expand active floating pane to full screen (⤢) for comfortable IME / keyboard typing.
+        RailButton(
+            item = Rail.EXPAND_PANE,
+            active = hasPane,
+            enabled = hasPane,
+            highlightBg = if (hasPane) palette.green else Color.Transparent,
+            modifier = Modifier.at(14, Home.RIGHT_RAIL_Y[2] - btnHalf, 68, btnH),
+            onClick = { onRail(Rail.EXPAND_PANE) },
+        )
+        RailButton(
+            item = Rail.CLOSE_PANE,
+            active = hasPane,
+            enabled = hasPane,
+            highlightBg = if (hasPane) palette.danger else Color.Transparent,
+            modifier = Modifier.at(14, Home.RIGHT_RAIL_Y[3] - btnHalf, 68, btnH),
+            onClick = { onRail(Rail.CLOSE_PANE) },
+        )
+        val radioActive = isQuickSlotActive(QuickLaunchSlot.RADIO, activePanePackage, quickApps)
+        val customRadioEntry = quickApps.customPackageFor(QuickLaunchSlot.RADIO)?.let { tilesByPackage[it] }
+        RailButton(
+            item = Rail.RADIO,
+            active = radioActive,
+            customIcon = customRadioEntry?.iconBitmap,
+            customLabel = customRadioEntry?.label,
+            highlightBg = if (radioActive) Home.blue else Color.Transparent,
+            modifier = Modifier.at(14, Home.RIGHT_RAIL_Y[4] - btnHalf, 68, btnH),
+            onClick = { onRail(Rail.RADIO) },
+            onLongClick = onLongPressRadio,
+        )
+        // Contiguous full-half Volume rocker (66×99 dp per half, y = 414..614 dp, clear above 360 bubble).
         Column(
-            Modifier.at(14, 418, 66, 200).background(palette.panel, RoundedCornerShape(33.dp)),
+            Modifier
+                .at(14, Home.RIGHT_RAIL_VOL_TOP, 66, Home.RIGHT_RAIL_VOL_H)
+                .clip(RoundedCornerShape(33.dp))
+                .background(palette.panel, RoundedCornerShape(33.dp)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(24.dp))
-            RailButton(
-                Rail.VOLUME_UP, false, Modifier.size(48.dp),
-                onClick = { onVolume(AudioManager.ADJUST_RAISE) },
-            )
-            Spacer(Modifier.height(56.dp))
-            RailButton(
-                Rail.VOLUME_DOWN, false, Modifier.size(48.dp),
-                onClick = { onVolume(AudioManager.ADJUST_LOWER) },
-            )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clickable(role = Role.Button) { onVolume(AudioManager.ADJUST_RAISE) }
+                    .semantics { contentDescription = Rail.VOLUME_UP.label },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(34.dp).drawBehind { glyph(Rail.VOLUME_UP, palette.inkDim, palette.panel) })
+            }
+            Box(Modifier.width(34.dp).height(1.dp).background(palette.seam))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clickable(role = Role.Button) { onVolume(AudioManager.ADJUST_LOWER) }
+                    .semantics { contentDescription = Rail.VOLUME_DOWN.label },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(34.dp).drawBehind { glyph(Rail.VOLUME_DOWN, palette.inkDim, palette.panel) })
+            }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RailButton(item: Rail, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun RailButton(
+    item: Rail,
+    active: Boolean,
+    modifier: Modifier,
+    enabled: Boolean = true,
+    customIcon: ImageBitmap? = null,
+    customLabel: String? = null,
+    highlightBg: Color = Color.Transparent,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
     val palette = LocalLauncherPalette.current
-    val tint = if (active) palette.ink else palette.inkDim
-    Box(modifier.clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) { glyph(item, tint) }
+    val tint = if (active) {
+        if (highlightBg == Color.Transparent) palette.ink else inkOn(highlightBg)
+    } else {
+        palette.inkDim
+    }
+    val cutout = if (highlightBg != Color.Transparent) highlightBg else palette.cutout
+    val shape = RoundedCornerShape(18.dp)
+    val accent = if (active && highlightBg != Color.Transparent) inkOn(highlightBg) else palette.info
+    val desc = customLabel ?: item.label
+    val interactionModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            enabled = enabled,
+            role = Role.Button,
+            onClick = onClick,
+            onLongClick = onLongClick,
+        )
+    } else {
+        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    }
+    Box(
+        modifier
+            .alpha(if (enabled) 1f else 0.28f)
+            .clip(shape)
+            .background(highlightBg, shape)
+            .then(interactionModifier)
+            .semantics { contentDescription = desc },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (customIcon != null) {
+            Image(
+                bitmap = customIcon,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp)),
+            )
+        } else {
+            Box(Modifier.size(36.dp).drawBehind { glyph(item, tint, cutout, accent) })
+        }
     }
 }
 
@@ -212,33 +526,255 @@ private fun GridPane(
     clockFlow: StateFlow<ClockNow>,
     weather: Weather?,
     tiles: List<AppEntry>,
-    onTile: (AppEntry) -> Unit,
+    isDefaultHome: Boolean,
+    targetPane: PaneLaunchMode,
+    extraFullscreenPackages: Set<String>,
+    unreadNotifications: Int,
+    isScreenRecording: Boolean,
+    onOpenActivityCenter: () -> Unit,
+    onSelectPane: (PaneLaunchMode) -> Unit,
+    onRequestDefaultHome: () -> Unit,
+    onTile: (AppEntry, PaneLaunchMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLauncherPalette.current
     Box(modifier) {
-        StatusStrip(clockFlow, weather, Modifier.at(0, 0, Home.GRID, Home.STATUS))
-        val pageCount = ((tiles.size + PER_PAGE - 1) / PER_PAGE).coerceAtLeast(1)
+        StatusStrip(
+            clockFlow = clockFlow,
+            weather = weather,
+            unreadNotifications = unreadNotifications,
+            isScreenRecording = isScreenRecording,
+            onOpenActivityCenter = onOpenActivityCenter,
+            modifier = Modifier.at(0, 0, Home.GRID, Home.STATUS),
+        )
+        val pages = remember(tiles) { tiles.chunked(PER_PAGE) }
+        val pageCount = pages.size.coerceAtLeast(1)
         val pager = rememberPagerState(pageCount = { pageCount })
         val card = palette.appCard
+        val cardInk = palette.onCard
 
-        Box(
-            Modifier.at(Home.CARD_INSET, Home.STATUS, Home.CARD_W, 660).background(card),
+        Column(
+            Modifier
+                .at(Home.CARD_INSET, Home.STATUS, Home.CARD_W, 660)
+                .background(card),
         ) {
-            HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { index ->
-                AppPage(tiles.drop(index * PER_PAGE).take(PER_PAGE), card, onTile)
+            if (isDefaultHome) {
+                // Material 3 segmented pane selector (true 48 dp automotive hit target): lets the driver
+                // pick Column 1 (left) or Column 3 (right) with 1 tap; long-press opens opposite.
+                PaneTargetSegmentedBar(
+                    selected = targetPane,
+                    onSelect = onSelectPane,
+                    card = card,
+                    ink = cardInk,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            } else {
+                DefaultHomeBanner(
+                    onClick = onRequestDefaultHome,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
-            Row(
-                Modifier.align(Alignment.BottomCenter).offset(y = (-16).dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                repeat(pageCount) { index ->
-                    val active = index == pager.currentPage
-                    Box(
-                        Modifier.size(if (active) 20.dp else 4.dp, 4.dp).background(
-                            if (active) inkOn(card) else inkOn(card).copy(alpha = 0.5f),
-                            RoundedCornerShape(2.dp),
-                        ),
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { index ->
+                    AppPage(
+                        pageTiles = pages.getOrElse(index) { emptyList() },
+                        cardInk = cardInk,
+                        targetPane = targetPane,
+                        extraFullscreenPackages = extraFullscreenPackages,
+                        onTile = onTile,
+                    )
+                }
+                PagerDots(
+                    pager = pager,
+                    pageCount = pageCount,
+                    cardInk = cardInk,
+                    modifier = Modifier.align(Alignment.BottomCenter).offset(y = (-14).dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PagerDots(
+    pager: PagerState,
+    pageCount: Int,
+    cardInk: Color,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val current = pager.currentPage
+        repeat(pageCount) { index ->
+            val active = index == current
+            Box(
+                Modifier.size(if (active) 20.dp else 4.dp, 4.dp).background(
+                    if (active) cardInk else cardInk.copy(alpha = 0.45f),
+                    RoundedCornerShape(2.dp),
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DefaultHomeBanner(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(24.dp)
+    val desc = stringResource(R.string.cd_set_default_home)
+    Box(
+        modifier
+            .height(48.dp)
+            .clip(shape)
+            .background(Home.blue, shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = desc }
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(R.string.banner_set_default_home),
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun PaneTargetSegmentedBar(
+    selected: PaneLaunchMode,
+    onSelect: (PaneLaunchMode) -> Unit,
+    card: Color,
+    ink: Color,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalLauncherPalette.current
+    val shape = RoundedCornerShape(24.dp)
+    val track = if (card == Color.White) Color(0xFFE6ECF4) else palette.panel.copy(alpha = 0.72f)
+    val activeFill = Home.blue
+    val inactiveInk = ink.copy(alpha = 0.85f)
+    val leftDesc = stringResource(R.string.cd_pane_left)
+    val rightDesc = stringResource(R.string.cd_pane_right)
+    val fullDesc = stringResource(R.string.cd_pane_fullscreen)
+
+    Row(
+        modifier
+            .height(48.dp)
+            .clip(shape)
+            .background(track, shape)
+            .border(1.dp, ink.copy(alpha = 0.16f), shape),
+    ) {
+        PaneSegmentItem(
+            label = stringResource(R.string.pane_left),
+            description = leftDesc,
+            isSelected = selected == PaneLaunchMode.LEFT,
+            activeFill = activeFill,
+            inactiveInk = inactiveInk,
+            onClick = { onSelect(PaneLaunchMode.LEFT) },
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+        )
+        PaneSegmentItem(
+            label = stringResource(R.string.pane_right),
+            description = rightDesc,
+            isSelected = selected == PaneLaunchMode.RIGHT,
+            activeFill = activeFill,
+            inactiveInk = inactiveInk,
+            onClick = { onSelect(PaneLaunchMode.RIGHT) },
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+        )
+        PaneSegmentItem(
+            label = stringResource(R.string.pane_fullscreen),
+            description = fullDesc,
+            isSelected = selected == PaneLaunchMode.FULLSCREEN,
+            activeFill = activeFill,
+            inactiveInk = inactiveInk,
+            onClick = { onSelect(PaneLaunchMode.FULLSCREEN) },
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+        )
+    }
+}
+
+@Composable
+private fun PaneSegmentItem(
+    label: String,
+    description: String,
+    isSelected: Boolean,
+    activeFill: Color,
+    inactiveInk: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pillShape = RoundedCornerShape(21.dp)
+    Box(
+        modifier
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics {
+                contentDescription = description
+                selected = isSelected
+            }
+            .padding(3.dp)
+            .clip(pillShape)
+            .background(if (isSelected) activeFill else Color.Transparent, pillShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (isSelected) Color.White else inactiveInk,
+            fontSize = 14.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun AppPage(
+    pageTiles: List<AppEntry>,
+    cardInk: Color,
+    targetPane: PaneLaunchMode,
+    extraFullscreenPackages: Set<String>,
+    onTile: (AppEntry, PaneLaunchMode) -> Unit,
+) {
+    Column(Modifier.fillMaxSize().padding(start = 10.dp, top = 8.dp)) {
+        pageTiles.chunked(Home.COLS).forEach { row ->
+            Row {
+                row.forEach { entry ->
+                    AppCell(
+                        entry = entry,
+                        ink = cardInk,
+                        onTap = {
+                            onTile(
+                                entry,
+                                resolveTileLaunchMode(
+                                    packageName = entry.packageName,
+                                    selectedMode = targetPane,
+                                    isLongPress = false,
+                                    extraFullscreenPackages = extraFullscreenPackages,
+                                ),
+                            )
+                        },
+                        onLongTap = {
+                            onTile(
+                                entry,
+                                resolveTileLaunchMode(
+                                    packageName = entry.packageName,
+                                    selectedMode = targetPane,
+                                    isLongPress = true,
+                                    extraFullscreenPackages = extraFullscreenPackages,
+                                ),
+                            )
+                        },
                     )
                 }
             }
@@ -246,43 +782,39 @@ private fun GridPane(
     }
 }
 
-@Composable
-private fun AppPage(
-    pageTiles: List<AppEntry>,
-    card: Color,
-    onTile: (AppEntry) -> Unit,
-) {
-    Column(Modifier.fillMaxSize().padding(start = 14.dp, top = Home.PAGE_TOP.dp)) {
-        pageTiles.chunked(Home.COLS).forEach { row ->
-            Row { row.forEach { entry -> AppCell(entry, card, onTile) } }
-        }
-    }
-}
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AppCell(
     entry: AppEntry,
-    card: Color,
-    onTile: (AppEntry) -> Unit,
+    ink: Color,
+    onTap: () -> Unit,
+    onLongTap: () -> Unit,
 ) {
+    val cellShape = RoundedCornerShape(14.dp)
     Column(
-        Modifier.width(Home.CELL_W.dp).height(Home.CELL_H.dp).clickable { onTile(entry) },
+        Modifier
+            .width(Home.CELL_W.dp)
+            .height(GRID_CELL_H.dp)
+            .clip(cellShape)
+            .combinedClickable(
+                onClick = onTap,
+                onLongClick = onLongTap,
+            )
+            .padding(top = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        val bitmap = remember(entry) {
+        val bitmap = entry.iconBitmap ?: remember(entry) {
             entry.icon?.let { runCatching { it.toBitmap().asImageBitmap() }.getOrNull() }
         }
         if (bitmap != null) {
             Image(bitmap, entry.label, Modifier.size(Home.ICON.dp))
         } else {
-            Box(Modifier.size(Home.ICON.dp)) {
-                Canvas(Modifier.fillMaxSize()) { musicTileGlyph() }
-            }
+            Box(Modifier.size(Home.ICON.dp).drawBehind { musicTileGlyph() })
         }
         Text(
-            entry.label, color = inkOn(card), fontSize = 14.sp, lineHeight = 15.sp,
+            entry.label, color = ink, fontSize = 14.sp, lineHeight = 16.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-            modifier = Modifier.width(Home.CELL_W.dp).offset(y = 3.dp),
+            modifier = Modifier.width((Home.CELL_W - 6).dp).padding(top = 6.dp),
         )
     }
 }
@@ -291,22 +823,118 @@ private fun AppCell(
 private fun StatusStrip(
     clockFlow: StateFlow<ClockNow>,
     weather: Weather?,
+    unreadNotifications: Int,
+    isScreenRecording: Boolean,
+    onOpenActivityCenter: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLauncherPalette.current
     val now by clockFlow.collectAsStateWithLifecycle()
-    Box(modifier) {
+    val badgeText = unreadNotifications.formatUnreadBadge()
+    val triggerDesc = stringResource(R.string.cd_open_activity_center)
+    val recPulseAlpha = if (isScreenRecording) {
+        val pulse = rememberInfiniteTransition(label = "status-rec-pulse")
+        pulse.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.3f,
+            animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+            label = "status-rec-alpha",
+        ).value
+    } else {
+        1f
+    }
+
+    Row(
+        modifier.padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Text(
-            now.status, color = palette.inkDim, fontSize = 16.sp, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.at(6, 20, 104, 20),
+            now.status,
+            color = palette.inkDim,
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
+        val tempText = weather?.temp
+        if (!tempText.isNullOrBlank()) {
+            Text(
+                tempText,
+                color = palette.inkDim,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+                maxLines = 1,
+            )
+        }
         Text(
-            weather?.temp ?: "", color = palette.inkDim, fontSize = 16.sp, maxLines = 1,
-            modifier = Modifier.at(114, 20, 68, 20),
+            now.time,
+            color = palette.ink,
+            fontSize = 16.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
         )
-        Text(now.time, color = palette.ink, fontSize = 16.sp, maxLines = 1, modifier = Modifier.at(213, 20, 70, 20))
-        Canvas(Modifier.at(377, 18, 24, 20)) { signalGlyph(palette.inkDim) }
-        Canvas(Modifier.at(423, 17, 24, 22)) { wifiGlyph(palette.inkDim) }
+        Box(Modifier.size(20.dp, 18.dp).drawBehind { signalGlyph(palette.inkDim) })
+        Box(Modifier.size(20.dp, 18.dp).drawBehind { wifiGlyph(palette.inkDim) })
+
+        // >= 48 dp automotive Activity Center trigger pill (always uncovered at y = 0..60 dp)
+        val pillShape = RoundedCornerShape(24.dp)
+        val pillBg = when {
+            isScreenRecording -> palette.danger.copy(alpha = 0.22f)
+            badgeText != null -> palette.accent.copy(alpha = 0.20f)
+            else -> palette.panel.copy(alpha = 0.85f)
+        }
+        val pillBorder = when {
+            isScreenRecording -> palette.danger
+            badgeText != null -> palette.accent
+            else -> palette.ink.copy(alpha = 0.14f)
+        }
+        Row(
+            Modifier
+                .height(48.dp)
+                .clip(pillShape)
+                .background(pillBg, pillShape)
+                .border(1.dp, pillBorder, pillShape)
+                .clickable(role = Role.Button, onClick = onOpenActivityCenter)
+                .semantics { contentDescription = triggerDesc }
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(Modifier.size(22.dp).drawBehind { bellGlyph(palette.ink) })
+            if (isScreenRecording) {
+                Box(
+                    Modifier
+                        .alpha(recPulseAlpha)
+                        .background(palette.danger, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = "REC",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+            } else if (badgeText != null) {
+                Box(
+                    Modifier
+                        .background(palette.danger, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = badgeText,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -316,17 +944,29 @@ private fun Car360Bubble(x: Float, y: Float, onMove: (Float, Float) -> Unit, onT
     val size = BUBBLE_SIZE_DP.toFloat()
     val density = LocalDensity.current.density
     var pos by remember(x, y) { mutableStateOf(Offset(x, y)) }
+    var dragging by remember { mutableStateOf(false) }
     val label = stringResource(R.string.chip_360)
     Box(
         Modifier
             .offset { IntOffset((pos.x * density).roundToInt(), (pos.y * density).roundToInt()) }
             .size(BUBBLE_SIZE_DP.dp)
-            .background(palette.panel.copy(alpha = 0.90f), CircleShape)
-            .border(1.5.dp, Color(0xFF7FB2E5), CircleShape)
+            .graphicsLayer {
+                val s = if (dragging) 1.08f else 1f
+                scaleX = s
+                scaleY = s
+            }
+            .clip(CircleShape)
+            .background(palette.panel.copy(alpha = 0.94f), CircleShape)
+            .border(if (dragging) 2.5.dp else 2.dp, Home.blue, CircleShape)
             .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
             .pointerInput(density) {
                 detectDragGestures(
-                    onDragEnd = { onMove(pos.x, pos.y) },
+                    onDragStart = { dragging = true },
+                    onDragCancel = { dragging = false },
+                    onDragEnd = {
+                        dragging = false
+                        onMove(pos.x, pos.y)
+                    },
                 ) { change, drag ->
                     change.consume()
                     val (nx, ny) = clampBubble(pos.x + drag.x / density, pos.y + drag.y / density, size)
@@ -340,20 +980,158 @@ private fun Car360Bubble(x: Float, y: Float, onMove: (Float, Float) -> Unit, onT
     }
 }
 
+@Composable
+private fun SideCamComposeFallback(
+    side: SideCamOverlay,
+    onDismiss: () -> Unit,
+    onExpand360: (CameraViewAngle) -> Unit,
+) {
+    val palette = LocalLauncherPalette.current
+    val preview by CameraPreviewBridge.sideCamPreviewFlow.collectAsStateWithLifecycle()
+    val detect by DetectionBus.frames.collectAsStateWithLifecycle()
+    val xDp = if (side == SideCamOverlay.LEFT) Home.RAIL else (Home.RAIL + Home.GRID + Home.CAR)
+    val risk = side.toSurroundSideOrNull()?.let { detect?.surround?.summaryFor(it) }
+    val riskLevel = risk?.level ?: WarnLevel.NONE
+    val borderColor = when (riskLevel) {
+        WarnLevel.RED -> palette.danger
+        WarnLevel.ORANGE -> palette.amber
+        else -> Home.blue
+    }
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        Modifier
+            .at(xDp, Home.STATUS, Home.GRID, Home.H - Home.STATUS)
+            .clip(shape)
+            .background(Color(0xFF0A1120), shape)
+            .border(if (riskLevel == WarnLevel.RED) 3.dp else 2.dp, borderColor, shape),
+    ) {
+        preview?.let { frame ->
+            val bmp = frame.bitmapFor(side)
+            if (bmp != null) {
+                val img = remember(frame.frameSeq, bmp) { bmp.asImageBitmap() }
+                Image(
+                    bitmap = img,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().padding(top = 56.dp),
+                )
+            }
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .background(Color(0xE60B1221))
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = if (side == SideCamOverlay.LEFT) "◀ CAM TRÁI" else "CAM PHẢI ▶",
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                Modifier
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Home.blue, RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button) {
+                        onExpand360(side.toCameraViewAngleOrNull() ?: CameraViewAngle.FRONT)
+                    }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("⤢ 360", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF1C2942), RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button, onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("×", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (risk != null && riskLevel >= WarnLevel.ORANGE) {
+            val dist = risk.closestRoundedM
+            val alertText = buildString {
+                append(if (side == SideCamOverlay.LEFT) "ĐIỂM MÙ TRÁI" else "ĐIỂM MÙ PHẢI")
+                if (dist != null) append(" · ${dist}m")
+            }
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp)
+                    .background(borderColor, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text(alertText, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullScreen360ComposeFallback(
+    angle: CameraViewAngle,
+    isNight: Boolean,
+    onSelectAngle: (CameraViewAngle) -> Unit,
+    onClose: () -> Unit,
+    onOpenStock360: () -> Unit,
+) {
+    val quad by CameraPreviewBridge.surroundPreviewFlow.collectAsStateWithLifecycle()
+    val main by CameraPreviewBridge.fullScreen360PreviewFlow.collectAsStateWithLifecycle()
+    val detect by DetectionBus.frames.collectAsStateWithLifecycle()
+    AndroidView(
+        factory = { ctx ->
+            FullScreen360OverlayView(
+                context = ctx,
+                initialAngle = angle,
+                isNight = isNight,
+                onSelectAngle = onSelectAngle,
+                onClose = onClose,
+                onOpenStock360 = onOpenStock360,
+            )
+        },
+        update = { view ->
+            view.applyTheme(isNight)
+            view.setActiveAngle(angle)
+            view.updateQuadPreview(quad)
+            view.updateMainPreview(main)
+            view.updateDetection(detect)
+        },
+        onRelease = { view -> view.clearBuffers() },
+        modifier = Modifier.fillMaxSize(),
+    )
+}
+
 @Preview(name = "ZA002 home 1600x720", widthDp = 1600, heightDp = 720, showBackground = true)
 @Composable
 private fun ScreenPreview() {
     val clock = remember {
         MutableStateFlow(ClockNow("19:10", "Thứ 2, 7/12", monthCard(LocalDate.of(2026, 12, 7))))
     }
+    val telemetry = remember {
+        MutableStateFlow(
+            TelemetryState(
+                climate = ClimateState(),
+                battery = 88,
+                canSpeed = 0,
+                displaySpeed = 0,
+                gear = "P",
+            ),
+        )
+    }
+    val activityCenter = remember { MutableStateFlow(ActivityCenterUiState()) }
     Za002Theme(darkTheme = true) {
         HomeScreen(
             state = HomeUiState(
                 weather = Weather("Đà Nẵng", "Có mây", "27°C", "93,0%", "4,7 km/h"),
-                climate = ClimateState(),
-                battery = 88,
-                canSpeed = 0,
-                gear = "P",
                 mediaNow = NowPlaying(app = "YouTube Music", title = "Bài hát mẫu", playing = true),
                 address = "Đường Bạch Đằng, Hải Châu, Đà Nẵng",
                 speedLimit = 50,
@@ -362,10 +1140,18 @@ private fun ScreenPreview() {
                 modelPhoto = carModel("vf3").photo?.let { carDrawable(CarColor.YELLOW) },
                 plate = DEFAULT_PLATE,
             ),
+            telemetryFlow = telemetry,
             clockFlow = clock,
+            activityCenterFlow = activityCenter,
             actions = HomeActions(
                 onRail = {},
-                onTile = {},
+                onTile = { _, _ -> },
+                onSelectPane = {},
+                onRequestDefaultHome = {},
+                onOpenSystemSettings = {},
+                onSwapPane = {},
+                onExpandPane = {},
+                onClosePane = {},
                 onMedia = {},
                 onVolume = {},
                 onGrantMedia = {},
@@ -380,11 +1166,43 @@ private fun ScreenPreview() {
                 onPlate = {},
                 onToggleBubble = {},
                 onToggleAdas = {},
+                onSetAdasViewMode = {},
+                onToggleAdasAudio = {},
+                onSetAdasCameraFeedMode = {},
+                onSetAdasFrontQuadrant = {},
+                onSetQuadAngleQuadrant = { _, _ -> },
+                onCycleQuadAngleRotation = {},
+                onCycleQuadAngleRotationCCW = {},
+                onResetQuadCameraOrder = {},
+                onSetAdasCameraAngle = {},
+                onToggleAdasSurround = {},
+                onReconnectUsbCan = {},
+                onRetryCamera = {},
                 onBubbleMove = { _, _ -> },
                 onOpen360 = {},
                 onImportModel = {},
                 onDeleteModel = {},
                 decodeModelFile = { null },
+            ),
+            activityActions = ActivityCenterActions(
+                onOpen = {},
+                onDismiss = {},
+                onQuickScreenshot = {},
+                onToggleScreenRecord = {},
+                onStopScreenRecord = {},
+                onToggleAutoClear = {},
+                onClearAllNotifications = {},
+                onDismissNotification = {},
+                onClickNotification = {},
+                onGrantNotificationAccess = {},
+                onToggleTpmsScan = {},
+                onToggleTpmsMonitoring = {},
+                onRequestTpmsPermission = {},
+                onSelectTpmsUnit = {},
+                onBindTpmsSensor = { _, _ -> },
+                onUnbindTpmsWheel = {},
+                onSwapTpmsWheels = { _, _ -> },
+                loadAppIcon = { null },
             ),
         )
     }

@@ -16,14 +16,21 @@ enum class ObjectClass(val displayName: String, val realHeightM: Float) {
 
     companion object {
         /**
-         * The model's own 0-based COCO list: person 0, car 2, motorcycle 3, truck 7. Bicycle (1) and
-         * bus (5) stay unmapped on purpose: a bicycle box at 50 m is noise, and a bus is a truck only
-         * when the owner says so.
+         * 0-based COCO 90-class indices emitted by `ssd-mobilenet-v1-300-int8.tflite`
+         * (`TFLite_Detection_PostProcess`):
+         * - 0: person -> [PEDESTRIAN]
+         * - 1: bicycle -> [MOTORCYCLE] (cyclists / e-bikes on Vietnamese roads)
+         * - 2: car -> [CAR]
+         * - 3: motorcycle -> [MOTORCYCLE]
+         * - 5: bus -> [TRUCK] (buses / minibuses / coaches)
+         * - 7: truck -> [TRUCK]
          */
         internal val COCO_INDEX = mapOf(
             0 to PEDESTRIAN,
-            3 to MOTORCYCLE,
+            1 to MOTORCYCLE,
             2 to CAR,
+            3 to MOTORCYCLE,
+            5 to TRUCK,
             7 to TRUCK,
         )
     }

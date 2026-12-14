@@ -28,8 +28,9 @@ internal object Home {
     /** Panel width. Right of the car pane sits the widget column, which one app can take whole. */
     const val W = 1600
 
-    /** Status strip above the light app card, inside the grid pane. */
+    /** Status strip above the light app card (left) and RightPaneHeaderStrip (right). */
     const val STATUS = 60
+    const val PANE_H = H - STATUS
     const val CARD_INSET = 4
     const val CARD_W = 456
 
@@ -41,17 +42,26 @@ internal object Home {
     const val COLS = 4
     const val PAGE_TOP = 34
 
-    /** Widget cards down the right column: time+weather, media, calendar. */
-    const val CARD_A = 179
-    const val CARD_B = 179
-    const val CARD_C = 360
+    /** Widget cards down the right column below the 60 dp header strip: time+weather, media, calendar. */
+    const val CARD_A = 148
+    const val CARD_B = 154
+    const val CARD_C = 358
 
-    /** The drawn card column: the three cards stacked, which is 2 px short of [H] by design. */
+    /** The drawn widget column below the 60 dp RightPaneHeaderStrip: 148 + 154 + 358 = 660 dp. */
     const val COLUMN_H = CARD_A + CARD_B + CARD_C
 
-    /** Rail icon centres, measured from the screenshot. */
+    /** Rail icon centres, evenly distributed across the 720 dp height (>=48 dp automotive hit targets). */
     val LEFT_RAIL_Y = intArrayOf(76, 182, 297, 411, 526, 641)
-    val RIGHT_RAIL_Y = intArrayOf(126, 285)
+
+    /** Right-rail button height (dp): 60 dp (>=48 dp touch target) across 5 actions + 200 dp volume rocker. */
+    const val RIGHT_RAIL_BTN_H = 60
+
+    /** Right-rail 5 button centres: GRID, SWAP_PANE, EXPAND_PANE, CLOSE_PANE, RADIO (y = 20..384 dp). */
+    val RIGHT_RAIL_Y = intArrayOf(50, 126, 202, 278, 354)
+
+    /** Right-rail dual volume rocker top Y and height (y = 414..614 dp; 36 dp clear above default 360 bubble). */
+    const val RIGHT_RAIL_VOL_TOP = 414
+    const val RIGHT_RAIL_VOL_H = 200
 
     val navy = Color(0xFF19233A)
     val seam = Color(0xFF101D2F)
@@ -84,6 +94,7 @@ internal object Home {
  */
 @Immutable
 internal class LauncherPalette(
+    val isNight: Boolean,
     val background: Color,
     val appCard: Color,
     val ink: Color,
@@ -92,6 +103,12 @@ internal class LauncherPalette(
     val panel: Color,
     val glyph: Color,
     val sun: Color,
+    val seam: Color,
+    val accent: Color,
+    val info: Color,
+    val amber: Color,
+    val danger: Color,
+    val cutout: Color,
 ) {
     /** Ink for the app card, picked by its luminance instead of guessed per theme. */
     val onCard: Color = inkOn(appCard)
@@ -103,6 +120,7 @@ internal class LauncherPalette(
 internal fun launcherPalette(night: Boolean): LauncherPalette = if (night) NIGHT else DAY
 
 private val DAY = LauncherPalette(
+    isNight = false,
     background = Color(0xFFEDF1F7),
     appCard = Color.White,
     ink = inkOn(Color(0xFFEDF1F7)),
@@ -111,9 +129,16 @@ private val DAY = LauncherPalette(
     panel = Color(0xFFD9E1EC),
     glyph = Color(0xFF4A5568),
     sun = Color(0xFFB45309),
+    seam = Color(0xFFCBD5E1),
+    accent = Color(0xFF1D4ED8),
+    info = Color(0xFF0369A1),
+    amber = Color(0xFFB45309),
+    danger = Color(0xFFC81E2B),
+    cutout = Color(0xFFEDF1F7),
 )
 
 private val NIGHT = LauncherPalette(
+    isNight = true,
     background = Home.navy,
     appCard = Home.navy,
     ink = Home.fg,
@@ -122,6 +147,12 @@ private val NIGHT = LauncherPalette(
     panel = Home.pill,
     glyph = Home.snow,
     sun = Color(0xFFF2C94C),
+    seam = Home.seam,
+    accent = Color(0xFF60A5FA),
+    info = Color(0xFF38BDF8),
+    amber = Color(0xFFF59E0B),
+    danger = Home.red,
+    cutout = Home.navy,
 )
 
 /** CompositionLocal exposing the active [LauncherPalette] to all composables (Compose theming guide). */

@@ -130,6 +130,14 @@ data class Frame(
     /** Logical analysis frame dimensions (available even when [bitmap] is null under hw preview). */
     val frameWidth: Int = bitmap?.width ?: CAMERA_DETECT_W,
     val frameHeight: Int = bitmap?.height ?: CAMERA_DETECT_H,
+    /** Raw detection count after NMS but before isValidBox filter (see FrameDetector.lastRawCount). */
+    val rawBoxCount: Int = 0,
+    /** Number of boxes rejected by isValidBox filter in this frame. */
+    val filteredBoxCount: Int = 0,
+    /** Largest box-to-frame area fraction among raw NMS detections (0..1). */
+    val maxBoxAreaFrac: Float = 0f,
+    /** Top raw detection score after NMS (0..1). */
+    val topScore: Float = 0f,
     /** Pre-sorted top-4 highest-risk tracks for zero-allocation AR HUD rendering. */
     val arTracks: List<Track> = tracks
         .sortedWith(compareByDescending<Track> { it.warning.level.ordinal }.thenBy { it.warning.distanceM })
@@ -456,6 +464,10 @@ class ScreenCaptureService : Service() {
                     surroundEnabled = quadPrefs.surroundEnabled,
                     customQuadOrder = quadPrefs.customQuadOrder,
                     customQuadRotations = quadPrefs.customQuadRotations,
+                    turnSignalLeftCamIndex = quadPrefs.turnSignalLeftCamIndex,
+                    turnSignalLeftRotation = quadPrefs.turnSignalLeftRotation,
+                    turnSignalRightCamIndex = quadPrefs.turnSignalRightCamIndex,
+                    turnSignalRightRotation = quadPrefs.turnSignalRightRotation,
                 )
                 val hasCam = ContextCompat.checkSelfPermission(
                     this@ScreenCaptureService,
@@ -1420,7 +1432,7 @@ class ScreenCaptureService : Service() {
         sideCamToggle = sideCamToggle xor 1
         val dst = pair[sideCamToggle]
         val dvr = trial?.dvrLayout ?: CameraPreviewBridge.turnCameraDvrLayout
-        val crop = turnCameraCrop(quadConfig, side, dvr)
+        val crop = turnCameraCrop(quadConfig, side, dvr, trial?.camIndex, trial?.rotation)
         val previous = CameraPreviewBridge.sideCamPreviewFlow.value
         if (lastSideCamConfig != quadConfig || lastTurnCameraCrop != crop || previous?.side != side ||
             previous.calibration !== trial || previous.dvrLayout != dvr
@@ -1917,6 +1929,10 @@ class ScreenCaptureService : Service() {
             capturedAtMs = now,
             frameWidth = bitmap.width,
             frameHeight = bitmap.height,
+            rawBoxCount = detector?.lastRawCount ?: 0,
+            filteredBoxCount = detector?.lastFilteredCount ?: 0,
+            maxBoxAreaFrac = detector?.lastMaxBoxAreaFrac ?: 0f,
+            topScore = detector?.lastTopScore ?: 0f,
             arTracks = frontSummary.topTracks,
             surround = buildSurroundSnapshot(
                 front = frontSummary,

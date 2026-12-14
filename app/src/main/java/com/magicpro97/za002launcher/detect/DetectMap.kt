@@ -125,3 +125,51 @@ fun mapLane(fit: LaneFit, panel: MapPanel, frameW: Float = MAP_FRAME_W): MapLane
     val rightTop = panel.centreX + (centreM + LANE_HALF_M * LANE_TOP_TAPER) * pxPerM
     return MapLane(leftX, leftTop, rightX, rightTop, fit.level)
 }
+
+/**
+ * Speed-adaptive display horizon for the launcher's top-down ADAS map, in metres.
+ * Unlike [legalSafeM] (which floors at 35 m for the detector's far-crop band), city driving
+ * at 0..35 km/h needs a tighter zoom (16..24 m) so nearby motorcycles, cars, and pedestrians
+ * render large and readable on the center car pane, then smoothly zooms out up to 100 m as
+ * speed increases toward highway cruise.
+ */
+fun displayMapRangeM(speedKmh: Float?, fallbackRangeM: Float = 24f): Float {
+    if (speedKmh == null || !speedKmh.isFinite()) return fallbackRangeM.coerceIn(16f, 55f)
+    val v = speedKmh.coerceAtLeast(0f)
+    return when {
+        v <= 15f -> 16f
+        v <= 35f -> lerpRange(16f, 24f, (v - 15f) / 20f)
+        v <= 60f -> lerpRange(24f, 38f, (v - 35f) / 25f)
+        v <= 80f -> lerpRange(38f, 55f, (v - 60f) / 20f)
+        v <= 100f -> lerpRange(55f, 75f, (v - 80f) / 20f)
+        v <= 130f -> lerpRange(75f, 100f, (v - 100f) / 30f)
+        else -> 100f
+    }
+}
+
+/**
+ * Extra silhouette scale boost at low/city speeds so detected traffic reads clearly at a glance
+ * (1.45× at ≤ 20 km/h, tapering smoothly down to 1.0× at ≥ 80 km/h).
+ */
+fun displayBlobBoost(speedKmh: Float?): Float {
+    if (speedKmh == null || !speedKmh.isFinite()) return 1.25f
+    val v = speedKmh.coerceAtLeast(0f)
+    return when {
+        v <= 20f -> 1.45f
+        v >= 80f -> 1.0f
+        else -> lerpRange(1.45f, 1.0f, (v - 20f) / 60f)
+    }
+}
+
+/**
+ * Class-specific readable minimum silhouette width/height in logical dp so a motorcycle or
+ * pedestrian never collapses into an unreadable speck on the automotive screen.
+ */
+fun minDisplayBlobDp(c: ObjectClass): Pair<Float, Float> = when (c) {
+    ObjectClass.PEDESTRIAN -> 12f to 12f
+    ObjectClass.MOTORCYCLE -> 14f to 24f
+    ObjectClass.CAR -> 22f to 40f
+    ObjectClass.TRUCK -> 26f to 58f
+}
+
+private fun lerpRange(a: Float, b: Float, t: Float): Float = a + (b - a) * t.coerceIn(0f, 1f)

@@ -30,6 +30,14 @@ internal fun httpLogLine(code: Int, bytes: Int, host: String): String =
     "http code=$code bytes=$bytes url=$host"
 
 /**
+ * Resolves the effective HTTP method: supplying a non-null JSON [body] promotes the default
+ * [HttpMethod.Get] to [HttpMethod.Post] (fixes Valhalla `/trace_attributes` returning HTTP 400
+ * when sent as GET with a JSON body). Explicit non-GET methods are preserved as-is.
+ */
+internal fun resolveHttpMethod(method: HttpMethod, body: String?): HttpMethod =
+    if (body != null && method == HttpMethod.Get) HttpMethod.Post else method
+
+/**
  * One Ktor client for the whole app instead of a fresh HttpURLConnection per call: the OkHttp engine
  * pools connections, multiplexes HTTP/2, decompresses gzip transparently and keeps a 4 MB disk cache
  * - "sharing a connection has substantial performance benefits: lower latency, higher throughput
@@ -86,10 +94,11 @@ internal object Http {
     ): HttpReply {
         val host = urlHost(url)
         return try {
+            val effectiveMethod = resolveHttpMethod(method, body)
             val response = client().request(url) {
-                this.method = method
+                this.method = effectiveMethod
                 headers.forEach { (key, value) -> header(key, value) }
-                if (method != HttpMethod.Head) accept(ContentType.Application.Json)
+                if (effectiveMethod != HttpMethod.Head) accept(ContentType.Application.Json)
                 timeoutMs?.let { timeout { requestTimeoutMillis = it } }
                 body?.let {
                     contentType(ContentType.Application.Json)

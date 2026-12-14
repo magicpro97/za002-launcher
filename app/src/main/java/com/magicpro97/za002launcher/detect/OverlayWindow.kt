@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher.detect
 
 import android.content.Context
 import android.graphics.Canvas
+import com.magicpro97.za002launcher.LiveCanBus
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -27,6 +28,18 @@ internal fun launcherWindowLine(event: String, pane: Rect?): String =
 internal fun paneText(left: Int, top: Int, right: Int, bottom: Int): String = "$left,$top,$right,$bottom"
 
 /**
+ * Non-focusable, non-touch-modal, pass-through overlay flags for the ADAS warning canvas.
+ * Explicitly includes `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL` and NEVER `FLAG_ALT_FOCUSABLE_IM`
+ * so the overlay can never intercept soft-keyboard (IME) focus from floating or full-screen apps.
+ */
+internal const val ADAS_OVERLAY_WINDOW_FLAGS: Int =
+    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+
+/**
  * The one place warnings are drawn: a `TYPE_APPLICATION_OVERLAY` view over every app. It is not in
  * the launcher's Compose tree because that tree is not on screen while the stock 360 view is - the
  * owner saw the camera image and no lane line at all.
@@ -46,22 +59,20 @@ object OverlayWindow {
         trigger: String = "unknown",
     ): View? {
         log(windowStateLine("add", trigger, LauncherWindow.visible, LauncherWindow.appPane))
-        val canDraw = Settings.canDrawOverlays(context)
+        val appContext = context.applicationContext
+        val canDraw = Settings.canDrawOverlays(appContext)
         log("ovl perm=$canDraw")
         if (!canDraw) return null
-        val view = SceneView(context, showSource)
+        val view = SceneView(appContext, showSource)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            ADAS_OVERLAY_WINDOW_FLAGS,
             PixelFormat.TRANSLUCENT,
         ).apply { gravity = Gravity.TOP or Gravity.START }
         return try {
-            context.getSystemService(WindowManager::class.java).addView(view, params)
+            appContext.getSystemService(WindowManager::class.java).addView(view, params)
             log("ovl add ok")
             view
         } catch (e: Throwable) {
@@ -72,7 +83,7 @@ object OverlayWindow {
 
     fun remove(context: Context, view: View, log: (String) -> Unit, trigger: String = "unknown") {
         log(windowStateLine("remove", trigger, LauncherWindow.visible, LauncherWindow.appPane))
-        try { context.getSystemService(WindowManager::class.java).removeView(view) } catch (_: Throwable) {}
+        try { context.applicationContext.getSystemService(WindowManager::class.java).removeView(view) } catch (_: Throwable) {}
     }
 
     /** Draws the last [DetectionBus] frame in its own coordinates, scaled to the screen. */
@@ -80,19 +91,26 @@ object OverlayWindow {
         private val sourcePaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
         override fun onDraw(canvas: Canvas) {
+            if (LiveCanBus.reversing) return
+            // Never draw full-screen overlay boxes over the launcher UI: on the launcher,
+            // DetectMapCanvas renders ADAS strictly clipped inside the center car pane.
+            if (LauncherWindow.visible && !showSource) return
             val f = DetectionBus.latest ?: return
+            val fw = f.frameWidth.coerceAtLeast(1)
+            val fh = f.frameHeight.coerceAtLeast(1)
             val save = canvas.save()
             val src = f.sourceRect
             if (src != null && src.width() > 0 && src.height() > 0) {
                 canvas.translate(src.left.toFloat(), src.top.toFloat())
-                canvas.scale(src.width().toFloat() / f.bitmap.width, src.height().toFloat() / f.bitmap.height)
+                canvas.scale(src.width().toFloat() / fw, src.height().toFloat() / fh)
             } else {
-                canvas.scale(width.toFloat() / f.bitmap.width, height.toFloat() / f.bitmap.height)
+                canvas.scale(width.toFloat() / fw, height.toFloat() / fh)
             }
-            if (showSource) {
-                canvas.drawBitmap(f.bitmap, 0f, 0f, sourcePaint)
+            val bmp = f.bitmap
+            if (showSource && bmp != null && !bmp.isRecycled) {
+                canvas.drawBitmap(bmp, 0f, 0f, sourcePaint)
             }
-            OverlayRenderer.draw(canvas, f.scene, f.lane, f.bitmap.width, f.bitmap.height)
+            OverlayRenderer.draw(canvas, f.scene, f.lane, fw, fh)
             canvas.restoreToCount(save)
         }
     }
