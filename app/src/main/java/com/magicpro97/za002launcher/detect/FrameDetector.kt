@@ -18,8 +18,12 @@ const val MODEL_ASSET = "ssd-mobilenet-v1-300-int8.tflite"
 /** SSD300's smallest default box is 0.07 of the input: ~21 px (Liu et al., ECCV 2016, §3.4). */
 const val MIN_OBJECT_PX = 21f
 
-/** Confidences tuned for wide-angle AHD fisheye cameras & Vietnamese motorcycles/traffic. */
-const val NEAR_THRESHOLD = 0.32f
+/** Confidences tuned for wide-angle AHD fisheye cameras & Vietnamese motorcycles/traffic.
+ * ponytail: 0.5 / 0.28 are deliberate choices, not model defaults. Lowering these (e.g. → 0.32)
+ * brings in full-frame artifacts at ~0.33 confidence → RED collision alert every frame on static
+ * scenes (confirmed regression commit a105153 → c7e969f). Raise NEAR_THRESHOLD only with a
+ * measured FP/min number on a DVR clip (see harness in AdasHarnessTest.kt). */
+const val NEAR_THRESHOLD = 0.5f
 const val FAR_THRESHOLD = 0.28f
 
 /** Two detections of the same object from two tiles: keep the more confident one. */

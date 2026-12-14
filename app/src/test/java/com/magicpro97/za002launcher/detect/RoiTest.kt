@@ -58,7 +58,7 @@ class RoiTest {
 
     @Test
     fun cocoRoadClassMapAndThresholdsCoverAllSixRoadClasses() {
-        assertEquals(0.32f, NEAR_THRESHOLD, 1e-4f)
+        assertEquals(0.5f, NEAR_THRESHOLD, 1e-4f)
         assertEquals(0.28f, FAR_THRESHOLD, 1e-4f)
         assertEquals(ObjectClass.PEDESTRIAN, ObjectClass.COCO_INDEX[0])
         assertEquals(ObjectClass.MOTORCYCLE, ObjectClass.COCO_INDEX[1]) // bicycle
