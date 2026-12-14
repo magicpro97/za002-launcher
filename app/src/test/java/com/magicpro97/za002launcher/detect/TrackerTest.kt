@@ -137,4 +137,78 @@ class TrackerTest {
         // Expires cleanly past 2800 ms.
         assertTrue(sideTracker.update(emptyList(), nowMs = 3_000L).tracks.isEmpty())
     }
+
+    // ── Track confirm + hysteresis (phase 2 requirements) ────────────────────────────────────
+
+    @Test
+    fun singleDetectionDoesNotTriggerAlert() {
+        // Requirement: 3 consecutive frames to enter alert.
+        // Use conf=0.3 (<INSTANT_CONFIRM_CONF=0.42) and dist=25m (>INSTANT_CONFIRM_M=18) to avoid instant confirm.
+        val tracker = Tracker(holdMs = LIVE_HOLD_MS, minHits = LIVE_MIN_HITS)
+        val car = Warning(ObjectClass.CAR, 0.3f, 100f, 50f, 160f, 110f, 25f, WarnLevel.YELLOW)
+        // Frame 1: not confirmed.
+        assertTrue("1st frame must not be confirmed", tracker.update(listOf(car), 0).tracks.isEmpty())
+        // Frame 2: still not confirmed (needs 3 hits).
+        assertTrue("2nd frame must not be confirmed", tracker.update(listOf(car.copy(left = 102f, right = 162f)), 400).tracks.isEmpty())
+    }
+
+    @Test
+    fun threeConsecutiveFramesEnterAlert() {
+        val tracker = Tracker(holdMs = LIVE_HOLD_MS, minHits = LIVE_MIN_HITS)
+        val car = Warning(ObjectClass.CAR, 0.3f, 100f, 50f, 160f, 110f, 25f, WarnLevel.YELLOW)
+        tracker.update(listOf(car), 0)
+        tracker.update(listOf(car.copy(left = 102f, right = 162f)), 400)
+        val after3 = tracker.update(listOf(car.copy(left = 104f, right = 164f)), 800)
+        assertEquals("3 consecutive hits must confirm", 1, after3.tracks.size)
+        assertEquals(0, after3.tracks.single().consecutiveMisses)
+    }
+
+    @Test
+    fun alertExitsAfterEightConsecutiveMisses() {
+        // Requirement: 8 consecutive misses to exit alert.
+        // Use non-instant conf/dist so only hit count drives confirm.
+        // Use holdMs=5000 to outlast 8 misses at 400ms each (8*400=3200 < 5000ms) so the
+        // expiry comes from ALERT_EXIT_MISSES, not from the hold window.
+        val tracker = Tracker(holdMs = 5000L, minHits = LIVE_MIN_HITS)
+        val car = Warning(ObjectClass.CAR, 0.3f, 100f, 50f, 160f, 110f, 25f, WarnLevel.YELLOW)
+        // Confirm the track over 3 hits.
+        for (i in 0 until LIVE_MIN_HITS) {
+            tracker.update(listOf(car.copy(left = 100f + i * 2, right = 160f + i * 2)), (i * 400).toLong())
+        }
+        // Last confirmed hit at t = (LIVE_MIN_HITS-1)*400 = 800ms.
+        val lastHitMs = (LIVE_MIN_HITS - 1) * 400L
+        // Frame LIVE_MIN_HITS: still matches, confirms.
+        var scene = tracker.update(listOf(car.copy(left = 100f + LIVE_MIN_HITS * 2, right = 160f + LIVE_MIN_HITS * 2)), lastHitMs + 400L)
+        assertEquals("confirmed", 1, scene.tracks.size)
+        val matchedAtMs = lastHitMs + 400L
+        // Produce 7 misses — still below ALERT_EXIT_MISSES = 8.
+        for (miss in 1..7) {
+            scene = tracker.update(emptyList(), matchedAtMs + miss * 400L)
+            assertEquals("miss $miss < $ALERT_EXIT_MISSES: track should still be in scene", 1, scene.tracks.size)
+        }
+        // 8th miss: should drop the track from alert (consecutiveMisses = 8 >= ALERT_EXIT_MISSES).
+        val after8miss = tracker.update(emptyList(), matchedAtMs + 8 * 400L)
+        assertTrue(
+            "After $ALERT_EXIT_MISSES consecutive misses, track must exit alert set",
+            after8miss.tracks.isEmpty(),
+        )
+    }
+
+    @Test
+    fun consecutiveMissCounterResetsOnRematch() {
+        val tracker = Tracker(holdMs = LIVE_HOLD_MS, minHits = LIVE_MIN_HITS)
+        val car = Warning(ObjectClass.CAR, 0.3f, 100f, 50f, 160f, 110f, 25f, WarnLevel.YELLOW)
+        for (i in 0 until LIVE_MIN_HITS) {
+            tracker.update(listOf(car.copy(left = 100f + i * 2, right = 160f + i * 2)), (i * 400).toLong())
+        }
+        // Last hit was at t = (LIVE_MIN_HITS-1)*400. LIVE_HOLD_MS = 1150ms allows ~2 missed frames at 400ms.
+        // Use 2 misses (within holdMs) then rematch to verify consecutiveMisses resets.
+        val base = (LIVE_MIN_HITS - 1) * 400L   // last seen frame time
+        tracker.update(emptyList(), base + 400L)  // miss 1 at base+400
+        tracker.update(emptyList(), base + 800L)  // miss 2 at base+800 (goneMs=800 < 1150)
+        // Re-match: consecutiveMisses must reset to 0.
+        val rematch = tracker.update(listOf(car.copy(left = 112f, right = 172f)), base + 1000L)
+        assertEquals(1, rematch.tracks.size)
+        assertEquals(0, rematch.tracks.single().consecutiveMisses)
+    }
 }

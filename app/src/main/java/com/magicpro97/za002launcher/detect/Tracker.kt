@@ -4,8 +4,9 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
-/** IoU a warning needs against a live (velocity-predicted) track to inherit its id. */
-const val TRACK_IOU = 0.25f
+/** IoU a warning needs against a live (velocity-predicted) track to inherit its id.
+ * ponytail: 0.3 chosen per coordinator spec; TRACK_IOU lowered would merge unrelated objects. */
+const val TRACK_IOU = 0.30f
 
 /**
  * Fallback normalized center-distance threshold when a fast-moving object (e.g. motorcycle
@@ -35,8 +36,16 @@ const val LIVE_HOLD_MS = 1150L
  */
 const val SURROUND_HOLD_MS = 2800L
 
-/** Live confirmation hits for FRONT tracker (filters weak far 1-frame night glare). */
-const val LIVE_MIN_HITS = 2
+/** Live confirmation hits for FRONT tracker.
+ * ponytail: 3 hits = deliberate choice for "3 consecutive frames" per coordinator spec.
+ * Lower value = faster confirm but more glare false-positives on night video.
+ * Raise only with measured miss-rate on a DVR clip (see AdasHarnessTest.kt). */
+const val LIVE_MIN_HITS = 3
+
+/** Number of consecutive misses before an alert-state track exits the confirmed set.
+ * ponytail: 8 miss at ~2.5fps inference = ~3.2s coast; keeps alert stable across brief occlusions
+ * (tunnel pillar, rain). Raise to increase hysteresis; lower to respond faster to disappearing objects. */
+internal const val ALERT_EXIT_MISSES = 8
 
 /** Secondary surround trackers confirm on the 1st valid hit (`conf >= SURROUND_MIN_CONF`) to avoid starvation. */
 const val SURROUND_MIN_HITS = 1
@@ -61,6 +70,9 @@ data class Track(
     val closingMps: Float = 0f,
     /** 1 while the box was seen this frame, falling to 0 while it is held after a miss. */
     val hold: Float = 1f,
+    /** Consecutive miss count since the last matched frame. 0 while the box is actively seen.
+     * Alert gate: a confirmed track exits the alert set when this reaches [ALERT_EXIT_MISSES]. */
+    val consecutiveMisses: Int = 0,
 )
 
 /** A box that just left the scene; [alpha] falls 1 -> 0 over [GHOST_MS]. */
@@ -107,6 +119,8 @@ class Tracker(
         var closing = 0f
         var hold = 1f
         var lastTickMs = lastMs
+        /** Consecutive miss frames since the last matched detection. Reset to 0 on match. */
+        var consecutiveMisses: Int = 0
     }
 
     private class Lost(val warning: Warning, val deathMs: Long)
@@ -176,6 +190,7 @@ class Tracker(
             l.warning = annotate(smooth(l.warning, w), l.closing, frameWidth)
             l.hold = 1f
             l.hits = (l.hits + 1).coerceAtMost(minHits + 10)
+            l.consecutiveMisses = 0
             l.lastMs = nowMs
             l.lastTickMs = nowMs
             next += l
@@ -198,6 +213,7 @@ class Tracker(
                     )
                 }
                 l.lastTickMs = nowMs
+                l.consecutiveMisses++
                 l.hold = (1f - goneMs.toFloat() / holdMs).coerceIn(0.15f, 1f)
                 next += l
             } else if (l.hits >= minHits) {
@@ -207,10 +223,11 @@ class Tracker(
         live.clear()
         live += next
         lost.removeAll { it.deathMs <= nowMs }
-        val confirmed = live.filter { it.hits >= minHits }
+        // Alert-confirmed: needs minHits and hasn't been missed ALERT_EXIT_MISSES consecutive times.
+        val confirmed = live.filter { it.hits >= minHits && it.consecutiveMisses < ALERT_EXIT_MISSES }
         return Scene(
             tracks = confirmed.map {
-                Track(it.id, it.warning, it.vx, it.vy, it.trail.toList(), it.closing, it.hold)
+                Track(it.id, it.warning, it.vx, it.vy, it.trail.toList(), it.closing, it.hold, it.consecutiveMisses)
             },
             ghosts = lost.map { Ghost(it.warning, ((it.deathMs - nowMs).toFloat() / ghostMs).coerceIn(0f, 1f)) },
         )
