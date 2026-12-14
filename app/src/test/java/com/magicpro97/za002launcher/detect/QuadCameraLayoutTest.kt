@@ -46,18 +46,18 @@ class QuadCameraLayoutTest {
 
     @Test
     fun normalizedRoiCoversAllFourQuadrantsAll4AndSingleFull() {
-        // Hardware-verified VF3 ZA002 quad order [1, 3, 0, 2] = [FRONT=TR(1), REAR=BR(3), LEFT=TL(0), RIGHT=BL(2)].
-        assertArrayEquals(intArrayOf(1, 3, 0, 2), DEFAULT_QUAD_ORDER)
-        assertEquals(listOf(1, 3, 0, 2), DEFAULT_QUAD_ORDER_LIST)
-        assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.FRONT))
+        // Hardware-verified VF3 ZA002 quad order [0, 3, 2, 1] = [FRONT=TL(0), REAR=BR(3), LEFT=BL(2), RIGHT=TR(1)].
+        assertArrayEquals(intArrayOf(0, 3, 2, 1), DEFAULT_QUAD_ORDER)
+        assertEquals(listOf(0, 3, 2, 1), DEFAULT_QUAD_ORDER_LIST)
+        assertEquals(NormalizedRoi.QUAD_TOP_LEFT, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.FRONT))
         assertEquals(NormalizedRoi.QUAD_BOTTOM_RIGHT, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.REAR))
-        assertEquals(NormalizedRoi.QUAD_TOP_LEFT, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.LEFT))
-        assertEquals(NormalizedRoi.QUAD_BOTTOM_LEFT, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.RIGHT))
+        assertEquals(NormalizedRoi.QUAD_BOTTOM_LEFT, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.LEFT))
+        assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.RIGHT))
         assertEquals(NormalizedRoi.FULL, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.ALL_4))
 
-        // Malformed List<Int> order falls back to ZA002 default [1, 3, 0, 2].
+        // Malformed List<Int> order falls back to ZA002 default [0, 3, 2, 1].
         assertEquals(
-            NormalizedRoi.QUAD_TOP_RIGHT,
+            NormalizedRoi.QUAD_TOP_LEFT,
             normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.FRONT, null, listOf(0, 0, 0, 0)),
         )
         assertEquals(
@@ -77,10 +77,10 @@ class QuadCameraLayoutTest {
         val overriddenRois = angles.map { angle ->
             normalizedRoi(CameraFeedMode.QUAD_2X2, angle, CameraQuadrant.TOP_LEFT, DEFAULT_QUAD_ORDER)
         }
-        assertEquals(NormalizedRoi.QUAD_TOP_LEFT, overriddenRois[0]) // FRONT moved to TL(0)
+        assertEquals(NormalizedRoi.QUAD_TOP_LEFT, overriddenRois[0]) // FRONT already at TL(0); no swap
         assertEquals(NormalizedRoi.QUAD_BOTTOM_RIGHT, overriddenRois[1]) // REAR stays BR(3)
-        assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, overriddenRois[2]) // LEFT swapped cleanly with FRONT -> TR(1)
-        assertEquals(NormalizedRoi.QUAD_BOTTOM_LEFT, overriddenRois[3]) // RIGHT stays BL(2)
+        assertEquals(NormalizedRoi.QUAD_BOTTOM_LEFT, overriddenRois[2]) // LEFT unchanged at BL(2)
+        assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, overriddenRois[3]) // RIGHT unchanged at TR(1)
         assertEquals(4, overriddenRois.toSet().size)
 
         // SINGLE_FULL always returns [0..1, 0..1] regardless of selected angle or quadrant override.
@@ -91,14 +91,14 @@ class QuadCameraLayoutTest {
             )
         }
 
-        // QuadCameraConfig.roiFor maps every SurroundSide cleanly using ZA002 default [1, 3, 0, 2]
+        // QuadCameraConfig.roiFor maps every SurroundSide cleanly using ZA002 default [0, 3, 2, 1]
         // and falls back to FULL in SINGLE_FULL.
         val quadCfg = QuadCameraConfig(feedMode = CameraFeedMode.QUAD_2X2)
-        assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, quadCfg.frontRoi())
-        assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, quadCfg.roiFor(SurroundSide.FRONT))
+        assertEquals(NormalizedRoi.QUAD_TOP_LEFT, quadCfg.frontRoi())
+        assertEquals(NormalizedRoi.QUAD_TOP_LEFT, quadCfg.roiFor(SurroundSide.FRONT))
         assertEquals(NormalizedRoi.QUAD_BOTTOM_RIGHT, quadCfg.roiFor(SurroundSide.REAR))
-        assertEquals(NormalizedRoi.QUAD_TOP_LEFT, quadCfg.roiFor(SurroundSide.LEFT))
-        assertEquals(NormalizedRoi.QUAD_BOTTOM_LEFT, quadCfg.roiFor(SurroundSide.RIGHT))
+        assertEquals(NormalizedRoi.QUAD_BOTTOM_LEFT, quadCfg.roiFor(SurroundSide.LEFT))
+        assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, quadCfg.roiFor(SurroundSide.RIGHT))
 
         val singleCfg = QuadCameraConfig(feedMode = CameraFeedMode.SINGLE_FULL)
         for (side in SurroundSide.entries) {
@@ -108,15 +108,15 @@ class QuadCameraLayoutTest {
 
     @Test
     fun fullFourAngleCustomRemapMaintainsBijectionAndRoundTripsPersistence() {
-        // Start from ZA002 default [F=1(TR), R=3(BR), L=0(TL), Ri=2(BL)].
-        assertEquals("F=TR R=BR L=TL Ri=BL", formatQuadMapping(DEFAULT_QUAD_ORDER))
+        // Start from ZA002 default [F=0(TL), R=3(BR), L=2(BL), Ri=1(TR)].
+        assertEquals("F=TL R=BR L=BL Ri=TR", formatQuadMapping(DEFAULT_QUAD_ORDER))
 
         val step1 = remapQuadOrderSlot(DEFAULT_QUAD_ORDER_LIST, CameraViewAngle.REAR, CameraQuadrant.BOTTOM_LEFT)
-        // REAR takes BL(2); RIGHT (previous owner of BL) swaps to BR(3); FRONT(1) and LEFT(0) stay untouched.
-        assertEquals(listOf(1, 2, 0, 3), step1)
+        // REAR takes BL(2); LEFT (previous owner of BL) swaps to BR(3); FRONT(0) and RIGHT(1) stay untouched.
+        assertEquals(listOf(0, 2, 3, 1), step1)
 
         val step2 = remapQuadOrderSlot(step1, CameraViewAngle.RIGHT, CameraQuadrant.TOP_LEFT)
-        // RIGHT takes TL(0); LEFT swaps to BR(3); FRONT(1) and REAR(2) stay untouched.
+        // RIGHT takes TL(0); FRONT (previous owner of TL) swaps to TR(1); REAR(2) and LEFT(3) stay untouched.
         assertEquals(listOf(1, 2, 3, 0), step2)
         assertTrue(isValidQuadOrder(step2))
 
@@ -265,16 +265,16 @@ class QuadCameraLayoutTest {
             )
             // Diagnostic parser still reports the file's port order for troubleshooting...
             assertArrayEquals(intArrayOf(0, 1, 2, 3), diag.order)
-            // ...but CameraPreviewBridge MUST keep ZA002's verified [1, 3, 0, 2] untouched!
-            assertEquals(listOf(1, 3, 0, 2), CameraPreviewBridge.quadConfig.effectiveQuadOrder())
-            assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, CameraPreviewBridge.quadConfig.roiFor(SurroundSide.FRONT))
+            // ...but CameraPreviewBridge MUST keep ZA002's verified [0, 3, 2, 1] untouched!
+            assertEquals(listOf(0, 3, 2, 1), CameraPreviewBridge.quadConfig.effectiveQuadOrder())
+            assertEquals(NormalizedRoi.QUAD_TOP_LEFT, CameraPreviewBridge.quadConfig.roiFor(SurroundSide.FRONT))
             assertEquals(NormalizedRoi.QUAD_BOTTOM_RIGHT, CameraPreviewBridge.quadConfig.roiFor(SurroundSide.REAR))
-            assertEquals(NormalizedRoi.QUAD_TOP_LEFT, CameraPreviewBridge.quadConfig.roiFor(SurroundSide.LEFT))
-            assertEquals(NormalizedRoi.QUAD_BOTTOM_LEFT, CameraPreviewBridge.quadConfig.roiFor(SurroundSide.RIGHT))
+            assertEquals(NormalizedRoi.QUAD_BOTTOM_LEFT, CameraPreviewBridge.quadConfig.roiFor(SurroundSide.LEFT))
+            assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, CameraPreviewBridge.quadConfig.roiFor(SurroundSide.RIGHT))
 
             val logged = logsDir.listFiles().orEmpty().joinToString("\n") { it.readText() }
             assertTrue("expected diagnostic hw_diag=0:1:2:3 in log: $logged", logged.contains("hw_diag=0:1:2:3"))
-            assertTrue("expected applied=[F=TR R=BR L=TL Ri=BL] in log: $logged", logged.contains("applied=[F=TR R=BR L=TL Ri=BL]"))
+            assertTrue("expected applied=[F=TL R=BR L=BL Ri=TR] in log: $logged", logged.contains("applied=[F=TL R=BR L=BL Ri=TR]"))
         } finally {
             dir.deleteRecursively()
         }

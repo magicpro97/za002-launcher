@@ -164,13 +164,13 @@ data class QuadViewportTransform(
 
 /**
  * Hardware-verified VF3 ZA002 2×2 Camera2 mosaic quadrant mapping for `[FRONT, REAR, LEFT, RIGHT]`:
- * - `FRONT` (Trước) → `1` (`TOP_RIGHT`: `0.5..1.0, 0.0..0.5`)
+ * - `FRONT` (Trước) → `0` (`TOP_LEFT`: `0.0..0.5, 0.0..0.5`)
  * - `REAR`  (Sau)   → `3` (`BOTTOM_RIGHT`: `0.5..1.0, 0.5..1.0`)
- * - `LEFT`  (Trái)  → `0` (`TOP_LEFT`: `0.0..0.5, 0.0..0.5`)
- * - `RIGHT` (Phải)  → `2` (`BOTTOM_LEFT`: `0.0..0.5, 0.5..1.0`)
+ * - `LEFT`  (Trái)  → `2` (`BOTTOM_LEFT`: `0.0..0.5, 0.5..1.0`)
+ * - `RIGHT` (Phải)  → `1` (`TOP_RIGHT`: `0.5..1.0, 0.0..0.5`)
  */
-internal val DEFAULT_QUAD_ORDER: IntArray = intArrayOf(1, 3, 0, 2)
-internal val DEFAULT_QUAD_ORDER_LIST: List<Int> = listOf(1, 3, 0, 2)
+internal val DEFAULT_QUAD_ORDER: IntArray = intArrayOf(0, 3, 2, 1)
+internal val DEFAULT_QUAD_ORDER_LIST: List<Int> = listOf(0, 3, 2, 1)
 
 /**
  * Hardware-verified VF3 ZA002 per-camera clockwise rotation degrees for `[FRONT, REAR, LEFT, RIGHT]`:
