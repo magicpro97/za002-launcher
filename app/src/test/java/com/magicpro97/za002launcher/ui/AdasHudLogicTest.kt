@@ -23,6 +23,7 @@ class AdasHudLogicTest {
         level: WarnLevel,
         distanceM: Float,
         blind: Boolean = false,
+        ttcS: Float? = null,
     ): Track = Track(
         id = id,
         warning = Warning(
@@ -35,6 +36,7 @@ class AdasHudLogicTest {
             distanceM = distanceM,
             level = level,
             blind = blind,
+            ttcS = ttcS,
         ),
         vxPxPerS = 0f,
         vyPxPerS = 0f,
@@ -109,12 +111,30 @@ class AdasHudLogicTest {
         val collisionAndBlind = blindAndLane.copy(
             tracks = listOf(
                 track(2, WarnLevel.ORANGE, 4.2f, blind = true),
-                track(3, WarnLevel.RED, 3.1f, blind = false),
+                // ttcS=1.0 < COLLISION_TTC_S=1.5 required for COLLISION alert (phase 2 step 3).
+                track(3, WarnLevel.RED, 3.1f, blind = false, ttcS = 1.0f),
             ),
         )
         val collisionAlert = selectEmergencyAlert(collisionAndBlind, currentSpeedKmh = 65, speedLimitKmh = 50)
         assertEquals(AdasAlertKind.COLLISION, collisionAlert?.kind)
         assertEquals(3, collisionAlert?.distanceM)
+    }
+
+    @Test
+    fun collisionAlertRequiresTtcBelowThreshold() {
+        // RED track without TTC (stationary / very slow closing) must NOT trigger COLLISION alert.
+        val redNoTtc = Frame(
+            bitmap = null, tracks = listOf(track(1, WarnLevel.RED, 3.0f, blind = false, ttcS = null)),
+            ghosts = emptyList(), lane = null, detectMs = 100L,
+            surround = buildSurroundSnapshot(SideRiskSummary(SurroundSide.FRONT), SideRiskSummary(SurroundSide.LEFT), SideRiskSummary(SurroundSide.RIGHT), SideRiskSummary(SurroundSide.REAR)),
+        )
+        assertNull("RED without TTC must not fire COLLISION", selectEmergencyAlert(redNoTtc))
+        // RED with TTC=1.6 (>= COLLISION_TTC_S=1.5) must also not trigger.
+        val redSlowTtc = redNoTtc.copy(tracks = listOf(track(2, WarnLevel.RED, 3.0f, ttcS = 1.6f)))
+        assertNull("RED with TTC=1.6s >= COLLISION_TTC_S must not fire", selectEmergencyAlert(redSlowTtc))
+        // RED with TTC=1.4 (< 1.5) triggers.
+        val redFastTtc = redNoTtc.copy(tracks = listOf(track(3, WarnLevel.RED, 3.0f, ttcS = 1.4f)))
+        assertEquals(AdasAlertKind.COLLISION, selectEmergencyAlert(redFastTtc)?.kind)
     }
 
     @Test

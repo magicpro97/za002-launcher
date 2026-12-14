@@ -6,6 +6,12 @@ import com.magicpro97.za002launcher.detect.LaneLevel
 import com.magicpro97.za002launcher.detect.WarnLevel
 import kotlin.math.roundToInt
 
+/** TTC threshold for forward COLLISION alert in [selectEmergencyAlert].
+ * ponytail: 1.5 s is a deliberate choice (matches ISO 15623 FCW tier 2 / NHTSA 2.5–4 s zone top).
+ * Note ORANGE_S=1.5 is the existing visual-warning threshold; this constant makes the ALERT gate
+ * explicit and separable from the visual level. Raise if too many false collision alerts. */
+internal const val COLLISION_TTC_S = 1.5f
+
 /** Minimum real driving speed (km/h) required before Lane Departure Warning activates. */
 internal const val LDW_MIN_SPEED_KMH = 30
 
@@ -117,8 +123,16 @@ internal fun selectEmergencyAlert(
     wasOverspeeding: Boolean = false,
 ): AdasEmergencyAlert? {
     if (frame != null) {
+        // Forward COLLISION: RED non-blind-spot track, TTC < COLLISION_TTC_S, and in ego lane.
+        // ponytail: !blind == "not beside the car" (inBlindSpot check), which is the proxy for
+        // "in ego lane width" (see BLIND_LATERAL = 0.5 half-frame). Full lane-width check requires
+        // frame.lane, which may be null when lane detection is off or at low speed.
         val redForward = frame.tracks
-            .filter { !it.warning.blind && it.warning.level == WarnLevel.RED }
+            .filter {
+                !it.warning.blind &&
+                    it.warning.level == WarnLevel.RED &&
+                    it.warning.ttcS.let { ttc -> ttc != null && ttc <= COLLISION_TTC_S }
+            }
             .minByOrNull { it.warning.distanceM }
         if (redForward != null) {
             val dist = redForward.warning.distanceM.takeIf { it.isFinite() && it > 0f }?.roundToInt()
