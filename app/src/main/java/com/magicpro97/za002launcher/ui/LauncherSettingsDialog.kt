@@ -1,6 +1,9 @@
 package com.magicpro97.za002launcher.ui
 
 import android.os.SystemClock
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +46,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -62,6 +68,8 @@ import com.magicpro97.za002launcher.PaneLaunchMode
 import com.magicpro97.za002launcher.QuickLaunchSlot
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.data.AppEntry
+import com.magicpro97.za002launcher.data.exportCameraCalibration
+import com.magicpro97.za002launcher.data.importCameraCalibration
 import com.magicpro97.za002launcher.defaultAppNameForQuickSlot
 import com.magicpro97.za002launcher.defaultPackagesForQuickSlot
 import com.magicpro97.za002launcher.detect.AdasViewMode
@@ -76,6 +84,8 @@ import com.magicpro97.za002launcher.detect.QUAD_SLOT_REAR
 import com.magicpro97.za002launcher.detect.QUAD_SLOT_RIGHT
 import com.magicpro97.za002launcher.inkOn
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /**
  * Dedicated 2-column landscape Launcher Settings dialog tailored for 1600×720 automotive screens:
@@ -308,6 +318,7 @@ internal fun LauncherSettingsDialog(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             val quadEnabled = state.adasCameraFeedMode == CameraFeedMode.QUAD_2X2
+                            CameraCalibrationActions()
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -837,6 +848,47 @@ private fun AdasDiagnosticStatusLine(speedLimit: Int?) {
             .background(palette.background.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp),
     )
+}
+
+@Composable
+private fun CameraCalibrationActions() {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    fun transfer(operation: suspend () -> String) {
+        busy = true
+        scope.launch {
+            try {
+                Toast.makeText(context, operation(), Toast.LENGTH_LONG).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, R.string.settings_calibration_error, Toast.LENGTH_LONG).show()
+            } finally {
+                busy = false
+            }
+        }
+    }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) transfer {
+            context.exportCameraCalibration(uri)
+            resources.getString(R.string.settings_calibration_exported)
+        }
+    }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) transfer {
+            resources.getString(R.string.settings_calibration_imported, context.importCameraCalibration(uri))
+        }
+    }
+    Row {
+        TextButton(onClick = { export.launch("za002-camera-calibration.json") }, enabled = !busy) {
+            Text(stringResource(R.string.settings_calibration_export))
+        }
+        TextButton(onClick = { open.launch(arrayOf("application/json")) }, enabled = !busy) {
+            Text(stringResource(R.string.settings_calibration_import))
+        }
+    }
 }
 
 @Composable

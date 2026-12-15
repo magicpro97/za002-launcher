@@ -59,6 +59,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -232,6 +233,70 @@ internal fun parseCameraViewAngle(raw: String?): CameraViewAngle = when (raw) {
     CameraViewAngle.RIGHT.name -> CameraViewAngle.RIGHT
     CameraViewAngle.ALL_4.name -> CameraViewAngle.ALL_4
     else -> CameraViewAngle.FRONT
+}
+
+private val cameraStringPrefs = mapOf<Preferences.Key<String>, (String) -> Boolean>(
+    KEY_ADAS_CAMERA_FEED_MODE_SHARED to { value -> CameraFeedMode.entries.any { it.name == value } },
+    KEY_ADAS_FRONT_QUADRANT_SHARED to { parseCameraQuadrantOrNull(it) != null },
+    KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED to { parseQuadOrderOrNull(it) != null },
+    KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED to { parseQuadRotationsOrNull(it) != null },
+    KEY_ADAS_CAMERA_ANGLE_SHARED to { value -> CameraViewAngle.entries.any { it.name == value } },
+)
+
+private val cameraIntPrefs by lazy {
+    val angles = setOf(0, 90, 180, 270)
+    val indices = (0..3).toSet()
+    mapOf(
+        KEY_TURN_LEFT_CAM_INDEX to indices,
+        KEY_TURN_RIGHT_CAM_INDEX to indices,
+        KEY_TURN_LEFT_ROTATION to angles,
+        KEY_TURN_RIGHT_ROTATION to angles,
+    )
+}
+
+private val cameraBooleanPrefs by lazy { listOf(KEY_ADAS_SURROUND_ENABLED_SHARED, KEY_TURN_CAMERA_DVR_LAYOUT) }
+private const val MAX_CALIBRATION_CHARS = 4096
+
+internal suspend fun Context.exportCameraCalibration(uri: Uri) = withContext(Dispatchers.IO) {
+    val prefs = launcherDataStore.data.first()
+    val json = JSONObject()
+    for (key in cameraStringPrefs.keys + cameraIntPrefs.keys + cameraBooleanPrefs) {
+        json.put(key.name, prefs[key] ?: JSONObject.NULL)
+    }
+    val output = contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Cannot open $uri")
+    output.bufferedWriter().use { it.write(json.toString(2)) }
+}
+
+internal suspend fun Context.importCameraCalibration(uri: Uri): Int = withContext(Dispatchers.IO) {
+    val input = contentResolver.openInputStream(uri) ?: throw IOException("Cannot open $uri")
+    val json = input.bufferedReader().use { reader ->
+        val text = CharArray(MAX_CALIBRATION_CHARS + 1)
+        var size = 0
+        while (size < text.size) {
+            val count = reader.read(text, size, text.size - size)
+            if (count < 0) break
+            size += count
+        }
+        require(size <= MAX_CALIBRATION_CHARS) { "Calibration file is too large" }
+        JSONObject(String(text, 0, size))
+    }
+    var restored = 0
+    launcherDataStore.edit { prefs ->
+        fun <T> restore(key: Preferences.Key<T>, validate: (Any) -> T?) {
+            val raw = json.opt(key.name) ?: return
+            if (raw === JSONObject.NULL) {
+                prefs.remove(key)
+            } else {
+                prefs[key] = validate(raw) ?: return
+            }
+            restored++
+        }
+        cameraStringPrefs.forEach { (key, valid) -> restore(key) { (it as? String)?.takeIf(valid) } }
+        cameraIntPrefs.forEach { (key, valid) -> restore(key) { (it as? Int)?.takeIf { value -> value in valid } } }
+        for (key in cameraBooleanPrefs) restore(key) { it as? Boolean }
+    }
+    Log.i(PREFS_LOG, "Camera calibration imported: $restored settings from $uri")
+    restored
 }
 
 private val Context.launcherDataStore: DataStore<Preferences> by preferencesDataStore(
