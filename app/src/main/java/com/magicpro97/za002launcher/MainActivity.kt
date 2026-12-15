@@ -618,6 +618,9 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(resumeAdasAfter360Runnable)
         mainHandler.removeCallbacks(rehideSystemBarsRunnable)
         LauncherWindow.visible = false
+        // Release Camera2 before logging hidden, so any OEM app opened by the MCU
+        // (turn signal, 360 cam, audio EQ, etc.) never hits ERROR_CAMERA_IN_USE.
+        CameraPreviewBridge.yieldCamera2?.invoke("launcher-pause")
         appLog.writeProbe(launcherWindowLine("hidden", LauncherWindow.appPane))
         if (CameraPreviewBridge.turnCameraTrial.value != null) setTurnCameraTrial(null)
         super.onPause()

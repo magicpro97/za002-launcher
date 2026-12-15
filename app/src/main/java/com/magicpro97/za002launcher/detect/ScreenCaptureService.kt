@@ -230,9 +230,10 @@ class ScreenCaptureService : Service() {
     @Volatile private var previewOnlyMode = false
     @Volatile private var cameraOpening = false
     private var dualSurfaceRejectedByHal = false
-    private var cameraDevice: CameraDevice? = null
+    // @Volatile so the main-thread reverse fast-path can read and close them without data races.
+    @Volatile private var cameraDevice: CameraDevice? = null
     private var cameraOpenGeneration = 0
-    private var cameraSession: CameraCaptureSession? = null
+    @Volatile private var cameraSession: CameraCaptureSession? = null
     private var sessionPreviewSurface: android.view.Surface? = null
     private var activeYuvSizes: List<Pair<Int, Int>> = emptyList()
     private var sessionGen: Long = 0L
@@ -431,9 +432,14 @@ class ScreenCaptureService : Service() {
         }
         ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         screenReceiverRegistered = true
+        // ponytail: single-entry-point for all Camera2 release callers (turn signal, 360, R, pause).
+        CameraPreviewBridge.yieldCamera2 = ::yieldCamera2Impl
         serviceScope.launch {
             LiveCanBus.reverseChanges.collect { reversing ->
-                if (reversing) overlay?.invalidate()
+                if (reversing) {
+                    overlay?.invalidate()
+                    yieldCamera2Impl("reverse")
+                }
                 handler.post { reconcileReverse() }
             }
         }
@@ -499,15 +505,11 @@ class ScreenCaptureService : Service() {
         }
         if (intent.action == ACTION_YIELD_FOR_STOCK_360) {
             log("cam yield reason=stock-360 trigger=$trigger")
-            handler.post {
-                handler.removeCallbacks(cameraRetryRunnable)
-                val hadDevice = cameraDevice != null
-                closeCameraPipeline()
-                DetectGate.source = AdasSource.CAMERA_YIELDED
-                DetectionBus.latest = null
-                if (!hadDevice) {
-                    CameraPreviewBridge.notifyCameraReleasedForStock360()
-                }
+            val hadCamera = cameraDevice != null || cameraSession != null
+            yieldCamera2Impl("stock-360")
+            if (!hadCamera) {
+                // Camera wasn't open: notify the 360 launcher immediately (no onClosed to wait for).
+                handler.post { CameraPreviewBridge.notifyCameraReleasedForStock360() }
             }
             return START_NOT_STICKY
         }
@@ -575,21 +577,49 @@ class ScreenCaptureService : Service() {
 
     private fun reconcileReverse() {
         if (cameraDestroying) return
-        if (LiveCanBus.reversing) {
-            handler.removeCallbacks(cameraRetryRunnable)
-            DetectionBus.latest = null
-            if (!cameraMode) return
-            if (cameraDevice != null || cameraOpening) {
-                log("cam yield reason=reverse")
-                closeCameraPipeline()
-            }
-            DetectGate.source = AdasSource.CAMERA_YIELDED
-        } else if (cameraMode && !screenOff && cameraDevice == null && !cameraOpening &&
+        // Yield side: yieldCamera2Impl("reverse") already ran on the main thread before this post.
+        // Restore side: re-open camera when reverse clears and camera was yielded.
+        if (!LiveCanBus.reversing && cameraMode && !screenOff && cameraDevice == null && !cameraOpening &&
             DetectGate.source == AdasSource.CAMERA_YIELDED
         ) {
             handler.removeCallbacks(cameraRetryRunnable)
             handler.postDelayed(cameraRetryRunnable, 2_000L)
         }
+    }
+
+    /**
+     * Closes Camera2 session and device atomically on the calling thread.
+     * Thread-safe: [CameraDevice.close] and [CameraCaptureSession.close] are thread-safe per Camera2 API.
+     * Posts [completeCameraYield] to the HandlerThread for the full reference-nulling cleanup.
+     * Called by: launcher pause (turn signal / 360 / audio EQ / any OEM app taking foreground),
+     * reverse gear via [LiveCanBus.reverseChanges], and [ACTION_YIELD_FOR_STOCK_360].
+     */
+    // ponytail: unified yield path — one function for all callers instead of inline duplicates.
+    private fun yieldCamera2Impl(reason: String) {
+        yieldCamera2(
+            closeSession = cameraSession?.let { sess ->
+                {
+                    try { sess.abortCaptures() } catch (_: Throwable) {}
+                    try { sess.close() } catch (_: Throwable) {}
+                }
+            },
+            closeDevice = cameraDevice?.let { dev ->
+                {
+                    DetectGate.launcherHoldingCamera0 = false
+                    log("cam yield reason=$reason")
+                    try { dev.close() } catch (_: Throwable) {}
+                }
+            },
+            onClosed = { handler.post { completeCameraYield() } },
+        )
+    }
+
+    /** HandlerThread cleanup after [yieldCamera2Impl]: nulls refs, resets surround, marks CAMERA_YIELDED. */
+    private fun completeCameraYield() {
+        handler.removeCallbacks(cameraRetryRunnable)
+        DetectionBus.latest = null
+        if (cameraDevice != null || cameraOpening) closeCameraPipeline()
+        DetectGate.source = AdasSource.CAMERA_YIELDED
     }
 
     private fun startCamera(
@@ -1016,6 +1046,7 @@ class ScreenCaptureService : Service() {
         sessionPreviewSurface = null
         DetectGate.previewActive = false
         reader?.setOnImageAvailableListener(null, null)
+        try { sess?.abortCaptures() } catch (_: Throwable) {}
         try { sess?.close() } catch (_: Throwable) {}
         try { dev?.close() } catch (_: Throwable) {}
         try { reader?.close() } catch (_: Throwable) {}
@@ -1364,8 +1395,7 @@ class ScreenCaptureService : Service() {
         val srcH = image.height
 
         fun extractInto(side: SurroundSide, dstBitmap: Bitmap, argbBuf: IntArray, dstW: Int, dstH: Int) {
-            val roi = quadConfig.roiFor(side)
-            val rot = quadConfig.rotationFor(side)
+            val (roi, rot) = quadConfig.previewMapping(side.toCameraViewAngle())
             yuv420ToRgbAndLuma(
                 yBuf = yBuf, uBuf = uBuf, vBuf = vBuf,
                 yRowStride = yRowStride, yPixelStride = yPixelStride,
@@ -1392,6 +1422,9 @@ class ScreenCaptureService : Service() {
                 left = dst.left,
                 right = dst.right,
                 frameSeq = ++quadPreviewSeq,
+                sourceConfig = quadConfig,
+                sourceWidth = srcW,
+                sourceHeight = srcH,
             ),
         )
     }
@@ -2075,6 +2108,7 @@ class ScreenCaptureService : Service() {
         cameraDestroying = true
         cameraMode = false
         serviceScope.cancel()
+        CameraPreviewBridge.yieldCamera2 = null
         if (CameraPreviewBridge.onSurfaceChanged === surfaceChangeCallback) {
             CameraPreviewBridge.onSurfaceChanged = null
         }

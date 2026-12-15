@@ -93,20 +93,22 @@ internal data class QuadCameraConfig(
         rotations = effectiveQuadRotations(),
     )
 
-    /** ROI currently displayed in the AR viewport (`FRONT`/`LEFT`/`RIGHT`/`REAR`/`ALL_4`). */
-    fun viewRoi(): NormalizedRoi = normalizedRoi(
-        feedMode = feedMode,
-        angle = viewAngle,
-        frontQuadrant = null,
-        quadOrder = effectiveQuadOrder(),
+    /** Source crop and CW rotation for the single AR view or one tile of the 4 Cam view. */
+    fun previewMapping(angle: CameraViewAngle = viewAngle): CameraMapping = CameraMapping(
+        roi = normalizedRoi(feedMode, angle, frontQuadrant = null, quadOrder = effectiveQuadOrder()),
+        rotation = rotationForAngle(feedMode, angle, effectiveQuadRotations()),
     )
 
-    /** Clockwise rotation in degrees for the active AR viewport (`0°` for `ALL_4` or `SINGLE_FULL`). */
-    fun viewRotationDeg(): Int = rotationForAngle(
-        feedMode = feedMode,
-        angle = viewAngle,
-        rotations = effectiveQuadRotations(),
-    )
+    fun viewRoi(): NormalizedRoi = previewMapping().roi
+    fun viewRotationDeg(): Int = previewMapping().rotation
+}
+
+@Immutable
+internal data class CameraMapping(val roi: NormalizedRoi, val rotation: Int) {
+    fun uprightAspect(bufferWidth: Int, bufferHeight: Int): Float {
+        val aspect = bufferWidth * roi.width / (bufferHeight * roi.height)
+        return if (rotation == 90 || rotation == 270) 1f / aspect else aspect
+    }
 }
 
 /**
@@ -120,7 +122,13 @@ internal data class QuadSurroundPreview(
     val left: Bitmap,
     val right: Bitmap,
     val frameSeq: Long,
-)
+    val sourceConfig: QuadCameraConfig,
+    val sourceWidth: Int,
+    val sourceHeight: Int,
+) {
+    fun uprightAspect(angle: CameraViewAngle): Float =
+        sourceConfig.previewMapping(angle).uprightAspect(sourceWidth, sourceHeight)
+}
 
 /**
  * Lightweight snapshot of one upright-rotated camera frame published via ping-pong buffers for the
@@ -289,6 +297,14 @@ internal object CameraPreviewBridge {
             }
         }
     }
+
+    /**
+     * Set by [ScreenCaptureService.onCreate]; callable from the main thread to release Camera2
+     * immediately before the launcher window goes hidden. [MainActivity.onPause] calls this so any
+     * OEM app opened by the head unit's MCU (turn signal, 360 cam, audio EQ, etc.) never hits
+     * ERROR_CAMERA_IN_USE and shows a black screen.
+     */
+    @Volatile var yieldCamera2: ((reason: String) -> Unit)? = null
 
     @Volatile var onSurfaceChanged: (() -> Unit)? = null
 
