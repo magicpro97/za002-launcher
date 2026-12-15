@@ -22,6 +22,15 @@ val fakeSignals: Boolean = (project.findProperty("fakeSignals") as String?)?.toB
 // Speed the fake signals report, so two screenshots can show the streaks at two speeds.
 val fakeSpeed: Int = (project.findProperty("fakeSpeed") as String?)?.toIntOrNull() ?: 47
 
+// One APK name for every build, so a file on the car or on Drive always maps back to a commit:
+// za002-launcher-v<versionName>-<abi>-<buildType>-<git sha>.apk
+// Before this, Gradle wrote app-release.apk and whoever uploaded it renamed it by hand, so no two
+// builds carried the same name and none of them said which commit they came from.
+val appVersionName = "0.1"
+val apkAbiTag: String = ((findProperty("abiFilters") as String?) ?: "arm64-v8a").replace(",", "+")
+val gitSha: String = providers.exec { commandLine("git", "rev-parse", "--short=7", "HEAD") }
+    .standardOutput.asText.get().trim().ifEmpty { "nogit" }
+
 android {
     namespace = "com.magicpro97.za002launcher"
     compileSdk = 37
@@ -31,7 +40,7 @@ android {
         minSdk = 29
         targetSdk = 31
         versionCode = 1
-        versionName = "0.1"
+        versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "VIETMAP_APIKEY", "\"$vietmapApiKey\"")
         buildConfigField("String", "GOONG_APIKEY", "\"$goongApiKey\"")
@@ -106,6 +115,15 @@ android {
         // android.jar's Log/Rect stubs throw unless defaulted; the log/mirror tests only touch them
         // for their side-effect-free calls, so zeroes are what they expect.
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+// Stamp the commit into the file name: two builds of different code never share a name, and a file
+// found on the car can be traced back to the exact commit without guessing.
+androidComponents {
+    onVariants { variant ->
+        val apkName = "za002-launcher-v$appVersionName-$apkAbiTag-${variant.buildType}-$gitSha.apk"
+        variant.outputs.forEach { output -> output.outputFileName.set(apkName) }
     }
 }
 
