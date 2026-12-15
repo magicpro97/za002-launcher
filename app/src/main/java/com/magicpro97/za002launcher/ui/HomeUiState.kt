@@ -17,6 +17,7 @@ import com.magicpro97.za002launcher.PaneSlot
 import com.magicpro97.za002launcher.QuickAppsConfig
 import com.magicpro97.za002launcher.QuickLaunchSlot
 import com.magicpro97.za002launcher.UsbCanStatus
+import com.magicpro97.za002launcher.data.NightMode
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.DEFAULT_BUBBLE_X
 import com.magicpro97.za002launcher.data.DEFAULT_BUBBLE_Y
@@ -54,6 +55,7 @@ data class ClockNow(
     val time: String,
     val status: String,
     val month: MonthCard,
+    val hour: Int,
 )
 
 /**
@@ -108,6 +110,7 @@ internal enum class Rail(val label: String) {
  */
 @Immutable
 data class HomeUiState(
+    val nightMode: NightMode = NightMode.AUTO,
     val weather: Weather? = null,
     val tiles: List<AppEntry> = emptyList(),
     val adasActive: Boolean = false,
@@ -164,6 +167,7 @@ data class HomeUiState(
 /** Callbacks grouped into one immutable holder so composables stay readable and skippable. */
 @Immutable
 internal data class HomeActions(
+    val onSetNightMode: (NightMode) -> Unit = {},
     val onRail: (Rail) -> Unit,
     val onTile: (AppEntry, PaneLaunchMode) -> Unit,
     val onSelectPane: (PaneLaunchMode) -> Unit,
@@ -243,7 +247,7 @@ internal fun currentClock(
     val status = "${Home.VI_WEEKDAY[at.dayOfWeek.value - 1]}, ${at.dayOfMonth}/${at.monthValue}"
     val today = at.toLocalDate()
     val month = if (cachedMonth != null && cachedMonth.today == today) cachedMonth else monthCard(today)
-    return ClockNow(time, status, month)
+    return ClockNow(time, status, month, at.hour)
 }
 
 /** Sunday-first grid, like the screenshot's CN..T7 header. */

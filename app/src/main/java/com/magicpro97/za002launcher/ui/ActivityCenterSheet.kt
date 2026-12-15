@@ -136,7 +136,7 @@ internal fun ActivityCenterSheet(
     ) {
         val shape = RoundedCornerShape(24.dp)
         val borderColor = palette.ink.copy(alpha = 0.16f)
-        val cardBg = if (palette.isNight) Color(0xFF212D48) else Color.White
+        val cardBg = if (palette.isNight) palette.panel else palette.appCard
 
         Surface(
             modifier = Modifier
@@ -268,6 +268,7 @@ internal fun FloatingRecordingStopPill(
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalLauncherPalette.current
     val pulse = rememberInfiniteTransition(label = "rec-pill-pulse")
     val dotAlpha by pulse.animateFloat(
         initialValue = 1f,
@@ -280,8 +281,8 @@ internal fun FloatingRecordingStopPill(
         modifier
             .height(48.dp)
             .clip(shape)
-            .background(Color(0xFFCC1F2F), shape)
-            .border(1.5.dp, Color.White.copy(alpha = 0.65f), shape)
+            .background(palette.danger, shape)
+            .border(1.5.dp, palette.onAccent.copy(alpha = 0.65f), shape)
             .clickable(role = Role.Button, onClick = onStop)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -291,11 +292,11 @@ internal fun FloatingRecordingStopPill(
             Modifier
                 .size(11.dp)
                 .alpha(dotAlpha)
-                .background(Color.White, CircleShape),
+                .background(palette.onDanger, CircleShape),
         )
         Text(
             text = stringResource(R.string.ac_rec_stop_pill, elapsedText),
-            color = Color.White,
+            color = palette.onDanger,
             fontSize = 15.sp,
             lineHeight = 20.sp,
             fontWeight = FontWeight.Bold,
@@ -322,17 +323,17 @@ private fun QuickCaptureRow(
                 .weight(1f)
                 .fillMaxHeight()
                 .clip(shotShape)
-                .background(Home.blue, shotShape)
+                .background(palette.actionFill, shotShape)
                 .clickable(enabled = !tools.isBusy, role = Role.Button, onClick = onScreenshot)
                 .alpha(if (tools.isBusy) 0.55f else 1f)
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(Modifier.size(26.dp).drawBehind { screenshotGlyph(Color.White) })
+            Box(Modifier.size(26.dp).drawBehind { screenshotGlyph(palette.onAccent) })
             Text(
                 text = stringResource(R.string.ac_quick_screenshot),
-                color = Color.White,
+                color = palette.onAccent,
                 fontSize = 15.sp,
                 lineHeight = 20.sp,
                 fontWeight = FontWeight.Bold,
@@ -342,7 +343,7 @@ private fun QuickCaptureRow(
         }
 
         val recBg = if (recActive) palette.danger else palette.panel
-        val recFg = if (recActive) Color.White else palette.ink
+        val recFg = if (recActive) palette.onDanger else palette.ink
         val recShape = RoundedCornerShape(16.dp)
         Row(
             Modifier
@@ -358,7 +359,7 @@ private fun QuickCaptureRow(
         ) {
             Box(
                 Modifier.size(26.dp).drawBehind {
-                    recordGlyph(if (recActive) Color.White else palette.danger, recording = recActive)
+                    recordGlyph(if (recActive) palette.onDanger else palette.danger, recording = recActive)
                 },
             )
             Text(
@@ -552,7 +553,7 @@ private fun TpmsCard(
                     onSelect = onSelectUnit,
                 )
                 val scanBtnShape = RoundedCornerShape(12.dp)
-                val scanBg = if (tpms.scanning) palette.amber else Home.blue
+                val scanBg = if (tpms.scanning) palette.amber else palette.actionFill
                 Box(
                     Modifier
                         .height(48.dp)
@@ -578,7 +579,7 @@ private fun TpmsCard(
                             else ->
                                 stringResource(R.string.ac_tpms_scan_bind)
                         },
-                        color = Color.White,
+                        color = if (tpms.scanning && palette.isNight) palette.background else palette.onAccent,
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
                         fontWeight = FontWeight.Bold,
@@ -733,7 +734,7 @@ private fun TpmsUnitToggle(
                 Modifier
                     .fillMaxHeight()
                     .clip(pill)
-                    .background(if (active) palette.accent else Color.Transparent, pill)
+                    .background(if (active) palette.actionFill else Color.Transparent, pill)
                     .clickable(role = Role.RadioButton) { onSelect(unit) }
                     .semantics { this.selected = active }
                     .padding(horizontal = 10.dp),
@@ -741,7 +742,7 @@ private fun TpmsUnitToggle(
             ) {
                 Text(
                     text = unit.label,
-                    color = if (active) Color.White else palette.inkDim,
+                    color = if (active) palette.onAccent else palette.inkDim,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                 )
@@ -929,8 +930,8 @@ private fun NotificationColumn(
                 Modifier
                     .fillMaxWidth()
                     .clip(grantShape)
-                    .background(Home.blue.copy(alpha = 0.16f), grantShape)
-                    .border(1.dp, Home.blue, grantShape)
+                    .background(palette.actionFill.copy(alpha = 0.16f), grantShape)
+                    .border(1.dp, palette.actionFill, grantShape)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -946,14 +947,14 @@ private fun NotificationColumn(
                     Modifier
                         .height(48.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Home.blue, RoundedCornerShape(12.dp))
+                        .background(palette.actionFill, RoundedCornerShape(12.dp))
                         .clickable(role = Role.Button, onClick = onGrantAccess)
                         .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = stringResource(R.string.ac_notif_grant_btn),
-                        color = Color.White,
+                        color = palette.onAccent,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -1244,7 +1245,7 @@ private fun TpmsWheelBindDialog(
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(
-                                    if (validManual) Home.blue else palette.panel,
+                                    if (validManual) palette.actionFill else palette.panel,
                                     RoundedCornerShape(12.dp),
                                 )
                                 .clickable(enabled = validManual, role = Role.Button) { onBind(manualId) }
@@ -1253,7 +1254,7 @@ private fun TpmsWheelBindDialog(
                         ) {
                             Text(
                                 text = stringResource(R.string.action_save),
-                                color = if (validManual) Color.White else palette.inkDim,
+                                color = if (validManual) palette.onAccent else palette.inkDim,
                                 fontWeight = FontWeight.Bold,
                             )
                         }

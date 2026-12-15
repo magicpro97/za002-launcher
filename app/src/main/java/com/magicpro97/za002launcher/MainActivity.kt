@@ -452,8 +452,10 @@ class MainActivity : AppCompatActivity() {
             }
 
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val launcherNight by viewModel.launcherNight.collectAsStateWithLifecycle()
             val actions = remember(viewModel) {
                 HomeActions(
+                    onSetNightMode = viewModel::setNightMode,
                     onRail = ::rail,
                     onTile = ::openTile,
                     onSelectPane = viewModel::selectTargetPane,
@@ -536,7 +538,7 @@ class MainActivity : AppCompatActivity() {
                 )
             }
 
-            Za002Theme(darkTheme = isNight) {
+            Za002Theme(darkTheme = launcherNight) {
                 HomeScreen(
                     state = uiState,
                     telemetryFlow = viewModel.telemetry,

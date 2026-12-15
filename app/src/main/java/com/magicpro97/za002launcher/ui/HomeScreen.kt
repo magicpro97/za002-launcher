@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import android.media.AudioManager
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -95,6 +96,7 @@ import com.magicpro97.za002launcher.detect.FullScreen360OverlayView
 import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.detect.WarnLevel
 import com.magicpro97.za002launcher.inkOn
+import com.magicpro97.za002launcher.launcherPalette
 import com.magicpro97.za002launcher.isQuickSlotActive
 import com.magicpro97.za002launcher.resolveTileLaunchMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -301,7 +303,7 @@ internal fun HomeScreen(
         if (!state.canDrawOverlays && state.fallbackFull360Open) {
             FullScreen360ComposeFallback(
                 angle = state.fallbackFull360Angle,
-                isNight = palette.isNight,
+                isNight = isSystemInDarkTheme(),
                 onSelectAngle = actions.onSelectFull360Angle,
                 onClose = actions.onCloseFull360,
                 onOpenStock360 = actions.onOpenStock360,
@@ -330,6 +332,7 @@ private fun LeftRail(
     onLongPressSlot: (QuickLaunchSlot) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalLauncherPalette.current
     // Owner-specified left rail: Launcher Settings (not app grid) + Voice Assistant + quick car apps.
     val items = remember {
         listOf(Rail.LAUNCHER_SETTINGS, Rail.VOICE, Rail.MAP, Rail.YOUTUBE, Rail.CHROME, Rail.SOUND)
@@ -349,7 +352,7 @@ private fun LeftRail(
                 active = active,
                 customIcon = customEntry?.iconBitmap,
                 customLabel = customEntry?.label,
-                highlightBg = if (active) Home.blue else Color.Transparent,
+                highlightBg = if (active) palette.actionFill else Color.Transparent,
                 modifier = Modifier.at(14, Home.LEFT_RAIL_Y[index] - 32, 68, 64),
                 onClick = { onRail(item) },
                 onLongClick = slot?.let { s -> { onLongPressSlot(s) } },
@@ -377,7 +380,7 @@ private fun RightRail(
         RailButton(
             item = Rail.GRID,
             active = !hasPane,
-            highlightBg = if (!hasPane) Home.blue else Color.Transparent,
+            highlightBg = if (!hasPane) palette.actionFill else Color.Transparent,
             modifier = Modifier.at(14, Home.RIGHT_RAIL_Y[0] - btnHalf, 68, btnH),
             onClick = { onRail(Rail.GRID) },
         )
@@ -385,20 +388,20 @@ private fun RightRail(
             RailButton(
                 item = Rail.SWAP_PANE,
                 active = hasPane,
-                highlightBg = if (hasPane) Home.blue else Color.Transparent,
+                highlightBg = if (hasPane) palette.actionFill else Color.Transparent,
                 modifier = Modifier.fillMaxSize(),
                 onClick = { onRail(Rail.SWAP_PANE) },
             )
             if (activePaneSlot != null) {
                 Text(
                     text = if (activePaneSlot == PaneSlot.LEFT) "L" else "R",
-                    color = Color.White,
+                    color = palette.onAccent,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 4.dp, end = 6.dp)
-                        .background(Color(0xCC0B1221), CircleShape)
+                        .background(palette.thumbnailBackdrop, CircleShape)
                         .padding(horizontal = 4.dp, vertical = 1.dp),
                 )
             }
@@ -427,7 +430,7 @@ private fun RightRail(
             active = radioActive,
             customIcon = customRadioEntry?.iconBitmap,
             customLabel = customRadioEntry?.label,
-            highlightBg = if (radioActive) Home.blue else Color.Transparent,
+            highlightBg = if (radioActive) palette.actionFill else Color.Transparent,
             modifier = Modifier.at(14, Home.RIGHT_RAIL_Y[4] - btnHalf, 68, btnH),
             onClick = { onRail(Rail.RADIO) },
             onLongClick = onLongPressRadio,
@@ -480,7 +483,12 @@ private fun RailButton(
 ) {
     val palette = LocalLauncherPalette.current
     val tint = if (active) {
-        if (highlightBg == Color.Transparent) palette.ink else inkOn(highlightBg)
+        when (highlightBg) {
+            Color.Transparent -> palette.ink
+            palette.actionFill -> palette.onAccent
+            palette.danger -> palette.onDanger
+            else -> inkOn(highlightBg)
+        }
     } else {
         palette.inkDim
     }
@@ -564,7 +572,6 @@ private fun GridPane(
                 PaneTargetSegmentedBar(
                     selected = targetPane,
                     onSelect = onSelectPane,
-                    card = card,
                     ink = cardInk,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -629,12 +636,13 @@ private fun DefaultHomeBanner(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(24.dp)
+    val palette = LocalLauncherPalette.current
     val desc = stringResource(R.string.cd_set_default_home)
     Box(
         modifier
             .height(48.dp)
             .clip(shape)
-            .background(Home.blue, shape)
+            .background(palette.actionFill, shape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = desc }
             .padding(horizontal = 16.dp),
@@ -642,7 +650,7 @@ private fun DefaultHomeBanner(
     ) {
         Text(
             text = stringResource(R.string.banner_set_default_home),
-            color = Color.White,
+            color = palette.onAccent,
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -655,15 +663,14 @@ private fun DefaultHomeBanner(
 private fun PaneTargetSegmentedBar(
     selected: PaneLaunchMode,
     onSelect: (PaneLaunchMode) -> Unit,
-    card: Color,
     ink: Color,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLauncherPalette.current
     val shape = RoundedCornerShape(24.dp)
-    val track = if (card == Color.White) Color(0xFFE6ECF4) else palette.panel.copy(alpha = 0.72f)
-    val activeFill = Home.blue
-    val inactiveInk = ink.copy(alpha = 0.85f)
+    val track = palette.track
+    val activeFill = palette.actionFill
+    val inactiveInk = if (palette.isNight) palette.inkDim else ink.copy(alpha = 0.85f)
     val leftDesc = stringResource(R.string.cd_pane_left)
     val rightDesc = stringResource(R.string.cd_pane_right)
     val fullDesc = stringResource(R.string.cd_pane_fullscreen)
@@ -730,7 +737,7 @@ private fun PaneSegmentItem(
     ) {
         Text(
             text = label,
-            color = if (isSelected) Color.White else inactiveInk,
+            color = if (isSelected) LocalLauncherPalette.current.onAccent else inactiveInk,
             fontSize = 14.sp,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
@@ -913,7 +920,7 @@ private fun StatusStrip(
                 ) {
                     Text(
                         text = "REC",
-                        color = Color.White,
+                        color = palette.onDanger,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -927,7 +934,7 @@ private fun StatusStrip(
                 ) {
                     Text(
                         text = badgeText,
-                        color = Color.White,
+                        color = palette.onDanger,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -957,7 +964,7 @@ private fun Car360Bubble(x: Float, y: Float, onMove: (Float, Float) -> Unit, onT
             }
             .clip(CircleShape)
             .background(palette.panel.copy(alpha = 0.94f), CircleShape)
-            .border(if (dragging) 2.5.dp else 2.dp, Home.blue, CircleShape)
+            .border(if (dragging) 2.5.dp else 2.dp, palette.accent, CircleShape)
             .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
             .pointerInput(density) {
                 detectDragGestures(
@@ -986,7 +993,7 @@ private fun SideCamComposeFallback(
     onDismiss: () -> Unit,
     onExpand360: (CameraViewAngle) -> Unit,
 ) {
-    val palette = LocalLauncherPalette.current
+    val palette = launcherPalette(isSystemInDarkTheme())
     val preview by CameraPreviewBridge.sideCamPreviewFlow.collectAsStateWithLifecycle()
     val detect by DetectionBus.frames.collectAsStateWithLifecycle()
     val xDp = if (side == SideCamOverlay.LEFT) Home.RAIL else (Home.RAIL + Home.GRID + Home.CAR)
@@ -1114,7 +1121,7 @@ private fun FullScreen360ComposeFallback(
 @Composable
 private fun ScreenPreview() {
     val clock = remember {
-        MutableStateFlow(ClockNow("19:10", "Thứ 2, 7/12", monthCard(LocalDate.of(2026, 12, 7))))
+        MutableStateFlow(ClockNow("19:10", "Thứ 2, 7/12", monthCard(LocalDate.of(2026, 12, 7)), 19))
     }
     val telemetry = remember {
         MutableStateFlow(

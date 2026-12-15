@@ -63,35 +63,17 @@ internal object Home {
     const val RIGHT_RAIL_VOL_TOP = 414
     const val RIGHT_RAIL_VOL_H = 200
 
+    // Fixed artwork/overlay colors for the camera paths, independent of launcher chrome.
     val navy = Color(0xFF19233A)
-    val seam = Color(0xFF101D2F)
-
-    val fg = Color(0xFFE6E8EC)
-    val dim = Color(0xFF9AA1AF)
     val green = Color(0xFF23B351)
-
-    /** Telltales and the thermometer on [navy]: 3.9:1, AA for graphics (0xC0282F was 2.7:1). */
     val red = Color(0xFFE04A4F)
     val blue = Color(0xFF2A6D9C)
-    val pill = Color(0xFF3E4759)
-
-    /** Glyph-only tints, on [navy]: snowflake, calendar chevron, humidity drop, battery outline. */
-    val snow = Color(0xFFD6D8DC)
-    val chevron = Color(0xFF8D929D)
-    val humidity = Color(0xFF3C81B0)
-    val battery = Color(0xFFB9BEC6)
-
-    /** The plate under the car, 22sp bold on [navy]. */
-    val plateText = Color(0xFFEDEFF2)
 
     val VI_WEEKDAY = listOf("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")
     val CAL_HEADER = listOf("CN", "T2", "T3", "T4", "T5", "T6", "T7")
 }
 
-/**
- * The launcher's palette for the active theme: the pane surface and the app-list card that sits on
- * it, from one source so the list cannot drift from the rest of the launcher.
- */
+/** Launcher chrome tokens; camera imagery and OEM/road-sign graphics keep their own colors. */
 @Immutable
 internal class LauncherPalette(
     val isNight: Boolean,
@@ -102,90 +84,134 @@ internal class LauncherPalette(
     val green: Color,
     val panel: Color,
     val glyph: Color,
-    val sun: Color,
     val seam: Color,
     val accent: Color,
     val info: Color,
     val amber: Color,
     val danger: Color,
-    val cutout: Color,
+    val actionFill: Color,
+    val onAccent: Color,
+    val track: Color,
+    val calendarHighlight: Color,
+    val thumbnailBackdrop: Color,
 ) {
-    /** Ink for the app card, picked by its luminance instead of guessed per theme. */
-    val onCard: Color = inkOn(appCard)
-
-    /** Ink for a fixed accent fill (the blue climate pill), which both themes keep. */
-    val onAccent: Color = Color.White
+    val onCard = ink
+    val cutout = background
+    val sun = amber
+    val onDanger = if (isNight) background else onAccent
 }
 
-internal fun launcherPalette(night: Boolean): LauncherPalette = if (night) NIGHT else DAY
+internal fun launcherChromePalette(night: Boolean): LauncherPalette = if (night) NIGHT else DAY
+
+// Keep the OEM camera overlays on their existing system-theme colors without routing launcher
+// preferences through their rendering or handoff paths.
+internal data class CameraOverlayColors(val amber: Color, val danger: Color, val green: Color)
+
+private val CAMERA_OVERLAY_NIGHT = CameraOverlayColors(Color(0xFFF59E0B), Home.red, Home.green)
+
+internal fun launcherPalette(night: Boolean): CameraOverlayColors =
+    if (night) CAMERA_OVERLAY_NIGHT else CAMERA_OVERLAY_DAY
 
 private val DAY = LauncherPalette(
     isNight = false,
     background = Color(0xFFEDF1F7),
     appCard = Color.White,
-    ink = inkOn(Color(0xFFEDF1F7)),
+    ink = Color.Black,
     inkDim = Color(0xFF4A5568),
     green = Color(0xFF11702F),
     panel = Color(0xFFD9E1EC),
     glyph = Color(0xFF4A5568),
-    sun = Color(0xFFB45309),
     seam = Color(0xFFCBD5E1),
     accent = Color(0xFF1D4ED8),
     info = Color(0xFF0369A1),
     amber = Color(0xFFB45309),
     danger = Color(0xFFC81E2B),
-    cutout = Color(0xFFEDF1F7),
+    actionFill = Home.blue,
+    onAccent = Color.White,
+    track = Color(0xFFE6ECF4),
+    calendarHighlight = Color(0x332E7BD6),
+    thumbnailBackdrop = Color(0xCC0B1221),
 )
+
+private val CAMERA_OVERLAY_DAY = CameraOverlayColors(DAY.amber, DAY.danger, DAY.green)
+
+private val NIGHT_BACKGROUND = Color(0xFF16181B)
+private val NIGHT_INK = Color(0xFFE8EAED)
+private val NIGHT_DIM = Color(0xFFA9AFB8)
+private val NIGHT_PANEL = Color(0xFF24272B)
+private val NIGHT_YELLOW = Color(0xFFF2C94C)
 
 private val NIGHT = LauncherPalette(
     isNight = true,
-    background = Home.navy,
-    appCard = Home.navy,
-    ink = Home.fg,
-    inkDim = Home.dim,
-    green = Home.green,
-    panel = Home.pill,
-    glyph = Home.snow,
-    sun = Color(0xFFF2C94C),
-    seam = Home.seam,
-    accent = Color(0xFF60A5FA),
-    info = Color(0xFF38BDF8),
-    amber = Color(0xFFF59E0B),
-    danger = Home.red,
-    cutout = Home.navy,
+    background = NIGHT_BACKGROUND,
+    appCard = NIGHT_BACKGROUND,
+    ink = NIGHT_INK,
+    inkDim = NIGHT_DIM,
+    green = NIGHT_INK,
+    panel = NIGHT_PANEL,
+    glyph = NIGHT_DIM,
+    seam = Color(0xFF101216),
+    accent = NIGHT_INK,
+    info = NIGHT_DIM,
+    amber = NIGHT_YELLOW,
+    danger = Color(0xFFFF7478),
+    actionFill = Color(0xFF42464B),
+    onAccent = NIGHT_INK,
+    track = NIGHT_PANEL,
+    calendarHighlight = NIGHT_PANEL,
+    thumbnailBackdrop = NIGHT_BACKGROUND.copy(alpha = 0.8f),
 )
 
-/** CompositionLocal exposing the active [LauncherPalette] to all composables (Compose theming guide). */
 internal val LocalLauncherPalette = staticCompositionLocalOf { NIGHT }
 
-/**
- * App-wide theme wrapper combining Material 3 [MaterialTheme] (so dialogs, text fields and buttons
- * match light/dark surfaces automatically) with [LocalLauncherPalette].
- */
 @Composable
-internal fun Za002Theme(
-    darkTheme: Boolean,
-    content: @Composable () -> Unit,
-) {
-    val palette = launcherPalette(darkTheme)
+internal fun Za002Theme(darkTheme: Boolean, content: @Composable () -> Unit) {
+    val palette = launcherChromePalette(darkTheme)
     val colorScheme = if (darkTheme) {
         darkColorScheme(
-            primary = palette.green,
-            onPrimary = Color.White,
+            primary = palette.ink,
+            onPrimary = palette.background,
+            primaryContainer = palette.actionFill,
+            onPrimaryContainer = palette.onAccent,
+            inversePrimary = palette.background,
+            secondary = palette.inkDim,
+            onSecondary = palette.background,
+            secondaryContainer = palette.actionFill,
+            onSecondaryContainer = palette.onAccent,
+            tertiary = palette.inkDim,
+            onTertiary = palette.background,
+            tertiaryContainer = palette.actionFill,
+            onTertiaryContainer = palette.onAccent,
+            error = palette.danger,
+            onError = palette.onDanger,
+            errorContainer = palette.panel,
+            onErrorContainer = palette.danger,
             background = palette.background,
             onBackground = palette.ink,
-            surface = Color(0xFF1F2B45),
+            surface = palette.appCard,
             onSurface = palette.ink,
             surfaceVariant = palette.panel,
             onSurfaceVariant = palette.inkDim,
+            inverseSurface = palette.inkDim,
+            inverseOnSurface = palette.background,
+            outline = palette.inkDim,
+            outlineVariant = palette.actionFill,
+            surfaceTint = palette.background,
+            surfaceBright = palette.panel,
+            surfaceDim = palette.background,
+            surfaceContainerLowest = palette.background,
+            surfaceContainerLow = palette.background,
+            surfaceContainer = palette.panel,
+            surfaceContainerHigh = palette.panel,
+            surfaceContainerHighest = palette.actionFill,
         )
     } else {
         lightColorScheme(
             primary = palette.green,
-            onPrimary = Color.White,
+            onPrimary = palette.onAccent,
             background = palette.background,
             onBackground = palette.ink,
-            surface = Color.White,
+            surface = palette.appCard,
             onSurface = palette.ink,
             surfaceVariant = palette.panel,
             onSurfaceVariant = palette.inkDim,

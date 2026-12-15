@@ -67,6 +67,7 @@ import com.magicpro97.za002launcher.LocalLauncherPalette
 import com.magicpro97.za002launcher.PaneLaunchMode
 import com.magicpro97.za002launcher.QuickLaunchSlot
 import com.magicpro97.za002launcher.R
+import com.magicpro97.za002launcher.data.NightMode
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.exportCameraCalibration
 import com.magicpro97.za002launcher.data.importCameraCalibration
@@ -163,6 +164,24 @@ internal fun LauncherSettingsDialog(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         SettingsSection(stringResource(R.string.settings_section_home), cardBg, palette.ink) {
+                            Text(stringResource(R.string.settings_night_mode), color = palette.ink)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                NightMode.entries.forEach { mode ->
+                                    val label = stringResource(when (mode) {
+                                        NightMode.AUTO -> R.string.settings_night_auto
+                                        NightMode.DAY -> R.string.settings_night_day
+                                        NightMode.NIGHT -> R.string.settings_night_night
+                                    })
+                                    QuadChoiceButton(
+                                        label = label,
+                                        description = label,
+                                        selected = state.nightMode == mode,
+                                        enabled = true,
+                                        onClick = { actions.onSetNightMode(mode) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -195,8 +214,8 @@ internal fun LauncherSettingsDialog(
                                 if (!state.isDefaultHome) {
                                     ActionPill(
                                         label = stringResource(R.string.settings_set_home_btn),
-                                        bg = Home.blue,
-                                        fg = Color.White,
+                                        bg = palette.actionFill,
+                                        fg = palette.onAccent,
                                         onClick = actions.onRequestDefaultHome,
                                     )
                                 }
@@ -244,7 +263,7 @@ internal fun LauncherSettingsDialog(
                                     ActionPill(
                                         label = stringResource(R.string.settings_close_pane),
                                         bg = palette.danger,
-                                        fg = Color.White,
+                                        fg = palette.onDanger,
                                         onClick = {
                                             onDismiss()
                                             actions.onClosePane()
@@ -560,8 +579,8 @@ internal fun LauncherSettingsDialog(
                             if (state.mediaNow.needsGrant) {
                                 ActionPill(
                                     label = stringResource(R.string.media_grant_prompt),
-                                    bg = Home.blue,
-                                    fg = Color.White,
+                                    bg = palette.actionFill,
+                                    fg = palette.onAccent,
                                     onClick = {
                                         onDismiss()
                                         actions.onGrantMedia()
@@ -593,8 +612,8 @@ internal fun LauncherSettingsDialog(
                                 )
                                 ActionPill(
                                     label = stringResource(R.string.settings_edit_plate),
-                                    bg = Home.blue,
-                                    fg = Color.White,
+                                    bg = palette.actionFill,
+                                    fg = palette.onAccent,
                                     onClick = {
                                         onDismiss()
                                         onEditPlate()
@@ -757,8 +776,8 @@ internal fun LauncherSettingsDialog(
                             }
                             ActionPill(
                                 label = stringResource(R.string.settings_can_reconnect),
-                                bg = Home.blue,
-                                fg = Color.White,
+                                bg = palette.actionFill,
+                                fg = palette.onAccent,
                                 onClick = actions.onReconnectUsbCan,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -1035,8 +1054,8 @@ private fun QuadChoiceButton(
         modifier
             .height(48.dp)
             .clip(shape)
-            .background(if (selected) Home.blue else palette.background.copy(alpha = 0.6f), shape)
-            .border(1.dp, if (selected) Home.blue else palette.ink.copy(alpha = 0.16f), shape)
+            .background(if (selected) palette.actionFill else palette.background.copy(alpha = 0.6f), shape)
+            .border(1.dp, if (selected) palette.actionFill else palette.ink.copy(alpha = 0.16f), shape)
             .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .semantics {
                 contentDescription = description
@@ -1047,7 +1066,7 @@ private fun QuadChoiceButton(
     ) {
         Text(
             text = label,
-            color = if (selected) Color.White else palette.ink,
+            color = if (selected) palette.onAccent else palette.ink,
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -1069,14 +1088,14 @@ private fun PaneChoiceButton(
         modifier
             .height(48.dp)
             .clip(shape)
-            .background(if (selected) Home.blue else palette.background.copy(alpha = 0.6f), shape)
-            .border(1.dp, if (selected) Home.blue else palette.ink.copy(alpha = 0.16f), shape)
+            .background(if (selected) palette.actionFill else palette.background.copy(alpha = 0.6f), shape)
+            .border(1.dp, if (selected) palette.actionFill else palette.ink.copy(alpha = 0.16f), shape)
             .clickable(role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
-            color = if (selected) Color.White else palette.ink,
+            color = if (selected) palette.onAccent else palette.ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
         )
@@ -1191,14 +1210,14 @@ private fun QuickSlotConfigRow(
             Modifier
                 .height(48.dp)
                 .clip(modeShape)
-                .background(Home.blue, modeShape)
+                .background(palette.actionFill, modeShape)
                 .clickable(role = Role.Button, onClick = onPickApp)
                 .padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = stringResource(R.string.settings_quick_change_app),
-                color = Color.White,
+                color = palette.onAccent,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -1269,8 +1288,8 @@ internal fun QuickAppPickerDialog(
                         .fillMaxWidth()
                         .height(56.dp)
                         .clip(defShape)
-                        .background(if (defSelected) Home.blue else palette.panel, defShape)
-                        .border(1.dp, if (defSelected) Home.blue else borderColor, defShape)
+                        .background(if (defSelected) palette.actionFill else palette.panel, defShape)
+                        .border(1.dp, if (defSelected) palette.actionFill else borderColor, defShape)
                         .clickable(role = Role.RadioButton) { onSelectPackage(null) }
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1278,7 +1297,7 @@ internal fun QuickAppPickerDialog(
                 ) {
                     Text(
                         text = "${stringResource(R.string.quick_picker_system_default)} (${defaultAppNameForQuickSlot(slot)})",
-                        color = if (defSelected) Color.White else palette.ink,
+                        color = if (defSelected) palette.onAccent else palette.ink,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -1304,8 +1323,8 @@ internal fun QuickAppPickerDialog(
                                 .fillMaxWidth()
                                 .height(64.dp)
                                 .clip(tileShape)
-                                .background(if (isChosen) Home.blue else palette.panel.copy(alpha = 0.8f), tileShape)
-                                .border(1.dp, if (isChosen) Home.blue else borderColor, tileShape)
+                                .background(if (isChosen) palette.actionFill else palette.panel.copy(alpha = 0.8f), tileShape)
+                                .border(1.dp, if (isChosen) palette.actionFill else borderColor, tileShape)
                                 .clickable(role = Role.RadioButton) { onSelectPackage(entry.packageName) }
                                 .padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1325,7 +1344,7 @@ internal fun QuickAppPickerDialog(
                             }
                             Text(
                                 text = entry.label,
-                                color = if (isChosen) Color.White else palette.ink,
+                                color = if (isChosen) palette.onAccent else palette.ink,
                                 fontSize = 14.sp,
                                 fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 2,

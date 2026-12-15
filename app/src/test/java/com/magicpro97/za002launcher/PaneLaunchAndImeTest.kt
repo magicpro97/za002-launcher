@@ -240,7 +240,7 @@ class PaneLaunchAndImeTest {
 
         // Expand button uses palette.green and Close uses palette.danger in both DAY and NIGHT themes; verify WCAG AA.
         for (night in listOf(false, true)) {
-            val palette = launcherPalette(night)
+            val palette = launcherChromePalette(night)
             val greenRatio = inkOn(palette.green).contrastOn(palette.green)
             assertTrue("expand green contrast (night=$night): ${"%.2f".format(greenRatio)}:1 < 4.5:1", greenRatio >= 4.5)
             val dangerRatio = inkOn(palette.danger).contrastOn(palette.danger)

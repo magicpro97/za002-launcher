@@ -10,6 +10,7 @@ import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.SharedPreferencesMigration
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -67,6 +68,7 @@ import java.util.UUID
 /** Persisted user preferences for widgets, car pane, ADAS, and remembered floating apps. */
 @Immutable
 data class CarPreferences(
+    val nightMode: NightMode = NightMode.AUTO,
     val showMedia: Boolean = true,
     val showCalendar: Boolean = true,
     val carModelId: String = CAR_MODELS.first().id,
@@ -159,6 +161,8 @@ internal fun shouldAttemptPaneRestore(
 interface CarPrefsRepository {
     val preferences: Flow<CarPreferences>
 
+    suspend fun setNightMode(mode: NightMode)
+
     suspend fun getPaneApp(): String?
     suspend fun setPaneApp(flattenedComponent: String?)
     suspend fun getPersistedPane(): PersistedPaneState
@@ -205,6 +209,7 @@ interface CarPrefsRepository {
 }
 
 private const val PREFS_LOG = "Za002Prefs"
+private val KEY_NIGHT_MODE = stringPreferencesKey("night_mode")
 
 private val KEY_ADAS_ENABLED_SHARED = booleanPreferencesKey("capture_enabled")
 private val KEY_ADAS_CAMERA_FEED_MODE_SHARED = stringPreferencesKey("adas_camera_feed_mode")
@@ -258,13 +263,19 @@ private val cameraBooleanPrefs by lazy { listOf(KEY_ADAS_SURROUND_ENABLED_SHARED
 private const val MAX_CALIBRATION_CHARS = 4096
 
 internal suspend fun Context.exportCameraCalibration(uri: Uri) = withContext(Dispatchers.IO) {
-    val prefs = launcherDataStore.data.first()
-    val json = JSONObject()
-    for (key in cameraStringPrefs.keys + cameraIntPrefs.keys + cameraBooleanPrefs) {
-        json.put(key.name, prefs[key] ?: JSONObject.NULL)
-    }
+    val json = exportLauncherConfig(launcherDataStore.data.first())
     val output = contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Cannot open $uri")
     output.bufferedWriter().use { it.write(json.toString(2)) }
+}
+
+internal fun readNightMode(prefs: Preferences): NightMode =
+    parseNightMode(prefs[KEY_NIGHT_MODE]) ?: NightMode.AUTO
+
+internal fun exportLauncherConfig(prefs: Preferences): JSONObject = JSONObject().apply {
+    for (key in cameraStringPrefs.keys + cameraIntPrefs.keys + cameraBooleanPrefs) {
+        put(key.name, prefs[key] ?: JSONObject.NULL)
+    }
+    put(KEY_NIGHT_MODE.name, readNightMode(prefs).name)
 }
 
 internal suspend fun Context.importCameraCalibration(uri: Uri): Int = withContext(Dispatchers.IO) {
@@ -281,22 +292,32 @@ internal suspend fun Context.importCameraCalibration(uri: Uri): Int = withContex
         JSONObject(String(text, 0, size))
     }
     var restored = 0
-    launcherDataStore.edit { prefs ->
-        fun <T> restore(key: Preferences.Key<T>, validate: (Any) -> T?) {
-            val raw = json.opt(key.name) ?: return
-            if (raw === JSONObject.NULL) {
-                prefs.remove(key)
-            } else {
-                prefs[key] = validate(raw) ?: return
-            }
-            restored++
-        }
-        cameraStringPrefs.forEach { (key, valid) -> restore(key) { (it as? String)?.takeIf(valid) } }
-        cameraIntPrefs.forEach { (key, valid) -> restore(key) { (it as? Int)?.takeIf { value -> value in valid } } }
-        for (key in cameraBooleanPrefs) restore(key) { it as? Boolean }
-    }
-    Log.i(PREFS_LOG, "Camera calibration imported: $restored settings from $uri")
+    launcherDataStore.edit { restored = applyLauncherConfig(it, json) }
+    Log.i(PREFS_LOG, "Launcher configuration imported: $restored settings")
     restored
+}
+
+internal fun applyLauncherConfig(prefs: MutablePreferences, json: JSONObject): Int {
+    val mode = if (json.has(KEY_NIGHT_MODE.name)) {
+        requireNotNull(parseNightMode(json.opt(KEY_NIGHT_MODE.name))) { "Invalid night_mode" }
+    } else {
+        NightMode.AUTO
+    }
+    prefs[KEY_NIGHT_MODE] = mode.name
+    var restored = 1
+    fun <T> restore(key: Preferences.Key<T>, validate: (Any) -> T?) {
+        val raw = json.opt(key.name) ?: return
+        if (raw === JSONObject.NULL) {
+            prefs.remove(key)
+        } else {
+            prefs[key] = validate(raw) ?: return
+        }
+        restored++
+    }
+    cameraStringPrefs.forEach { (key, valid) -> restore(key) { (it as? String)?.takeIf(valid) } }
+    cameraIntPrefs.forEach { (key, valid) -> restore(key) { (it as? Int)?.takeIf { value -> value in valid } } }
+    for (key in cameraBooleanPrefs) restore(key) { it as? Boolean }
+    return restored
 }
 
 private val Context.launcherDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -386,6 +407,7 @@ internal class DefaultCarPrefsRepository(
             val rawLeftApp = p[KEY_LEFT_PANE_APP]
             val rawRightApp = p[KEY_RIGHT_PANE_APP]
             CarPreferences(
+                nightMode = readNightMode(p),
                 showMedia = p[KEY_SHOW_MEDIA] ?: true,
                 showCalendar = p[KEY_SHOW_CALENDAR] ?: true,
                 carModelId = resolveModelId(p[KEY_MODEL], imports),
@@ -587,6 +609,10 @@ internal class DefaultCarPrefsRepository(
                 p[KEY_MODEL] = resolveModelId(id, imports)
             }
         }
+    }
+
+    override suspend fun setNightMode(mode: NightMode) {
+        dataStore.edit { it[KEY_NIGHT_MODE] = mode.name }
     }
 
     override suspend fun setCarColor(id: String) {

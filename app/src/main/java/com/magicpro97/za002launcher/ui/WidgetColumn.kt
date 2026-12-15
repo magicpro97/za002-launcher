@@ -237,9 +237,9 @@ private fun HeaderWidgetTogglePill(
 ) {
     val palette = LocalLauncherPalette.current
     val shape = RoundedCornerShape(24.dp)
-    val bg = if (checked) Home.blue else palette.panel.copy(alpha = 0.78f)
-    val border = if (checked) Home.blue else palette.ink.copy(alpha = 0.16f)
-    val ink = if (checked) inkOn(Home.blue) else palette.inkDim
+    val bg = if (checked) palette.actionFill else palette.panel.copy(alpha = 0.78f)
+    val border = if (checked) palette.actionFill else palette.ink.copy(alpha = 0.16f)
+    val ink = if (checked) palette.onAccent else palette.inkDim
     Box(
         Modifier
             .height(48.dp)
@@ -356,7 +356,7 @@ private fun ClockCard(
         )
 
         Metric(14, palette.danger, weather?.temp) { thermoGlyph(it) }
-        Metric(58, Home.humidity, weather?.humidity) { dropGlyph(it) }
+        Metric(58, palette.info, weather?.humidity) { dropGlyph(it) }
         Metric(102, palette.inkDim, weather?.wind) { windGlyph(it) }
     }
 }
@@ -559,7 +559,7 @@ private fun CalendarCard(
             Box(
                 Modifier
                     .at(boxX, boxY, metrics.boxSize, metrics.boxSize)
-                    .background(Color(0x332E7BD6), RoundedCornerShape(8.dp))
+                    .background(palette.calendarHighlight, RoundedCornerShape(8.dp))
                     .border(1.5.dp, palette.accent.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
             )
         }

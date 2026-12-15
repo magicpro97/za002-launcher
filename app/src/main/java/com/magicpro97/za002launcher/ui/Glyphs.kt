@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.magicpro97.za002launcher.Home
+import com.magicpro97.za002launcher.launcherChromePalette
 
 /** Names a pane for `uiautomator dump`, so the measured bounds can be checked against the spec. */
 internal fun Modifier.pane(name: String): Modifier = semantics { contentDescription = "pane:$name" }
@@ -541,35 +542,19 @@ internal fun DrawScope.trunkOpenGlyph(color: Color, cutoutColor: Color = Home.na
 
 /**
  * VinFast VF3 7-step climate temperature dial (`b9` in `TMAS_T500_VF3_ODO_v1_5.apk`):
- * 1..3 = Cool Lv3..Lv1 (ice blue), 4 = Normal (neutral), 5..7 = Hot Lv1..Lv3 (warm red/amber).
+ * 1..3 = Cool Lv3..Lv1, 4 = Normal, 5..7 = Hot Lv1..Lv3.
  */
 internal fun DrawScope.climateTempLevelGlyph(
     level: Int?,
     fallbackColor: Color,
     isNight: Boolean = true,
 ) {
-    val tint = if (isNight) {
-        when (level) {
-            1 -> Color(0xFF38BDF8)
-            2 -> Color(0xFF60A5FA)
-            3 -> Color(0xFF93C5FD)
-            4 -> fallbackColor
-            5 -> Color(0xFFFBBF24)
-            6 -> Color(0xFFFB923C)
-            7 -> Home.red
-            else -> fallbackColor
-        }
-    } else {
-        when (level) {
-            1 -> Color(0xFF0369A1)
-            2 -> Color(0xFF1D4ED8)
-            3 -> Color(0xFF2563EB)
-            4 -> fallbackColor
-            5 -> Color(0xFFB45309)
-            6 -> Color(0xFFC2410C)
-            7 -> Color(0xFFC81E2B)
-            else -> fallbackColor
-        }
+    val palette = launcherChromePalette(isNight)
+    val tint = when (level) {
+        1, 2, 3 -> palette.info
+        5, 6 -> if (isNight) palette.ink else palette.amber
+        7 -> if (isNight) palette.ink else palette.danger
+        else -> fallbackColor
     }
     val cx = size.width * 0.5f
     val cy = size.height * 0.42f

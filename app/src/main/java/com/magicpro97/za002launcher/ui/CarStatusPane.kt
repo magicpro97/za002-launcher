@@ -378,7 +378,7 @@ private fun ClusterTelemetryHeader(
             )
         }
         val fanActive = telemetry.climate.fanLevel != null
-        val fanPillBg = if (fanActive) Home.blue else palette.panel.copy(alpha = 0.65f)
+        val fanPillBg = if (fanActive) palette.actionFill else palette.panel.copy(alpha = 0.65f)
         val fanPillInk = if (fanActive) palette.onAccent else palette.inkDim
         Box(Modifier.at(326, 14, 76, 42).background(fanPillBg, RoundedCornerShape(21.dp))) {
             Row(
@@ -617,9 +617,9 @@ private fun CarActionButton(
 ) {
     val palette = LocalLauncherPalette.current
     val shape = RoundedCornerShape(14.dp)
-    val bg = if (on) Home.blue else palette.panel.copy(alpha = 0.72f)
-    val fg = if (on) inkOn(Home.blue) else palette.ink
-    val border = if (on) Home.blue else palette.ink.copy(alpha = 0.16f)
+    val bg = if (on) palette.actionFill else palette.panel.copy(alpha = 0.72f)
+    val fg = if (on) palette.onAccent else palette.ink
+    val border = if (on) palette.accent else palette.ink.copy(alpha = 0.16f)
     Box(
         modifier
             .height(48.dp)
@@ -2349,14 +2349,10 @@ private fun AdasEmergencyBanner(
     alert: AdasEmergencyAlert,
     modifier: Modifier = Modifier,
 ) {
-    val bg = when (alert.kind) {
-        AdasAlertKind.COLLISION,
-        AdasAlertKind.BLIND_SPOT_LEFT,
-        AdasAlertKind.BLIND_SPOT_RIGHT,
-        AdasAlertKind.REAR_WARNING,
-        AdasAlertKind.OVERSPEED -> Color(0xE6D32F2F)
-        AdasAlertKind.BLIND_SPOT -> Color(0xE6E65100)
-        AdasAlertKind.LANE_DEPARTURE -> Color(0xE6D97706)
+    val palette = LocalLauncherPalette.current
+    val border = when (alert.kind) {
+        AdasAlertKind.BLIND_SPOT, AdasAlertKind.LANE_DEPARTURE -> palette.amber
+        else -> palette.danger
     }
     val text = when (alert.kind) {
         AdasAlertKind.COLLISION -> stringResource(R.string.adas_alert_collision, alert.distanceM ?: 0)
@@ -2370,14 +2366,14 @@ private fun AdasEmergencyBanner(
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier
-            .background(bg, shape)
-            .border(1.5.dp, Color.White.copy(alpha = 0.85f), shape)
+            .background(palette.panel, shape)
+            .border(1.5.dp, border, shape)
             .padding(horizontal = 16.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            color = Color.White,
+            color = palette.ink,
             fontSize = 16.sp,
             fontWeight = FontWeight.ExtraBold,
             maxLines = 1,

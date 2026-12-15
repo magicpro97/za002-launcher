@@ -42,6 +42,8 @@ import com.magicpro97.za002launcher.activitycenter.WheelPosition
 import com.magicpro97.za002launcher.carColor
 import com.magicpro97.za002launcher.carDrawable
 import com.magicpro97.za002launcher.carModel
+import com.magicpro97.za002launcher.data.NightMode
+import com.magicpro97.za002launcher.data.isNightAt
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.AppGridRepository
 import com.magicpro97.za002launcher.data.CarPreferences
@@ -177,6 +179,14 @@ class HomeViewModel @Inject constructor(
             initialValue = CarPreferences(),
         )
 
+    val launcherNight: StateFlow<Boolean> = combine(prefsFlow, clock) { prefs, now ->
+        prefs.nightMode.isNightAt(now.hour)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, NightMode.AUTO.isNightAt(clock.value.hour))
+
+    fun setNightMode(mode: NightMode) {
+        viewModelScope.launch { carPrefs.setNightMode(mode) }
+    }
+
     /** Authoritative persisted ADAS toggle from DataStore, observed by MainActivity for auto-resume. */
     val adasEnabled: StateFlow<Boolean> = prefsFlow
         .map { it.adasEnabled }
@@ -279,6 +289,7 @@ class HomeViewModel @Inject constructor(
         val baseModel = carModel(prefs.carModelId)
         val paint = carColor(prefs.carColorId)
         HomeUiState(
+            nightMode = prefs.nightMode,
             weather = loc.weather,
             tiles = loc.tiles,
             adasActive = chrome.adasActive,

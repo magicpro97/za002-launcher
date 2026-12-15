@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Launcher night mode:** Tự động follows device time (18:00–06:00), with Sáng and Tối
+  overrides that apply immediately. DataStore keeps the selection on update; configuration JSON
+  includes `night_mode`, and older exports without it load as Tự động. See [night-mode evidence](docs/night-mode/).
+
 - **`air-scan` measures every climate channel on the car, and the SystemUI bar is ruled out as the
   source of the number the owner sees.** `SystemUI` has one climate input - the `IAirCallBack` that
   posts message 1005 into `updateAir` (`StatusBar.java:1186-1197`, `:2209-2218`) - and both of its
