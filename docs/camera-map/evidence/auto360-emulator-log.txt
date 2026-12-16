@@ -1,0 +1,4 @@
+2026-12-16T03:55:41.399586Z tag=carprobe cam auto-360 angle=ALL_4 gear=D hazard=true
+2026-12-16T03:55:43.686716Z tag=carprobe cam auto-360 close gear=D
+2026-12-16T03:55:44.912296Z tag=carprobe cam auto-360 angle=REAR gear=R hazard=false
+2026-12-16T03:55:50.373002Z tag=carprobe cam auto-360 close gear=D
