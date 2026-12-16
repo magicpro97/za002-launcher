@@ -44,15 +44,15 @@ class RoiTest {
         val rear = nearRoi(1000, 500, SurroundSide.REAR)
         assertEquals(60, rear.x)
         assertEquals(880, rear.w)
-        assertEquals(60, rear.y)
-        assertEquals(360, rear.h)
+        assertEquals(0, rear.y)         // Top-open Y0 = 0.00 so close vehicles are never roof-clipped
+        assertEquals(420, rear.h)       // Keeps Y1 = 0.84 bumper trim
 
         for (side in listOf(SurroundSide.LEFT, SurroundSide.RIGHT)) {
             val sideRoi = nearRoi(1000, 500, side)
             assertEquals("$side X start", 60, sideRoi.x)
             assertEquals("$side width", 880, sideRoi.w)
-            assertEquals("$side Y start", 50, sideRoi.y)
-            assertEquals("$side height", 350, sideRoi.h)
+            assertEquals("$side Y start", 0, sideRoi.y)  // Top-open Y0 = 0.00 for blind-spot recall
+            assertEquals("$side height", 400, sideRoi.h) // Keeps Y1 = 0.80 VF3 blue door trim
         }
     }
 

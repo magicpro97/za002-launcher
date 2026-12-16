@@ -101,4 +101,26 @@ class WarningFilterTest {
         val carBox = w(120f, 50f, 184f, 86f)  // 64×36 = 2304 px = 5% of 46080
         assertTrue(carBox.isValidBox(320f, 144f))
     }
+
+    @Test
+    fun rearSidewalkCurbOversizedLowerCornerBoxIsRejectedWhileRealRearCarsPass() {
+        val fw = 640f
+        val fh = 360f
+        // Giant red-brick sidewalk/curb FP in lower-left corner of REAR (x=0.06..0.48, y=0.22..0.78 -> area ~23.5%, cx=0.27).
+        val leftCurbFp = w(fw * 0.06f, fh * 0.22f, fw * 0.48f, fh * 0.78f)
+        assertFalse("REAR lower-left sidewalk FP must be rejected", leftCurbFp.isValidBox(fw, fh, SurroundSide.REAR))
+        // Symmetric lower-right curb FP also rejected on REAR.
+        val rightCurbFp = w(fw * 0.52f, fh * 0.24f, fw * 0.94f, fh * 0.78f)
+        assertFalse("REAR lower-right sidewalk FP must be rejected", rightCurbFp.isValidBox(fw, fh, SurroundSide.REAR))
+        // FRONT is unaffected by the REAR curb guard (zero FRONT regression).
+        assertTrue("FRONT must stay unaffected", leftCurbFp.isValidBox(fw, fh, SurroundSide.FRONT))
+
+        // Real close car centered directly behind in REAR (e.g. 07-50-30 yellow VinFast, cx=0.50, area ~16%, bottom=0.74) MUST pass!
+        val realCloseCenterCar = w(fw * 0.30f, fh * 0.34f, fw * 0.70f, fh * 0.74f)
+        assertTrue("Real centered close car in REAR must pass", realCloseCenterCar.isValidBox(fw, fh, SurroundSide.REAR))
+
+        // Real passing black SUV at right corner of REAR (17-08-05_004/005, x=0.75..0.98, y=0.30..0.60, area ~7%) MUST pass!
+        val realCornerSuv = w(fw * 0.75f, fh * 0.30f, fw * 0.98f, fh * 0.60f)
+        assertTrue("Real corner passing SUV in REAR must pass", realCornerSuv.isValidBox(fw, fh, SurroundSide.REAR))
+    }
 }

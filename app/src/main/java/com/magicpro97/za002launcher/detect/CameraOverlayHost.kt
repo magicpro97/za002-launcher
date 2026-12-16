@@ -22,6 +22,7 @@ import android.view.WindowManager
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.withClip
 import androidx.core.graphics.withSave
+import com.magicpro97.za002launcher.CarColor
 import com.magicpro97.za002launcher.Home
 import com.magicpro97.za002launcher.launcherPalette
 import com.magicpro97.za002launcher.paneSlotBounds
@@ -220,6 +221,7 @@ internal class CameraOverlayHost(
 
         view.updateCalibration(uiState.value.quadTileCalibrations, uiState.value.quadTileInsets)
         view.updateCameraMap(CameraPreviewBridge.quadConfig.cameraMap)
+        view.updateCarColor(uiState.value.carColor)
         full360View = view
         full360CollectorJob?.cancel()
         full360CollectorJob = scope.launch {
@@ -227,6 +229,7 @@ internal class CameraOverlayHost(
                 uiState.collect {
                     view.updateCalibration(it.quadTileCalibrations, it.quadTileInsets)
                     view.updateCameraMap(it.cameraMap)
+                    view.updateCarColor(it.carColor)
                 }
             }
             launch {
@@ -416,7 +419,9 @@ private class SideCamOverlayView(
         val vidH = (h - vidTop).coerceAtLeast(1f)
         val bmp = previewFrame?.bitmapFor(side)
         if (bmp != null) {
-            val tx = centerCropTransform(bmp.width.toFloat(), bmp.height.toFloat(), w, vidH)
+            val sideAngle = side.toCameraViewAngleOrNull() ?: CameraViewAngle.LEFT
+            val (focusU, focusV) = defaultQuadSourceFocus(sideAngle, bmp.width.toFloat(), bmp.height.toFloat())
+            val tx = focusedCropTransform(bmp.width.toFloat(), bmp.height.toFloat(), w, vidH, focusU, focusV)
             srcRect.set(0, 0, bmp.width, bmp.height)
             dstRect.set(
                 tx.offsetX,
@@ -605,6 +610,15 @@ internal class FullScreen360OverlayView(
     private val dstRect = RectF()
     private val tmpRect = RectF()
     private val guidePath = Path()
+    private val regionPath = Path()
+    private val quadRenderer = QuadTwoPieceRenderer()
+    private val vf3Paints = Vf3CarPaintSet()
+    private var carColor: CarColor = CarColor.YELLOW
+    private var quadOriginX = 0f
+    private var quadOriginY = 0f
+    private var quadWidth = 0f
+    private var quadHeight = 0f
+    private var quadLayout: QuadTwoPieceLayout? = null
 
     // Cached touch hit-rects updated on each layout/draw
     private val closeRect = RectF()
@@ -629,7 +643,6 @@ internal class FullScreen360OverlayView(
     private var values = ""
     // ponytail: null = no active cross-tile drag; non-null = tile under finger during drag-to-swap
     private var swapTarget: CameraViewAngle? = null
-    private val tileRects = Array(4) { RectF() } // [FRONT, REAR, LEFT, RIGHT]
     private val tabAngles = arrayOf(
         CameraViewAngle.FRONT,
         CameraViewAngle.REAR,
@@ -674,6 +687,12 @@ internal class FullScreen360OverlayView(
         invalidate()
     }
 
+    fun updateCarColor(color: CarColor) {
+        if (carColor == color) return
+        carColor = color
+        invalidate()
+    }
+
     fun updateCalibration(calibrations: Map<CameraViewAngle, QuadTileCalibration>, insets: Map<CameraQuadrant, QuadTileInset>) {
         if (this.calibrations == calibrations && this.insets == insets) return
         // Keep a just-released value visible until the matching preference update arrives.
@@ -708,9 +727,15 @@ internal class FullScreen360OverlayView(
 
     fun clearBuffers() {
         clearGesture()
+        quadRenderer.release()
         quadPreview = null
         mainPreview = null
         latestDetect = null
+    }
+
+    override fun onDetachedFromWindow() {
+        quadRenderer.release()
+        super.onDetachedFromWindow()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -931,94 +956,126 @@ internal class FullScreen360OverlayView(
     }
 
     private fun drawQuad(canvas: Canvas, x: Float, y: Float, w: Float, h: Float) {
+        quadOriginX = x
+        quadOriginY = y
+        quadWidth = w
+        quadHeight = h
+
         val edited = if (pending.isEmpty()) calibrations else calibrations + pending
         val selected = effectiveCalibrationAngle()
         val swap = swapTarget
         val current = draft
-        val layout = calibratedQuadLayout(
-            w,
-            h,
-            if (current != null && selectedTile != null) edited + (selectedTile!! to current) else edited,
-        )
+        val activeCalibrations = if (current != null && selectedTile != null) {
+            edited + (selectedTile!! to current)
+        } else {
+            edited
+        }
         val qp = quadPreview
         val activeMap = qp?.sourceConfig?.cameraMap ?: cameraMap
         val showFullReadout = activeAngle == CameraViewAngle.ALL_4
-        for (index in quadPaintOrder) {
-            val (angle, r, warp) = layout[index]
-            if (angle == null) {
-                tmpRect.set(x + r.left, y + r.top, x + r.right, y + r.bottom)
-                fillPaint.color = panelArgb
-                canvas.drawRect(tmpRect, fillPaint)
-                centerTextPaint.color = inkArgb
-                centerTextPaint.textSize = 20f * density
-                canvas.drawText("VF3", tmpRect.centerX(), tmpRect.centerY() + 7f * density, centerTextPaint)
-                continue
-            }
-            val cell = tileRects[tabAngles.indexOf(angle)]
-            cell.set(x + r.left, y + r.top, x + r.right, y + r.bottom)
-            val bitmap = when (angle) {
-                CameraViewAngle.FRONT -> qp?.front
-                CameraViewAngle.REAR -> qp?.rear
-                CameraViewAngle.LEFT -> qp?.left
-                CameraViewAngle.RIGHT -> qp?.right
-                CameraViewAngle.ALL_4 -> null
-            }
-            val inset = insets[CameraQuadrant.fromIndex(activeMap.quadrantOf(angle))] ?: QuadTileInset.NONE
-            val isSwapSrc = swap != null && angle == selectedTile
-            val isSwapDst = swap != null && angle == swap
 
-            // Fixed cell bitmap draw strictly inside hard clipRect(cell); warp never resizes the tile or chrome.
-            if (bitmap != null && !bitmap.isRecycled) {
-                val tx = computeQuadTileImageTransform(
-                    bmpW = bitmap.width.toFloat(),
-                    bmpH = bitmap.height.toFloat(),
-                    cellW = cell.width(),
-                    cellH = cell.height(),
-                    angle = angle,
-                    inset = inset,
-                    warp = warp,
-                )
-                srcRect.set(tx.srcLeft, tx.srcTop, tx.srcLeft + tx.srcWidth, tx.srcTop + tx.srcHeight)
-                dstRect.set(
-                    cell.left + tx.baseDstLeft,
-                    cell.top + tx.baseDstTop,
-                    cell.left + tx.baseDstRight,
-                    cell.top + tx.baseDstBottom,
-                )
-                canvas.withClip(cell) {
-                    translate(tx.translateX, tx.translateY)
-                    rotate(tx.rotDeg, cell.centerX(), cell.centerY())
-                    scale(tx.warpScale, tx.warpScale, cell.centerX(), cell.centerY())
-                    drawBitmap(bitmap, srcRect, dstRect, bitmapPaint)
+        val layout = quadRenderer.drawComposite(
+            canvas = canvas,
+            originX = x,
+            originY = y,
+            width = w,
+            height = h,
+            bitmaps = { angle ->
+                when (angle) {
+                    CameraViewAngle.FRONT -> qp?.front
+                    CameraViewAngle.REAR -> qp?.rear
+                    CameraViewAngle.LEFT -> qp?.left
+                    CameraViewAngle.RIGHT -> qp?.right
+                    CameraViewAngle.ALL_4 -> null
                 }
-            } else {
-                fillPaint.color = panelArgb
-                canvas.drawRect(cell, fillPaint)
-            }
+            },
+            insets = { angle ->
+                insets[CameraQuadrant.fromIndex(activeMap.quadrantOf(angle))] ?: QuadTileInset.NONE
+            },
+            calibrations = { angle ->
+                activeCalibrations[angle] ?: QuadTileCalibration.IDENTITY
+            },
+            placeholderArgb = panelArgb,
+            calibrating = calibrating,
+        )
+        quadLayout = layout
 
-            // Tile chrome & badges drawn strictly OUTSIDE the image warp, anchored to fixed cell bounds.
-            if (calibrating && angle != selected && !isSwapDst) {
-                fillPaint.color = 0x66000000
-                canvas.drawRect(cell, fillPaint)
+        // Calibration dim / active border / swap highlights strictly along each 2-piece polygon.
+        if (calibrating) {
+            for (region in layout.regionsInPaintOrder) {
+                val angle = region.angle
+                val isSwapSrc = swap != null && angle == selectedTile
+                val isSwapDst = swap != null && angle == swap
+                if (angle != selected && !isSwapDst) {
+                    setPolygonPath(regionPath, x, y, region.polygon)
+                    fillPaint.color = 0x66000000
+                    canvas.drawPath(regionPath, fillPaint)
+                }
+                if (isSwapSrc) {
+                    setPolygonPath(regionPath, x, y, region.polygon)
+                    fillPaint.color = 0x333378FF
+                    canvas.drawPath(regionPath, fillPaint)
+                    strokePaint.color = accentArgb
+                    strokePaint.strokeWidth = 3f * density
+                    canvas.drawPath(regionPath, strokePaint)
+                }
+                if (isSwapDst) {
+                    setPolygonPath(regionPath, x, y, region.polygon)
+                    fillPaint.color = 0x3322C55E
+                    canvas.drawPath(regionPath, fillPaint)
+                    strokePaint.color = greenArgb
+                    strokePaint.strokeWidth = 3f * density
+                    canvas.drawPath(regionPath, strokePaint)
+                }
             }
-            if (calibrating && angle == selected && swap == null) {
-                val bw = 2.5f * density
+            if (swap == null) {
+                val selRegion = layout.region(selected)
+                setPolygonPath(regionPath, x, y, selRegion.polygon)
                 strokePaint.color = accentArgb
-                strokePaint.strokeWidth = bw
-                canvas.drawRect(cell.left + bw * 0.5f, cell.top + bw * 0.5f, cell.right - bw * 0.5f, cell.bottom - bw * 0.5f, strokePaint)
+                strokePaint.strokeWidth = 2.5f * density
+                canvas.drawPath(regionPath, strokePaint)
+            }
+        }
 
-                // Compact top-right orientation badge sourced directly from CameraMap.
-                val slot = cameraMap.slot(angle)
+        // Transparent-background top-down VF3 car centered over the 2-piece composite.
+        val car = layout.centerCar
+        val carRectAbs = RegionRect(
+            left = x + car.left,
+            top = y + car.top,
+            right = x + car.right,
+            bottom = y + car.bottom,
+        )
+        drawTopDownVf3Car(
+            canvas = canvas,
+            rect = carRectAbs,
+            bodyArgb = carColor.swatch.toArgb(),
+            leftSignal = false,
+            rightSignal = false,
+            blinkAlpha = 0f,
+            density = density,
+            paints = vf3Paints,
+        )
+
+        // Calibration readout pills drawn last at visibleAnchor so they are never obscured by the VF3 car.
+        if (calibrating) {
+            if (swap == null) {
+                val selRegion = layout.region(selected)
+                val slot = cameraMap.slot(selected)
                 val info = buildString {
                     append("Cam ${slot.quadrant} · ${slot.rotationDeg}°")
                     if (slot.flipX) append(" · Lật H")
                     if (slot.flipY) append(" · Lật V")
                 }
+                val anchorX = x + selRegion.visibleAnchor.x
+                val anchorY = y + selRegion.visibleAnchor.y
+
                 textPaint.textSize = 12f * density
                 val infoW = textPaint.measureText(info) + 14f * density
                 val infoH = 22f * density
-                val infoL = (cell.right - infoW - 6f * density).coerceAtLeast(cell.left + 4f * density)
-                val infoT = cell.top + 6f * density
+                val infoL = (x + selRegion.bounds.right - infoW - 8f * density)
+                    .coerceIn(x + 6f * density, (x + w - infoW - 6f * density).coerceAtLeast(x + 6f * density))
+                val infoT = (y + selRegion.bounds.top + 8f * density)
+                    .coerceIn(y + 6f * density, (y + h - infoH - 6f * density).coerceAtLeast(y + 6f * density))
                 fillPaint.color = 0xCC09101E.toInt()
                 canvas.drawRoundRect(infoL, infoT, infoL + infoW, infoT + infoH, 6f * density, 6f * density, fillPaint)
                 textPaint.color = Color.WHITE
@@ -1029,49 +1086,47 @@ internal class FullScreen360OverlayView(
                     centerTextPaint.textSize = 14f * density
                     fillPaint.color = 0xCC09101E.toInt()
                     val half = centerTextPaint.measureText(values) * 0.5f + 10f * density
+                    val pillCx = anchorX.coerceIn(x + half + 6f * density, (x + w - half - 6f * density).coerceAtLeast(x + half + 6f * density))
+                    val pillCy = anchorY.coerceIn(y + 18f * density, (y + h - 18f * density).coerceAtLeast(y + 18f * density))
                     canvas.drawRoundRect(
-                        cell.centerX() - half,
-                        cell.centerY() - 14f * density,
-                        cell.centerX() + half,
-                        cell.centerY() + 14f * density,
+                        pillCx - half,
+                        pillCy - 14f * density,
+                        pillCx + half,
+                        pillCy + 14f * density,
                         8f * density,
                         8f * density,
                         fillPaint,
                     )
-                    canvas.drawText(values, cell.centerX(), cell.centerY() + 5f * density, centerTextPaint)
+                    canvas.drawText(values, pillCx, pillCy + 5f * density, centerTextPaint)
                 }
-            }
-            if (isSwapSrc) {
-                fillPaint.color = 0x333378FF
-                canvas.drawRect(cell, fillPaint)
-                strokePaint.color = accentArgb
-                strokePaint.strokeWidth = 3f * density
-                canvas.drawRect(cell.left + 1.5f * density, cell.top + 1.5f * density, cell.right - 1.5f * density, cell.bottom - 1.5f * density, strokePaint)
-            }
-            if (isSwapDst) {
-                fillPaint.color = 0x3322C55E
-                canvas.drawRect(cell, fillPaint)
-                strokePaint.color = greenArgb
-                strokePaint.strokeWidth = 3f * density
-                canvas.drawRect(cell.left + 1.5f * density, cell.top + 1.5f * density, cell.right - 1.5f * density, cell.bottom - 1.5f * density, strokePaint)
+            } else {
+                val dstRegion = layout.region(swap)
+                val ax = x + dstRegion.visibleAnchor.x
+                val ay = y + dstRegion.visibleAnchor.y
                 centerTextPaint.color = Color.WHITE
                 centerTextPaint.textSize = 14f * density
                 fillPaint.color = 0xDD15803D.toInt()
                 val tag = "Đổi chỗ"
                 val half = centerTextPaint.measureText(tag) * 0.5f + 12f * density
                 canvas.drawRoundRect(
-                    cell.centerX() - half,
-                    cell.centerY() - 14f * density,
-                    cell.centerX() + half,
-                    cell.centerY() + 14f * density,
+                    ax - half,
+                    ay - 14f * density,
+                    ax + half,
+                    ay + 14f * density,
                     8f * density,
                     8f * density,
                     fillPaint,
                 )
-                canvas.drawText(tag, cell.centerX(), cell.centerY() + 5f * density, centerTextPaint)
+                canvas.drawText(tag, ax, ay + 5f * density, centerTextPaint)
             }
         }
     }
+
+    private fun hitQuadAngle(px: Float, py: Float): CameraViewAngle? =
+        hitTestQuadRegion(px - quadOriginX, py - quadOriginY, quadWidth, quadHeight)
+
+    private fun hitCenterCar(px: Float, py: Float): Boolean =
+        quadLayout?.centerCar?.containsPoint(px - quadOriginX, py - quadOriginY) == true
 
     private fun effectiveCalibrationAngle(): CameraViewAngle =
         selectedTile ?: if (activeAngle == CameraViewAngle.ALL_4) CameraViewAngle.FRONT else activeAngle
@@ -1195,13 +1250,13 @@ internal class FullScreen360OverlayView(
         val prev = gesture ?: return
         val angle = selectedTile ?: return
         val old = draft ?: return
-        val cell = tileRects[tabAngles.indexOf(angle)]
+        val bounds = quadLayout?.region(angle)?.bounds ?: return
         // Do not jump if a finger was added or removed; rebase to the new pointer pair.
-        if (event.pointerCount == prev.pointerCount && cell.width() > 0f && cell.height() > 0f) {
+        if (event.pointerCount == prev.pointerCount && bounds.width > 0f && bounds.height > 0f) {
             val dx = event.x - prev.x
             val dy = event.y - prev.y
             if (event.pointerCount == 1) {
-                draft = old.adjust(dx / cell.width(), dy / cell.height(), 1f, 0f)
+                draft = old.adjust(dx / bounds.width, dy / bounds.height, 1f, 0f)
             } else {
                 val ax = prev.getX(1) - prev.x
                 val ay = prev.getY(1) - prev.y
@@ -1211,8 +1266,8 @@ internal class FullScreen360OverlayView(
                 val zoom = if (span > 1f) hypot(bx, by) / span else 1f
                 val deg = Math.toDegrees(atan2(ax * by - ay * bx, ax * bx + ay * by).toDouble()).toFloat()
                 draft = old.adjust(
-                    (dx + event.getX(1) - prev.getX(1)) * 0.5f / cell.width(),
-                    (dy + event.getY(1) - prev.getY(1)) * 0.5f / cell.height(), zoom, deg,
+                    (dx + event.getX(1) - prev.getX(1)) * 0.5f / bounds.width,
+                    (dy + event.getY(1) - prev.getY(1)) * 0.5f / bounds.height, zoom, deg,
                 )
             }
             refreshValues()
@@ -1291,9 +1346,8 @@ internal class FullScreen360OverlayView(
         val y = event.y
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> if (calibrating && !railRect.contains(x, y)) {
-                val tile = tileRects.indexOfFirst { it.contains(x, y) }
-                if (tile >= 0) {
-                    val angle = tabAngles[tile]
+                val angle = hitQuadAngle(x, y)
+                if (angle != null) {
                     selectedTile = angle
                     swapTarget = null
                     draft = currentWarp(angle)
@@ -1309,10 +1363,9 @@ internal class FullScreen360OverlayView(
             }
             MotionEvent.ACTION_MOVE -> if (draft != null) {
                 val src = selectedTile
-                // Single-finger drag crossing into another non-null tile triggers swap preview.
+                // Single-finger drag crossing into another 2-piece region triggers swap preview.
                 if (src != null && event.pointerCount == 1) {
-                    val overTile = tileRects.indexOfFirst { it.contains(x, y) }
-                    val overAngle = if (overTile >= 0) tabAngles[overTile] else null
+                    val overAngle = hitQuadAngle(x, y)
                     val newSwapTarget = if (overAngle != null && overAngle != src) overAngle else null
                     if (newSwapTarget != swapTarget) {
                         swapTarget = newSwapTarget
@@ -1367,8 +1420,11 @@ internal class FullScreen360OverlayView(
                     }
                     else -> {
                         val tab = tabRects.indexOfFirst { it.contains(x, y) }
-                        val tile = if (!calibrating) tileRects.indexOfFirst { it.contains(x, y) } else -1
-                        (if (tab >= 0) tab else tile).takeIf { it >= 0 }?.let { onSelectAngle(tabAngles[it]) }
+                        when {
+                            tab >= 0 -> onSelectAngle(tabAngles[tab])
+                            !calibrating && hitCenterCar(x, y) -> onSelectAngle(CameraViewAngle.ALL_4)
+                            !calibrating -> hitQuadAngle(x, y)?.let(onSelectAngle)
+                        }
                     }
                 }
             }

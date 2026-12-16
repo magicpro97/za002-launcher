@@ -373,11 +373,50 @@ class Camera2YuvTest {
     @Test
     fun displayBasedSizePicksCapCappedValueForQuad() {
         val sizes = listOf(640 to 360, 1280 to 720, 1920 to 1080)
-        // 1600×720 display: front tile ≈ 1600×(0.31×720)=1600×223 → need 3200×446 → capped at 1280×720
+        // 1600×720 display: 2-piece front strip = 1600×(0.36×720)=1600×259 → need 3200×518 → capped at 1280×720
         val (chosen, tileW, tileH) = pickCameraCaptureSizeForDisplayMode(sizes, CameraFeedMode.QUAD_2X2, 1600, 720)
         assertEquals(1280 to 720, chosen)
         assertTrue("tileW should be ~1600 (full display width)", tileW >= 1500)
-        assertTrue("tileH should be ~220 (front tile height)", tileH in 200..250)
+        assertTrue("tileH should be ~259 (2-piece front height)", tileH in 240..280)
+    }
+
+    @Test
+    fun quadPreviewTargetMaxDimSelects384Or512AndNeverUpscalesLowResHal() {
+        // 1280×720 -> 640×360 native quadrant
+        assertEquals(384, quadPreviewTargetMaxDim(1280, 720, fullScreen360Open = false))
+        assertEquals(384, quadPreviewTargetMaxDim(1280, 720, fullScreen360Open = true, fullScreen360Angle = CameraViewAngle.REAR))
+        assertEquals(512, quadPreviewTargetMaxDim(1280, 720, fullScreen360Open = true, fullScreen360Angle = CameraViewAngle.ALL_4))
+        // Low-res 640×360 HAL -> 320×180 native quadrant -> capped at 320 (never upscales!)
+        assertEquals(320, quadPreviewTargetMaxDim(640, 360, fullScreen360Open = true, fullScreen360Angle = CameraViewAngle.ALL_4))
+        assertEquals(320, quadPreviewTargetMaxDim(640, 360, fullScreen360Open = false))
+
+        // computePreviewBufferSize also clamps scale <= 1.0f directly.
+        val lowHal = computePreviewBufferSize(640, 360, CameraMapping(NormalizedRoi.QUAD_TOP_LEFT, 0), 512)
+        assertEquals(320 to 180, lowHal)
+        val lowHalPortrait = computePreviewBufferSize(640, 360, CameraMapping(NormalizedRoi.QUAD_TOP_LEFT, 270), 512)
+        assertEquals(180 to 320, lowHalPortrait)
+    }
+
+    @Test
+    fun focusedCropTransformShiftsTurnSignalCropTowardRearWithoutBlackGaps() {
+        // 360×202 upright landscape side cam rendered into 464×604 portrait turn-signal pane.
+        val center = centerCropTransform(360f, 202f, 464f, 604f)
+        val (leftU, leftV) = defaultQuadSourceFocus(CameraViewAngle.LEFT, 360f, 202f)
+        val leftTx = focusedCropTransform(360f, 202f, 464f, 604f, leftU, leftV)
+        val (rightU, rightV) = defaultQuadSourceFocus(CameraViewAngle.RIGHT, 360f, 202f)
+        val rightTx = focusedCropTransform(360f, 202f, 464f, 604f, rightU, rightV)
+
+        // LEFT rear is at u=0 -> offsetX shifts right (less negative) exposing more left/rear pixels.
+        assertTrue("LEFT offsetX ${leftTx.offsetX} > center ${center.offsetX}", leftTx.offsetX > center.offsetX + 40f)
+        // RIGHT rear is at u=1 -> offsetX shifts left (more negative) exposing more right/rear pixels.
+        assertTrue("RIGHT offsetX ${rightTx.offsetX} < center ${center.offsetX}", rightTx.offsetX < center.offsetX - 40f)
+        // Neither leaves black borders on either edge.
+        for (tx in listOf(leftTx, rightTx)) {
+            assertTrue(tx.mapX(0f) <= 1e-3f)
+            assertTrue(tx.mapX(360f) >= 464f - 1e-3f)
+            assertEquals(0f, tx.mapY(0f), 1e-3f)
+            assertEquals(604f, tx.mapY(202f), 1e-3f)
+        }
     }
 
     @Test

@@ -22,6 +22,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,9 +73,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -109,10 +110,12 @@ import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraQuadrant
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.QuadTileCalibration
-import com.magicpro97.za002launcher.detect.calibratedQuadLayout
-import com.magicpro97.za002launcher.detect.computeQuadTileImageTransform
-import com.magicpro97.za002launcher.detect.quadPaintOrder
-import com.magicpro97.za002launcher.detect.toPixelRect
+import com.magicpro97.za002launcher.detect.QuadTwoPieceRenderer
+import com.magicpro97.za002launcher.detect.Vf3CarPaintSet
+import com.magicpro97.za002launcher.detect.containsPoint
+import com.magicpro97.za002launcher.detect.drawTopDownVf3Car
+import com.magicpro97.za002launcher.detect.hitTestQuadRegion
+import com.magicpro97.za002launcher.detect.quadTwoPieceLayout
 import com.magicpro97.za002launcher.detect.unrotateNormalizedRect
 import com.magicpro97.za002launcher.detect.QuadCameraConfig
 import com.magicpro97.za002launcher.detect.toSurroundSide
@@ -1287,59 +1290,107 @@ internal fun CarCenteredQuadViewport(
     }
     AdasAlertBeeper(alert = alert, enabled = audioAlertEnabled)
 
-    val cameraTile: @Composable (CameraViewAngle) -> Unit = { angle ->
-        val quadrant = CameraQuadrant.fromIndex(config.cameraMap.quadrantOf(angle))
-        val bitmap = when (angle) {
-            CameraViewAngle.FRONT -> preview?.front
-            CameraViewAngle.REAR -> preview?.rear
-            CameraViewAngle.LEFT -> preview?.left
-            CameraViewAngle.RIGHT -> preview?.right
-            CameraViewAngle.ALL_4 -> null
-        }
-        QuadCameraTile(
-            angle = angle,
-            label = stringResource(cameraAngleLabel(angle)),
-            bitmap = bitmap,
-            frameSeq = preview?.frameSeq ?: 0L,
-            summary = surround.summaryFor(angle.toSurroundSide()),
-            onClick = onOpenCamera360?.let { open -> { open(angle) } },
-            inset = insets[quadrant] ?: QuadTileInset.NONE,
-            warp = calibrations[angle] ?: QuadTileCalibration.IDENTITY,
-        )
+    val palette = LocalLauncherPalette.current
+    val placeholderArgb = if (palette.isNight) 0xFF0E1524.toInt() else 0xFF152035.toInt()
+    val renderer = remember { QuadTwoPieceRenderer() }
+    val vf3Paints = remember { Vf3CarPaintSet() }
+    DisposableEffect(renderer) {
+        onDispose { renderer.release() }
     }
+    val centerDesc = stringResource(R.string.cd_cam_quad_center_car)
+    val frontLabel = stringResource(cameraAngleLabel(CameraViewAngle.FRONT))
+    val rearLabel = stringResource(cameraAngleLabel(CameraViewAngle.REAR))
+    val leftLabel = stringResource(cameraAngleLabel(CameraViewAngle.LEFT))
+    val rightLabel = stringResource(cameraAngleLabel(CameraViewAngle.RIGHT))
 
-    Box(modifier.background(ASPHALT_BG)) {
-        Layout(
-            modifier = Modifier.fillMaxSize().clipToBounds(),
-            content = {
-                cameraTile(CameraViewAngle.FRONT)
-                cameraTile(CameraViewAngle.LEFT)
-                CenterVf3CarTile(
-                    carColor = carColor,
-                    leftSignal = leftSig,
-                    rightSignal = rightSig,
-                    blinkAlpha = blinkAlpha,
-                    onClick = onOpenCamera360?.let { open -> { open(CameraViewAngle.ALL_4) } },
-                )
-                cameraTile(CameraViewAngle.RIGHT)
-                cameraTile(CameraViewAngle.REAR)
-            },
-        ) { measurables, constraints ->
-            val width = constraints.maxWidth
-            val height = constraints.maxHeight
-            val tiles = calibratedQuadLayout(width.toFloat(), height.toFloat(), calibrations)
-            val rects = tiles.map { it.rect.toPixelRect(width, height) }
-            val children = measurables.zip(rects) { child, rect ->
-                child.measure(Constraints.fixed(rect.width, rect.height))
-            }
-            layout(width, height) {
-                // Fixed non-overlapping tile bounds; zoom/pan/tilt apply strictly inside each tile's clipped image layer.
-                for (index in quadPaintOrder) {
-                    val child = children[index]
-                    val rect = rects[index]
-                    child.place(rect.left, rect.top)
-                }
-            }
+    Box(modifier.background(ASPHALT_BG).clipToBounds()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .then(
+                    if (onOpenCamera360 == null) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .pointerInput(onOpenCamera360) {
+                                detectTapGestures { offset ->
+                                    val w = size.width.toFloat()
+                                    val h = size.height.toFloat()
+                                    val layout = quadTwoPieceLayout(w, h)
+                                    val target = if (layout.centerCar.containsPoint(offset.x, offset.y)) {
+                                        CameraViewAngle.ALL_4
+                                    } else {
+                                        hitTestQuadRegion(offset.x, offset.y, w, h) ?: CameraViewAngle.ALL_4
+                                    }
+                                    onOpenCamera360(target)
+                                }
+                            }
+                            .semantics { contentDescription = centerDesc }
+                    },
+                ),
+        ) {
+            @Suppress("UNUSED_VARIABLE")
+            val seq = preview?.frameSeq ?: 0L
+            val layout = renderer.drawComposite(
+                canvas = drawContext.canvas.nativeCanvas,
+                originX = 0f,
+                originY = 0f,
+                width = size.width,
+                height = size.height,
+                bitmaps = { angle ->
+                    when (angle) {
+                        CameraViewAngle.FRONT -> preview?.front
+                        CameraViewAngle.REAR -> preview?.rear
+                        CameraViewAngle.LEFT -> preview?.left
+                        CameraViewAngle.RIGHT -> preview?.right
+                        CameraViewAngle.ALL_4 -> null
+                    }
+                },
+                insets = { angle ->
+                    val q = CameraQuadrant.fromIndex(config.cameraMap.quadrantOf(angle))
+                    insets[q] ?: QuadTileInset.NONE
+                },
+                calibrations = { angle ->
+                    calibrations[angle] ?: QuadTileCalibration.IDENTITY
+                },
+                placeholderArgb = placeholderArgb,
+                calibrating = false,
+            )
+            drawTopDownVf3Car(
+                canvas = drawContext.canvas.nativeCanvas,
+                rect = layout.centerCar,
+                bodyArgb = carColor.swatch.toArgb(),
+                leftSignal = leftSig,
+                rightSignal = rightSig,
+                blinkAlpha = blinkAlpha,
+                density = density,
+                paints = vf3Paints,
+            )
+        }
+
+        // Compact labels positioned neatly in the open area of each 2-piece region (clear of VF3 & AdasStatusPillLive).
+        if (onOpenCamera360 != null) {
+            QuadRegionBadge(
+                label = frontLabel,
+                summary = surround.summaryFor(SurroundSide.FRONT),
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 6.dp),
+            )
+            QuadRegionBadge(
+                label = leftLabel,
+                summary = surround.summaryFor(SurroundSide.LEFT),
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 6.dp, top = 16.dp),
+            )
+            QuadRegionBadge(
+                label = rightLabel,
+                summary = surround.summaryFor(SurroundSide.RIGHT),
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 6.dp, top = 16.dp),
+            )
+            QuadRegionBadge(
+                label = rearLabel,
+                summary = surround.summaryFor(SurroundSide.REAR),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+            )
         }
 
         if (alert != null && onOpenCamera360 != null) {
@@ -1354,17 +1405,11 @@ internal fun CarCenteredQuadViewport(
 }
 
 @Composable
-private fun QuadCameraTile(
-    angle: CameraViewAngle,
+private fun QuadRegionBadge(
     label: String,
-    bitmap: Bitmap?,
-    frameSeq: Long,
     summary: SideRiskSummary,
-    onClick: (() -> Unit)?,
-    inset: QuadTileInset,
-    warp: QuadTileCalibration,
+    modifier: Modifier = Modifier,
 ) {
-    val zoomDesc = stringResource(R.string.cd_cam_quad_zoom, label)
     val distM = summary.closestRoundedM
     val badgeText = if (distM != null && summary.level >= WarnLevel.YELLOW) "$label · ${distM}m" else label
     val badgeBorder = when (summary.level) {
@@ -1372,161 +1417,21 @@ private fun QuadCameraTile(
         WarnLevel.ORANGE -> Color(0xFFFF9800)
         else -> Color(0x55FFFFFF)
     }
-
     Box(
-        Modifier
-            .fillMaxSize()
-            .clipToBounds()
-            .background(Color(0xFF0E1524))
-            .then(
-                if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
-                    .semantics { contentDescription = zoomDesc },
-            ),
+        modifier
+            .background(Color(0xCC09101E), RoundedCornerShape(7.dp))
+            .border(1.dp, badgeBorder, RoundedCornerShape(7.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
     ) {
-        if (bitmap != null && !bitmap.isRecycled) {
-            val bitmapPaint = remember { android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG) }
-            val srcRect = remember { android.graphics.Rect() }
-            val dstRect = remember { android.graphics.RectF() }
-            Canvas(Modifier.fillMaxSize().clipToBounds()) {
-                @Suppress("UNUSED_VARIABLE")
-                val seq = frameSeq
-                if (bitmap.isRecycled) return@Canvas
-                val tx = computeQuadTileImageTransform(
-                    bmpW = bitmap.width.toFloat(),
-                    bmpH = bitmap.height.toFloat(),
-                    cellW = size.width,
-                    cellH = size.height,
-                    angle = angle,
-                    inset = inset,
-                    warp = warp,
-                )
-                srcRect.set(tx.srcLeft, tx.srcTop, tx.srcLeft + tx.srcWidth, tx.srcTop + tx.srcHeight)
-                dstRect.set(tx.baseDstLeft, tx.baseDstTop, tx.baseDstRight, tx.baseDstBottom)
-                drawContext.canvas.nativeCanvas.withClip(0f, 0f, size.width, size.height) {
-                    translate(tx.translateX, tx.translateY)
-                    rotate(tx.rotDeg, tx.pivotX, tx.pivotY)
-                    scale(tx.warpScale, tx.warpScale, tx.pivotX, tx.pivotY)
-                    drawBitmap(bitmap, srcRect, dstRect, bitmapPaint)
-                }
-            }
-        }
-        Box(
-            Modifier
-                .align(Alignment.TopStart)
-                .padding(4.dp)
-                .background(Color(0xCC09101E), RoundedCornerShape(7.dp))
-                .border(1.dp, badgeBorder, RoundedCornerShape(7.dp))
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-        ) {
-            Text(
-                text = badgeText,
-                color = Color.White,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun CenterVf3CarTile(
-    carColor: CarColor,
-    leftSignal: Boolean,
-    rightSignal: Boolean,
-    blinkAlpha: Float,
-    onClick: (() -> Unit)?,
-) {
-    val palette = LocalLauncherPalette.current
-    val bayBg = if (palette.isNight) Color(0xFF10192B) else Color(0xFF162238)
-    val bodyColor = carColor.swatch
-    val centerDesc = stringResource(R.string.cd_cam_quad_center_car)
-
-    Box(
-        Modifier.background(bayBg).then(
-            if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
-                .semantics { contentDescription = centerDesc },
-        ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val cw = size.width * 0.44f
-            val ch = size.height * 0.78f
-            val cx = size.width * 0.5f
-            val cy = size.height * 0.5f
-            val left = cx - cw * 0.5f
-            val top = cy - ch * 0.5f
-
-            // Subtle ground halo under the ego VF3.
-            drawRoundRect(
-                color = Color(0x3338BDF8),
-                topLeft = Offset(left - 5f, top - 5f),
-                size = Size(cw + 10f, ch + 10f),
-                cornerRadius = CornerRadius(14f, 14f),
-            )
-            // 4 wheels protruding slightly from fenders.
-            val wheelW = 4.5f
-            val wheelH = ch * 0.19f
-            val wheelColor = Color(0xFF0A0D14)
-            drawRoundRect(wheelColor, Offset(left - wheelW + 1f, top + ch * 0.14f), Size(wheelW, wheelH), CornerRadius(2f))
-            drawRoundRect(wheelColor, Offset(left + cw - 1f, top + ch * 0.14f), Size(wheelW, wheelH), CornerRadius(2f))
-            drawRoundRect(wheelColor, Offset(left - wheelW + 1f, top + ch * 0.67f), Size(wheelW, wheelH), CornerRadius(2f))
-            drawRoundRect(wheelColor, Offset(left + cw - 1f, top + ch * 0.67f), Size(wheelW, wheelH), CornerRadius(2f))
-
-            // VF3 boxy top-down body painted in the user's chosen Settings carColor.
-            drawRoundRect(
-                color = bodyColor,
-                topLeft = Offset(left, top),
-                size = Size(cw, ch),
-                cornerRadius = CornerRadius(cw * 0.24f, cw * 0.24f),
-            )
-            drawRoundRect(
-                color = Color(0xAA0A101C),
-                topLeft = Offset(left, top),
-                size = Size(cw, ch),
-                cornerRadius = CornerRadius(cw * 0.24f, cw * 0.24f),
-                style = Stroke(width = 1.6f),
-            )
-            // Front windshield + panoramic dark cabin roof + rear glass.
-            val glassInset = cw * 0.14f
-            drawRoundRect(
-                color = Color(0xDD131D30),
-                topLeft = Offset(left + glassInset, top + ch * 0.22f),
-                size = Size(cw - glassInset * 2f, ch * 0.54f),
-                cornerRadius = CornerRadius(cw * 0.14f, cw * 0.14f),
-            )
-            // Roof panel tint inside cabin.
-            val roofInset = cw * 0.21f
-            drawRoundRect(
-                color = bodyColor.copy(alpha = 0.72f),
-                topLeft = Offset(left + roofInset, top + ch * 0.36f),
-                size = Size(cw - roofInset * 2f, ch * 0.30f),
-                cornerRadius = CornerRadius(cw * 0.08f, cw * 0.08f),
-            )
-            // Headlights (front = top) & taillights (rear = bottom).
-            val lampW = cw * 0.24f
-            val lampH = 3.5f
-            drawRoundRect(Color(0xFFF8FAFC), Offset(left + cw * 0.10f, top + 1.5f), Size(lampW, lampH), CornerRadius(2f))
-            drawRoundRect(Color(0xFFF8FAFC), Offset(left + cw * 0.66f, top + 1.5f), Size(lampW, lampH), CornerRadius(2f))
-            drawRoundRect(Color(0xFFEF4444), Offset(left + cw * 0.10f, top + ch - lampH - 1.5f), Size(lampW, lampH), CornerRadius(2f))
-            drawRoundRect(Color(0xFFEF4444), Offset(left + cw * 0.66f, top + ch - lampH - 1.5f), Size(lampW, lampH), CornerRadius(2f))
-
-            // Synchronized animated Left / Right turn-signal glow strips on either side of the car.
-            if (leftSignal && blinkAlpha > 0f) {
-                val amber = Color(0xFFFFB020).copy(alpha = blinkAlpha)
-                drawRoundRect(amber, Offset(3f, top + ch * 0.08f), Size(5f, ch * 0.84f), CornerRadius(3f))
-                drawCircle(amber, radius = 4.5f, center = Offset(left + 2f, top + 5f))
-                drawCircle(amber, radius = 4.5f, center = Offset(left + 2f, top + ch - 5f))
-            }
-            if (rightSignal && blinkAlpha > 0f) {
-                val amber = Color(0xFFFFB020).copy(alpha = blinkAlpha)
-                drawRoundRect(amber, Offset(size.width - 8f, top + ch * 0.08f), Size(5f, ch * 0.84f), CornerRadius(3f))
-                drawCircle(amber, radius = 4.5f, center = Offset(left + cw - 2f, top + 5f))
-                drawCircle(amber, radius = 4.5f, center = Offset(left + cw - 2f, top + ch - 5f))
-            }
-        }
+        Text(
+            text = badgeText,
+            color = Color.White,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

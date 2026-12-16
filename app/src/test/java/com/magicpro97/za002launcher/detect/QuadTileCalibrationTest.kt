@@ -31,32 +31,13 @@ class QuadTileCalibrationTest {
     }
 
     @Test
-    fun defaultLayoutTilesTheEntireContentIncludingCarBay() {
-        val width = 1543f
-        val height = 593f
-        val tiles = calibratedQuadLayout(width, height, emptyMap())
-        assertEquals(expected.keys, tiles.mapNotNull { it.angle }.toSet())
-        assertEquals(width * height, tiles.sumOf { (it.rect.width * it.rect.height).toDouble() }.toFloat(), 0.125f)
-        for ((i, tile) in tiles.withIndex()) {
-            val r = tile.rect
-            assertEquals(QuadTileCalibration.IDENTITY, tile.warp)
-            assertTrue(r.left >= 0f && r.top >= 0f && r.right <= width && r.bottom <= height + 0.001f)
-            for (other in tiles.drop(i + 1)) {
-                val o = other.rect
-                assertTrue(r.right <= o.left || o.right <= r.left || r.bottom <= o.top || o.bottom <= r.top)
-            }
-        }
-    }
-
-    @Test
-    fun gestureClampsToLockedScaleRangeOneToTwoPointFive() {
-        val base = calibratedQuadLayout(1600f, 640f, emptyMap())
+    fun twoPieceLayoutCoversEveryCameraAngleAndClampsGestureAdjustments() {
+        val layout = quadTwoPieceLayout(1576f, 640f)
+        assertEquals(expected.keys, layout.regionsInPaintOrder.map { it.angle }.toSet())
         val zoomedIn = QuadTileCalibration.IDENTITY.adjust(1f, -1f, 3f, 70f)
         assertEquals(QuadTileCalibration(2.5f, 30f, 0.25f, -0.25f), zoomedIn)
         val zoomedOut = QuadTileCalibration.IDENTITY.adjust(0f, 0f, 0.2f, 0f)
         assertEquals(QuadTileCalibration(1.0f, 0f, 0f, 0f), zoomedOut)
-        val tuned = calibratedQuadLayout(1600f, 640f, mapOf(CameraViewAngle.FRONT to zoomedIn))
-        assertEquals(base.map { if (it.angle == CameraViewAngle.FRONT) it.copy(warp = zoomedIn) else it }, tuned)
     }
 
     @Test
@@ -130,62 +111,114 @@ class QuadTileCalibrationTest {
     }
 
     @Test
-    fun computeQuadTileImageTransformCoversFixedCellAndScalesContentAroundCenter() {
-        val cellW = 1576f
-        val cellH = 190f
-        val bmpW = 256f
-        val bmpH = 144f
-        for (angle in QuadTileCalibration.slots) {
-            val base = computeQuadTileImageTransform(
-                bmpW = bmpW,
-                bmpH = bmpH,
-                cellW = cellW,
-                cellH = cellH,
-                angle = angle,
-                inset = QuadTileInset.NONE,
-                warp = QuadTileCalibration.IDENTITY,
-            )
-            // Fixed cell bounds never change.
-            assertEquals(cellW, base.cellW, 1e-4f)
-            assertEquals(cellH, base.cellH, 1e-4f)
-            // At scale=1.0, dx=0, dy=0, rot=0, image completely fills the fixed cell with zero black gaps.
-            assertTrue("baseDstLeft <= 0 for $angle", base.baseDstLeft <= 1e-3f)
-            assertTrue("baseDstTop <= 0 for $angle", base.baseDstTop <= 1e-3f)
-            assertTrue("baseDstRight >= cellW for $angle", base.baseDstRight >= cellW - 1e-3f)
-            assertTrue("baseDstBottom >= cellH for $angle", base.baseDstBottom >= cellH - 1e-3f)
+    fun computeQuadTileImageTransformCoversFeatherDrawBoundsWithRearBiasAcrossScalesAndAspects() {
+        val layouts = listOf(
+            quadTwoPieceLayout(480f, 286f),
+            quadTwoPieceLayout(1576f, 640f),
+            quadTwoPieceLayout(594f, 640f),
+        )
+        val bitmapSizes = listOf(512f to 288f, 288f to 512f)
+        val scales = listOf(1.0f, 1.5f, 2.0f, 2.5f)
 
-            // Pinch zoom 2.0x keeps fixed cell size while doubling image-point separation around cell center.
-            val zoomed = computeQuadTileImageTransform(
-                bmpW = bmpW,
-                bmpH = bmpH,
-                cellW = cellW,
-                cellH = cellH,
-                angle = angle,
-                inset = QuadTileInset.NONE,
-                warp = QuadTileCalibration(scale = 2.0f),
-            )
-            assertEquals(cellW, zoomed.cellW, 1e-4f)
-            assertEquals(cellH, zoomed.cellH, 1e-4f)
-            assertEquals(2.0f, zoomed.warpScale, 1e-4f)
-            val p1Base = base.mapNormalizedSourcePoint(0.25f, 0.3f)
-            val p2Base = base.mapNormalizedSourcePoint(0.75f, 0.7f)
-            val p1Zoom = zoomed.mapNormalizedSourcePoint(0.25f, 0.3f)
-            val p2Zoom = zoomed.mapNormalizedSourcePoint(0.75f, 0.7f)
-            val dBase = hypot(p2Base.first - p1Base.first, p2Base.second - p1Base.second)
-            val dZoom = hypot(p2Zoom.first - p1Zoom.first, p2Zoom.second - p1Zoom.second)
-            assertEquals(dBase * 2.0f, dZoom, 1e-2f)
+        for (layout in layouts) {
+            for (region in layout.regionsInPaintOrder) {
+                val db = region.drawBounds
+                val localAnchorX = region.visibleAnchor.x - db.left
+                val localAnchorY = region.visibleAnchor.y - db.top
+                for ((bmpW, bmpH) in bitmapSizes) {
+                    val base = computeQuadTileImageTransform(
+                        bmpW = bmpW,
+                        bmpH = bmpH,
+                        cellW = db.width,
+                        cellH = db.height,
+                        angle = region.angle,
+                        inset = QuadTileInset.NONE,
+                        warp = QuadTileCalibration.IDENTITY,
+                        anchorX = localAnchorX,
+                        anchorY = localAnchorY,
+                    )
+                    // Base cover-scale strictly encloses drawBounds (including entire feather band) with zero black gaps.
+                    assertTrue("baseDstLeft <= 0 for ${region.angle}", base.baseDstLeft <= 1e-3f)
+                    assertTrue("baseDstTop <= 0 for ${region.angle}", base.baseDstTop <= 1e-3f)
+                    assertTrue("baseDstRight >= drawW for ${region.angle}", base.baseDstRight >= db.width - 1e-3f)
+                    assertTrue("baseDstBottom >= drawH for ${region.angle}", base.baseDstBottom >= db.height - 1e-3f)
+                    assertEquals(localAnchorX, base.pivotX, 1e-3f)
+                    assertEquals(localAnchorY, base.pivotY, 1e-3f)
 
-            // Sub-1.0f scale is clamped to 1.0f.
-            val subOne = computeQuadTileImageTransform(
-                bmpW = bmpW,
-                bmpH = bmpH,
-                cellW = cellW,
-                cellH = cellH,
-                angle = angle,
-                inset = QuadTileInset.NONE,
-                warp = QuadTileCalibration(scale = 0.5f),
-            )
-            assertEquals(1.0f, subOne.warpScale, 1e-4f)
+                    for (s in scales) {
+                        val zoomed = computeQuadTileImageTransform(
+                            bmpW = bmpW,
+                            bmpH = bmpH,
+                            cellW = db.width,
+                            cellH = db.height,
+                            angle = region.angle,
+                            inset = QuadTileInset.NONE,
+                            warp = QuadTileCalibration(scale = s),
+                            anchorX = localAnchorX,
+                            anchorY = localAnchorY,
+                        )
+                        assertEquals(s, zoomed.warpScale, 1e-4f)
+                        val p1Base = base.mapNormalizedSourcePoint(0.25f, 0.30f)
+                        val p2Base = base.mapNormalizedSourcePoint(0.75f, 0.70f)
+                        val p1Zoom = zoomed.mapNormalizedSourcePoint(0.25f, 0.30f)
+                        val p2Zoom = zoomed.mapNormalizedSourcePoint(0.75f, 0.70f)
+                        val dBase = hypot(p2Base.first - p1Base.first, p2Base.second - p1Base.second)
+                        val dZoom = hypot(p2Zoom.first - p1Zoom.first, p2Zoom.second - p1Zoom.second)
+                        assertEquals(dBase * s, dZoom, 1e-1f)
+                    }
+
+                    // Sub-1.0f scale is clamped to 1.0f.
+                    val subOne = computeQuadTileImageTransform(
+                        bmpW = bmpW,
+                        bmpH = bmpH,
+                        cellW = db.width,
+                        cellH = db.height,
+                        angle = region.angle,
+                        inset = QuadTileInset.NONE,
+                        warp = QuadTileCalibration(scale = 0.5f),
+                        anchorX = localAnchorX,
+                        anchorY = localAnchorY,
+                    )
+                    assertEquals(1.0f, subOne.warpScale, 1e-4f)
+                }
+            }
         }
+    }
+
+    @Test
+    fun leftAndRightDefaultFocusBiasesSamplingTowardRearInBothPortraitAndLandscape() {
+        // Portrait surround orientation (top = front, bottom = rear): v > 0.5 samples more rear.
+        val (lPortU, lPortV) = defaultQuadSourceFocus(CameraViewAngle.LEFT, 288f, 512f)
+        val (rPortU, rPortV) = defaultQuadSourceFocus(CameraViewAngle.RIGHT, 288f, 512f)
+        assertEquals(0.50f, lPortU, 1e-4f)
+        assertEquals(0.50f, rPortU, 1e-4f)
+        assertTrue("portrait LEFT focusV=$lPortV must shift toward rear (>0.6)", lPortV >= 0.65f)
+        assertTrue("portrait RIGHT focusV=$rPortV must shift toward rear (>0.6)", rPortV >= 0.65f)
+
+        // Landscape upright orientation (17-08-05_004.png): LEFT rear is u->0, RIGHT rear is u->1.
+        val (lLandU, lLandV) = defaultQuadSourceFocus(CameraViewAngle.LEFT, 512f, 288f)
+        val (rLandU, rLandV) = defaultQuadSourceFocus(CameraViewAngle.RIGHT, 512f, 288f)
+        assertTrue("landscape LEFT focusU=$lLandU must shift toward u=0 rear (<0.4)", lLandU <= 0.38f)
+        assertTrue("landscape RIGHT focusU=$rLandU must shift toward u=1 rear (>0.6)", rLandU >= 0.62f)
+        assertEquals(0.50f, lLandV, 1e-4f)
+        assertEquals(0.50f, rLandV, 1e-4f)
+
+        // Verify actual crop window shifts toward rear vs neutral 0.50 focus on Fullscreen 1576×640.
+        val layout = quadTwoPieceLayout(1576f, 640f)
+        val leftDb = layout.left.drawBounds
+        val neutral = computeQuadTileImageTransform(
+            bmpW = 288f, bmpH = 512f, cellW = leftDb.width, cellH = leftDb.height,
+            angle = CameraViewAngle.LEFT, inset = QuadTileInset.NONE, warp = QuadTileCalibration.IDENTITY,
+            anchorX = leftDb.width * 0.5f, anchorY = leftDb.height * 0.5f,
+            sourceFocusU = 0.5f, sourceFocusV = 0.5f,
+        )
+        val rearBiased = computeQuadTileImageTransform(
+            bmpW = 288f, bmpH = 512f, cellW = leftDb.width, cellH = leftDb.height,
+            angle = CameraViewAngle.LEFT, inset = QuadTileInset.NONE, warp = QuadTileCalibration.IDENTITY,
+            anchorX = leftDb.width * 0.5f, anchorY = leftDb.height * 0.5f,
+        )
+        // Shifting image upward (more negative baseDstTop) exposes larger v (closer to rear v=1.0).
+        assertTrue("rear-biased portrait LEFT must shift baseDstTop more negative (${rearBiased.baseDstTop} < ${neutral.baseDstTop})",
+            rearBiased.baseDstTop < neutral.baseDstTop - 50f)
     }
 }

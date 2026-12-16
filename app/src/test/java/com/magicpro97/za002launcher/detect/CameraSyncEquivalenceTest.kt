@@ -195,12 +195,17 @@ class CameraSyncEquivalenceTest {
         val srcW = 1280
         val srcH = 720
         val roi = NormalizedRoi.QUAD_TOP_LEFT // 640×360 (16:9)
-        val landscape = computePreviewBufferSize(srcW, srcH, CameraMapping(roi, 0), QUAD_PREVIEW_MAX_DIM)
-        val portrait = computePreviewBufferSize(srcW, srcH, CameraMapping(roi, 270), QUAD_PREVIEW_MAX_DIM)
-        assertEquals(256 to 144, landscape)
-        assertEquals(144 to 256, portrait)
+        val landscape = computePreviewBufferSize(srcW, srcH, CameraMapping(roi, 0), QUAD_PREVIEW_HOME_MAX_DIM)
+        val portrait = computePreviewBufferSize(srcW, srcH, CameraMapping(roi, 270), QUAD_PREVIEW_HOME_MAX_DIM)
+        assertEquals(384 to 216, landscape)
+        assertEquals(216 to 384, portrait)
         assertEquals((640f / 360f), landscape.first.toFloat() / landscape.second, 0.02f)
         assertEquals((360f / 640f), portrait.first.toFloat() / portrait.second, 0.02f)
+
+        val full360Landscape = computePreviewBufferSize(srcW, srcH, CameraMapping(roi, 0), QUAD_PREVIEW_FULL360_MAX_DIM)
+        val full360Portrait = computePreviewBufferSize(srcW, srcH, CameraMapping(roi, 270), QUAD_PREVIEW_FULL360_MAX_DIM)
+        assertEquals(512 to 288, full360Landscape)
+        assertEquals(288 to 512, full360Portrait)
 
         val sidePortrait = computePreviewBufferSize(srcW, srcH, CameraMapping(roi, 90), SIDE_CAM_MAX_DIM)
         assertEquals(360, sidePortrait.second)

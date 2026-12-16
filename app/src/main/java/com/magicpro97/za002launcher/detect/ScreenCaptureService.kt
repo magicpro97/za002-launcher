@@ -1087,7 +1087,13 @@ class ScreenCaptureService : Service() {
                 fullScreen360Open = full360Open,
             )
             if (wantCarCentered) {
-                extractCarCenteredQuadPreview(image, quadConfig, now)
+                extractCarCenteredQuadPreview(
+                    image = image,
+                    quadConfig = quadConfig,
+                    fullScreen360Open = full360Open,
+                    fullScreen360Angle = CameraPreviewBridge.fullScreen360Angle,
+                    now = now,
+                )
             } else if (CameraPreviewBridge.surroundPreviewFlow.value != null || quadPreviewBuffers != null) {
                 releaseCarCenteredQuadPreview(deferRecycle = true)
             }
@@ -1332,6 +1338,8 @@ class ScreenCaptureService : Service() {
     private fun extractCarCenteredQuadPreview(
         image: Image,
         quadConfig: QuadCameraConfig,
+        fullScreen360Open: Boolean,
+        fullScreen360Angle: CameraViewAngle,
         now: Long,
     ) {
         if (now - lastQuadPreviewMs < QUAD_PREVIEW_INTERVAL_MS) return
@@ -1341,15 +1349,16 @@ class ScreenCaptureService : Service() {
 
         val srcW = image.width
         val srcH = image.height
+        val targetMaxDim = quadPreviewTargetMaxDim(srcW, srcH, fullScreen360Open, fullScreen360Angle)
         val fMap = quadConfig.previewMapping(CameraViewAngle.FRONT)
         val rMap = quadConfig.previewMapping(CameraViewAngle.REAR)
         val lMap = quadConfig.previewMapping(CameraViewAngle.LEFT)
         val riMap = quadConfig.previewMapping(CameraViewAngle.RIGHT)
 
-        val (fW, fH) = computePreviewBufferSize(srcW, srcH, fMap, QUAD_PREVIEW_MAX_DIM)
-        val (rW, rH) = computePreviewBufferSize(srcW, srcH, rMap, QUAD_PREVIEW_MAX_DIM)
-        val (lW, lH) = computePreviewBufferSize(srcW, srcH, lMap, QUAD_PREVIEW_MAX_DIM)
-        val (riW, riH) = computePreviewBufferSize(srcW, srcH, riMap, QUAD_PREVIEW_MAX_DIM)
+        val (fW, fH) = computePreviewBufferSize(srcW, srcH, fMap, targetMaxDim)
+        val (rW, rH) = computePreviewBufferSize(srcW, srcH, rMap, targetMaxDim)
+        val (lW, lH) = computePreviewBufferSize(srcW, srcH, lMap, targetMaxDim)
+        val (riW, riH) = computePreviewBufferSize(srcW, srcH, riMap, targetMaxDim)
 
         val existing = quadPreviewBuffers
         val sizeMatches = existing != null &&

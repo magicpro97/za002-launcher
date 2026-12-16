@@ -39,14 +39,37 @@ internal const val SINGLE_CAPTURE_CAP_W = 1920
 internal const val SINGLE_CAPTURE_CAP_H = 1080
 
 /** Aspect-ratio-preserving thermal cap (longest edge in px) for preview extraction buffers. */
-internal const val QUAD_PREVIEW_MAX_DIM = 256
+internal const val QUAD_PREVIEW_HOME_MAX_DIM = 384
+internal const val QUAD_PREVIEW_FULL360_MAX_DIM = 512
+internal const val QUAD_PREVIEW_MAX_DIM = QUAD_PREVIEW_HOME_MAX_DIM
 internal const val SIDE_CAM_MAX_DIM = 360
 internal const val FULL_360_MAIN_MAX_DIM = 480
 internal const val QUAD_PREVIEW_INTERVAL_MS = 100L
 
 /**
+ * Selects the optimal per-quadrant preview target longest edge (`384 px` for Home 4-Cam / Mini-Quad /
+ * Settings Preview, `512 px` for Fullscreen 360 `ALL_4`), capped to the native quadrant resolution so
+ * low-resolution HAL streams are never wastefully upscaled.
+ */
+internal fun quadPreviewTargetMaxDim(
+    srcBufW: Int,
+    srcBufH: Int,
+    fullScreen360Open: Boolean,
+    fullScreen360Angle: CameraViewAngle = CameraViewAngle.ALL_4,
+): Int {
+    val nativeQuadMax = maxOf(srcBufW / 2, srcBufH / 2).coerceAtLeast(2)
+    val desired = if (fullScreen360Open && fullScreen360Angle == CameraViewAngle.ALL_4) {
+        QUAD_PREVIEW_FULL360_MAX_DIM
+    } else {
+        QUAD_PREVIEW_HOME_MAX_DIM
+    }
+    return minOf(desired, nativeQuadMax)
+}
+
+/**
  * Computes aspect-ratio-preserving destination dimensions for YUV extraction after [mapping]
- * rotation, bounded so the longer edge is [targetMaxDim] (even dimensions, >= 2).
+ * rotation, bounded so the longer edge is at most [targetMaxDim] and never upscaled above the
+ * native quadrant size (even dimensions, >= 2).
  */
 internal fun computePreviewBufferSize(
     srcBufW: Int,
@@ -63,7 +86,7 @@ internal fun computePreviewBufferSize(
     val swapped = mapping.rotation == 90 || mapping.rotation == 270
     val effW = if (swapped) quadH else quadW
     val effH = if (swapped) quadW else quadH
-    val scale = targetMaxDim.toFloat() / maxOf(effW, effH)
+    val scale = minOf(1f, targetMaxDim.toFloat() / maxOf(effW, effH))
     val w = ((effW * scale).roundToInt() and 1.inv()).coerceAtLeast(2)
     val h = ((effH * scale).roundToInt() and 1.inv()).coerceAtLeast(2)
     return w to h
@@ -206,11 +229,11 @@ internal fun pickCameraCaptureSizeForDisplayMode(
     val (minW, minH, tileW, tileH) = when (feedMode) {
         CameraFeedMode.QUAD_2X2 -> {
             // One tile covers half the frame in each direction; to avoid magnification
-            // the frame must be (tileDisplayW × 2) × (tileDisplayH × 2). Use the front
-            // tile (full display width × CAR_QUAD_TOP_WEIGHT height) as the worst case.
-            val regions = computeCarCenteredQuadRegions(displayW.toFloat(), displayH.toFloat())
-            val tW = regions.front.width.toInt().coerceAtLeast(1)
-            val tH = regions.front.height.toInt().coerceAtLeast(1)
+            // the frame must be (tileDisplayW × 2) × (tileDisplayH × 2). Use the 2-piece front
+            // strip (full display width × QUAD_TWO_PIECE_FRONT_SPLIT_FRAC height) as the worst case.
+            val frontBounds = quadTwoPieceLayout(displayW.toFloat(), displayH.toFloat()).front.bounds
+            val tW = frontBounds.width.toInt().coerceAtLeast(1)
+            val tH = frontBounds.height.toInt().coerceAtLeast(1)
             val minW = (tW * 2).coerceAtMost(QUAD_CAPTURE_CAP_W)
             val minH = (tH * 2).coerceAtMost(QUAD_CAPTURE_CAP_H)
             intArrayOf(minW, minH, tW, tH)
@@ -532,12 +555,30 @@ internal fun centerCropTransform(
     srcH: Float,
     dstW: Float,
     dstH: Float,
+): ViewportTransform = focusedCropTransform(srcW, srcH, dstW, dstH, focusU = 0.5f, focusV = 0.5f)
+
+/**
+ * Aspect-preserving cover crop placing normalized source focus `(focusU, focusV)` at viewport
+ * center while clamping edges strictly to `[dst - rendered .. 0]` so zero black borders appear.
+ * Used by `SideCamOverlayView` and `SideCamComposeFallback` to match the 4-Cam rear-side bias.
+ */
+internal fun focusedCropTransform(
+    srcW: Float,
+    srcH: Float,
+    dstW: Float,
+    dstH: Float,
+    focusU: Float = 0.5f,
+    focusV: Float = 0.5f,
 ): ViewportTransform {
     if (srcW <= 0f || srcH <= 0f || dstW <= 0f || dstH <= 0f) {
         return ViewportTransform(1f, 0f, 0f)
     }
     val scale = maxOf(dstW / srcW, dstH / srcH)
-    val offsetX = (dstW - srcW * scale) * 0.5f
-    val offsetY = (dstH - srcH * scale) * 0.5f
+    val renderedW = srcW * scale
+    val renderedH = srcH * scale
+    val fu = focusU.coerceIn(0f, 1f)
+    val fv = focusV.coerceIn(0f, 1f)
+    val offsetX = (dstW * 0.5f - renderedW * fu).coerceIn(dstW - renderedW, 0f)
+    val offsetY = (dstH * 0.5f - renderedH * fv).coerceIn(dstH - renderedH, 0f)
     return ViewportTransform(scale, offsetX, offsetY)
 }

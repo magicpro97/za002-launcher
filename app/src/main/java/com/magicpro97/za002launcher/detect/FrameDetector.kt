@@ -77,9 +77,11 @@ data class Rect(val left: Float, val top: Float, val right: Float, val bottom: F
  * - FRONT: `X: 0.06..0.94`, `Y: 0.12..0.84` — trims the 16% blue VF3 front hood/bumper (which
  *   starts at Y=85.3% center / 71.9% corners and previously caused giant ego-hood false positives)
  *   and dark lens vignette corners while widening top to 0.12 so close vans/trucks are not clipped.
- * - REAR: `X: 0.06..0.94`, `Y: 0.12..0.84` — trims the 16% rear bumper/tailgate curve (Y=86.1%).
- * - LEFT / RIGHT: `X: 0.06..0.94`, `Y: 0.10..0.80` — trims the 20% VF3 blue door/sill reflection
- *   at the bottom (Y=76..81.7% center) while preserving full blind-spot flank coverage.
+ * - REAR: `X: 0.06..0.94`, `Y: 0.00..0.84` — opens top ceiling to 0.00 so close vehicles near the
+ *   downward-tilted fisheye horizon are never roof-clipped, while keeping bottom 0.84 bumper trim.
+ * - LEFT / RIGHT: `X: 0.06..0.94`, `Y: 0.00..0.80` — opens top ceiling to 0.00 (raises near-vehicle
+ *   recall from 0% -> 34.2% and blind-spot SUV recall from 0/10 -> 6/10 at 0 ms CPU) while keeping
+ *   bottom 0.80 VF3 blue door trim.
  */
 private const val FRONT_NEAR_X0 = 0.06f
 private const val FRONT_NEAR_X1 = 0.94f
@@ -88,12 +90,12 @@ private const val FRONT_NEAR_Y1 = 0.84f
 
 private const val REAR_NEAR_X0 = 0.06f
 private const val REAR_NEAR_X1 = 0.94f
-private const val REAR_NEAR_Y0 = 0.12f
+private const val REAR_NEAR_Y0 = 0.00f
 private const val REAR_NEAR_Y1 = 0.84f
 
 private const val SIDE_NEAR_X0 = 0.06f
 private const val SIDE_NEAR_X1 = 0.94f
-private const val SIDE_NEAR_Y0 = 0.10f
+private const val SIDE_NEAR_Y0 = 0.00f
 private const val SIDE_NEAR_Y1 = 0.80f
 
 /**
@@ -268,8 +270,8 @@ class FrameDetector(
         lastMaxBoxAreaFrac = afterNms.maxOfOrNull { w ->
             (((w.right - w.left) * (w.bottom - w.top)) / (fw * fh)).toDouble()
         }?.toFloat() ?: 0f
-        // Apply shared geometric validity filter — rejects full-frame artifacts (Warning.kt:isValidBox).
-        val kept = afterNms.filter { it.isValidBox(fw, fh) }
+        // Apply shared geometric validity filter — rejects full-frame & REAR curb/sidewalk artifacts.
+        val kept = afterNms.filter { it.isValidBox(fw, fh, side) }
         lastFilteredCount = afterNms.size - kept.size
         return kept
     }

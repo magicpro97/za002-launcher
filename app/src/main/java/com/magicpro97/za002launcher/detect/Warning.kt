@@ -33,15 +33,31 @@ internal const val MAX_BOX_AREA_FRAC = 0.55f
 internal const val BOX_EDGE_FRAC = 0.02f
 
 /**
- * Returns true when this Warning is a geometrically plausible detection.
- * Rejects: (1) box area > [MAX_BOX_AREA_FRAC] of frame, (2) box hugging 3+ edges within
- * [BOX_EDGE_FRAC], (3) box smaller than [MIN_OBJECT_PX] in either dimension.
- *
- * Apply after NMS and before the tracker to prevent ghost RED tracks from full-frame artifacts.
- * Root cause: `NEAR_THRESHOLD = 0.32f` (FrameDetector.kt:22) lets spurious detections through;
- * this filter is the shared guard used by both FrameDetector and overlay renderers.
+ * Geometric guard rejecting oversized sidewalk/curb false positives in the lower periphery of the
+ * downward-tilted `REAR` fisheye camera when `REAR_NEAR_Y0 = 0.00f`.
+ * Real cars directly behind stay near the lane center (`0.38..0.62`), while real passing vehicles
+ * at the corner stay compact (`< 15%` frame area) and higher above the bumper line.
  */
-internal fun Warning.isValidBox(frameW: Float, frameH: Float): Boolean {
+internal const val REAR_CURB_FP_MIN_AREA_FRAC = 0.15f
+internal const val REAR_CURB_FP_MIN_BOTTOM_FRAC = 0.70f
+internal const val REAR_CURB_FP_SIDE_CX_MARGIN = 0.38f
+
+/**
+ * Returns true when this Warning is a geometrically plausible detection.
+ * Rejects:
+ * 1. Box smaller than [MIN_OBJECT_PX] in either dimension,
+ * 2. Box area > [MAX_BOX_AREA_FRAC] of frame,
+ * 3. Box hugging 3+ edges within [BOX_EDGE_FRAC],
+ * 4. On [SurroundSide.REAR]: oversized lower-corner sidewalk/curb artifact (`area >= 15%`,
+ *    `bottom >= 70%` of frame height, and box center off-axis outside `[0.38..0.62] * frameW`).
+ *
+ * Apply after NMS and before the tracker to prevent ghost RED tracks from full-frame/curb artifacts.
+ */
+internal fun Warning.isValidBox(
+    frameW: Float,
+    frameH: Float,
+    side: SurroundSide = SurroundSide.FRONT,
+): Boolean {
     if (right - left < MIN_OBJECT_PX || bottom - top < MIN_OBJECT_PX) return false
     val frac = ((right - left) * (bottom - top)) / (frameW * frameH)
     if (frac > MAX_BOX_AREA_FRAC) return false
@@ -52,7 +68,14 @@ internal fun Warning.isValidBox(frameW: Float, frameH: Float): Boolean {
     if (top < ey) edgeHits++
     if (right > frameW - ex) edgeHits++
     if (bottom > frameH - ey) edgeHits++
-    return edgeHits < 3
+    if (edgeHits >= 3) return false
+    if (side == SurroundSide.REAR && frac >= REAR_CURB_FP_MIN_AREA_FRAC && bottom >= frameH * REAR_CURB_FP_MIN_BOTTOM_FRAC) {
+        val cxFrac = ((left + right) * 0.5f) / frameW
+        if (cxFrac < REAR_CURB_FP_SIDE_CX_MARGIN || cxFrac > 1f - REAR_CURB_FP_SIDE_CX_MARGIN) {
+            return false
+        }
+    }
+    return true
 }
 
 /** Pinhole depth: `distance = f * real_height / box_height_px`. Infinity when the box is empty. */

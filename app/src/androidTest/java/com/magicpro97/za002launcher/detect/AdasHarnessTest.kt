@@ -162,4 +162,68 @@ class AdasHarnessTest {
             append("\n")
         })
     }
+
+    /**
+     * Evaluates production [FrameDetector] on all 4 upright quadrants (`TL=FRONT, TR=REAR,
+     * BL=LEFT, BR=RIGHT`) of real VF3 1280×720 frames pushed to `/sdcard/adas_vf3_frames/`.
+     * Invoked via `-e runVf3Benchmark true`; writes per-view detections to `/sdcard/adas_vf3_benchmark.jsonl`.
+     */
+    @Test
+    fun evaluateRealVf3FourCameraDataset() {
+        org.junit.Assume.assumeTrue(
+            InstrumentationRegistry.getArguments().getString("runVf3Benchmark") == "true",
+        )
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val extDir = checkNotNull(ctx.getExternalFilesDir(null))
+        val root = File(extDir, "adas_vf3_frames")
+        val files = root.walkTopDown()
+            .filter { it.isFile && it.extension.lowercase() in listOf("png", "jpg", "jpeg") }
+            .sortedBy { it.name }
+            .toList()
+        org.junit.Assert.assertTrue("Expected real VF3 frames under ${root.absolutePath}", files.isNotEmpty())
+
+        val quadRects = listOf(
+            SurroundSide.FRONT to android.graphics.Rect(0, 0, 640, 360),
+            SurroundSide.REAR to android.graphics.Rect(640, 0, 1280, 360),
+            SurroundSide.LEFT to android.graphics.Rect(0, 360, 640, 720),
+            SurroundSide.RIGHT to android.graphics.Rect(640, 360, 1280, 720),
+        )
+        val outFile = File(extDir, "adas_vf3_benchmark.jsonl")
+        FileWriter(outFile).use { writer ->
+            FrameDetector(ctx).use { detector ->
+                for (file in files) {
+                    val full = BitmapFactory.decodeFile(file.absolutePath) ?: continue
+                    val clip = file.name.substringBefore('_')
+                    for ((side, r) in quadRects) {
+                        val sub = Bitmap.createBitmap(full, r.left, r.top, r.width(), r.height())
+                        val kept = detector.detect(
+                            frame = sub,
+                            crop = if (side == SurroundSide.FRONT) farCropFor(50f) else null,
+                            includeFar = side == SurroundSide.FRONT,
+                            side = side,
+                        )
+                        val boxesJson = kept.joinToString(",") { w ->
+                            val area = ((w.right - w.left) * (w.bottom - w.top)) / (sub.width * sub.height).toFloat()
+                            val cx = ((w.left + w.right) * 0.5f) / sub.width
+                            val bot = w.bottom / sub.height
+                            "{\"cls\":\"${w.objectClass.name}\",\"conf\":${"%.3f".format(java.util.Locale.US, w.confidence)}," +
+                                "\"l\":${"%.3f".format(java.util.Locale.US, w.left / sub.width)}," +
+                                "\"t\":${"%.3f".format(java.util.Locale.US, w.top / sub.height)}," +
+                                "\"r\":${"%.3f".format(java.util.Locale.US, w.right / sub.width)}," +
+                                "\"b\":${"%.3f".format(java.util.Locale.US, bot)}," +
+                                "\"area\":${"%.3f".format(java.util.Locale.US, area)}," +
+                                "\"cx\":${"%.3f".format(java.util.Locale.US, cx)}}"
+                        }
+                        writer.write(
+                            "{\"clip\":\"$clip\",\"file\":\"${file.name}\",\"side\":\"${side.name}\"," +
+                                "\"raw\":${detector.lastRawCount},\"filtered\":${detector.lastFilteredCount}," +
+                                "\"kept\":${kept.size},\"boxes\":[$boxesJson]}\n",
+                        )
+                        sub.recycle()
+                    }
+                    full.recycle()
+                }
+            }
+        }
+    }
 }

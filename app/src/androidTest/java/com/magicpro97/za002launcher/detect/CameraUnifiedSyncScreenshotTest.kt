@@ -31,13 +31,16 @@ import java.nio.ByteBuffer
  * Feeds ONE single asymmetric 2×2 YUV_420_888 source frame (with directional UP arrow, bold
  * F / R / L / Ri letters, red TOP-LEFT orientation dot, and cyan RIGHT edge bar) through the
  * real production YUV samplers under a non-default CameraMap (FRONT↔RIGHT swap + +90° rotations
- * + flipX=true + 1.5× pinch zoom on FRONT), and captures all 6 views:
+ * + flipX=true + 1.5× pinch zoom on FRONT), plus real VF3 frame `17-08-05_004.png`, and captures
+ * all 8 required views:
  *   1. sync-1-home-4cam.png
  *   2. sync-2-home-single.png
- *   3. sync-3-full360-4cam-calib.png
- *   4. sync-4-full360-single.png
- *   5. sync-5-turn-signal.png
- *   6. sync-6-reverse-auto360.png
+ *   3. sync-3a-full360-4cam-view.png
+ *   4. sync-3b-full360-4cam-calib.png
+ *   5. sync-4-full360-single.png
+ *   6. sync-5-turn-signal.png
+ *   7. sync-6-reverse-auto360.png
+ *   8. sync-7-real-vf3-2piece.png
  */
 @RunWith(AndroidJUnit4::class)
 class CameraUnifiedSyncScreenshotTest {
@@ -99,11 +102,14 @@ class CameraUnifiedSyncScreenshotTest {
                     CameraPreviewBridge.quadConfigFlow.first { it.cameraMap == targetMap }
                 }
             }
-            SystemClock.sleep(800)
-            instrumentation.runOnMainSync {
-                context.stopService(Intent(context, ScreenCaptureService::class.java))
+            fun stopCamService(waitBeforeMs: Long = 450L) {
+                if (waitBeforeMs > 0L) SystemClock.sleep(waitBeforeMs)
+                instrumentation.runOnMainSync {
+                    context.stopService(Intent(context, ScreenCaptureService::class.java))
+                }
+                SystemClock.sleep(450)
             }
-            SystemClock.sleep(600)
+            stopCamService(waitBeforeMs = 800L)
 
             val srcW = 1280
             val srcH = 720
@@ -133,11 +139,17 @@ class CameraUnifiedSyncScreenshotTest {
                 }
             }
 
-            fun publishQuad(config: QuadCameraConfig, seq: Long) {
-                val fBmp = extractBitmap(config.previewMapping(CameraViewAngle.FRONT), QUAD_PREVIEW_MAX_DIM)
-                val rBmp = extractBitmap(config.previewMapping(CameraViewAngle.REAR), QUAD_PREVIEW_MAX_DIM)
-                val lBmp = extractBitmap(config.previewMapping(CameraViewAngle.LEFT), QUAD_PREVIEW_MAX_DIM)
-                val riBmp = extractBitmap(config.previewMapping(CameraViewAngle.RIGHT), QUAD_PREVIEW_MAX_DIM)
+            fun publishQuad(config: QuadCameraConfig, seq: Long, full360All4: Boolean = false) {
+                val maxDim = quadPreviewTargetMaxDim(
+                    srcBufW = srcW,
+                    srcBufH = srcH,
+                    fullScreen360Open = full360All4,
+                    fullScreen360Angle = if (full360All4) CameraViewAngle.ALL_4 else CameraViewAngle.FRONT,
+                )
+                val fBmp = extractBitmap(config.previewMapping(CameraViewAngle.FRONT), maxDim)
+                val rBmp = extractBitmap(config.previewMapping(CameraViewAngle.REAR), maxDim)
+                val lBmp = extractBitmap(config.previewMapping(CameraViewAngle.LEFT), maxDim)
+                val riBmp = extractBitmap(config.previewMapping(CameraViewAngle.RIGHT), maxDim)
                 CameraPreviewBridge.publishSurroundPreview(
                     QuadSurroundPreview(fBmp, rBmp, lBmp, riBmp, seq, config, srcW, srcH),
                 )
@@ -215,33 +227,55 @@ class CameraUnifiedSyncScreenshotTest {
             SystemClock.sleep(1_200)
             capture(instrumentation, "sync-2-home-single.png")
 
-            // ── 3. Fullscreen 360 4-Cam + Calibration Rail open (sync-3-full360-4cam-calib.png)
-            publishQuad(cfgAll4, seq = 2L)
+            // ── 3a. Fullscreen 360 4-Cam View Mode (sync-3a-full360-4cam-view.png) ───────────
             openFull360(activity, CameraViewAngle.ALL_4)
-            SystemClock.sleep(1_000)
-            // Tap "Căn chỉnh" button in top bar at 1600×720 (x ≈ 1244, y = 34).
-            ui.tap(1244f, 34f)
+            stopCamService()
+            publishQuad(cfgAll4, seq = 2L, full360All4 = true)
             SystemClock.sleep(900)
-            capture(instrumentation, "sync-3-full360-4cam-calib.png")
+            capture(instrumentation, "sync-3a-full360-4cam-view.png")
+
+            // ── 3b. Fullscreen 360 4-Cam Calibration Rail open (sync-3b-full360-4cam-calib.png)
+            // Compute the exact screen Y of FullScreen360OverlayView's top bar ("Căn chỉnh" at x=1244).
+            val full360TopY = findFull360OverlayTopY(activity)
+            ui.tap(1244f, full360TopY + 34f)
+            SystemClock.sleep(900)
+            capture(instrumentation, "sync-3b-full360-4cam-calib.png")
 
             // ── 4. Fullscreen 360 Single-Cam (FRONT) (sync-4-full360-single.png) ─────────────
-            publishQuad(cfgAll4, seq = 3L)
-            publishMain(cfgAll4, CameraViewAngle.FRONT, seq = 3L)
             selectFull360(activity, CameraViewAngle.FRONT)
-            SystemClock.sleep(1_000)
+            stopCamService()
+            publishQuad(cfgAll4, seq = 3L, full360All4 = false)
+            publishMain(cfgAll4, CameraViewAngle.FRONT, seq = 3L)
+            SystemClock.sleep(900)
             capture(instrumentation, "sync-4-full360-single.png")
 
             // ── 5. Turn-Signal Side Cam (LEFT) (sync-5-turn-signal.png) ──────────────────────
             closeFull360(activity)
-            SystemClock.sleep(600)
-            publishSide(cfgFront, SurroundSide.LEFT, seq = 4L)
+            SystemClock.sleep(400)
             signal(activity, left = true, right = false, hazard = false)
-            SystemClock.sleep(1_000)
+            stopCamService(waitBeforeMs = 450L)
+            DetectGate.previewActive = false
+            DetectGate.source = AdasSource.CAMERA
+            DetectGate.live = true
+            DetectionBus.latest = Frame(
+                bitmap = singleFrontBmp,
+                tracks = emptyList(),
+                ghosts = emptyList(),
+                lane = null,
+                detectMs = 10L,
+                capturedAtMs = SystemClock.elapsedRealtime(),
+                frameWidth = singleFrontBmp.width,
+                frameHeight = singleFrontBmp.height,
+            )
+            // Re-assert turn signal immediately before publishSide + capture so fakeSignals timer cannot dismiss it.
+            signal(activity, left = true, right = false, hazard = false)
+            publishSide(cfgFront, SurroundSide.LEFT, seq = 4L)
+            SystemClock.sleep(350)
             capture(instrumentation, "sync-5-turn-signal.png")
 
             // ── 6. Reverse Gear Auto-360 (REAR + live mini-quad) (sync-6-reverse-auto360.png)
             signal(activity, left = false, right = false, hazard = false)
-            SystemClock.sleep(500)
+            SystemClock.sleep(400)
             assertTrue(
                 "shouldExtractCarCenteredQuadPreview must be true in gear R when fullScreen360Open=true",
                 shouldExtractCarCenteredQuadPreview(
@@ -253,14 +287,107 @@ class CameraUnifiedSyncScreenshotTest {
                     fullScreen360Open = true,
                 ),
             )
-            publishQuad(cfgAll4, seq = 5L)
-            publishMain(cfgAll4, CameraViewAngle.REAR, seq = 5L)
             instrumentation.runOnMainSync {
                 LiveCanBus.gear = "R"
                 LiveCanBus.setMcuReverse(true)
             }
-            SystemClock.sleep(1_600)
+            SystemClock.sleep(700)
+            stopCamService()
+            publishQuad(cfgAll4, seq = 5L, full360All4 = false)
+            publishMain(cfgAll4, CameraViewAngle.REAR, seq = 5L)
+            SystemClock.sleep(900)
             capture(instrumentation, "sync-6-reverse-auto360.png")
+
+            // ── 7. Real VF3 17-08-05_004.png rendered through production FullScreen360OverlayView
+            instrumentation.runOnMainSync {
+                LiveCanBus.setMcuReverse(false)
+                LiveCanBus.gear = "P"
+            }
+            SystemClock.sleep(500)
+            closeFull360(activity)
+            SystemClock.sleep(500)
+            val extDir = checkNotNull(context.getExternalFilesDir(null))
+            val realFile = java.io.File(extDir, "real_vf3_17_08_05_004.png")
+            assertTrue("Expected real VF3 frame at ${realFile.absolutePath}", realFile.isFile)
+            if (realFile.isFile) {
+                val realBmp = android.graphics.BitmapFactory.decodeFile(realFile.absolutePath)
+                if (realBmp != null) {
+                    val realW = realBmp.width
+                    val realH = realBmp.height
+                    val realYuv = bitmapToYuv420(realBmp)
+                    realBmp.recycle()
+                    // DVR 17-08-05_004.png has TL(0)=FRONT, TR(1)=REAR, BL(2)=LEFT, BR(3)=RIGHT upright.
+                    // Top-down surround orientation around VF3: FRONT=0°, REAR=180°, LEFT=270° CW, RIGHT=90° CW.
+                    val surroundMap = CameraMap.from(
+                        order = listOf(0, 1, 2, 3),
+                        rotations = listOf(0, 180, 270, 90),
+                    )
+                    runBlocking {
+                        prefs.resetQuadTileCalibrations()
+                        prefs.setCameraSlot(CameraViewAngle.FRONT, 0, 0)
+                        prefs.setCameraSlot(CameraViewAngle.REAR, 1, 180)
+                        prefs.setCameraSlot(CameraViewAngle.LEFT, 2, 270)
+                        prefs.setCameraSlot(CameraViewAngle.RIGHT, 3, 90)
+                        // Clear any flips from the synthetic test phase.
+                        val cur = prefs.preferences.first().cameraMap
+                        for (a in QuadTileCalibration.slots) {
+                            if (cur.flipXOf(a)) prefs.toggleCameraFlipX(a)
+                            if (cur.flipYOf(a)) prefs.toggleCameraFlipY(a)
+                        }
+                    }
+                    runBlocking {
+                        withTimeout(5_000L) {
+                            CameraPreviewBridge.quadConfigFlow.first { it.cameraMap == surroundMap }
+                        }
+                    }
+                    val realCfg = QuadCameraConfig(
+                        feedMode = CameraFeedMode.QUAD_2X2,
+                        cameraMap = surroundMap,
+                        viewAngle = CameraViewAngle.ALL_4,
+                    )
+                    val maxDim = quadPreviewTargetMaxDim(realW, realH, fullScreen360Open = true, fullScreen360Angle = CameraViewAngle.ALL_4)
+                    fun extractReal(angle: CameraViewAngle): Bitmap {
+                        val mapping = realCfg.previewMapping(angle)
+                        val (dw, dh) = computePreviewBufferSize(realW, realH, mapping, maxDim)
+                        val out = IntArray(dw * dh)
+                        yuv420ToRgbAndLuma(
+                            yBuf = ByteBuffer.wrap(realYuv.y),
+                            uBuf = ByteBuffer.wrap(realYuv.u),
+                            vBuf = ByteBuffer.wrap(realYuv.v),
+                            yRowStride = realW,
+                            yPixelStride = 1,
+                            uvRowStride = realW / 2,
+                            uvPixelStride = 1,
+                            srcW = realW,
+                            srcH = realH,
+                            dstW = dw,
+                            dstH = dh,
+                            outArgb = out,
+                            outLuma = null,
+                            mapping = mapping,
+                        )
+                        return Bitmap.createBitmap(out, dw, dh, Bitmap.Config.ARGB_8888).also {
+                            allocatedBitmaps.add(it)
+                        }
+                    }
+                    openFull360(activity, CameraViewAngle.ALL_4)
+                    stopCamService()
+                    CameraPreviewBridge.publishSurroundPreview(
+                        QuadSurroundPreview(
+                            front = extractReal(CameraViewAngle.FRONT),
+                            rear = extractReal(CameraViewAngle.REAR),
+                            left = extractReal(CameraViewAngle.LEFT),
+                            right = extractReal(CameraViewAngle.RIGHT),
+                            frameSeq = 6L,
+                            sourceConfig = realCfg,
+                            sourceWidth = realW,
+                            sourceHeight = realH,
+                        ),
+                    )
+                    SystemClock.sleep(1_000)
+                    capture(instrumentation, "sync-7-real-vf3-2piece.png")
+                }
+            }
         } finally {
             instrumentation.runOnMainSync {
                 LiveCanBus.setMcuReverse(false)
@@ -281,6 +408,25 @@ class CameraUnifiedSyncScreenshotTest {
             }
             allocatedBitmaps.forEach { try { if (!it.isRecycled) it.recycle() } catch (_: Throwable) {} }
         }
+    }
+
+    private fun findFull360OverlayTopY(activity: MainActivity): Float {
+        var topY = 0f
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            try {
+                val hostField = MainActivity::class.java.getDeclaredField("cameraOverlayHost")
+                hostField.isAccessible = true
+                val host = hostField.get(activity) ?: return@runOnMainSync
+                val viewField = host.javaClass.getDeclaredField("full360View")
+                viewField.isAccessible = true
+                val view = viewField.get(host) as? android.view.View ?: return@runOnMainSync
+                val loc = IntArray(2)
+                view.getLocationOnScreen(loc)
+                topY = loc[1].toFloat()
+            } catch (_: Throwable) {
+            }
+        }
+        return topY
     }
 
     private data class YuvFrame(val y: ByteArray, val u: ByteArray, val v: ByteArray)
@@ -331,9 +477,14 @@ class CameraUnifiedSyncScreenshotTest {
             rawQuad.recycle()
         }
 
+        return bitmapToYuv420(fullBmp).also { fullBmp.recycle() }
+    }
+
+    private fun bitmapToYuv420(bmp: Bitmap): YuvFrame {
+        val srcW = bmp.width
+        val srcH = bmp.height
         val argb = IntArray(srcW * srcH)
-        fullBmp.getPixels(argb, 0, srcW, 0, 0, srcW, srcH)
-        fullBmp.recycle()
+        bmp.getPixels(argb, 0, srcW, 0, 0, srcW, srcH)
 
         val yArr = ByteArray(srcW * srcH)
         val uArr = ByteArray((srcW / 2) * (srcH / 2))

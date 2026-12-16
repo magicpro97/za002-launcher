@@ -12,26 +12,15 @@ import org.junit.Test
 
 class QuadCrossLayoutTest {
     @Test
-    fun `five rectangles tile the viewport with exact shared pixel edges`() {
+    fun `two-piece layout covers full viewport with valid draw bounds on odd sizes`() {
         for ((width, height) in listOf(536 to 390, 537 to 391, 641 to 403)) {
-            val tiles = computeQuadCrossTiles(width, height)
-            val (front, left, car, right, rear) = tiles
-            assertEquals(0, front.top)
-            assertEquals(height, rear.bottom)
-            for (band in listOf(front, rear)) {
-                assertEquals(0, band.left)
-                assertEquals(width, band.right)
-            }
-            for (tile in listOf(left, car, right)) {
-                assertEquals(front.bottom, tile.top)
-                assertEquals(rear.top, tile.bottom)
-            }
-            assertEquals(0, left.left)
-            assertEquals(left.right, car.left)
-            assertEquals(car.right, right.left)
-            assertEquals(width, right.right)
-            assertTrue(tiles.all { it.width > 0 && it.height > 0 })
-            assertEquals(width * height, tiles.sumOf { it.width * it.height })
+            val layout = quadTwoPieceLayout(width.toFloat(), height.toFloat())
+            assertEquals(0f, layout.front.bounds.top, 1e-3f)
+            assertEquals(height.toFloat(), layout.rear.bounds.bottom, 1e-3f)
+            assertEquals(0f, layout.left.bounds.left, 1e-3f)
+            assertEquals(width.toFloat(), layout.right.bounds.right, 1e-3f)
+            assertTrue(layout.regionsInPaintOrder.all { it.bounds.width > 0f && it.bounds.height > 0f })
+            assertTrue(layout.centerCar.width > 0f && layout.centerCar.height > 0f)
         }
     }
 
@@ -40,7 +29,7 @@ class QuadCrossLayoutTest {
         val key = "adas_quad_tile_inset_2"
         val other = "adas_quad_tile_inset_3"
         val prefs = mutablePreferencesOf()
-        val originalTiles = computeQuadCrossTiles(537, 391)
+        val originalLayout = quadTwoPieceLayout(537f, 391f)
         val source = NormalizedRoi.FULL
         assertEquals(source, QuadTileInset.NONE.crop(source))
         applyLauncherConfig(prefs, JSONObject().put(key, "10:5:20:25").put(other, "0:0:0:5"))
@@ -51,7 +40,7 @@ class QuadCrossLayoutTest {
         val inset = insets.getValue(CameraQuadrant.BOTTOM_LEFT)
         assertEquals(NormalizedRoi(0.1f, 0.05f, 0.8f, 0.75f), inset.crop(source))
         assertNotEquals(source, inset.crop(source))
-        assertEquals(originalTiles, computeQuadCrossTiles(537, 391))
+        assertEquals(originalLayout, quadTwoPieceLayout(537f, 391f))
         applyLauncherConfig(restored, JSONObject().put(key, "26:0:0:0").put(other, JSONObject.NULL))
         assertEquals(mapOf(CameraQuadrant.BOTTOM_LEFT to inset), restored.readQuadTileInsets())
     }

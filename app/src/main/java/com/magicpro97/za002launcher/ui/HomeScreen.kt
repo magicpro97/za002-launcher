@@ -6,6 +6,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import android.media.AudioManager
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -68,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.graphics.withClip
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.CAR_MODELS
 import com.magicpro97.za002launcher.CarColor
@@ -1015,14 +1018,34 @@ private fun SideCamComposeFallback(
     ) {
         preview?.let { frame ->
             val bmp = frame.bitmapFor(side)
-            if (bmp != null) {
-                val img = remember(frame.frameSeq, bmp) { bmp.asImageBitmap() }
-                Image(
-                    bitmap = img,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().padding(top = 56.dp),
-                )
+            if (bmp != null && !bmp.isRecycled) {
+                val bitmapPaint = remember { android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG) }
+                val srcRect = remember { android.graphics.Rect() }
+                val dstRect = remember { android.graphics.RectF() }
+                val sideAngle = side.toCameraViewAngleOrNull() ?: CameraViewAngle.LEFT
+                Canvas(Modifier.fillMaxSize().padding(top = 56.dp)) {
+                    @Suppress("UNUSED_VARIABLE")
+                    val seq = frame.frameSeq
+                    if (bmp.isRecycled) return@Canvas
+                    val (focusU, focusV) = com.magicpro97.za002launcher.detect.defaultQuadSourceFocus(
+                        sideAngle,
+                        bmp.width.toFloat(),
+                        bmp.height.toFloat(),
+                    )
+                    val tx = com.magicpro97.za002launcher.detect.focusedCropTransform(
+                        bmp.width.toFloat(),
+                        bmp.height.toFloat(),
+                        size.width,
+                        size.height,
+                        focusU,
+                        focusV,
+                    )
+                    srcRect.set(0, 0, bmp.width, bmp.height)
+                    dstRect.set(tx.offsetX, tx.offsetY, tx.offsetX + bmp.width * tx.scale, tx.offsetY + bmp.height * tx.scale)
+                    drawContext.canvas.nativeCanvas.withClip(0f, 0f, size.width, size.height) {
+                        drawBitmap(bmp, srcRect, dstRect, bitmapPaint)
+                    }
+                }
             }
         }
         Row(
@@ -1119,6 +1142,7 @@ private fun FullScreen360ComposeFallback(
             view.applyTheme(isNight)
             view.setActiveAngle(state.fallbackFull360Angle)
             view.updateCameraMap(quadConfig.cameraMap)
+            view.updateCarColor(state.carColor)
             view.updateCalibration(state.quadTileCalibrations, state.quadTileInsets)
             view.updateQuadPreview(quad)
             view.updateMainPreview(main)

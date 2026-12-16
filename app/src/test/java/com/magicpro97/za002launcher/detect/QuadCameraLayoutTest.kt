@@ -414,45 +414,24 @@ class QuadCameraLayoutTest {
     }
 
     @Test
-    fun carCenteredQuadRegionsAreNonOverlappingCenteredAndExceedMinimumTouchTargets() {
-        // ZA002 CarStatusPane AR viewport above 54 dp bottom dock: ~464 × 300 dp.
+    fun carCenteredTwoPieceLayoutExceedsMinimumTouchTargetsAndCentersVf3Car() {
+        // ZA002 CarStatusPane AR viewport above bottom dock: ~464 × 300 dp.
         val w = 464f
         val h = 300f
-        val regions = computeCarCenteredQuadRegions(width = w, height = h, gap = 2f)
-        val all = listOf(regions.front, regions.left, regions.centerCar, regions.right, regions.rear)
-
-        // 1. All 5 regions sit strictly inside [0..w] × [0..h] and far exceed the 48 dp automotive floor.
-        for (r in all) {
+        val layout = quadTwoPieceLayout(width = w, height = h)
+        for (region in layout.regionsInPaintOrder) {
+            val r = region.bounds
             assertTrue("left >= 0: $r", r.left >= -1e-3f)
             assertTrue("top >= 0: $r", r.top >= -1e-3f)
             assertTrue("right <= w: $r", r.right <= w + 1e-3f)
             assertTrue("bottom <= h: $r", r.bottom <= h + 1e-3f)
-            assertTrue("width >= 90 dp: $r", r.width >= 90f)
-            assertTrue("height >= 90 dp: $r", r.height >= 90f)
             assertTrue("width >= 48 dp: $r", r.width >= 48f)
             assertTrue("height >= 48 dp: $r", r.height >= 48f)
         }
-
-        // 2. Pairwise non-overlapping.
-        for (i in all.indices) {
-            for (j in i + 1 until all.size) {
-                val a = all[i]
-                val b = all[j]
-                val separated = a.right <= b.left + 1e-3f ||
-                    b.right <= a.left + 1e-3f ||
-                    a.bottom <= b.top + 1e-3f ||
-                    b.bottom <= a.top + 1e-3f
-                assertTrue("regions $i and $j must not overlap: $a vs $b", separated)
-            }
-        }
-
-        // 3. Center VF3 car sits dead-center horizontally and vertically, flanked by Left/Right and Front/Rear.
-        assertEquals(w * 0.5f, regions.centerCar.centerX, 1e-2f)
-        assertEquals(h * 0.5f, regions.centerCar.centerY, 1e-2f)
-        assertTrue(regions.front.bottom <= regions.centerCar.top)
-        assertTrue(regions.rear.top >= regions.centerCar.bottom)
-        assertTrue(regions.left.right <= regions.centerCar.left)
-        assertTrue(regions.right.left >= regions.centerCar.right)
+        assertEquals(w * 0.5f, layout.centerCar.centerX, 1e-2f)
+        assertEquals(h * 0.5f, layout.centerCar.centerY, 1e-2f)
+        assertTrue(layout.centerCar.width >= 48f)
+        assertTrue(layout.centerCar.height >= 48f)
     }
 
     @Test

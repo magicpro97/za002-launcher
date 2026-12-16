@@ -220,8 +220,7 @@ internal fun parseQuadRotationsOrNull(raw: String?): List<Int>? {
 }
 
 /**
- * Pure pixel/dp rectangle for one cell in [CarCenteredQuadRegions] so JVM tests verify non-overlap,
- * centering, and automotive `>= 48 dp` touch targets without Android stubs.
+ * Pure pixel/dp rectangle shared by [QuadTwoPieceLayout] and JVM geometry tests without Android stubs.
  */
 @Immutable
 internal data class RegionRect(
@@ -236,75 +235,13 @@ internal data class RegionRect(
     val centerY: Float get() = (top + bottom) * 0.5f
 }
 
-/** 5-region car-centered `4 Cam` layout: Front (top), Left / Center VF3 / Right (middle), Rear (bottom). */
-@Immutable
-internal data class CarCenteredQuadRegions(
-    val front: RegionRect,
-    val left: RegionRect,
-    val centerCar: RegionRect,
-    val right: RegionRect,
-    val rear: RegionRect,
-)
-
-internal const val CAR_QUAD_TOP_WEIGHT = 0.31f
-internal const val CAR_QUAD_MID_WEIGHT = 0.38f
-internal const val CAR_QUAD_BOT_WEIGHT = 0.31f
-internal const val CAR_QUAD_LEFT_WEIGHT = 0.33f
-internal const val CAR_QUAD_CENTER_WEIGHT = 0.34f
-internal const val CAR_QUAD_RIGHT_WEIGHT = 0.33f
-
-/**
- * Computes the 5 non-overlapping regions for the car-centered `4 Cam` (`ALL_4`) viewport:
- * - Top row (`31%` height, full width): `FRONT`
- * - Middle row (`38%` height): `LEFT` (`33%`), center VF3 car (`34%`), `RIGHT` (`33%`)
- * - Bottom row (`31%` height, full width): `REAR`
- */
-internal fun computeCarCenteredQuadRegions(
-    width: Float,
-    height: Float,
-    gap: Float = 2f,
-): CarCenteredQuadRegions {
-    val safeW = width.coerceAtLeast(1f)
-    val safeH = height.coerceAtLeast(1f)
-    val safeGap = gap.coerceIn(0f, minOf(safeW, safeH) * 0.1f)
-
-    val availH = (safeH - safeGap * 2f).coerceAtLeast(1f)
-    val topH = availH * CAR_QUAD_TOP_WEIGHT
-    val midH = availH * CAR_QUAD_MID_WEIGHT
-    val botH = availH - topH - midH
-
-    val midTop = topH + safeGap
-    val midBot = midTop + midH
-    val botTop = midBot + safeGap
-
-    val availW = (safeW - safeGap * 2f).coerceAtLeast(1f)
-    val leftW = availW * CAR_QUAD_LEFT_WEIGHT
-    val centerW = availW * CAR_QUAD_CENTER_WEIGHT
-    val rightW = availW - leftW - centerW
-
-    val centerLeft = leftW + safeGap
-    val centerRight = centerLeft + centerW
-    val rightLeft = centerRight + safeGap
-
-    return CarCenteredQuadRegions(
-        front = RegionRect(0f, 0f, safeW, topH),
-        left = RegionRect(0f, midTop, leftW, midBot),
-        centerCar = RegionRect(centerLeft, midTop, centerRight, midBot),
-        right = RegionRect(rightLeft, midTop, safeW, midBot),
-        rear = RegionRect(0f, botTop, safeW, botTop + botH),
-    )
-}
-
-/** Pixel placement matching Home's original shared-edge rounding. */
+/** Pixel placement helper rounding a [RegionRect] into viewport bounds. */
 internal fun RegionRect.toPixelRect(width: Int, height: Int): IntRect = IntRect(
     left.roundToInt().coerceIn(0, width),
     top.roundToInt().coerceIn(0, height),
     right.roundToInt().coerceIn(0, width),
     bottom.roundToInt().coerceIn(0, height),
 )
-
-internal fun computeQuadCrossTiles(width: Int, height: Int): List<IntRect> =
-    calibratedQuadLayout(width.toFloat(), height.toFloat(), emptyMap()).map { it.rect.toPixelRect(width, height) }
 
 /**
  * Pure guard deciding whether `ScreenCaptureService` should extract the 4 rotated preview tiles
