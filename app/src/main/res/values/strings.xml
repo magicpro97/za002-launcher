@@ -81,7 +81,7 @@
     <string name="turn_cam_calibration">Hiệu chuẩn cam xi-nhan</string>
     <string name="turn_cam_permission_ready">Đã cấp quyền camera. Chọn lại bên cần xem.</string>
     <string name="turn_cam_current">Cấu hình hiện tại</string>
-    <string name="turn_cam_dvr">DVR (BL/BR, 0°)</string>
+    <string name="turn_cam_dvr">DVR (cấu hình cam chung)</string>
     <string name="turn_cam_saved">Đang dùng: %1$s</string>
     <string name="turn_cam_park">Chỉ xem và lưu khi xe đứng yên ở P, có tín hiệu CAN, tắt xi-nhan và không mở camera 360.</string>
     <string name="turn_cam_quad_required">Cần nguồn camera 4 ô.</string>
