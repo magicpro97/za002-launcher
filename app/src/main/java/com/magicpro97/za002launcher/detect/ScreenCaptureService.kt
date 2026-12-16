@@ -654,13 +654,8 @@ class ScreenCaptureService : Service() {
         if (!previewOnly) {
             DetectGate.live = true
         }
-        val yieldReverse = LiveCanBus.reversing
         if (!alreadyLive) {
-            DetectGate.source = if (yieldReverse) {
-                AdasSource.CAMERA_YIELDED
-            } else {
-                AdasSource.CAMERA_OPENING
-            }
+            DetectGate.source = AdasSource.CAMERA_OPENING
         }
         serviceScope.launch(Dispatchers.IO) { loadIviCameraMapOnce(appLog) }
         handler.post {
@@ -927,7 +922,7 @@ class ScreenCaptureService : Service() {
                 targets,
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: CameraCaptureSession) {
-                        if (cameraDestroying || LiveCanBus.reversing || cameraDevice !== device || gen != sessionGen) {
+                        if (cameraDestroying || cameraDevice !== device || gen != sessionGen) {
                             try { session.close() } catch (_: Throwable) {}
                             return
                         }
@@ -1828,7 +1823,7 @@ class ScreenCaptureService : Service() {
     private fun onFrame(reader: ImageReader) {
         val image = reader.acquireLatestImage() ?: return
         try {
-            if (LiveCanBus.reversing) return
+            if (LiveCanBus.reversing) return  // skip ADAS inference; image closed in finally below
             val now = SystemClock.elapsedRealtime()
             // Frame gap from the last frame's cost: the reader itself fires at screen rate.
             if (now - lastDetectMs < pacer.intervalMs) return
