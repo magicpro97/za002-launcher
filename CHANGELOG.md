@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Shared camera calibration:** ADAS, the four-camera pane, turn-signal and DVR side views, and full-screen
+  360 use the same camera positions and rotations. A camera tile opens the selected view in 360 with one tap.
+  See [emulator evidence](docs/camera-map/).
+
 - **Launcher night mode:** Tự động follows device time (18:00–06:00), with Sáng and Tối
   overrides that apply immediately. DataStore keeps the selection on update; configuration JSON
   includes `night_mode`, and older exports without it load as Tự động. See [night-mode evidence](docs/night-mode/).
