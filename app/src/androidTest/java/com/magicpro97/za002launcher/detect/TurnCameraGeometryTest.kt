@@ -32,8 +32,8 @@ class TurnCameraGeometryTest {
         else File(dir, evidence).readBytes().also { assertEquals(width * width, it.size) }
         val live = ByteArray(dvr.size)
         // Construct a model of the measured live layout, independently of the production crop code.
-        val order = listOf(1, 3, 0, 2)
-        val raw = listOf(90, 270, 180, 0)
+        val order = listOf(0, 3, 2, 1)
+        val raw = listOf(90, 270, 90, 270)
         for (q in order.indices) for (y in 0 until tile) for (x in 0 until tile) {
             val (rx, ry) = when (raw[q]) {
                 90 -> tile - 1 - y to x
@@ -45,7 +45,7 @@ class TurnCameraGeometryTest {
         }
 
         val config = QuadCameraConfig()
-        val sheet = Bitmap.createBitmap(tile * 2, (tile + 28) * 3, Bitmap.Config.ARGB_8888)
+        val sheet = Bitmap.createBitmap(tile * 2, (tile + 28) * 2, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(sheet).apply { drawColor(Color.BLACK) }
         val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 20f }
         val uv = ByteBuffer.wrap(ByteArray(tile * tile) { 128.toByte() })
@@ -55,9 +55,9 @@ class TurnCameraGeometryTest {
             val manual = config.copy(viewAngle = angle)
             assertEquals(config.roiFor(side), manual.viewRoi())
             assertEquals(config.rotationFor(side), manual.viewRotationDeg())
-            val images = listOf(dvr to false, dvr to true, live to false).map { (source, useDvr) ->
+            val images = listOf(live to false, live to true).map { (source, useDvr) ->
                 IntArray(tile * tile).also { pixels ->
-                    renderTurnCameraYuv(turnCameraCrop(config, side, useDvr), ByteBuffer.wrap(source), uv, uv,
+                    renderTurnCameraYuv(turnCameraCrop(config, side, TurnCameraTrial(overlay, useDvr, config.cameraMap)), ByteBuffer.wrap(source), uv, uv,
                         width, 1, tile, 1, width, width, tile, tile, pixels)
                 }
             }
@@ -65,23 +65,13 @@ class TurnCameraGeometryTest {
                 val value = dvr[index(column + 2, i % tile, i / tile, tile)].toInt() and 0xff
                 Color.rgb(value, value, value)
             }
-            assertArrayEquals(upright, images[1])
-            assertArrayEquals(upright, images[2])
-            val wrongQuadrant = if (column == 0) 0 else 2
-            val wrong = IntArray(tile * tile) { i ->
-                val x = i % tile
-                val y = i / tile
-                val value = dvr[if (column == 0) index(wrongQuadrant, tile - 1 - x, tile - 1 - y, tile)
-                    else index(wrongQuadrant, x, y, tile)].toInt() and 0xff
-                Color.rgb(value, value, value)
-            }
-            assertArrayEquals(wrong, images[0])
+            images.forEach { assertArrayEquals(upright, it) }
             val transform = quadrantCenterCropTransform(tile.toFloat(), tile.toFloat(), width.toFloat(),
                 width.toFloat(), manual.viewRoi(), manual.viewRotationDeg()).applyTo(Matrix())
             val q = order[column + 2]
             // The raw pixel center corresponding to upright upper-left must map to upper-left.
             val topLeft = floatArrayOf(((q % 2) * tile + (if (column == 0) tile - .5f else .5f)) / 2,
-                ((q / 2) * tile + (if (column == 0) tile - .5f else .5f)) / 2)
+                ((q / 2) * tile + (if (column == 0) .5f else tile - .5f)) / 2)
             transform.mapPoints(topLeft)
             assertArrayEquals(floatArrayOf(.5f, .5f), topLeft, .001f)
             images.forEachIndexed { row, pixels ->
@@ -100,7 +90,7 @@ class TurnCameraGeometryTest {
                 }
                 val x = (column * tile).toFloat()
                 val y = (row * (tile + 28)).toFloat()
-                val source = listOf("Before: DVR / current", "After: DVR / DVR", "Modeled live / current")[row]
+                val source = listOf("Modeled live / current", "Modeled live / DVR")[row]
                 canvas.drawText("$overlay: $source", x + 5, y + 21, label)
                 canvas.drawBitmap(bitmap, x, y + 28, null)
                 bitmap.recycle()

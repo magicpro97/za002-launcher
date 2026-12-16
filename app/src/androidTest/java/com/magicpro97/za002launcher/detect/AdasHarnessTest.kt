@@ -150,7 +150,7 @@ class AdasHarnessTest {
 
         // Not an assertion: harness reports numbers, does not fail.
         // Log to Logcat and to the JSONL summary line.
-        report.appendText(buildString {
+        report.append(buildString {
             append("{\"summary\":true,\"frames\":${frames.size}")
             append(",\"avg_raw\":${"%.3f".format(avgRaw)}")
             append(",\"avg_kept\":${"%.3f".format(avgKept)}")
