@@ -109,6 +109,9 @@ import com.magicpro97.za002launcher.detect.CAR_QUAD_TOP_WEIGHT
 import com.magicpro97.za002launcher.detect.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.detect.QuadCameraConfig
+import com.magicpro97.za002launcher.detect.quadPaneAngle
+import com.magicpro97.za002launcher.detect.toSurroundSide
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.DetectionBus
@@ -132,9 +135,7 @@ import com.magicpro97.za002launcher.detect.mapBlob
 import com.magicpro97.za002launcher.detect.mapLane
 import com.magicpro97.za002launcher.detect.minDisplayBlobDp
 import com.magicpro97.za002launcher.detect.normalizeQuadRotation
-import com.magicpro97.za002launcher.detect.normalizedRoi
 import com.magicpro97.za002launcher.detect.quadrantCenterCropTransform
-import com.magicpro97.za002launcher.detect.rotationForAngle
 import com.magicpro97.za002launcher.inkOn
 import com.magicpro97.za002launcher.p127Drawable
 import com.magicpro97.za002launcher.sanitizePlate
@@ -237,12 +238,12 @@ internal fun CarStatusPane(
             adasViewMode = state.adasViewMode,
             adasAudioAlert = state.adasAudioAlert,
             adasCameraFeedMode = state.adasCameraFeedMode,
-            adasFrontQuadrant = state.adasFrontQuadrant,
             adasCameraAngle = state.adasCameraAngle,
             signs = signRow,
             decodeModelFile = actions.decodeModelFile,
             onSelectAdasViewMode = actions.onSetAdasViewMode,
             onSelectCameraAngle = actions.onSetAdasCameraAngle,
+            onOpenCamera360 = actions.onOpenCamera360,
             onRetryCamera = actions.onRetryCamera,
             onEditPlate = onEditPlate,
             modifier = Modifier.at(0, 254, Home.CAR, CAR_VIEW_H.toInt()),
@@ -652,12 +653,12 @@ private fun CarScreen(
     adasViewMode: AdasViewMode,
     adasAudioAlert: Boolean,
     adasCameraFeedMode: CameraFeedMode,
-    adasFrontQuadrant: CameraQuadrant?,
     adasCameraAngle: CameraViewAngle,
     signs: List<CarSign>,
     decodeModelFile: suspend (File) -> Bitmap?,
     onSelectAdasViewMode: (AdasViewMode) -> Unit,
     onSelectCameraAngle: (CameraViewAngle) -> Unit,
+    onOpenCamera360: (CameraViewAngle) -> Unit,
     onRetryCamera: () -> Unit,
     onEditPlate: () -> Unit,
     modifier: Modifier = Modifier,
@@ -684,10 +685,10 @@ private fun CarScreen(
                     signs = signs,
                     audioAlertEnabled = adasAudioAlert,
                     feedMode = adasCameraFeedMode,
-                    frontQuadrant = adasFrontQuadrant,
                     cameraAngle = adasCameraAngle,
                     onSelectMode = onSelectAdasViewMode,
                     onSelectCameraAngle = onSelectCameraAngle,
+                    onOpenCamera360 = onOpenCamera360,
                     onRetryCamera = onRetryCamera,
                     modifier = Modifier.fillMaxSize().clipToBounds(),
                 )
@@ -964,10 +965,10 @@ private fun AdasArViewport(
     signs: List<CarSign>,
     audioAlertEnabled: Boolean,
     feedMode: CameraFeedMode,
-    frontQuadrant: CameraQuadrant?,
     cameraAngle: CameraViewAngle,
     onSelectMode: (AdasViewMode) -> Unit,
     onSelectCameraAngle: (CameraViewAngle) -> Unit,
+    onOpenCamera360: (CameraViewAngle) -> Unit,
     onRetryCamera: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -975,23 +976,7 @@ private fun AdasArViewport(
     val errorReason by DetectGate.cameraErrorReasonFlow.collectAsStateWithLifecycle()
     val cameraSize by CameraPreviewBridge.cameraSizeFlow.collectAsStateWithLifecycle()
     val quadConfig by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
-    val effectiveOrder = remember(quadConfig) { quadConfig.effectiveQuadOrder() }
-    val effectiveRotations = remember(quadConfig) { quadConfig.effectiveQuadRotations() }
-    val viewRoi = remember(feedMode, cameraAngle, effectiveOrder) {
-        normalizedRoi(
-            feedMode = feedMode,
-            angle = cameraAngle,
-            frontQuadrant = null,
-            quadOrder = effectiveOrder,
-        )
-    }
-    val viewRotationDeg = remember(feedMode, cameraAngle, effectiveRotations) {
-        rotationForAngle(
-            feedMode = feedMode,
-            angle = cameraAngle,
-            rotations = effectiveRotations,
-        )
-    }
+    val (viewRoi, viewRotationDeg) = quadConfig.previewMapping(cameraAngle)
     val shape = RoundedCornerShape(16.dp)
     val matrixCache = remember { TextureMatrixCache() }
     var activeSurface by remember { mutableStateOf<Surface?>(null) }
@@ -1158,10 +1143,11 @@ private fun AdasArViewport(
                 speedLimit = speedLimit,
                 telemetryFlow = telemetryFlow,
                 audioAlertEnabled = audioAlertEnabled,
-                onSelectCameraAngle = onSelectCameraAngle,
+                config = quadConfig,
+                onOpenCamera360 = onOpenCamera360,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = 54.dp)
+                    .padding(bottom = 76.dp)
                     .clipToBounds(),
             )
         } else {
@@ -1169,10 +1155,8 @@ private fun AdasArViewport(
             AdasArLiveOverlay(
                 showFallbackVideo = textureVisible,
                 feedMode = feedMode,
-                frontQuadrant = null,
                 cameraAngle = cameraAngle,
-                quadOrder = effectiveOrder,
-                quadRotations = effectiveRotations,
+                config = quadConfig,
                 bufWidth = cameraSize.first,
                 bufHeight = cameraSize.second,
                 viewRoi = viewRoi,
@@ -1210,7 +1194,9 @@ private fun AdasArViewport(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
+            if (showCarCenteredQuad) Spacer(Modifier.weight(1f))
             AdasStatusPillLive(rangeSuffix = null)
+            if (showCarCenteredQuad) Spacer(Modifier.weight(1f))
             if (signs.isNotEmpty()) {
                 LiveSignRow(
                     signs = signs,
@@ -1238,28 +1224,21 @@ private fun AdasArViewport(
             AdasModeSwitcher(
                 mode = AdasViewMode.AR,
                 onSelectMode = onSelectMode,
+                segmentHeight = if (showCarCenteredQuad) 64.dp else 42.dp,
             )
             if (feedMode == CameraFeedMode.QUAD_2X2) {
                 CameraAngleChip(
                     angle = cameraAngle,
                     onCycle = { onSelectCameraAngle(cameraAngle.nextAngle()) },
                     onResetFront = { onSelectCameraAngle(CameraViewAngle.FRONT) },
+                    height = if (showCarCenteredQuad) 64.dp else 48.dp,
                 )
             }
         }
     }
 }
 
-/**
- * Isolated 5-region car-centered `4 Cam` (`ALL_4`) surround view:
- * - Top (`31%` height, full width): upright `FRONT` camera
- * - Middle (`38%` height): `LEFT` (`33%`), top-down VF3 car (`34%`, painted in user's [carColor]
- *   with live turn-signal blinkers), `RIGHT` (`33%`)
- * - Bottom (`31%` height, full width): upright `REAR` camera
- *
- * Collects ONLY `surroundPreviewFlow`, `DetectionBus.frames`, and turn-signal bits so clock,
- * weather, rail, and speed cluster widgets NEVER recompose.
- */
+/** Car-centered overview; the four fixed mosaic positions are arranged around the VF3. */
 @Composable
 private fun CarCenteredQuadViewport(
     carColor: CarColor,
@@ -1267,10 +1246,13 @@ private fun CarCenteredQuadViewport(
     speedLimit: Int?,
     telemetryFlow: StateFlow<TelemetryState>,
     audioAlertEnabled: Boolean,
-    onSelectCameraAngle: (CameraViewAngle) -> Unit,
+    config: QuadCameraConfig,
+    onOpenCamera360: (CameraViewAngle) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val preview by CameraPreviewBridge.surroundPreviewFlow.collectAsStateWithLifecycle()
+    val livePreview by CameraPreviewBridge.surroundPreviewFlow.collectAsStateWithLifecycle()
+    // Do not show pixels from the old routing snapshot under updated labels.
+    val preview = livePreview?.takeIf { it.sourceConfig.cameraMap == config.cameraMap }
     val detect by DetectionBus.frames.collectAsStateWithLifecycle()
     val speed by speedFlow.collectAsStateWithLifecycle(initialValue = null)
     val overspeedLatch = remember { OverspeedLatch() }
@@ -1304,6 +1286,25 @@ private fun CarCenteredQuadViewport(
     }
     AdasAlertBeeper(alert = alert, enabled = audioAlertEnabled)
 
+    val cameraTile: @Composable (CameraQuadrant, Modifier) -> Unit = { position, tileModifier ->
+        val angle = config.quadPaneAngle(position)
+        val bitmap = when (angle) {
+            CameraViewAngle.FRONT -> preview?.front
+            CameraViewAngle.REAR -> preview?.rear
+            CameraViewAngle.LEFT -> preview?.left
+            CameraViewAngle.RIGHT -> preview?.right
+            CameraViewAngle.ALL_4 -> null
+        }
+        QuadCameraTile(
+            label = stringResource(cameraAngleLabel(angle)),
+            bitmap = bitmap,
+            frameSeq = preview?.frameSeq ?: 0L,
+            summary = surround.summaryFor(angle.toSurroundSide()),
+            onClick = { onOpenCamera360(angle) },
+            modifier = tileModifier,
+        )
+    }
+
     Box(modifier.background(ASPHALT_BG)) {
         Column(
             Modifier
@@ -1311,64 +1312,27 @@ private fun CarCenteredQuadViewport(
                 .padding(2.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            QuadCameraTile(
-                label = stringResource(R.string.adas_cam_angle_front),
-                bitmap = preview?.front,
-                frameSeq = preview?.frameSeq ?: 0L,
-                summary = surround.front,
-                badgeAlignment = Alignment.BottomStart,
-                onClick = { onSelectCameraAngle(CameraViewAngle.FRONT) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(CAR_QUAD_TOP_WEIGHT),
-            )
+            cameraTile(CameraQuadrant.TOP_LEFT, Modifier.fillMaxWidth().weight(CAR_QUAD_TOP_WEIGHT))
             Row(
                 Modifier
                     .fillMaxWidth()
                     .weight(CAR_QUAD_MID_WEIGHT),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                QuadCameraTile(
-                    label = stringResource(R.string.adas_cam_angle_left),
-                    bitmap = preview?.left,
-                    frameSeq = preview?.frameSeq ?: 0L,
-                    summary = surround.left,
-                    onClick = { onSelectCameraAngle(CameraViewAngle.LEFT) },
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .weight(CAR_QUAD_LEFT_WEIGHT),
-                )
+                cameraTile(CameraQuadrant.BOTTOM_LEFT, Modifier.fillMaxHeight().weight(CAR_QUAD_LEFT_WEIGHT))
                 CenterVf3CarTile(
                     carColor = carColor,
                     leftSignal = leftSig,
                     rightSignal = rightSig,
                     blinkAlpha = blinkAlpha,
-                    onClick = { onSelectCameraAngle(CameraViewAngle.FRONT) },
+                    onClick = { onOpenCamera360(CameraViewAngle.FRONT) },
                     modifier = Modifier
                         .fillMaxHeight()
                         .weight(CAR_QUAD_CENTER_WEIGHT),
                 )
-                QuadCameraTile(
-                    label = stringResource(R.string.adas_cam_angle_right),
-                    bitmap = preview?.right,
-                    frameSeq = preview?.frameSeq ?: 0L,
-                    summary = surround.right,
-                    onClick = { onSelectCameraAngle(CameraViewAngle.RIGHT) },
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .weight(CAR_QUAD_RIGHT_WEIGHT),
-                )
+                cameraTile(CameraQuadrant.TOP_RIGHT, Modifier.fillMaxHeight().weight(CAR_QUAD_RIGHT_WEIGHT))
             }
-            QuadCameraTile(
-                label = stringResource(R.string.adas_cam_angle_rear),
-                bitmap = preview?.rear,
-                frameSeq = preview?.frameSeq ?: 0L,
-                summary = surround.rear,
-                onClick = { onSelectCameraAngle(CameraViewAngle.REAR) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(CAR_QUAD_BOT_WEIGHT),
-            )
+            cameraTile(CameraQuadrant.BOTTOM_RIGHT, Modifier.fillMaxWidth().weight(CAR_QUAD_BOT_WEIGHT))
         }
 
         if (alert != null) {
@@ -1390,7 +1354,6 @@ private fun QuadCameraTile(
     summary: SideRiskSummary,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    badgeAlignment: Alignment = Alignment.TopStart,
 ) {
     val palette = LocalLauncherPalette.current
     val tileShape = RoundedCornerShape(10.dp)
@@ -1428,7 +1391,7 @@ private fun QuadCameraTile(
         }
         Box(
             Modifier
-                .align(badgeAlignment)
+                .align(Alignment.TopStart)
                 .padding(4.dp)
                 .background(Color(0xCC09101E), RoundedCornerShape(7.dp))
                 .border(1.dp, badgeBorder, RoundedCornerShape(7.dp))
@@ -1555,10 +1518,8 @@ private fun CenterVf3CarTile(
 private fun AdasArLiveOverlay(
     showFallbackVideo: Boolean,
     feedMode: CameraFeedMode,
-    frontQuadrant: CameraQuadrant?,
     cameraAngle: CameraViewAngle,
-    quadOrder: List<Int>,
-    quadRotations: List<Int>,
+    config: QuadCameraConfig,
     bufWidth: Int,
     bufHeight: Int,
     viewRoi: NormalizedRoi,
@@ -1618,10 +1579,8 @@ private fun AdasArLiveOverlay(
             drawArOverlay(
                 frame = detect,
                 feedMode = feedMode,
-                frontQuadrant = frontQuadrant,
                 cameraAngle = cameraAngle,
-                quadOrder = quadOrder,
-                quadRotations = quadRotations,
+                config = config,
                 previewActive = previewActive,
                 bufWidth = bufWidth,
                 bufHeight = bufHeight,
@@ -1743,10 +1702,8 @@ private fun AdasSimulationViewport(
 private fun DrawScope.drawArOverlay(
     frame: Frame?,
     feedMode: CameraFeedMode,
-    frontQuadrant: CameraQuadrant?,
     cameraAngle: CameraViewAngle,
-    quadOrder: List<Int>,
-    quadRotations: List<Int>,
+    config: QuadCameraConfig,
     previewActive: Boolean,
     bufWidth: Int,
     bufHeight: Int,
@@ -1776,9 +1733,7 @@ private fun DrawScope.drawArOverlay(
             frame = f,
             srcW = srcW,
             srcH = srcH,
-            frontQuadrant = frontQuadrant,
-            quadOrder = quadOrder,
-            quadRotations = quadRotations,
+            config = config,
             cropCache = cropCache,
             densityScale = densityScale,
             textPaint = textPaint,
@@ -1914,9 +1869,7 @@ private fun DrawScope.drawQuadAll4Tracks(
     frame: Frame,
     srcW: Float,
     srcH: Float,
-    frontQuadrant: CameraQuadrant?,
-    quadOrder: List<Int>,
-    quadRotations: List<Int>,
+    config: QuadCameraConfig,
     cropCache: ArCropCache,
     densityScale: Float,
     textPaint: android.graphics.Paint,
@@ -1928,9 +1881,7 @@ private fun DrawScope.drawQuadAll4Tracks(
         val summary = frame.surround.summaryFor(side)
         val tracks = if (side == SurroundSide.FRONT) summary.topTracks.ifEmpty { frame.arTracks } else summary.topTracks
         if (tracks.isEmpty()) continue
-        val angle = side.toCameraViewAngle()
-        val qRoi = normalizedRoi(CameraFeedMode.QUAD_2X2, angle, frontQuadrant, quadOrder)
-        val sideRot = rotationForAngle(CameraFeedMode.QUAD_2X2, angle, quadRotations)
+        val (qRoi, sideRot) = config.previewMapping(side.toCameraViewAngle())
         for (t in tracks) {
             val w = t.warning
             val u0 = (w.left / srcW).coerceIn(0f, 1f)
@@ -2497,13 +2448,14 @@ private fun AdasModeSwitcher(
     mode: AdasViewMode,
     onSelectMode: (AdasViewMode) -> Unit,
     modifier: Modifier = Modifier,
+    segmentHeight: Dp = 42.dp,
 ) {
     val arDesc = stringResource(R.string.cd_adas_mode_ar)
     val simDesc = stringResource(R.string.cd_adas_mode_sim)
     val trackShape = RoundedCornerShape(24.dp)
     Row(
         modifier
-            .height(48.dp)
+            .height(segmentHeight + 6.dp)
             .clip(trackShape)
             .background(Color(0xE00B1221), trackShape)
             .border(1.dp, Color.White.copy(alpha = 0.24f), trackShape)
@@ -2515,12 +2467,14 @@ private fun AdasModeSwitcher(
             label = stringResource(R.string.adas_mode_ar),
             selected = mode == AdasViewMode.AR,
             description = arDesc,
+            height = segmentHeight,
             onClick = { onSelectMode(AdasViewMode.AR) },
         )
         AdasModeSegment(
             label = stringResource(R.string.adas_mode_sim),
             selected = mode == AdasViewMode.SIMULATION,
             description = simDesc,
+            height = segmentHeight,
             onClick = { onSelectMode(AdasViewMode.SIMULATION) },
         )
     }
@@ -2531,13 +2485,14 @@ private fun AdasModeSegment(
     label: String,
     selected: Boolean,
     description: String,
+    height: Dp,
     onClick: () -> Unit,
 ) {
     val segShape = RoundedCornerShape(21.dp)
     Box(
         Modifier
             .width(96.dp)
-            .height(42.dp)
+            .height(height)
             .clip(segShape)
             .background(if (selected) Home.blue else Color.Transparent, segShape)
             .clickable(role = Role.Tab, onClick = onClick)
@@ -2554,8 +2509,16 @@ private fun AdasModeSegment(
     }
 }
 
+private fun cameraAngleLabel(angle: CameraViewAngle): Int = when (angle) {
+    CameraViewAngle.FRONT -> R.string.adas_cam_angle_front
+    CameraViewAngle.REAR -> R.string.adas_cam_angle_rear
+    CameraViewAngle.LEFT -> R.string.adas_cam_angle_left
+    CameraViewAngle.RIGHT -> R.string.adas_cam_angle_right
+    CameraViewAngle.ALL_4 -> R.string.adas_cam_angle_all4
+}
+
 /**
- * 48 dp 1-tap camera angle switcher in the bottom hood dock:
+ * 1-tap camera angle switcher in the bottom hood dock:
  * cycles Trước → Trái → Phải → Sau → 4 Cam; long-press jumps directly back to Trước.
  * High-contrast dark pill with bright border stays crisp over road video in both DAY and NIGHT.
  */
@@ -2565,24 +2528,17 @@ private fun CameraAngleChip(
     angle: CameraViewAngle,
     onCycle: () -> Unit,
     onResetFront: () -> Unit,
+    height: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val label = stringResource(
-        when (angle) {
-            CameraViewAngle.FRONT -> R.string.adas_cam_angle_front
-            CameraViewAngle.LEFT -> R.string.adas_cam_angle_left
-            CameraViewAngle.RIGHT -> R.string.adas_cam_angle_right
-            CameraViewAngle.REAR -> R.string.adas_cam_angle_rear
-            CameraViewAngle.ALL_4 -> R.string.adas_cam_angle_all4
-        },
-    )
+    val label = stringResource(cameraAngleLabel(angle))
     val desc = stringResource(R.string.cd_adas_cam_angle_cycle, label)
     val isFront = angle == CameraViewAngle.FRONT
     val accent = if (isFront) Color(0xFF38BDF8) else Color(0xFFF59E0B)
     val chipShape = RoundedCornerShape(24.dp)
     Row(
         modifier
-            .height(48.dp)
+            .height(height)
             .widthIn(min = 108.dp)
             .clip(chipShape)
             .background(Color(0xE60B1221), chipShape)

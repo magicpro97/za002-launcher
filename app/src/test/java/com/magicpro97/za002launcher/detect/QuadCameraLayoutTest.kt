@@ -49,33 +49,34 @@ class QuadCameraLayoutTest {
         // Hardware-verified VF3 ZA002 quad order [0, 3, 2, 1] = [FRONT=TL(0), REAR=BR(3), LEFT=BL(2), RIGHT=TR(1)].
         assertArrayEquals(intArrayOf(0, 3, 2, 1), DEFAULT_QUAD_ORDER)
         assertEquals(listOf(0, 3, 2, 1), DEFAULT_QUAD_ORDER_LIST)
-        assertEquals(NormalizedRoi.QUAD_TOP_LEFT, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.FRONT))
-        assertEquals(NormalizedRoi.QUAD_BOTTOM_RIGHT, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.REAR))
-        assertEquals(NormalizedRoi.QUAD_BOTTOM_LEFT, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.LEFT))
-        assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.RIGHT))
-        assertEquals(NormalizedRoi.FULL, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.ALL_4))
+        assertEquals(NormalizedRoi.QUAD_TOP_LEFT, CameraMap.DEFAULT.normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.FRONT))
+        assertEquals(NormalizedRoi.QUAD_BOTTOM_RIGHT, CameraMap.DEFAULT.normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.REAR))
+        assertEquals(NormalizedRoi.QUAD_BOTTOM_LEFT, CameraMap.DEFAULT.normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.LEFT))
+        assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, CameraMap.DEFAULT.normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.RIGHT))
+        assertEquals(NormalizedRoi.FULL, CameraMap.DEFAULT.normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.ALL_4))
 
         // Malformed List<Int> order falls back to ZA002 default [0, 3, 2, 1].
         assertEquals(
             NormalizedRoi.QUAD_TOP_LEFT,
-            normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.FRONT, null, listOf(0, 0, 0, 0)),
+            CameraMap.from(listOf(0, 0, 0, 0), DEFAULT_QUAD_ROTATIONS_LIST).normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.FRONT),
         )
         assertEquals(
             NormalizedRoi.QUAD_BOTTOM_RIGHT,
-            normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.REAR, null, emptyList()),
+            CameraMap.from(emptyList(), DEFAULT_QUAD_ROTATIONS_LIST).normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.REAR),
         )
 
         // Custom permutation override {2, 3, 0, 1}: FRONT=BL(2), REAR=BR(3), LEFT=TL(0), RIGHT=TR(1).
-        val customOrder = intArrayOf(2, 3, 0, 1)
-        assertEquals(NormalizedRoi.QUAD_BOTTOM_LEFT, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.FRONT, null, customOrder))
-        assertEquals(NormalizedRoi.QUAD_BOTTOM_RIGHT, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.REAR, null, customOrder))
-        assertEquals(NormalizedRoi.QUAD_TOP_LEFT, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.LEFT, null, customOrder))
-        assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.RIGHT, null, customOrder))
+        val custom = CameraMap.from(listOf(2, 3, 0, 1), DEFAULT_QUAD_ROTATIONS_LIST)
+        assertEquals(NormalizedRoi.QUAD_BOTTOM_LEFT, custom.normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.FRONT))
+        assertEquals(NormalizedRoi.QUAD_BOTTOM_RIGHT, custom.normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.REAR))
+        assertEquals(NormalizedRoi.QUAD_TOP_LEFT, custom.normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.LEFT))
+        assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, custom.normalizedRoi(CameraFeedMode.QUAD_2X2, CameraViewAngle.RIGHT))
 
         // Manual frontQuadrant override places Front on chosen quadrant while keeping all 4 angles distinct.
         val angles = listOf(CameraViewAngle.FRONT, CameraViewAngle.REAR, CameraViewAngle.LEFT, CameraViewAngle.RIGHT)
         val overriddenRois = angles.map { angle ->
-            normalizedRoi(CameraFeedMode.QUAD_2X2, angle, CameraQuadrant.TOP_LEFT, DEFAULT_QUAD_ORDER)
+            CameraMap.DEFAULT.withLegacyOverrides(CameraQuadrant.TOP_LEFT, null to null, null to null)
+                .normalizedRoi(CameraFeedMode.QUAD_2X2, angle)
         }
         assertEquals(NormalizedRoi.QUAD_TOP_LEFT, overriddenRois[0]) // FRONT already at TL(0); no swap
         assertEquals(NormalizedRoi.QUAD_BOTTOM_RIGHT, overriddenRois[1]) // REAR stays BR(3)
@@ -87,7 +88,7 @@ class QuadCameraLayoutTest {
         for (angle in CameraViewAngle.entries) {
             assertEquals(
                 NormalizedRoi.FULL,
-                normalizedRoi(CameraFeedMode.SINGLE_FULL, angle, CameraQuadrant.BOTTOM_RIGHT, customOrder),
+                custom.normalizedRoi(CameraFeedMode.SINGLE_FULL, angle),
             )
         }
 
@@ -109,13 +110,14 @@ class QuadCameraLayoutTest {
     @Test
     fun fullFourAngleCustomRemapMaintainsBijectionAndRoundTripsPersistence() {
         // Start from ZA002 default [F=0(TL), R=3(BR), L=2(BL), Ri=1(TR)].
-        assertEquals("F=TL R=BR L=BL Ri=TR", formatQuadMapping(DEFAULT_QUAD_ORDER))
+        assertEquals("F=TL R=BR L=BL Ri=TR", CameraMap.DEFAULT.diagnosticOrder())
 
-        val step1 = remapQuadOrderSlot(DEFAULT_QUAD_ORDER_LIST, CameraViewAngle.REAR, CameraQuadrant.BOTTOM_LEFT)
+        val step1 = CameraMap.DEFAULT.withSlot(CameraViewAngle.REAR, 2, 90)
         // REAR takes BL(2); LEFT (previous owner of BL) swaps to BR(3); FRONT(0) and RIGHT(1) stay untouched.
-        assertEquals(listOf(0, 2, 3, 1), step1)
+        assertEquals(listOf(0, 2, 3, 1), step1.order())
 
-        val step2 = remapQuadOrderSlot(step1, CameraViewAngle.RIGHT, CameraQuadrant.TOP_LEFT)
+        val changed = step1.withSlot(CameraViewAngle.RIGHT, 0, 90)
+        val step2 = changed.order()
         // RIGHT takes TL(0); FRONT (previous owner of TL) swaps to TR(1); REAR(2) and LEFT(3) stay untouched.
         assertEquals(listOf(1, 2, 3, 0), step2)
         assertTrue(isValidQuadOrder(step2))
@@ -128,13 +130,7 @@ class QuadCameraLayoutTest {
         assertNull(parseQuadOrderOrNull("0:1:2"))
         assertNull(parseQuadOrderOrNull(null))
 
-        // Custom 4-angle order overrides default and frontQuadrantOverride cleanly.
-        val cfg = QuadCameraConfig(
-            feedMode = CameraFeedMode.QUAD_2X2,
-            frontQuadrantOverride = CameraQuadrant.TOP_RIGHT,
-            customQuadOrder = step2,
-            quadOrder = DEFAULT_QUAD_ORDER_LIST,
-        )
+        val cfg = QuadCameraConfig(cameraMap = changed)
         assertEquals(step2, cfg.effectiveQuadOrder())
         assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, cfg.roiFor(SurroundSide.FRONT))
         assertEquals(NormalizedRoi.QUAD_BOTTOM_LEFT, cfg.roiFor(SurroundSide.REAR))
@@ -252,10 +248,9 @@ class QuadCameraLayoutTest {
             // Ensure default user config (no custom override).
             CameraPreviewBridge.updateUserConfig(
                 feedMode = CameraFeedMode.QUAD_2X2,
-                frontQuadrantOverride = null,
                 viewAngle = CameraViewAngle.FRONT,
                 surroundEnabled = true,
-                customQuadOrder = null,
+                cameraMap = CameraMap.DEFAULT,
             )
 
             val diag = logIviCameraMapDiagnostics(
@@ -305,7 +300,7 @@ class QuadCameraLayoutTest {
         assertEquals(0, cycleQuadRotation(270))
 
         // Remap, encode, decode round-trip & invalid rejection.
-        val updated = remapQuadRotationSlot(DEFAULT_QUAD_ROTATIONS_LIST, CameraViewAngle.FRONT, 0)
+        val updated = CameraMap.DEFAULT.withSlot(CameraViewAngle.FRONT, 0, 0).rotations()
         assertEquals(listOf(0, 90, 270, 90), updated)
         assertEquals("0:90:270:90", encodeQuadRotations(updated))
         assertEquals(updated, parseQuadRotationsOrNull("0:90:270:90"))

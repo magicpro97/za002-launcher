@@ -62,12 +62,8 @@ import com.magicpro97.za002launcher.detect.CameraQuadrant
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.SideCamOverlay
-import com.magicpro97.za002launcher.detect.cycleQuadRotation
 import com.magicpro97.za002launcher.detect.normalizeQuadRotation
 import com.magicpro97.za002launcher.detect.loadIviCameraMapOnce
-import com.magicpro97.za002launcher.detect.quadSlotForAngle
-import com.magicpro97.za002launcher.detect.remapQuadOrderSlot
-import com.magicpro97.za002launcher.detect.remapQuadRotationSlot
 import com.magicpro97.za002launcher.di.VehicleRuntimeFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -166,11 +162,9 @@ class HomeViewModel @Inject constructor(
             BootHomeGuard.setEnabled(prefs.returnHomeAfterBootEnabled)
             CameraPreviewBridge.updateUserConfig(
                 feedMode = prefs.adasCameraFeedMode,
-                frontQuadrantOverride = prefs.adasFrontQuadrant,
                 viewAngle = prefs.adasCameraAngle,
                 surroundEnabled = prefs.adasSurroundEnabled,
-                customQuadOrder = prefs.adasCustomQuadOrder,
-                customQuadRotations = prefs.adasCustomQuadRotations,
+                cameraMap = prefs.cameraMap,
             )
         }
         .stateIn(
@@ -297,17 +291,10 @@ class HomeViewModel @Inject constructor(
             adasViewMode = prefs.adasViewMode,
             adasAudioAlert = prefs.adasAudioAlert,
             adasCameraFeedMode = prefs.adasCameraFeedMode,
-            adasFrontQuadrant = prefs.adasFrontQuadrant,
-            adasCustomQuadOrder = prefs.adasCustomQuadOrder,
-            adasCustomQuadRotations = prefs.adasCustomQuadRotations,
             adasCameraAngle = prefs.adasCameraAngle,
             adasSurroundEnabled = prefs.adasSurroundEnabled,
             turnSignalCamEnabled = prefs.turnSignalCamEnabled,
             turnCameraDvrLayout = prefs.turnCameraDvrLayout,
-            turnSignalLeftCamIndex = prefs.turnSignalLeftCamIndex,
-            turnSignalLeftRotation = prefs.turnSignalLeftRotation,
-            turnSignalRightCamIndex = prefs.turnSignalRightCamIndex,
-            turnSignalRightRotation = prefs.turnSignalRightRotation,
             replaceStock360Enabled = prefs.replaceStock360Enabled,
             returnHomeAfterBootEnabled = prefs.returnHomeAfterBootEnabled,
             startupNavigatorEnabled = ovl.startupNavigatorEnabled,
@@ -676,121 +663,40 @@ class HomeViewModel @Inject constructor(
     }
 
     fun setAdasCameraFeedMode(mode: CameraFeedMode) {
-        val cur = prefsFlow.value
-        CameraPreviewBridge.updateUserConfig(
-            feedMode = mode,
-            frontQuadrantOverride = cur.adasFrontQuadrant,
-            viewAngle = cur.adasCameraAngle,
-            surroundEnabled = cur.adasSurroundEnabled,
-            customQuadOrder = cur.adasCustomQuadOrder,
-        )
         viewModelScope.launch { carPrefs.setAdasCameraFeedMode(mode) }
     }
 
-    fun setAdasFrontQuadrant(quadrant: CameraQuadrant?) {
-        val cur = prefsFlow.value
-        CameraPreviewBridge.updateUserConfig(
-            feedMode = cur.adasCameraFeedMode,
-            frontQuadrantOverride = quadrant,
-            viewAngle = cur.adasCameraAngle,
-            surroundEnabled = cur.adasSurroundEnabled,
-            customQuadOrder = null,
-        )
-        viewModelScope.launch {
-            carPrefs.setAdasCustomQuadOrder(null)
-            carPrefs.setAdasFrontQuadrant(quadrant)
-        }
+    fun setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int) {
+        viewModelScope.launch { carPrefs.setCameraSlot(angle, quadrant, rotationDeg) }
     }
 
-    fun setQuadAngleQuadrant(angle: CameraViewAngle, quadrant: CameraQuadrant) {
-        val cur = prefsFlow.value
-        val currentEffective = CameraPreviewBridge.quadConfig.effectiveQuadOrder()
-        val updated = remapQuadOrderSlot(currentEffective, angle, quadrant)
-        CameraPreviewBridge.updateUserConfig(
-            feedMode = cur.adasCameraFeedMode,
-            frontQuadrantOverride = null,
-            viewAngle = cur.adasCameraAngle,
-            surroundEnabled = cur.adasSurroundEnabled,
-            customQuadOrder = updated,
-            customQuadRotations = cur.adasCustomQuadRotations,
-        )
-        viewModelScope.launch { carPrefs.setAdasCustomQuadOrder(updated) }
+    fun setQuadAngleQuadrant(angle: CameraViewAngle, position: CameraQuadrant) {
+        setCameraSlot(angle, position.index, CameraPreviewBridge.quadConfig.cameraMap.rotationOf(angle))
     }
 
-    fun cycleQuadAngleRotation(angle: CameraViewAngle) {
-        val slot = quadSlotForAngle(angle) ?: return
-        val cur = prefsFlow.value
-        val currentRots = CameraPreviewBridge.quadConfig.effectiveQuadRotations()
-        val nextDeg = cycleQuadRotation(currentRots[slot])
-        val updated = remapQuadRotationSlot(currentRots, angle, nextDeg)
-        CameraPreviewBridge.updateUserConfig(
-            feedMode = cur.adasCameraFeedMode,
-            frontQuadrantOverride = cur.adasFrontQuadrant,
-            viewAngle = cur.adasCameraAngle,
-            surroundEnabled = cur.adasSurroundEnabled,
-            customQuadOrder = cur.adasCustomQuadOrder,
-            customQuadRotations = updated,
-        )
-        viewModelScope.launch { carPrefs.setAdasCustomQuadRotations(updated) }
-    }
+    fun cycleQuadAngleRotation(angle: CameraViewAngle) = rotateCamera(angle, 90)
+    fun cycleQuadAngleRotationCCW(angle: CameraViewAngle) = rotateCamera(angle, -90)
 
-    /** Rotates one view angle CCW (−90°) — AR camera ⟲ button. */
-    fun cycleQuadAngleRotationCCW(angle: CameraViewAngle) {
-        val slot = quadSlotForAngle(angle) ?: return
-        val cur = prefsFlow.value
-        val currentRots = CameraPreviewBridge.quadConfig.effectiveQuadRotations()
-        // CCW = subtract 90°, normalised; cycleQuadRotation goes CW so apply it three times.
-        val nextDeg = normalizeQuadRotation(currentRots[slot] - 90)
-        val updated = remapQuadRotationSlot(currentRots, angle, nextDeg)
-        CameraPreviewBridge.updateUserConfig(
-            feedMode = cur.adasCameraFeedMode,
-            frontQuadrantOverride = cur.adasFrontQuadrant,
-            viewAngle = cur.adasCameraAngle,
-            surroundEnabled = cur.adasSurroundEnabled,
-            customQuadOrder = cur.adasCustomQuadOrder,
-            customQuadRotations = updated,
-        )
-        viewModelScope.launch { carPrefs.setAdasCustomQuadRotations(updated) }
+    private fun rotateCamera(angle: CameraViewAngle, delta: Int) {
+        if (angle == CameraViewAngle.ALL_4) return
+        val slot = CameraPreviewBridge.quadConfig.cameraMap.slot(angle)
+        setCameraSlot(angle, slot.quadrant, normalizeQuadRotation(slot.rotationDeg + delta))
     }
 
     fun resetQuadCameraOrder() {
-        val cur = prefsFlow.value
-        CameraPreviewBridge.updateUserConfig(
-            feedMode = cur.adasCameraFeedMode,
-            frontQuadrantOverride = null,
-            viewAngle = cur.adasCameraAngle,
-            surroundEnabled = cur.adasSurroundEnabled,
-            customQuadOrder = null,
-            customQuadRotations = null,
-        )
-        viewModelScope.launch {
-            carPrefs.setAdasCustomQuadOrder(null)
-            carPrefs.setAdasCustomQuadRotations(null)
-        }
+        viewModelScope.launch { carPrefs.resetCameraMap() }
+    }
+
+    fun resetTurnCameraSlots() {
+        viewModelScope.launch { carPrefs.resetCameraMap(sidesOnly = true) }
     }
 
     fun setAdasCameraAngle(angle: CameraViewAngle) {
-        val cur = prefsFlow.value
-        CameraPreviewBridge.updateUserConfig(
-            feedMode = cur.adasCameraFeedMode,
-            frontQuadrantOverride = cur.adasFrontQuadrant,
-            viewAngle = angle,
-            surroundEnabled = cur.adasSurroundEnabled,
-            customQuadOrder = cur.adasCustomQuadOrder,
-        )
         viewModelScope.launch { carPrefs.setAdasCameraAngle(angle) }
     }
 
     fun toggleAdasSurround() {
-        val cur = prefsFlow.value
-        val next = !cur.adasSurroundEnabled
-        CameraPreviewBridge.updateUserConfig(
-            feedMode = cur.adasCameraFeedMode,
-            frontQuadrantOverride = cur.adasFrontQuadrant,
-            viewAngle = cur.adasCameraAngle,
-            surroundEnabled = next,
-            customQuadOrder = cur.adasCustomQuadOrder,
-        )
+        val next = !prefsFlow.value.adasSurroundEnabled
         viewModelScope.launch { carPrefs.setAdasSurroundEnabled(next) }
     }
 
@@ -807,41 +713,6 @@ class HomeViewModel @Inject constructor(
                     CameraPreviewBridge.turnCameraTrial.value === trial
             }
         }
-    }
-
-    fun saveTurnSignalCamOverride(isLeft: Boolean, camIndex: Int, rotation: Int) {
-        val cur = prefsFlow.value
-        val c = CameraPreviewBridge.quadConfig
-        CameraPreviewBridge.updateUserConfig(
-            feedMode = cur.adasCameraFeedMode,
-            frontQuadrantOverride = cur.adasFrontQuadrant,
-            viewAngle = cur.adasCameraAngle,
-            surroundEnabled = cur.adasSurroundEnabled,
-            customQuadOrder = cur.adasCustomQuadOrder,
-            customQuadRotations = cur.adasCustomQuadRotations,
-            turnSignalLeftCamIndex = if (isLeft) camIndex else c.turnSignalLeftCamIndex,
-            turnSignalLeftRotation = if (isLeft) rotation else c.turnSignalLeftRotation,
-            turnSignalRightCamIndex = if (!isLeft) camIndex else c.turnSignalRightCamIndex,
-            turnSignalRightRotation = if (!isLeft) rotation else c.turnSignalRightRotation,
-        )
-        viewModelScope.launch { carPrefs.setTurnSignalCamOverride(isLeft, camIndex, rotation) }
-    }
-
-    fun resetTurnSignalCamOverrides() {
-        val cur = prefsFlow.value
-        CameraPreviewBridge.updateUserConfig(
-            feedMode = cur.adasCameraFeedMode,
-            frontQuadrantOverride = cur.adasFrontQuadrant,
-            viewAngle = cur.adasCameraAngle,
-            surroundEnabled = cur.adasSurroundEnabled,
-            customQuadOrder = cur.adasCustomQuadOrder,
-            customQuadRotations = cur.adasCustomQuadRotations,
-            turnSignalLeftCamIndex = null,
-            turnSignalLeftRotation = null,
-            turnSignalRightCamIndex = null,
-            turnSignalRightRotation = null,
-        )
-        viewModelScope.launch { carPrefs.resetTurnSignalCamOverrides() }
     }
 
     fun toggleReplaceStock360() {

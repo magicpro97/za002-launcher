@@ -297,7 +297,7 @@ internal fun HomeScreen(
             SideCamComposeFallback(
                 side = state.fallbackSideOverlay,
                 onDismiss = actions.onDismissFallbackSideCam,
-                onExpand360 = actions.onExpandFallbackSideTo360,
+                onExpand360 = actions.onOpenCamera360,
             )
         }
         if (!state.canDrawOverlays && state.fallbackFull360Open) {
@@ -1176,7 +1176,6 @@ private fun ScreenPreview() {
                 onSetAdasViewMode = {},
                 onToggleAdasAudio = {},
                 onSetAdasCameraFeedMode = {},
-                onSetAdasFrontQuadrant = {},
                 onSetQuadAngleQuadrant = { _, _ -> },
                 onCycleQuadAngleRotation = {},
                 onCycleQuadAngleRotationCCW = {},

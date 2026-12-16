@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * How the head unit's primary Camera2 stream (ID `"0"`) packs its video feed:
  * - [QUAD_2X2]: ZA002 AHD 4-channel decoder mosaic packing Front/Rear/Left/Right into 2×2 quadrants
- *   verified on VF3 ZA002 hardware (`FRONT=TR(1), REAR=BR(3), LEFT=TL(0), RIGHT=BL(2)`).
+ *   verified on VF3 ZA002 hardware (see [CameraMap.DEFAULT]).
  * - [SINGLE_FULL]: standard single-camera full-frame feed (fallback for non-AVM units / emulators).
  */
 enum class CameraFeedMode {
@@ -162,30 +162,10 @@ data class QuadViewportTransform(
         (m00 * x + m01 * y + m02) to (m10 * x + m11 * y + m12)
 }
 
-/**
- * Hardware-verified VF3 ZA002 2×2 Camera2 mosaic quadrant mapping for `[FRONT, REAR, LEFT, RIGHT]`:
- * - `FRONT` (Trước) → `0` (`TOP_LEFT`: `0.0..0.5, 0.0..0.5`)
- * - `REAR`  (Sau)   → `3` (`BOTTOM_RIGHT`: `0.5..1.0, 0.5..1.0`)
- * - `LEFT`  (Trái)  → `2` (`BOTTOM_LEFT`: `0.0..0.5, 0.5..1.0`)
- * - `RIGHT` (Phải)  → `1` (`TOP_RIGHT`: `0.5..1.0, 0.0..0.5`)
- */
-internal val DEFAULT_QUAD_ORDER: IntArray = intArrayOf(0, 3, 2, 1)
-internal val DEFAULT_QUAD_ORDER_LIST: List<Int> = listOf(0, 3, 2, 1)
-
-/**
- * Hardware-verified VF3 ZA002 per-camera clockwise rotation degrees for `[FRONT, REAR, LEFT, RIGHT]`:
- * - `FRONT` (Trước): `270°` CW (`90°` CCW)
- * - `REAR`  (Sau):   `90°` CW
- * - `LEFT`  (Trái):  `270°` (was 180°; +90° CW per owner calibration 2026-12-14)
- * - `RIGHT` (Phải):  `90°`  (was 0°;   +90° CW per owner calibration 2026-12-14)
- */
-internal val DEFAULT_QUAD_ROTATIONS: IntArray = intArrayOf(270, 90, 270, 90)
-internal val DEFAULT_QUAD_ROTATIONS_LIST: List<Int> = listOf(270, 90, 270, 90)
-
-internal const val QUAD_SLOT_FRONT = 0
-internal const val QUAD_SLOT_REAR = 1
-internal const val QUAD_SLOT_LEFT = 2
-internal const val QUAD_SLOT_RIGHT = 3
+internal val DEFAULT_QUAD_ORDER_LIST get() = CameraMap.DEFAULT.order()
+internal val DEFAULT_QUAD_ROTATIONS_LIST get() = CameraMap.DEFAULT.rotations()
+internal val DEFAULT_QUAD_ORDER get() = DEFAULT_QUAD_ORDER_LIST.toIntArray()
+internal val DEFAULT_QUAD_ROTATIONS get() = DEFAULT_QUAD_ROTATIONS_LIST.toIntArray()
 
 /** Normalizes any angle in degrees to `{0, 90, 180, 270}` clockwise. */
 internal fun normalizeQuadRotation(deg: Int): Int {
@@ -230,38 +210,6 @@ internal fun parseQuadRotationsOrNull(raw: String?): List<Int>? {
         parsed.add(v)
     }
     return if (isValidQuadRotations(parsed)) parsed else null
-}
-
-/** Returns user [customRotations] when valid, otherwise [DEFAULT_QUAD_ROTATIONS_LIST]. */
-internal fun resolveEffectiveQuadRotations(customRotations: List<Int>? = null): List<Int> =
-    if (isValidQuadRotations(customRotations)) customRotations!! else DEFAULT_QUAD_ROTATIONS_LIST
-
-/** Updates [angle]'s rotation inside [currentRotations] without affecting the other 3 cameras. */
-internal fun remapQuadRotationSlot(
-    currentRotations: List<Int>,
-    angle: CameraViewAngle,
-    rotationDeg: Int,
-): List<Int> {
-    val base = resolveEffectiveQuadRotations(currentRotations)
-    val slot = quadSlotForAngle(angle) ?: return base
-    val norm = normalizeQuadRotation(rotationDeg)
-    if (base[slot] == norm) return base
-    return List(4) { i -> if (i == slot) norm else base[i] }
-}
-
-/**
- * Returns the clockwise rotation in degrees `{0, 90, 180, 270}` for [angle] under [feedMode].
- * Both [CameraFeedMode.SINGLE_FULL] and [CameraViewAngle.ALL_4] keep `0°` overall orientation.
- */
-internal fun rotationForAngle(
-    feedMode: CameraFeedMode,
-    angle: CameraViewAngle,
-    rotations: List<Int> = DEFAULT_QUAD_ROTATIONS_LIST,
-): Int {
-    if (feedMode == CameraFeedMode.SINGLE_FULL || angle == CameraViewAngle.ALL_4) return 0
-    val base = resolveEffectiveQuadRotations(rotations)
-    val slot = quadSlotForAngle(angle) ?: return 0
-    return base[slot]
 }
 
 /**
@@ -453,79 +401,6 @@ internal fun parseQuadOrderOrNull(raw: String?): List<Int>? {
     return if (isValidQuadOrder(parsed)) parsed else null
 }
 
-/** Maps a physical camera direction to its `ivicar` slot index (`0=FRONT, 1=REAR, 2=LEFT, 3=RIGHT`). */
-internal fun quadSlotForAngle(angle: CameraViewAngle): Int? = when (angle) {
-    CameraViewAngle.FRONT -> QUAD_SLOT_FRONT
-    CameraViewAngle.REAR -> QUAD_SLOT_REAR
-    CameraViewAngle.LEFT -> QUAD_SLOT_LEFT
-    CameraViewAngle.RIGHT -> QUAD_SLOT_RIGHT
-    CameraViewAngle.ALL_4 -> null
-}
-
-/**
- * Resolves the active `[FRONT, REAR, LEFT, RIGHT]` quadrant permutation given:
- * 1. An explicit 4-angle user [customOrder] (takes full precedence when valid),
- * 2. Otherwise the hardware [hardwareOrder] (from `ivi_camera_map.txt` or [DEFAULT_QUAD_ORDER_LIST]),
- *    optionally swapping [frontQuadrantOverride] into the `FRONT` slot without duplicating any quadrant.
- */
-internal fun resolveEffectiveQuadOrder(
-    hardwareOrder: List<Int> = DEFAULT_QUAD_ORDER_LIST,
-    customOrder: List<Int>? = null,
-    frontQuadrantOverride: CameraQuadrant? = null,
-): List<Int> {
-    if (isValidQuadOrder(customOrder)) return customOrder!!
-    val base = if (isValidQuadOrder(hardwareOrder)) hardwareOrder else DEFAULT_QUAD_ORDER_LIST
-    val targetFront = frontQuadrantOverride?.index ?: return base
-    val f0 = base[0]
-    if (targetFront == f0) return base
-    return listOf(
-        targetFront,
-        if (base[1] == targetFront) f0 else base[1],
-        if (base[2] == targetFront) f0 else base[2],
-        if (base[3] == targetFront) f0 else base[3],
-    )
-}
-
-/**
- * Reassigns [angle] (`FRONT`/`REAR`/`LEFT`/`RIGHT`) to [quadrant] inside [currentOrder], swapping
- * whichever angle previously owned [quadrant] into [angle]'s previous quadrant so all 4 quadrants
- * always remain a valid bijection (`0..3`).
- */
-internal fun remapQuadOrderSlot(
-    currentOrder: List<Int>,
-    angle: CameraViewAngle,
-    quadrant: CameraQuadrant,
-): List<Int> {
-    val slot = quadSlotForAngle(angle) ?: return if (isValidQuadOrder(currentOrder)) currentOrder else DEFAULT_QUAD_ORDER_LIST
-    val base = if (isValidQuadOrder(currentOrder)) currentOrder else DEFAULT_QUAD_ORDER_LIST
-    val targetIdx = quadrant.index
-    val prevIdx = base[slot]
-    if (prevIdx == targetIdx) return base
-    return List(4) { i ->
-        when {
-            i == slot -> targetIdx
-            base[i] == targetIdx -> prevIdx
-            else -> base[i]
-        }
-    }
-}
-
-/** Human-readable quadrant code for diagnostic logs (`0=TL, 1=TR, 2=BL, 3=BR`). */
-internal fun quadrantShortCode(index: Int): String = when (index) {
-    0 -> "TL"
-    1 -> "TR"
-    2 -> "BL"
-    3 -> "BR"
-    else -> "?"
-}
-
-/** Formats a `[FRONT, REAR, LEFT, RIGHT]` permutation for diagnostic logs. */
-internal fun formatQuadMapping(order: IntArray): String {
-    val clean = sanitizeQuadOrder(order)
-    return "F=${quadrantShortCode(clean[0])} R=${quadrantShortCode(clean[1])} " +
-        "L=${quadrantShortCode(clean[2])} Ri=${quadrantShortCode(clean[3])}"
-}
-
 /**
  * Safely parses `ivi_camera_map.txt` mirroring `ivicar.apk`'s `HCNUtils.getDetailsInfo`:
  * - finds a non-comment line matching [chipProp] (preferring an exact delimited token match,
@@ -588,98 +463,6 @@ private fun extractQuadOrderFromLine(line: String, prefix: String): IntArray? {
         if (valid) return out
     }
     return null
-}
-
-/** Validates a 4-element permutation of `0..3`; falls back to [DEFAULT_QUAD_ORDER] if invalid. */
-internal fun sanitizeQuadOrder(order: IntArray?): IntArray {
-    if (order == null || order.size != 4) return DEFAULT_QUAD_ORDER
-    var mask = 0
-    for (v in order) {
-        if (v !in 0..3 || (mask and (1 shl v)) != 0) return DEFAULT_QUAD_ORDER
-        mask = mask or (1 shl v)
-    }
-    return order
-}
-
-/**
- * Resolves the normalized ROI for [angle] given [feedMode], optional owner [frontQuadrant]
- * override, and the hardware [quadOrder] (`[Front, Rear, Left, Right]` quadrant indices matching
- * `ivicar.apk`'s `AVM_PORT_FRONT=0, AVM_PORT_REAR=1, AVM_PORT_LEFT=2, AVM_PORT_RIGHT=3`).
- */
-internal fun normalizedRoi(
-    feedMode: CameraFeedMode,
-    angle: CameraViewAngle,
-    frontQuadrant: CameraQuadrant? = null,
-    quadOrder: IntArray = DEFAULT_QUAD_ORDER,
-): NormalizedRoi {
-    if (feedMode == CameraFeedMode.SINGLE_FULL || angle == CameraViewAngle.ALL_4) {
-        return NormalizedRoi.FULL
-    }
-    val base = sanitizeQuadOrder(quadOrder)
-    // Apply manual front-quadrant override by swapping it into slot 0 while keeping all 4 quadrants distinct.
-    val f0 = base[0]
-    val f1 = base[1]
-    val f2 = base[2]
-    val f3 = base[3]
-    val targetFront = frontQuadrant?.index ?: f0
-    val q0: Int
-    val q1: Int
-    val q2: Int
-    val q3: Int
-    if (targetFront == f0) {
-        q0 = f0; q1 = f1; q2 = f2; q3 = f3
-    } else {
-        q0 = targetFront
-        q1 = if (f1 == targetFront) f0 else f1
-        q2 = if (f2 == targetFront) f0 else f2
-        q3 = if (f3 == targetFront) f0 else f3
-    }
-    val quadrantIndex = when (angle) {
-        CameraViewAngle.FRONT -> q0
-        CameraViewAngle.REAR -> q1
-        CameraViewAngle.LEFT -> q2
-        CameraViewAngle.RIGHT -> q3
-        CameraViewAngle.ALL_4 -> return NormalizedRoi.FULL
-    }
-    return NormalizedRoi.forQuadrant(CameraQuadrant.fromIndex(quadrantIndex))
-}
-
-/** Overload accepting an immutable `List<Int>` quad order without allocating an `IntArray`. */
-internal fun normalizedRoi(
-    feedMode: CameraFeedMode,
-    angle: CameraViewAngle,
-    frontQuadrant: CameraQuadrant?,
-    quadOrder: List<Int>,
-): NormalizedRoi {
-    if (feedMode == CameraFeedMode.SINGLE_FULL || angle == CameraViewAngle.ALL_4) {
-        return NormalizedRoi.FULL
-    }
-    val valid = isValidQuadOrder(quadOrder)
-    val f0 = if (valid) quadOrder[0] else DEFAULT_QUAD_ORDER[0]
-    val f1 = if (valid) quadOrder[1] else DEFAULT_QUAD_ORDER[1]
-    val f2 = if (valid) quadOrder[2] else DEFAULT_QUAD_ORDER[2]
-    val f3 = if (valid) quadOrder[3] else DEFAULT_QUAD_ORDER[3]
-    val targetFront = frontQuadrant?.index ?: f0
-    val q0: Int
-    val q1: Int
-    val q2: Int
-    val q3: Int
-    if (targetFront == f0) {
-        q0 = f0; q1 = f1; q2 = f2; q3 = f3
-    } else {
-        q0 = targetFront
-        q1 = if (f1 == targetFront) f0 else f1
-        q2 = if (f2 == targetFront) f0 else f2
-        q3 = if (f3 == targetFront) f0 else f3
-    }
-    val quadrantIndex = when (angle) {
-        CameraViewAngle.FRONT -> q0
-        CameraViewAngle.REAR -> q1
-        CameraViewAngle.LEFT -> q2
-        CameraViewAngle.RIGHT -> q3
-        CameraViewAngle.ALL_4 -> return NormalizedRoi.FULL
-    }
-    return NormalizedRoi.forQuadrant(CameraQuadrant.fromIndex(quadrantIndex))
 }
 
 /**
@@ -886,8 +669,7 @@ private val camMapLoadedOnce = AtomicBoolean(false)
  *
  * IMPORTANT: Never overrides [CameraPreviewBridge.quadConfig] from `ivi_camera_map.txt`. On ZA002,
  * `ivi_camera_map.txt` lists native AHD port numbers (`0:1:2:3`) for `libicaravm_jni.so`, which do
- * NOT match the physical 2×2 Camera2 quadrant positions verified on hardware
- * (`DEFAULT_QUAD_ORDER = [1, 3, 0, 2]`: F=TR, R=BR, L=TL, Ri=BL).
+ * NOT match the Camera2 mosaic positions in [CameraMap.DEFAULT].
  */
 internal suspend fun loadIviCameraMapOnce(
     appLog: AppLog,
@@ -905,13 +687,12 @@ internal suspend fun logIviCameraMapDiagnostics(
     paths: Array<String> = IVI_CAMERA_MAP_PATHS,
 ): IviCameraMapResult {
     val result = readIviCameraMap(ioDispatcher, chipProvider, paths)
-    val effective = CameraPreviewBridge.quadConfig.effectiveQuadOrder()
-    val effectiveArr = intArrayOf(effective[0], effective[1], effective[2], effective[3])
+    val map = CameraPreviewBridge.quadConfig.cameraMap
     appLog.writeProbe(
         "cam map chip=${result.chip.ifEmpty { "none" }} source=${result.source} " +
             "paths=[${result.pathStatuses.joinToString(",")}] " +
             "hw_diag=${result.order.joinToString(":")} " +
-            "applied=[${formatQuadMapping(effectiveArr)}]",
+            "applied=[${map.diagnosticOrder()}]",
     )
     return result
 }

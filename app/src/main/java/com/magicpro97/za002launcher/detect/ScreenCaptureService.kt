@@ -247,8 +247,8 @@ class ScreenCaptureService : Service() {
     private var fallbackPreviewToggle = 0
     private var fallbackPreviewArgb = IntArray(0)
     private var fallbackPreviewLuma = IntArray(0)
-    private var lastFrontRoi: NormalizedRoi? = null
-    private var lastFrontRotation: Int = -1
+    private var lastAnalysisMap: CameraMap? = null
+    private var lastAnalysisFeed: CameraFeedMode? = null
     private var lastFallbackViewRoi: NormalizedRoi? = null
     private var lastFallbackViewRotation: Int = -1
     private var quadHorizArgb = IntArray(0)
@@ -263,7 +263,7 @@ class ScreenCaptureService : Service() {
     private var sideCamSeq = 0L
     private var lastSideCamMs = 0L
     private var lastSideCamConfig: QuadCameraConfig? = null
-    private var lastTurnCameraCrop: TurnCameraCrop? = null
+    private var lastTurnCameraCrop: CameraMapping? = null
     private var full360Argb = IntArray(0)
     private var full360Bitmaps: Array<Bitmap>? = null
     private var full360Toggle = 0
@@ -465,15 +465,9 @@ class ScreenCaptureService : Service() {
                 val quadPrefs = applicationContext.readPersistedQuadCameraPrefs()
                 CameraPreviewBridge.updateUserConfig(
                     feedMode = quadPrefs.feedMode,
-                    frontQuadrantOverride = quadPrefs.frontQuadrant,
                     viewAngle = quadPrefs.viewAngle,
                     surroundEnabled = quadPrefs.surroundEnabled,
-                    customQuadOrder = quadPrefs.customQuadOrder,
-                    customQuadRotations = quadPrefs.customQuadRotations,
-                    turnSignalLeftCamIndex = quadPrefs.turnSignalLeftCamIndex,
-                    turnSignalLeftRotation = quadPrefs.turnSignalLeftRotation,
-                    turnSignalRightCamIndex = quadPrefs.turnSignalRightCamIndex,
-                    turnSignalRightRotation = quadPrefs.turnSignalRightRotation,
+                    cameraMap = quadPrefs.cameraMap,
                 )
                 val hasCam = ContextCompat.checkSelfPermission(
                     this@ScreenCaptureService,
@@ -1177,11 +1171,9 @@ class ScreenCaptureService : Service() {
             camBitmapToggle = camBitmapToggle xor 1
             val bitmap = pair[camBitmapToggle]
 
-            val frontRoi = quadConfig.frontRoi()
-            val frontRot = quadConfig.frontRotationDeg()
-            if (frontRoi != lastFrontRoi || frontRot != lastFrontRotation) {
-                lastFrontRoi = frontRoi
-                lastFrontRotation = frontRot
+            if (quadConfig.cameraMap != lastAnalysisMap || quadConfig.feedMode != lastAnalysisFeed) {
+                lastAnalysisMap = quadConfig.cameraMap
+                lastAnalysisFeed = quadConfig.feedMode
                 resetSurroundState()
             }
             val surroundActive = quadConfig.surroundEnabled && quadConfig.feedMode == CameraFeedMode.QUAD_2X2
@@ -1465,7 +1457,8 @@ class ScreenCaptureService : Service() {
         sideCamToggle = sideCamToggle xor 1
         val dst = pair[sideCamToggle]
         val dvr = trial?.dvrLayout ?: CameraPreviewBridge.turnCameraDvrLayout
-        val crop = turnCameraCrop(quadConfig, side, dvr, trial?.camIndex, trial?.rotation)
+        val sourceMap = trial?.cameraMap ?: quadConfig.cameraMap
+        val crop = turnCameraCrop(quadConfig, side, trial)
         val previous = CameraPreviewBridge.sideCamPreviewFlow.value
         if (lastSideCamConfig != quadConfig || lastTurnCameraCrop != crop || previous?.side != side ||
             previous.calibration !== trial || previous.dvrLayout != dvr
@@ -1473,8 +1466,7 @@ class ScreenCaptureService : Service() {
             log(
                 "cam turn crop source=Camera2-YUV size=${image.width}x${image.height} " +
                     "side=$side mode=${quadConfig.feedMode} roi=${crop.roi} rotation=${crop.rotation} dvr=$dvr trial=${trial != null} " +
-                    "order=${quadConfig.effectiveQuadOrder()} customOrder=${quadConfig.customQuadOrder} " +
-                    "customRotations=${quadConfig.customQuadRotations} legacyFront=${quadConfig.frontQuadrantOverride}",
+                    "slot=${sourceMap.slot(side.toCameraViewAngle())} map=${sourceMap.order()}",
             )
             lastSideCamConfig = quadConfig
             lastTurnCameraCrop = crop
@@ -1516,12 +1508,7 @@ class ScreenCaptureService : Service() {
         val planes = image.planes
         if (planes.size < 3) return
         lastFull360Ms = now
-        val side = when (angle) {
-            CameraViewAngle.REAR -> SurroundSide.REAR
-            CameraViewAngle.LEFT -> SurroundSide.LEFT
-            CameraViewAngle.RIGHT -> SurroundSide.RIGHT
-            else -> SurroundSide.FRONT
-        }
+        val side = angle.toSurroundSide()
         val count = FULL_360_MAIN_W * FULL_360_MAIN_H
         if (full360Argb.size != count) full360Argb = IntArray(count)
         val pair = full360Bitmaps ?: arrayOf(
@@ -1530,8 +1517,7 @@ class ScreenCaptureService : Service() {
         ).also { full360Bitmaps = it }
         full360Toggle = full360Toggle xor 1
         val dst = pair[full360Toggle]
-        val roi = quadConfig.roiFor(side)
-        val rot = quadConfig.rotationFor(side)
+        val (roi, rot) = quadConfig.full360Mapping(angle)
         yuv420ToRgbAndLuma(
             yBuf = planes[0].buffer,
             uBuf = planes[1].buffer,

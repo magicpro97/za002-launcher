@@ -18,6 +18,13 @@ enum class SurroundSide {
     }
 }
 
+internal fun CameraViewAngle.toSurroundSide(): SurroundSide = when (this) {
+    CameraViewAngle.FRONT, CameraViewAngle.ALL_4 -> SurroundSide.FRONT
+    CameraViewAngle.REAR -> SurroundSide.REAR
+    CameraViewAngle.LEFT -> SurroundSide.LEFT
+    CameraViewAngle.RIGHT -> SurroundSide.RIGHT
+}
+
 /** Speed threshold (km/h) above which highway priority allocates >= 66% of ticks to [SurroundSide.FRONT]. */
 internal const val SURROUND_HIGHWAY_KMH = 70f
 

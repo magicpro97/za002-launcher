@@ -32,7 +32,9 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.detect.CameraFeedMode
+import com.magicpro97.za002launcher.detect.CameraMap
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
+import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
 import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
@@ -41,10 +43,6 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun TurnCameraCalibrationDialog(
     savedDvr: Boolean,
-    savedLeftCamIndex: Int?,
-    savedLeftRotation: Int?,
-    savedRightCamIndex: Int?,
-    savedRightRotation: Int?,
     telemetry: TelemetryState,
     actions: HomeActions,
     onDismiss: () -> Unit,
@@ -55,15 +53,13 @@ internal fun TurnCameraCalibrationDialog(
     val frame by CameraPreviewBridge.sideCamPreviewFlow.collectAsStateWithLifecycle()
     val config by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
     var seenSides by remember(config) { mutableStateOf(emptySet<SideCamOverlay>()) }
-    // Cam override draft: initialised from persisted values or quad-order defaults.
-    val defLeft = config.effectiveQuadOrder().getOrNull(2) ?: 2  // QUAD_SLOT_LEFT = 2
-    val defRight = config.effectiveQuadOrder().getOrNull(3) ?: 1  // QUAD_SLOT_RIGHT = 3
-    val defLeftRot = config.effectiveQuadRotations().getOrNull(2) ?: 270
-    val defRightRot = config.effectiveQuadRotations().getOrNull(3) ?: 90
-    var draftLeftCam by remember(savedLeftCamIndex) { mutableStateOf(savedLeftCamIndex ?: defLeft) }
-    var draftLeftRot by remember(savedLeftRotation) { mutableStateOf(savedLeftRotation ?: defLeftRot) }
-    var draftRightCam by remember(savedRightCamIndex) { mutableStateOf(savedRightCamIndex ?: defRight) }
-    var draftRightRot by remember(savedRightRotation) { mutableStateOf(savedRightRotation ?: defRightRot) }
+    val map = config.cameraMap
+    val left = map.slot(CameraViewAngle.LEFT)
+    val right = map.slot(CameraViewAngle.RIGHT)
+    var draftLeftCam by remember(left) { mutableStateOf(left.quadrant) }
+    var draftLeftRot by remember(left) { mutableStateOf(left.rotationDeg) }
+    var draftRightCam by remember(right) { mutableStateOf(right.quadrant) }
+    var draftRightRot by remember(right) { mutableStateOf(right.rotationDeg) }
     var leftDropOpen by remember { mutableStateOf(false) }
     var rightDropOpen by remember { mutableStateOf(false) }
     val quad = config.feedMode == CameraFeedMode.QUAD_2X2
@@ -115,10 +111,10 @@ internal fun TurnCameraCalibrationDialog(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(enabled = allowed, onClick = {
-                        actions.onTurnCameraTrial(TurnCameraTrial(SideCamOverlay.LEFT, draftDvr, draftLeftCam, draftLeftRot))
+                        actions.onTurnCameraTrial(TurnCameraTrial(SideCamOverlay.LEFT, draftDvr, map.withSlot(CameraViewAngle.LEFT, draftLeftCam, draftLeftRot)))
                     }) { Text(leftLabel) }
                     TextButton(enabled = allowed, onClick = {
-                        actions.onTurnCameraTrial(TurnCameraTrial(SideCamOverlay.RIGHT, draftDvr, draftRightCam, draftRightRot))
+                        actions.onTurnCameraTrial(TurnCameraTrial(SideCamOverlay.RIGHT, draftDvr, map.withSlot(CameraViewAngle.RIGHT, draftRightCam, draftRightRot)))
                     }) { Text(rightLabel) }
                 }
                 if (bitmap != null) {
@@ -145,7 +141,7 @@ internal fun TurnCameraCalibrationDialog(
                     TextButton(onClick = { draftLeftRot = ((draftLeftRot - 90 + 360) % 360) }) { Text("⟲") }
                     TextButton(onClick = { draftLeftRot = (draftLeftRot + 90) % 360 }) { Text("⟳") }
                     Text("${draftLeftRot}°")
-                    TextButton(onClick = { actions.onSaveTurnSignalCamOverride(true, draftLeftCam, draftLeftRot) }) {
+                    TextButton(onClick = { actions.onSetCameraSlot(CameraViewAngle.LEFT, draftLeftCam, draftLeftRot) }) {
                         Text(stringResource(R.string.turn_cam_save))
                     }
                 }
@@ -164,14 +160,19 @@ internal fun TurnCameraCalibrationDialog(
                     TextButton(onClick = { draftRightRot = ((draftRightRot - 90 + 360) % 360) }) { Text("⟲") }
                     TextButton(onClick = { draftRightRot = (draftRightRot + 90) % 360 }) { Text("⟳") }
                     Text("${draftRightRot}°")
-                    TextButton(onClick = { actions.onSaveTurnSignalCamOverride(false, draftRightCam, draftRightRot) }) {
+                    TextButton(onClick = { actions.onSetCameraSlot(CameraViewAngle.RIGHT, draftRightCam, draftRightRot) }) {
                         Text(stringResource(R.string.turn_cam_save))
                     }
                 }
                 TextButton(onClick = {
-                    draftLeftCam = defLeft; draftLeftRot = defLeftRot
-                    draftRightCam = defRight; draftRightRot = defRightRot
-                    actions.onResetTurnSignalCamOverrides()
+                    actions.onTurnCameraTrial(null)
+                    val defaultLeft = CameraMap.DEFAULT.slot(CameraViewAngle.LEFT)
+                    val defaultRight = CameraMap.DEFAULT.slot(CameraViewAngle.RIGHT)
+                    draftLeftCam = defaultLeft.quadrant
+                    draftLeftRot = defaultLeft.rotationDeg
+                    draftRightCam = defaultRight.quadrant
+                    draftRightRot = defaultRight.rotationDeg
+                    actions.onResetTurnCameraSlots()
                 }) { Text(stringResource(R.string.turn_cam_reset_overrides)) }
             }
         },

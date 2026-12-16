@@ -79,10 +79,6 @@ import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraQuadrant
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectionBus
-import com.magicpro97.za002launcher.detect.QUAD_SLOT_FRONT
-import com.magicpro97.za002launcher.detect.QUAD_SLOT_LEFT
-import com.magicpro97.za002launcher.detect.QUAD_SLOT_REAR
-import com.magicpro97.za002launcher.detect.QUAD_SLOT_RIGHT
 import com.magicpro97.za002launcher.inkOn
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CancellationException
@@ -396,8 +392,7 @@ internal fun LauncherSettingsDialog(
                             }
 
                             val quadConfig by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
-                            val effectiveOrder = quadConfig.effectiveQuadOrder()
-                            val effectiveRotations = quadConfig.effectiveQuadRotations()
+                            val frontSlot = quadConfig.cameraMap.slot(CameraViewAngle.FRONT)
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -425,8 +420,8 @@ internal fun LauncherSettingsDialog(
                             // AR Cam: dropdown (Cam 0–3) + ⟲⟳ rotation — same layout as xi-nhan.
                             // Maps to onSetQuadAngleQuadrant(FRONT) + onCycleQuadAngleRotation(FRONT).
                             var arCamDropdownOpen by remember { mutableStateOf(false) }
-                            val arCamIndex = effectiveOrder[QUAD_SLOT_FRONT]
-                            val arRotDeg = effectiveRotations[QUAD_SLOT_FRONT]
+                            val arCamIndex = frontSlot.quadrant
+                            val arRotDeg = frontSlot.rotationDeg
                             Row(
                                 Modifier.fillMaxWidth().alpha(if (quadEnabled) 1f else 0.4f),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -485,24 +480,24 @@ internal fun LauncherSettingsDialog(
 
                             QuadAngleMapRow(
                                 angleLabel = stringResource(R.string.adas_cam_angle_rear),
-                                selectedQuadrant = CameraQuadrant.fromIndex(effectiveOrder[QUAD_SLOT_REAR]),
-                                rotationDeg = effectiveRotations[QUAD_SLOT_REAR],
+                                selectedQuadrant = CameraQuadrant.fromIndex(quadConfig.cameraMap.quadrantOf(CameraViewAngle.REAR)),
+                                rotationDeg = quadConfig.cameraMap.rotationOf(CameraViewAngle.REAR),
                                 enabled = quadEnabled,
                                 onSelect = { q -> actions.onSetQuadAngleQuadrant(CameraViewAngle.REAR, q) },
                                 onCycleRotation = { actions.onCycleQuadAngleRotation(CameraViewAngle.REAR) },
                             )
                             QuadAngleMapRow(
                                 angleLabel = stringResource(R.string.adas_cam_angle_left),
-                                selectedQuadrant = CameraQuadrant.fromIndex(effectiveOrder[QUAD_SLOT_LEFT]),
-                                rotationDeg = effectiveRotations[QUAD_SLOT_LEFT],
+                                selectedQuadrant = CameraQuadrant.fromIndex(quadConfig.cameraMap.quadrantOf(CameraViewAngle.LEFT)),
+                                rotationDeg = quadConfig.cameraMap.rotationOf(CameraViewAngle.LEFT),
                                 enabled = quadEnabled,
                                 onSelect = { q -> actions.onSetQuadAngleQuadrant(CameraViewAngle.LEFT, q) },
                                 onCycleRotation = { actions.onCycleQuadAngleRotation(CameraViewAngle.LEFT) },
                             )
                             QuadAngleMapRow(
                                 angleLabel = stringResource(R.string.adas_cam_angle_right),
-                                selectedQuadrant = CameraQuadrant.fromIndex(effectiveOrder[QUAD_SLOT_RIGHT]),
-                                rotationDeg = effectiveRotations[QUAD_SLOT_RIGHT],
+                                selectedQuadrant = CameraQuadrant.fromIndex(quadConfig.cameraMap.quadrantOf(CameraViewAngle.RIGHT)),
+                                rotationDeg = quadConfig.cameraMap.rotationOf(CameraViewAngle.RIGHT),
                                 enabled = quadEnabled,
                                 onSelect = { q -> actions.onSetQuadAngleQuadrant(CameraViewAngle.RIGHT, q) },
                                 onCycleRotation = { actions.onCycleQuadAngleRotation(CameraViewAngle.RIGHT) },
@@ -820,10 +815,6 @@ internal fun LauncherSettingsDialog(
         }
         TurnCameraCalibrationDialog(
             savedDvr = state.turnCameraDvrLayout,
-            savedLeftCamIndex = state.turnSignalLeftCamIndex,
-            savedLeftRotation = state.turnSignalLeftRotation,
-            savedRightCamIndex = state.turnSignalRightCamIndex,
-            savedRightRotation = state.turnSignalRightRotation,
             telemetry = telemetry,
             actions = actions,
         ) {

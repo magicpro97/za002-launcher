@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.compose.runtime.Immutable
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.SharedPreferencesMigration
@@ -33,12 +34,11 @@ import com.magicpro97.za002launcher.clampBubble
 import com.magicpro97.za002launcher.decodeImportedModels
 import com.magicpro97.za002launcher.detect.AdasViewMode
 import com.magicpro97.za002launcher.detect.CameraFeedMode
+import com.magicpro97.za002launcher.detect.CameraMap
 import com.magicpro97.za002launcher.detect.CameraQuadrant
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.encodeQuadOrder
 import com.magicpro97.za002launcher.detect.encodeQuadRotations
-import com.magicpro97.za002launcher.detect.isValidQuadOrder
-import com.magicpro97.za002launcher.detect.isValidQuadRotations
 import com.magicpro97.za002launcher.detect.parseQuadOrderOrNull
 import com.magicpro97.za002launcher.detect.parseQuadRotationsOrNull
 import com.magicpro97.za002launcher.encodeFullscreenQuickSlots
@@ -87,21 +87,11 @@ data class CarPreferences(
     val adasViewMode: AdasViewMode = AdasViewMode.AR,
     val adasAudioAlert: Boolean = true,
     val adasCameraFeedMode: CameraFeedMode = CameraFeedMode.QUAD_2X2,
-    val adasFrontQuadrant: CameraQuadrant? = null,
-    val adasCustomQuadOrder: List<Int>? = null,
-    val adasCustomQuadRotations: List<Int>? = null,
+    val cameraMap: CameraMap = CameraMap.DEFAULT,
     val adasCameraAngle: CameraViewAngle = CameraViewAngle.FRONT,
     val adasSurroundEnabled: Boolean = true,
     val turnSignalCamEnabled: Boolean = true,
     val turnCameraDvrLayout: Boolean = false,
-    /** User-selected quadrant index (0-3) for LEFT turn-signal camera; null = use quad order default. */
-    val turnSignalLeftCamIndex: Int? = null,
-    /** User-selected CW rotation for LEFT turn-signal camera; null = use slot default. */
-    val turnSignalLeftRotation: Int? = null,
-    /** User-selected quadrant index (0-3) for RIGHT turn-signal camera; null = use quad order default. */
-    val turnSignalRightCamIndex: Int? = null,
-    /** User-selected CW rotation for RIGHT turn-signal camera; null = use slot default. */
-    val turnSignalRightRotation: Int? = null,
     val replaceStock360Enabled: Boolean = true,
     val returnHomeAfterBootEnabled: Boolean = true,
     val quickApps: QuickAppsConfig = QuickAppsConfig(),
@@ -110,15 +100,9 @@ data class CarPreferences(
 /** Snapshot of persisted quad-camera preferences used on service cold/sticky restart. */
 internal data class PersistedQuadCameraPrefs(
     val feedMode: CameraFeedMode = CameraFeedMode.QUAD_2X2,
-    val frontQuadrant: CameraQuadrant? = null,
-    val customQuadOrder: List<Int>? = null,
-    val customQuadRotations: List<Int>? = null,
+    val cameraMap: CameraMap = CameraMap.DEFAULT,
     val viewAngle: CameraViewAngle = CameraViewAngle.FRONT,
     val surroundEnabled: Boolean = true,
-    val turnSignalLeftCamIndex: Int? = null,
-    val turnSignalLeftRotation: Int? = null,
-    val turnSignalRightCamIndex: Int? = null,
-    val turnSignalRightRotation: Int? = null,
 )
 
 /** Snapshot of persisted floating-pane state + crash-loop timestamps restored on cold start. */
@@ -179,17 +163,12 @@ interface CarPrefsRepository {
     suspend fun setAdasViewMode(mode: AdasViewMode)
     suspend fun setAdasAudioAlert(enabled: Boolean)
     suspend fun setAdasCameraFeedMode(mode: CameraFeedMode)
-    suspend fun setAdasFrontQuadrant(quadrant: CameraQuadrant?)
-    suspend fun setAdasCustomQuadOrder(order: List<Int>?)
-    suspend fun setAdasCustomQuadRotations(rotations: List<Int>?)
+    suspend fun setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int)
+    suspend fun resetCameraMap(sidesOnly: Boolean = false)
     suspend fun setAdasCameraAngle(angle: CameraViewAngle)
     suspend fun setAdasSurroundEnabled(enabled: Boolean)
     suspend fun setTurnSignalCamEnabled(enabled: Boolean)
     suspend fun confirmTurnCameraLayout(dvr: Boolean, canSave: () -> Boolean)
-    /** Saves per-side camera index + rotation override. [isLeft] = true for LEFT signal, false for RIGHT. */
-    suspend fun setTurnSignalCamOverride(isLeft: Boolean, camIndex: Int, rotation: Int)
-    /** Clears all per-side camera index + rotation overrides (reverts to quad-order defaults). */
-    suspend fun resetTurnSignalCamOverrides()
     suspend fun setReplaceStock360Enabled(enabled: Boolean)
     suspend fun setReturnHomeAfterBootEnabled(enabled: Boolean)
     suspend fun setQuickSlotPackage(slot: QuickLaunchSlot, packageName: String?)
@@ -213,7 +192,6 @@ private val KEY_NIGHT_MODE = stringPreferencesKey("night_mode")
 
 private val KEY_ADAS_ENABLED_SHARED = booleanPreferencesKey("capture_enabled")
 private val KEY_ADAS_CAMERA_FEED_MODE_SHARED = stringPreferencesKey("adas_camera_feed_mode")
-private val KEY_ADAS_FRONT_QUADRANT_SHARED = stringPreferencesKey("adas_front_quadrant")
 private val KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED = stringPreferencesKey("adas_custom_quad_order")
 private val KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED = stringPreferencesKey("adas_custom_quad_rotations")
 private val KEY_ADAS_CAMERA_ANGLE_SHARED = stringPreferencesKey("adas_camera_angle")
@@ -242,21 +220,55 @@ internal fun parseCameraViewAngle(raw: String?): CameraViewAngle = when (raw) {
 
 private val cameraStringPrefs = mapOf<Preferences.Key<String>, (String) -> Boolean>(
     KEY_ADAS_CAMERA_FEED_MODE_SHARED to { value -> CameraFeedMode.entries.any { it.name == value } },
-    KEY_ADAS_FRONT_QUADRANT_SHARED to { parseCameraQuadrantOrNull(it) != null },
-    KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED to { parseQuadOrderOrNull(it) != null },
-    KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED to { parseQuadRotationsOrNull(it) != null },
     KEY_ADAS_CAMERA_ANGLE_SHARED to { value -> CameraViewAngle.entries.any { it.name == value } },
 )
 
-private val cameraIntPrefs by lazy {
-    val angles = setOf(0, 90, 180, 270)
-    val indices = (0..3).toSet()
-    mapOf(
-        KEY_TURN_LEFT_CAM_INDEX to indices,
-        KEY_TURN_RIGHT_CAM_INDEX to indices,
-        KEY_TURN_LEFT_ROTATION to angles,
-        KEY_TURN_RIGHT_ROTATION to angles,
-    )
+private val mapKeys = listOf(KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED, KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED)
+private val legacyFront = stringPreferencesKey("adas_front_quadrant")
+private val legacySides = listOf("left", "right").map { side ->
+    intPreferencesKey("turn_signal_${side}_cam_index") to intPreferencesKey("turn_signal_${side}_rotation")
+}
+private val legacyCameraKeys = listOf(legacyFront) + legacySides.flatMap { listOf(it.first, it.second) }
+
+internal fun Preferences.readCameraMap(): CameraMap = decodeCameraMap(asMap()::get)
+
+private fun decodeCameraMap(get: (Preferences.Key<*>) -> Any?): CameraMap = CameraMap.from(
+    parseQuadOrderOrNull(get(KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED) as? String),
+    parseQuadRotationsOrNull(get(KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED) as? String),
+)
+
+private fun decodeLegacyCameraMap(get: (Preferences.Key<*>) -> Any?): CameraMap {
+    val (left, right) = legacySides.map { (index, rotation) -> get(index) as? Int to (get(rotation) as? Int) }
+    // The old front selector only applied in the absence of a custom order.
+    val front = if (get(KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED) == null && get(KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED) == null) {
+        parseCameraQuadrantOrNull(get(legacyFront) as? String)
+    } else null
+    return decodeCameraMap(get).withLegacyOverrides(front, left, right)
+}
+
+private fun MutablePreferences.writeCameraMap(map: CameraMap) {
+    if (map == CameraMap.DEFAULT) {
+        mapKeys.forEach { remove(it) }
+    } else {
+        this[KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED] = encodeQuadOrder(map.order())
+        this[KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED] = encodeQuadRotations(map.rotations())
+    }
+}
+
+internal suspend fun DataStore<Preferences>.setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int) {
+    edit { it.writeCameraMap(it.readCameraMap().withSlot(angle, quadrant, rotationDeg)) }
+}
+
+internal object CameraMapMigration : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        legacyCameraKeys.any { it in currentData.asMap() }
+
+    override suspend fun migrate(currentData: Preferences): Preferences = currentData.toMutablePreferences().apply {
+        writeCameraMap(decodeLegacyCameraMap(currentData.asMap()::get))
+        legacyCameraKeys.forEach { remove(it) }
+    }
+
+    override suspend fun cleanUp() = Unit
 }
 
 private val cameraBooleanPrefs by lazy { listOf(KEY_ADAS_SURROUND_ENABLED_SHARED, KEY_TURN_CAMERA_DVR_LAYOUT) }
@@ -272,7 +284,7 @@ internal fun readNightMode(prefs: Preferences): NightMode =
     parseNightMode(prefs[KEY_NIGHT_MODE]) ?: NightMode.AUTO
 
 internal fun exportLauncherConfig(prefs: Preferences): JSONObject = JSONObject().apply {
-    for (key in cameraStringPrefs.keys + cameraIntPrefs.keys + cameraBooleanPrefs) {
+    for (key in cameraStringPrefs.keys + mapKeys + cameraBooleanPrefs) {
         put(key.name, prefs[key] ?: JSONObject.NULL)
     }
     put(KEY_NIGHT_MODE.name, readNightMode(prefs).name)
@@ -315,7 +327,11 @@ internal fun applyLauncherConfig(prefs: MutablePreferences, json: JSONObject): I
         restored++
     }
     cameraStringPrefs.forEach { (key, valid) -> restore(key) { (it as? String)?.takeIf(valid) } }
-    cameraIntPrefs.forEach { (key, valid) -> restore(key) { (it as? Int)?.takeIf { value -> value in valid } } }
+    val suppliedMapKeys = (mapKeys + legacyCameraKeys).filter { json.has(it.name) }
+    if (suppliedMapKeys.isNotEmpty()) {
+        prefs.writeCameraMap(decodeLegacyCameraMap { key -> json.opt(key.name).takeUnless { it === JSONObject.NULL } })
+        restored += suppliedMapKeys.size
+    }
     for (key in cameraBooleanPrefs) restore(key) { it as? Boolean }
     return restored
 }
@@ -333,6 +349,7 @@ private val Context.launcherDataStore: DataStore<Preferences> by preferencesData
             SharedPreferencesMigration(context, "widgets"),
             SharedPreferencesMigration(context, "windows"),
             SharedPreferencesMigration(context, "detect"),
+            CameraMapMigration,
         )
     },
 )
@@ -363,15 +380,9 @@ internal suspend fun Context.readPersistedQuadCameraPrefs(): PersistedQuadCamera
             .first()
         PersistedQuadCameraPrefs(
             feedMode = parseCameraFeedMode(p[KEY_ADAS_CAMERA_FEED_MODE_SHARED]),
-            frontQuadrant = parseCameraQuadrantOrNull(p[KEY_ADAS_FRONT_QUADRANT_SHARED]),
-            customQuadOrder = parseQuadOrderOrNull(p[KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED]),
-            customQuadRotations = parseQuadRotationsOrNull(p[KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED]),
+            cameraMap = p.readCameraMap(),
             viewAngle = parseCameraViewAngle(p[KEY_ADAS_CAMERA_ANGLE_SHARED]),
             surroundEnabled = p[KEY_ADAS_SURROUND_ENABLED_SHARED] ?: true,
-            turnSignalLeftCamIndex = p[KEY_TURN_LEFT_CAM_INDEX],
-            turnSignalLeftRotation = p[KEY_TURN_LEFT_ROTATION],
-            turnSignalRightCamIndex = p[KEY_TURN_RIGHT_CAM_INDEX],
-            turnSignalRightRotation = p[KEY_TURN_RIGHT_ROTATION],
         )
     }.getOrDefault(PersistedQuadCameraPrefs())
 }
@@ -426,17 +437,11 @@ internal class DefaultCarPrefsRepository(
                 adasViewMode = parseAdasViewMode(p[KEY_ADAS_VIEW_MODE]),
                 adasAudioAlert = p[KEY_ADAS_AUDIO_ALERT] ?: true,
                 adasCameraFeedMode = parseCameraFeedMode(p[KEY_ADAS_CAMERA_FEED_MODE_SHARED]),
-                adasFrontQuadrant = parseCameraQuadrantOrNull(p[KEY_ADAS_FRONT_QUADRANT_SHARED]),
-                adasCustomQuadOrder = parseQuadOrderOrNull(p[KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED]),
-                adasCustomQuadRotations = parseQuadRotationsOrNull(p[KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED]),
+                cameraMap = p.readCameraMap(),
                 adasCameraAngle = parseCameraViewAngle(p[KEY_ADAS_CAMERA_ANGLE_SHARED]),
                 adasSurroundEnabled = p[KEY_ADAS_SURROUND_ENABLED_SHARED] ?: true,
                 turnSignalCamEnabled = p[KEY_TURN_SIGNAL_CAM_ENABLED] ?: true,
                 turnCameraDvrLayout = p[KEY_TURN_CAMERA_DVR_LAYOUT] ?: false,
-                turnSignalLeftCamIndex = p[KEY_TURN_LEFT_CAM_INDEX],
-                turnSignalLeftRotation = p[KEY_TURN_LEFT_ROTATION],
-                turnSignalRightCamIndex = p[KEY_TURN_RIGHT_CAM_INDEX],
-                turnSignalRightRotation = p[KEY_TURN_RIGHT_ROTATION],
                 replaceStock360Enabled = p[KEY_REPLACE_STOCK_360_ENABLED] ?: true,
                 returnHomeAfterBootEnabled = p[KEY_RETURN_HOME_AFTER_BOOT_ENABLED] ?: true,
                 quickApps = quickApps,
@@ -501,35 +506,18 @@ internal class DefaultCarPrefsRepository(
         dataStore.edit { it[KEY_ADAS_CAMERA_FEED_MODE_SHARED] = mode.name }
     }
 
-    override suspend fun setAdasFrontQuadrant(quadrant: CameraQuadrant?) {
-        dataStore.edit { p ->
-            if (quadrant == null) {
-                p.remove(KEY_ADAS_FRONT_QUADRANT_SHARED)
-            } else {
-                p[KEY_ADAS_FRONT_QUADRANT_SHARED] = quadrant.name
-            }
-        }
-    }
+    override suspend fun setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int) =
+        dataStore.setCameraSlot(angle, quadrant, rotationDeg)
 
-    override suspend fun setAdasCustomQuadOrder(order: List<Int>?) {
-        dataStore.edit { p ->
-            if (order == null || !isValidQuadOrder(order)) {
-                p.remove(KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED)
-                p.remove(KEY_ADAS_FRONT_QUADRANT_SHARED)
-            } else {
-                p[KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED] = encodeQuadOrder(order)
-                p.remove(KEY_ADAS_FRONT_QUADRANT_SHARED)
-            }
-        }
-    }
-
-    override suspend fun setAdasCustomQuadRotations(rotations: List<Int>?) {
-        dataStore.edit { p ->
-            if (rotations == null || !isValidQuadRotations(rotations)) {
-                p.remove(KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED)
-            } else {
-                p[KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED] = encodeQuadRotations(rotations)
-            }
+    override suspend fun resetCameraMap(sidesOnly: Boolean) {
+        dataStore.edit { prefs ->
+            val defaults = CameraMap.DEFAULT
+            val map = if (sidesOnly) {
+                listOf(CameraViewAngle.LEFT, CameraViewAngle.RIGHT).fold(prefs.readCameraMap()) { map, angle ->
+                    map.withSlot(angle, defaults.quadrantOf(angle), defaults.rotationOf(angle))
+                }
+            } else defaults
+            prefs.writeCameraMap(map)
         }
     }
 
@@ -548,27 +536,6 @@ internal class DefaultCarPrefsRepository(
     override suspend fun confirmTurnCameraLayout(dvr: Boolean, canSave: () -> Boolean) {
         dataStore.edit { prefs ->
             if (canSave()) prefs[KEY_TURN_CAMERA_DVR_LAYOUT] = dvr
-        }
-    }
-
-    override suspend fun setTurnSignalCamOverride(isLeft: Boolean, camIndex: Int, rotation: Int) {
-        dataStore.edit { p ->
-            if (isLeft) {
-                p[KEY_TURN_LEFT_CAM_INDEX] = camIndex
-                p[KEY_TURN_LEFT_ROTATION] = rotation
-            } else {
-                p[KEY_TURN_RIGHT_CAM_INDEX] = camIndex
-                p[KEY_TURN_RIGHT_ROTATION] = rotation
-            }
-        }
-    }
-
-    override suspend fun resetTurnSignalCamOverrides() {
-        dataStore.edit { p ->
-            p.remove(KEY_TURN_LEFT_CAM_INDEX)
-            p.remove(KEY_TURN_LEFT_ROTATION)
-            p.remove(KEY_TURN_RIGHT_CAM_INDEX)
-            p.remove(KEY_TURN_RIGHT_ROTATION)
         }
     }
 
@@ -747,10 +714,6 @@ private val KEY_LAST_RESTORE_ATTEMPT_MS = longPreferencesKey("last_restore_attem
 private val KEY_LAST_RESTORE_SUCCESS_MS = longPreferencesKey("last_restore_success_ms")
 private val KEY_TURN_SIGNAL_CAM_ENABLED = booleanPreferencesKey("turn_signal_cam_enabled")
 private val KEY_TURN_CAMERA_DVR_LAYOUT = booleanPreferencesKey("turn_camera_dvr_layout")
-private val KEY_TURN_LEFT_CAM_INDEX = intPreferencesKey("turn_signal_left_cam_index")
-private val KEY_TURN_LEFT_ROTATION = intPreferencesKey("turn_signal_left_rotation")
-private val KEY_TURN_RIGHT_CAM_INDEX = intPreferencesKey("turn_signal_right_cam_index")
-private val KEY_TURN_RIGHT_ROTATION = intPreferencesKey("turn_signal_right_rotation")
 private val KEY_REPLACE_STOCK_360_ENABLED = booleanPreferencesKey("replace_stock_360_enabled")
 private val KEY_RETURN_HOME_AFTER_BOOT_ENABLED = booleanPreferencesKey("return_home_after_boot_enabled")
 private val KEY_QUICK_NAV_PKG = stringPreferencesKey("quick_slot_nav_pkg")

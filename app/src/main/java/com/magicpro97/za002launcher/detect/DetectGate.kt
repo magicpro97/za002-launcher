@@ -38,70 +38,33 @@ enum class AdasViewMode {
 @Immutable
 internal data class QuadCameraConfig(
     val feedMode: CameraFeedMode = CameraFeedMode.QUAD_2X2,
-    val frontQuadrantOverride: CameraQuadrant? = null,
-    val customQuadOrder: List<Int>? = null,
-    val customQuadRotations: List<Int>? = null,
+    val cameraMap: CameraMap = CameraMap.DEFAULT,
     val viewAngle: CameraViewAngle = CameraViewAngle.FRONT,
     val surroundEnabled: Boolean = true,
-    val quadOrder: List<Int> = DEFAULT_QUAD_ORDER_LIST,
-    /** Persisted user override: quadrant index (0-3) for the LEFT turn-signal camera; null = use quad order. */
-    val turnSignalLeftCamIndex: Int? = null,
-    /** Persisted user override: CW rotation in degrees for the LEFT turn-signal camera; null = use slot default. */
-    val turnSignalLeftRotation: Int? = null,
-    /** Persisted user override: quadrant index (0-3) for the RIGHT turn-signal camera; null = use quad order. */
-    val turnSignalRightCamIndex: Int? = null,
-    /** Persisted user override: CW rotation in degrees for the RIGHT turn-signal camera; null = use slot default. */
-    val turnSignalRightRotation: Int? = null,
 ) {
-    /** Active `[FRONT, REAR, LEFT, RIGHT]` quadrant permutation applied to both GPU preview and YUV AI. */
-    fun effectiveQuadOrder(): List<Int> = resolveEffectiveQuadOrder(
-        hardwareOrder = quadOrder,
-        customOrder = customQuadOrder,
-        frontQuadrantOverride = frontQuadrantOverride,
-    )
+    fun effectiveQuadOrder(): List<Int> = cameraMap.order()
 
-    /** Active `[FRONT, REAR, LEFT, RIGHT]` clockwise rotation degrees applied to GPU preview and YUV AI. */
-    fun effectiveQuadRotations(): List<Int> = resolveEffectiveQuadRotations(customQuadRotations)
+    fun frontRoi(): NormalizedRoi = cameraMap.normalizedRoi(feedMode, CameraViewAngle.FRONT)
+    fun frontRotationDeg(): Int = cameraMap.rotationFor(feedMode, CameraViewAngle.FRONT)
 
-    /** ROI for ADAS AI: ALWAYS the front road camera (or full frame in SINGLE_FULL). */
-    fun frontRoi(): NormalizedRoi = normalizedRoi(
-        feedMode = feedMode,
-        angle = CameraViewAngle.FRONT,
-        frontQuadrant = null,
-        quadOrder = effectiveQuadOrder(),
-    )
+    fun roiFor(side: SurroundSide): NormalizedRoi = cameraMap.normalizedRoi(feedMode, side.toCameraViewAngle())
+    fun rotationFor(side: SurroundSide): Int = cameraMap.rotationFor(feedMode, side.toCameraViewAngle())
 
-    /** Clockwise rotation in degrees for the front road ADAS camera. */
-    fun frontRotationDeg(): Int = rotationForAngle(
-        feedMode = feedMode,
-        angle = CameraViewAngle.FRONT,
-        rotations = effectiveQuadRotations(),
-    )
-
-    /** ROI for one of the 4 physical surround camera sides (`FRONT`/`LEFT`/`RIGHT`/`REAR`). */
-    fun roiFor(side: SurroundSide): NormalizedRoi = normalizedRoi(
-        feedMode = feedMode,
-        angle = side.toCameraViewAngle(),
-        frontQuadrant = null,
-        quadOrder = effectiveQuadOrder(),
-    )
-
-    /** Clockwise rotation in degrees for one of the 4 physical surround camera sides. */
-    fun rotationFor(side: SurroundSide): Int = rotationForAngle(
-        feedMode = feedMode,
-        angle = side.toCameraViewAngle(),
-        rotations = effectiveQuadRotations(),
-    )
-
-    /** Source crop and CW rotation for the single AR view or one tile of the 4 Cam view. */
+    /** Source crop and CW rotation for one camera or the uncropped overview. */
     fun previewMapping(angle: CameraViewAngle = viewAngle): CameraMapping = CameraMapping(
-        roi = normalizedRoi(feedMode, angle, frontQuadrant = null, quadOrder = effectiveQuadOrder()),
-        rotation = rotationForAngle(feedMode, angle, effectiveQuadRotations()),
+        roi = cameraMap.normalizedRoi(feedMode, angle),
+        rotation = cameraMap.rotationFor(feedMode, angle),
     )
 
     fun viewRoi(): NormalizedRoi = previewMapping().roi
     fun viewRotationDeg(): Int = previewMapping().rotation
 }
+
+internal fun QuadCameraConfig.quadPaneAngle(position: CameraQuadrant): CameraViewAngle =
+    cameraMap.angleOf(position.index)
+
+internal fun QuadCameraConfig.full360Mapping(angle: CameraViewAngle): CameraMapping =
+    previewMapping(angle.toSurroundSide().toCameraViewAngle())
 
 @Immutable
 internal data class CameraMapping(val roi: NormalizedRoi, val rotation: Int) {
@@ -151,10 +114,7 @@ internal data class SideCamPreviewFrame(
 internal class TurnCameraTrial(
     val side: SideCamOverlay,
     val dvrLayout: Boolean = false,
-    /** Draft camera quadrant index (0-3) for calibration preview; null = use config default. */
-    val camIndex: Int? = null,
-    /** Draft clockwise rotation for calibration preview; null = use config default. */
-    val rotation: Int? = null,
+    val cameraMap: CameraMap = CameraMap.DEFAULT,
 )
 
 internal fun canCalibrateTurnCamera(parkedFrameAtMs: Long, nowMs: Long): Boolean =
@@ -255,47 +215,11 @@ internal object CameraPreviewBridge {
 
     fun updateUserConfig(
         feedMode: CameraFeedMode,
-        frontQuadrantOverride: CameraQuadrant?,
         viewAngle: CameraViewAngle,
-        surroundEnabled: Boolean = _quadConfig.value.surroundEnabled,
-        customQuadOrder: List<Int>? = _quadConfig.value.customQuadOrder,
-        customQuadRotations: List<Int>? = _quadConfig.value.customQuadRotations,
-        turnSignalLeftCamIndex: Int? = _quadConfig.value.turnSignalLeftCamIndex,
-        turnSignalLeftRotation: Int? = _quadConfig.value.turnSignalLeftRotation,
-        turnSignalRightCamIndex: Int? = _quadConfig.value.turnSignalRightCamIndex,
-        turnSignalRightRotation: Int? = _quadConfig.value.turnSignalRightRotation,
+        surroundEnabled: Boolean,
+        cameraMap: CameraMap,
     ) {
-        val cleanCustom = customQuadOrder?.takeIf(::isValidQuadOrder)
-        val cleanRotations = customQuadRotations?.takeIf(::isValidQuadRotations)
-        _quadConfig.update { current ->
-            if (
-                current.feedMode == feedMode &&
-                current.frontQuadrantOverride == frontQuadrantOverride &&
-                current.customQuadOrder == cleanCustom &&
-                current.customQuadRotations == cleanRotations &&
-                current.viewAngle == viewAngle &&
-                current.surroundEnabled == surroundEnabled &&
-                current.turnSignalLeftCamIndex == turnSignalLeftCamIndex &&
-                current.turnSignalLeftRotation == turnSignalLeftRotation &&
-                current.turnSignalRightCamIndex == turnSignalRightCamIndex &&
-                current.turnSignalRightRotation == turnSignalRightRotation
-            ) {
-                current
-            } else {
-                current.copy(
-                    feedMode = feedMode,
-                    frontQuadrantOverride = frontQuadrantOverride,
-                    customQuadOrder = cleanCustom,
-                    customQuadRotations = cleanRotations,
-                    viewAngle = viewAngle,
-                    surroundEnabled = surroundEnabled,
-                    turnSignalLeftCamIndex = turnSignalLeftCamIndex,
-                    turnSignalLeftRotation = turnSignalLeftRotation,
-                    turnSignalRightCamIndex = turnSignalRightCamIndex,
-                    turnSignalRightRotation = turnSignalRightRotation,
-                )
-            }
-        }
+        _quadConfig.value = QuadCameraConfig(feedMode, cameraMap, viewAngle, surroundEnabled)
     }
 
     /**
