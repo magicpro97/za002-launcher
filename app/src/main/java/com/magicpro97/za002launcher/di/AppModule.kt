@@ -107,9 +107,10 @@ object AppModule {
     @Singleton
     fun provideTpmsRepository(
         @ApplicationContext context: Context,
+        appLog: AppLog,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
     ): TpmsRepository =
-        DefaultTpmsRepository(context, ioDispatcher)
+        DefaultTpmsRepository(context, appLog, ioDispatcher)
 
     @Provides
     @Singleton

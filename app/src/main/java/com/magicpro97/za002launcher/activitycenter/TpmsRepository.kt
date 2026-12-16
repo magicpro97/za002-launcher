@@ -14,15 +14,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbManager
+import android.location.LocationManager
 import android.os.Build
 import android.os.ParcelUuid
 import android.os.SystemClock
 import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.magicpro97.za002launcher.AppLog
+import com.magicpro97.za002launcher.BuildConfig
 import com.magicpro97.za002launcher.LiveCanBus
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -30,17 +35,31 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.IOException
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 
-internal const val TPMS_DISCOVERY_SCAN_SECONDS = 20
+internal const val TPMS_DISCOVERY_SCAN_SECONDS = 60
+internal const val TPMS_DISCOVERY_RESTART_INTERVAL_SEC = 20
+internal const val TPMS_BT_ENABLE_TIMEOUT_MS = 6_000L
+internal const val TPMS_SCANNER_SETTLE_MAX_WAIT_MS = 500L
+internal const val TPMS_SCANNER_SETTLE_STEP_MS = 100L
+internal const val TPMS_RAW_LOG_MAX_MACS = 30
 internal const val TPMS_DUTY_SCAN_MS = 10_000L
 internal const val TPMS_DUTY_SLEEP_MS = 50_000L
 internal const val TPMS_PARK_PAUSE_MS = 120_000L
@@ -50,14 +69,22 @@ private const val TPMS_CACHE_PERSIST_DEBOUNCE_MS = 1_500L
 enum class TpmsAvailability {
     READY,
     NO_PERMISSION,
+    LOCATION_OFF,
     BLUETOOTH_OFF,
+    BLUETOOTH_ENABLING,
+    SCANNER_UNAVAILABLE,
     UNSUPPORTED,
+}
+
+enum class TpmsSystemAction {
+    REQUEST_ENABLE_BLUETOOTH,
 }
 
 @Immutable
 data class WheelReading(
     val position: WheelPosition,
     val sensorId: String? = null,
+    val macAddress: String? = null,
     val protocol: String? = null,
     val pressureBar: Float? = null,
     val temperatureC: Int? = null,
@@ -117,6 +144,9 @@ data class TpmsUiState(
     val monitoringPausedReason: String? = null,
     val scanning: Boolean = false,
     val scanRemainingSec: Int = 0,
+    val rawBleDeviceCount: Int = 0,
+    val lastScanError: String? = null,
+    val lastScanCompletedEmpty: Boolean = false,
     val wheels: Map<WheelPosition, WheelReading> = defaultWheelMap(),
     val discovered: List<DiscoveredTpmsSensor> = emptyList(),
 ) {
@@ -126,6 +156,161 @@ data class TpmsUiState(
 
 internal fun defaultWheelMap(): Map<WheelPosition, WheelReading> =
     WheelPosition.entries.associateWith { WheelReading(position = it) }
+
+/**
+ * Debug-only visual test hook for emulator UI screenshot verification.
+ * Always ignored in release builds (`BuildConfig.DEBUG == false`).
+ */
+internal object TpmsDebugOverride {
+    @Volatile var state: TpmsUiState? = null
+}
+
+/** Pure preflight availability evaluator across Android 10 (API 29–30) and API 31+. */
+internal fun evaluateTpmsAvailability(
+    hasBleFeature: Boolean,
+    hasAdapter: Boolean,
+    hasScanPermission: Boolean,
+    sdkInt: Int,
+    isLocationEnabled: Boolean,
+    isBluetoothEnabled: Boolean,
+    isBluetoothEnabling: Boolean,
+    hasLeScanner: Boolean,
+): TpmsAvailability {
+    if (!hasBleFeature || !hasAdapter) return TpmsAvailability.UNSUPPORTED
+    if (!hasScanPermission) return TpmsAvailability.NO_PERMISSION
+    if (sdkInt < Build.VERSION_CODES.S && !isLocationEnabled) return TpmsAvailability.LOCATION_OFF
+    if (isBluetoothEnabling && !isBluetoothEnabled) return TpmsAvailability.BLUETOOTH_ENABLING
+    if (!isBluetoothEnabled) return TpmsAvailability.BLUETOOTH_OFF
+    if (!hasLeScanner) return TpmsAvailability.SCANNER_UNAVAILABLE
+    return TpmsAvailability.READY
+}
+
+/** Validates standard uppercase colon-separated BLE MAC addresses (`AA:BB:CC:DD:EE:FF`). */
+internal fun String.isValidBleMac(): Boolean {
+    if (length != 17) return false
+    for (i in indices) {
+        val c = this[i]
+        if (i % 3 == 2) {
+            if (c != ':') return false
+        } else {
+            val hex = c in '0'..'9' || c in 'A'..'F' || c in 'a'..'f'
+            if (!hex) return false
+        }
+    }
+    return true
+}
+
+/** Hardware scan filter strategy: discovery uses `filters = null`, background uses MACs or FBB0/FBC0 only. */
+internal sealed interface TpmsFilterPlan {
+    /** Discovery scan: `filters = null`, decoding everything in software to bypass UIS8581A APCF bugs. */
+    data object Unfiltered : TpmsFilterPlan
+
+    /** Background duty-cycle: filter directly by bound sensor MAC addresses when all bound MACs are known. */
+    data class BoundMacs(val macAddresses: List<String>) : TpmsFilterPlan
+
+    /** Background duty-cycle fallback: strictly 2 Service UUIDs (`FBB0`, `FBC0`), zero empty manufacturerData filters. */
+    data class ServiceUuids(val uuids: List<UUID>) : TpmsFilterPlan
+}
+
+internal fun resolveTpmsFilterPlan(
+    isDiscovery: Boolean,
+    boundCount: Int,
+    boundMacAddresses: List<String>,
+): TpmsFilterPlan {
+    if (isDiscovery) return TpmsFilterPlan.Unfiltered
+    val validMacs = boundMacAddresses
+        .map { it.trim().uppercase(Locale.US) }
+        .filter { it.isValidBleMac() }
+        .distinct()
+    return if (boundCount > 0 && validMacs.size >= boundCount) {
+        TpmsFilterPlan.BoundMacs(validMacs)
+    } else {
+        TpmsFilterPlan.ServiceUuids(listOf(TPMS_SERVICE_UUID_FBB0, TPMS_SERVICE_UUID_FBC0))
+    }
+}
+
+internal fun bluetoothStateName(state: Int): String = when (state) {
+    BluetoothAdapter.STATE_OFF -> "OFF"
+    BluetoothAdapter.STATE_TURNING_ON -> "TURNING_ON"
+    BluetoothAdapter.STATE_ON -> "ON"
+    BluetoothAdapter.STATE_TURNING_OFF -> "TURNING_OFF"
+    else -> "ERROR($state)"
+}
+
+/** Read-only USB device descriptor metadata (never opens or claims any USB device). */
+internal data class UsbDeviceMeta(
+    val vendorId: Int,
+    val productId: Int,
+    val deviceClass: Int,
+    val productName: String?,
+    val manufacturerName: String?,
+)
+
+internal fun formatUsbDevicesForLog(devices: List<UsbDeviceMeta>): String {
+    if (devices.isEmpty()) return "none"
+    return devices.joinToString(", ") { dev ->
+        val rawLabel = (dev.productName ?: dev.manufacturerName).orEmpty().trim()
+            .replace(Regex("\\s+"), "_")
+            .take(32)
+        val label = rawLabel.ifEmpty { "cls=${dev.deviceClass}" }
+        String.format(Locale.US, "%04X:%04X %s", dev.vendorId and 0xFFFF, dev.productId and 0xFFFF, label)
+    }
+}
+
+/** Rate-limited raw BLE observation tracker for a single discovery scan session. */
+internal class TpmsDiscoverySessionTracker(
+    private val startedAtMs: Long,
+    private val maxLoggedMacs: Int = TPMS_RAW_LOG_MAX_MACS,
+) {
+    private val seenMacs = LinkedHashSet<String>()
+    private val loggedMacs = HashSet<String>()
+    private val matchedSensors = LinkedHashSet<String>()
+    private var packetCount = 0
+
+    @get:Synchronized
+    val rawDeviceCount: Int
+        get() = seenMacs.size
+
+    @get:Synchronized
+    val rawPacketCount: Int
+        get() = packetCount
+
+    @get:Synchronized
+    val tpmsSensorCount: Int
+        get() = matchedSensors.size
+
+    /**
+     * Records one BLE advertisement packet and returns `true` iff this MAC should be emitted to
+     * `AppLog` (at most once per MAC and capped at [maxLoggedMacs] per discovery session).
+     */
+    @Synchronized
+    fun recordPacket(macAddress: String, sensorId: String?): RecordOutcome {
+        val normMac = macAddress.trim().uppercase(Locale.US)
+        packetCount++
+        val isNewMac = seenMacs.add(normMac)
+        if (!sensorId.isNullOrBlank()) {
+            matchedSensors.add(sensorId)
+        }
+        val shouldLog = loggedMacs.size < maxLoggedMacs && loggedMacs.add(normMac)
+        return RecordOutcome(
+            isNewMac = isNewMac,
+            shouldLogRaw = shouldLog,
+            rawDeviceCount = seenMacs.size,
+        )
+    }
+
+    @Synchronized
+    fun formatSummary(nowMs: Long): String {
+        val durSec = ((nowMs - startedAtMs).coerceAtLeast(0L) + 500L) / 1_000L
+        return "tpms scan summary durSec=$durSec rawDevices=${seenMacs.size} rawPackets=$packetCount tpmsSensors=${matchedSensors.size}"
+    }
+
+    data class RecordOutcome(
+        val isNewMac: Boolean,
+        val shouldLogRaw: Boolean,
+        val rawDeviceCount: Int,
+    )
+}
 
 /**
  * Pure low-power duty-cycle eligibility policy:
@@ -199,6 +384,10 @@ internal class TpmsStateStore {
     fun boundCount(): Int = wheels.values.count { !it.sensorId.isNullOrBlank() }
 
     @Synchronized
+    fun boundMacAddresses(): List<String> = wheels.values
+        .mapNotNull { r -> r.macAddress?.takeIf { !r.sensorId.isNullOrBlank() && it.isValidBleMac() } }
+
+    @Synchronized
     fun wheelMap(): Map<WheelPosition, WheelReading> = wheels.toMap()
 
     @Synchronized
@@ -239,6 +428,7 @@ internal class TpmsStateStore {
             WheelReading(
                 position = position,
                 sensorId = cleanId,
+                macAddress = known.macAddress,
                 protocol = known.protocol,
                 pressureBar = known.pressureBar,
                 temperatureC = known.temperatureC,
@@ -288,6 +478,7 @@ internal class TpmsStateStore {
                 wheels[pos] = WheelReading(
                     position = pos,
                     sensorId = packet.sensorId,
+                    macAddress = packet.macAddress,
                     protocol = packet.protocol,
                     pressureBar = packet.pressureBar,
                     temperatureC = packet.temperatureC,
@@ -312,6 +503,7 @@ internal fun Map<WheelPosition, WheelReading>.encodeTpmsCache(): String {
                 pos.code,
                 JSONObject().apply {
                     if (reading.sensorId != null) put("id", reading.sensorId)
+                    if (reading.macAddress != null) put("mac", reading.macAddress)
                     if (reading.protocol != null) put("proto", reading.protocol)
                     if (reading.pressureBar != null) put("bar", reading.pressureBar.toDouble())
                     if (reading.temperatureC != null) put("temp", reading.temperatureC)
@@ -335,6 +527,7 @@ internal fun String?.decodeTpmsCache(): Map<WheelPosition, WheelReading> {
             WheelPosition.entries.forEach { pos ->
                 val obj = root.optJSONObject(pos.code) ?: return@forEach
                 val id = obj.optString("id").takeIf { it.isNotBlank() }
+                val mac = obj.optString("mac").takeIf { it.isNotBlank() }
                 val proto = obj.optString("proto").takeIf { it.isNotBlank() }
                 val bar = if (obj.has("bar")) obj.optDouble("bar", Double.NaN).toFloat().takeIf { it.isFinite() } else null
                 val temp = if (obj.has("temp")) obj.optInt("temp") else null
@@ -347,6 +540,7 @@ internal fun String?.decodeTpmsCache(): Map<WheelPosition, WheelReading> {
                     WheelReading(
                         position = pos,
                         sensorId = id,
+                        macAddress = mac,
                         protocol = proto,
                         pressureBar = bar,
                         temperatureC = temp,
@@ -361,18 +555,81 @@ internal fun String?.decodeTpmsCache(): Map<WheelPosition, WheelReading> {
     }.getOrDefault(emptyMap())
 }
 
-/** Required runtime BLE scan permissions for the current Android API level. */
-internal fun requiredTpmsPermissions(): Array<String> =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+/** Required runtime BLE scan permissions for the given Android API level. */
+internal fun requiredTpmsPermissions(sdkInt: Int = Build.VERSION.SDK_INT): Array<String> =
+    if (sdkInt >= Build.VERSION_CODES.S) {
         arrayOf(Manifest.permission.BLUETOOTH_SCAN)
     } else {
         arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
     }
 
+/** Raw BLE advertisement payload abstracted from Android `ScanResult` for JVM unit testing. */
+internal data class RawBleAdvertisement(
+    val macAddress: String,
+    val rssi: Int,
+    val deviceName: String?,
+    val serviceUuids: List<UUID>,
+    val manufacturerData: List<Pair<Int, ByteArray>>,
+    val serviceData: List<Pair<UUID, ByteArray>>,
+    val rawBytes: ByteArray?,
+)
+
+internal interface TpmsScanListener {
+    fun onAdvertisement(ad: RawBleAdvertisement)
+    fun onScanFailed(errorCode: Int)
+}
+
+internal sealed interface TpmsScanStartResult {
+    data object Started : TpmsScanStartResult
+    data object BluetoothOff : TpmsScanStartResult
+    data object ScannerUnavailable : TpmsScanStartResult
+    data class Exception(val errorClass: String, val message: String?) : TpmsScanStartResult
+}
+
+internal interface TpmsHardwareBridge {
+    val sdkInt: Int
+    fun hasBleFeature(): Boolean
+    fun hasAdapter(): Boolean
+    fun hasScanPermission(): Boolean
+    fun hasFineLocationPermission(): Boolean
+    fun isLocationEnabled(): Boolean
+    fun isBluetoothEnabled(): Boolean
+    fun hasLeScanner(): Boolean
+    fun requestBackgroundBluetoothEnable(): Boolean
+    fun registerOneShotBluetoothStateListener(onStateChanged: (Int) -> Unit): () -> Unit
+    fun registerSystemStateListeners(
+        onBluetoothStateChanged: (Int) -> Unit,
+        onLocationProvidersChanged: () -> Unit,
+        onScreenOff: () -> Unit,
+        onScreenOn: () -> Unit,
+    ): Boolean
+    fun unregisterSystemStateListeners()
+    fun startBleScan(scanMode: Int, filterPlan: TpmsFilterPlan, listener: TpmsScanListener): TpmsScanStartResult
+    fun stopBleScan()
+    fun readUsbDevicesMetadata(): List<UsbDeviceMeta>
+}
+
+internal data class PersistedTpmsData(
+    val unit: TpmsPressureUnit = TpmsPressureUnit.BAR,
+    val monitoringEnabled: Boolean = false,
+    val bindings: Map<WheelPosition, String?> = emptyMap(),
+    val cachedReadings: Map<WheelPosition, WheelReading> = emptyMap(),
+)
+
+internal interface TpmsPersistence {
+    suspend fun load(): PersistedTpmsData
+    suspend fun saveMonitoringEnabled(enabled: Boolean)
+    suspend fun saveUnit(unit: TpmsPressureUnit)
+    suspend fun saveCache(encodedJson: String)
+    suspend fun saveBindingsAndCache(bindings: Map<WheelPosition, String?>, encodedJson: String)
+}
+
 interface TpmsRepository {
     val state: StateFlow<TpmsUiState>
+    val systemActions: SharedFlow<TpmsSystemAction>
 
     fun refreshAvailability()
+    fun enableBluetoothAndScan(): Boolean
     fun startBoundedScan(): Boolean
     fun stopScan()
     fun setMonitoringEnabled(enabled: Boolean)
@@ -383,80 +640,57 @@ interface TpmsRepository {
     fun close()
 }
 
-internal class DefaultTpmsRepository(
-    context: Context,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+internal class DefaultTpmsRepository internal constructor(
+    private val hardware: TpmsHardwareBridge,
+    private val persistence: TpmsPersistence,
+    private val appLog: AppLog,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val elapsedMs: () -> Long = { SystemClock.elapsedRealtime() },
+    private val gearProvider: () -> String? = { LiveCanBus.gear },
 ) : TpmsRepository {
 
-    private val appContext = context.applicationContext
-    private val dataStore = appContext.activityCenterDataStore
+    constructor(
+        context: Context,
+        appLog: AppLog,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) : this(
+        hardware = AndroidTpmsHardwareBridge(context.applicationContext),
+        persistence = DataStoreTpmsPersistence(context.applicationContext),
+        appLog = appLog,
+        ioDispatcher = ioDispatcher,
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val store = TpmsStateStore()
     private val dutyPolicy = TpmsDutyCyclePolicy()
 
-    private val _state = MutableStateFlow(TpmsUiState(availability = computeAvailability()))
-    override val state: StateFlow<TpmsUiState> = _state.asStateFlow()
+    private val _systemActions = MutableSharedFlow<TpmsSystemAction>(extraBufferCapacity = 4)
+    override val systemActions: SharedFlow<TpmsSystemAction> = _systemActions.asSharedFlow()
 
-    @Volatile private var activeScanner: BluetoothLeScanner? = null
-    @Volatile private var activeCallback: ScanCallback? = null
     @Volatile private var manualDiscoveryActive = false
+    @Volatile private var hardwareScanActive = false
+    @Volatile private var bluetoothEnabling = false
     @Volatile private var screenOff = false
     @Volatile private var receiversRegistered = false
     @Volatile private var pausedReason: String? = null
+    @Volatile private var lastScanError: String? = null
+    @Volatile private var lastScanCompletedEmpty = false
+    @Volatile private var rawBleDeviceCount = 0
+    @Volatile private var sessionTracker: TpmsDiscoverySessionTracker? = null
+
+    private val _state = MutableStateFlow(TpmsUiState(availability = computeAvailability()))
+    override val state: StateFlow<TpmsUiState> = _state.asStateFlow()
 
     private var discoveryTimerJob: Job? = null
+    private var btEnableJob: Job? = null
     private var dutyCycleJob: Job? = null
     private var persistCacheJob: Job? = null
 
-    private val systemStateReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            when (intent?.action) {
-                BluetoothAdapter.ACTION_STATE_CHANGED -> {
-                    val btState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
-                    if (btState != BluetoothAdapter.STATE_ON) {
-                        stopHardwareScan()
-                        manualDiscoveryActive = false
-                        discoveryTimerJob?.cancel()
-                    } else {
-                        syncDutyCycle()
-                    }
-                    refreshAvailability()
-                }
-                Intent.ACTION_SCREEN_OFF -> {
-                    screenOff = true
-                    if (!manualDiscoveryActive) {
-                        stopHardwareScan()
-                    }
-                    evaluateDutyPolicyNow()
-                }
-                Intent.ACTION_SCREEN_ON -> {
-                    screenOff = false
-                    evaluateDutyPolicyNow()
-                    syncDutyCycle()
-                }
-            }
-        }
-    }
-
     init {
         scope.launch {
-            val prefs = dataStore.data
-                .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
-                .first()
-            val savedUnit = if (prefs[KEY_UNIT] == TpmsPressureUnit.PSI.name) {
-                TpmsPressureUnit.PSI
-            } else {
-                TpmsPressureUnit.BAR
-            }
-            val savedMonitoring = prefs[KEY_MONITORING_ENABLED] ?: false
-            val bindings = mapOf(
-                WheelPosition.FL to prefs[KEY_ID_FL],
-                WheelPosition.FR to prefs[KEY_ID_FR],
-                WheelPosition.RL to prefs[KEY_ID_RL],
-                WheelPosition.RR to prefs[KEY_ID_RR],
-            )
-            val cached = prefs[KEY_CACHE_JSON].decodeTpmsCache()
-            store.seedFromPersisted(savedUnit, savedMonitoring, bindings, cached)
+            val saved = runCatching { persistence.load() }.getOrDefault(PersistedTpmsData())
+            store.seedFromPersisted(saved.unit, saved.monitoringEnabled, saved.bindings, saved.cachedReadings)
             emitState()
             syncDutyCycle()
         }
@@ -467,34 +701,162 @@ internal class DefaultTpmsRepository(
         syncDutyCycle()
     }
 
+    override fun enableBluetoothAndScan(): Boolean {
+        val avail = computeAvailability()
+        when (avail) {
+            TpmsAvailability.READY -> return startBoundedScan()
+            TpmsAvailability.BLUETOOTH_ENABLING -> return true
+            TpmsAvailability.UNSUPPORTED,
+            TpmsAvailability.NO_PERMISSION,
+            TpmsAvailability.LOCATION_OFF,
+            TpmsAvailability.SCANNER_UNAVAILABLE,
+            -> {
+                emitState(availabilityOverride = avail)
+                return false
+            }
+            TpmsAvailability.BLUETOOTH_OFF -> Unit
+        }
+
+        lastScanError = null
+        lastScanCompletedEmpty = false
+
+        if (hardware.sdkInt > Build.VERSION_CODES.R) {
+            appLog.writeProbe("tpms bt auto-enable requested=false sdk=${hardware.sdkInt} fallback=ACTION_REQUEST_ENABLE")
+            _systemActions.tryEmit(TpmsSystemAction.REQUEST_ENABLE_BLUETOOTH)
+            emitState()
+            return false
+        }
+
+        btEnableJob?.cancel()
+        btEnableJob = scope.launch {
+            var unregister: (() -> Unit)? = null
+            try {
+                var reachedOn = false
+                bluetoothEnabling = true
+                emitState(availabilityOverride = TpmsAvailability.BLUETOOTH_ENABLING)
+
+                val enabledOutcome = withTimeoutOrNull(TPMS_BT_ENABLE_TIMEOUT_MS) {
+                    suspendCancellableCoroutine<Boolean> { cont ->
+                        val settled = AtomicBoolean(false)
+                        fun complete(value: Boolean) {
+                            if (settled.compareAndSet(false, true) && cont.isActive) {
+                                cont.resume(value)
+                            }
+                        }
+
+                        var sawTurningOn = false
+                        val unreg = hardware.registerOneShotBluetoothStateListener { btState ->
+                            appLog.writeProbe("tpms bt state=${bluetoothStateName(btState)} during_scan=false")
+                            when (btState) {
+                                BluetoothAdapter.STATE_TURNING_ON -> sawTurningOn = true
+                                BluetoothAdapter.STATE_ON -> complete(true)
+                                BluetoothAdapter.STATE_OFF -> if (sawTurningOn) complete(false)
+                            }
+                        }
+                        unregister = unreg
+                        cont.invokeOnCancellation { unreg() }
+
+                        val requested = hardware.requestBackgroundBluetoothEnable()
+                        appLog.writeProbe("tpms bt auto-enable requested=$requested")
+                        if (!requested) {
+                            complete(false)
+                        } else if (hardware.isBluetoothEnabled()) {
+                            complete(true)
+                        }
+                    }
+                }
+                reachedOn = enabledOutcome == true || hardware.isBluetoothEnabled()
+
+                if (reachedOn) {
+                    // Wait briefly for Android 10's BluetoothLeScanner binder to finish binding after STATE_ON.
+                    var waited = 0L
+                    while (!hardware.hasLeScanner() && waited < TPMS_SCANNER_SETTLE_MAX_WAIT_MS && isActive) {
+                        delay(TPMS_SCANNER_SETTLE_STEP_MS)
+                        waited += TPMS_SCANNER_SETTLE_STEP_MS
+                    }
+                    bluetoothEnabling = false
+                    if (isActive) {
+                        startBoundedScan()
+                    }
+                } else {
+                    bluetoothEnabling = false
+                    appLog.writeProbe("tpms bt auto-enable timeout=${enabledOutcome == null} fallback=ACTION_REQUEST_ENABLE")
+                    _systemActions.tryEmit(TpmsSystemAction.REQUEST_ENABLE_BLUETOOTH)
+                    emitState()
+                }
+            } finally {
+                unregister?.invoke()
+                if (bluetoothEnabling) {
+                    bluetoothEnabling = false
+                    emitState()
+                }
+            }
+        }
+        return true
+    }
+
     override fun startBoundedScan(): Boolean {
         val avail = computeAvailability()
         if (avail != TpmsAvailability.READY) {
+            appLog.writeProbe("tpms scan blocked avail=$avail")
             emitState(availabilityOverride = avail)
             return false
         }
         discoveryTimerJob?.cancel()
+        discoveryTimerJob = null
         stopHardwareScan()
+
+        val tracker = TpmsDiscoverySessionTracker(startedAtMs = elapsedMs())
+        sessionTracker = tracker
+        rawBleDeviceCount = 0
+        lastScanError = null
+        lastScanCompletedEmpty = false
         manualDiscoveryActive = true
         registerReceiversIfNeeded()
 
-        if (!startHardwareScan(ScanSettings.SCAN_MODE_BALANCED)) {
+        logUsbDevicesMetadata()
+
+        if (!startHardwareScan(scanMode = ScanSettings.SCAN_MODE_LOW_LATENCY, isDiscovery = true, isRestart = false)) {
             manualDiscoveryActive = false
-            emitState()
+            sessionTracker = null
+            emitState(scanning = false, remainingSec = 0)
             return false
         }
 
         emitState(scanning = true, remainingSec = TPMS_DISCOVERY_SCAN_SECONDS)
         discoveryTimerJob = scope.launch {
+            var elapsedSec = 0
             for (sec in TPMS_DISCOVERY_SCAN_SECONDS - 1 downTo 0) {
                 delay(1_000L)
                 if (!manualDiscoveryActive) return@launch
+                elapsedSec++
                 if (sec == 0) {
+                    val foundTpms = tracker.tpmsSensorCount
+                    rawBleDeviceCount = tracker.rawDeviceCount
+                    finishDiscoveryLogSummary(tracker)
                     manualDiscoveryActive = false
                     stopHardwareScan()
+                    lastScanCompletedEmpty = foundTpms == 0
                     emitState(scanning = false, remainingSec = 0)
                     syncDutyCycle()
                 } else {
+                    if (elapsedSec % TPMS_DISCOVERY_RESTART_INTERVAL_SEC == 0) {
+                        appLog.writeProbe(
+                            "tpms scan restart elapsed=${elapsedSec}s rawDevices=${tracker.rawDeviceCount} tpmsSensors=${tracker.tpmsSensorCount}",
+                        )
+                        val restarted = startHardwareScan(
+                            scanMode = ScanSettings.SCAN_MODE_LOW_LATENCY,
+                            isDiscovery = true,
+                            isRestart = true,
+                        )
+                        if (!restarted) {
+                            finishDiscoveryLogSummary(tracker)
+                            manualDiscoveryActive = false
+                            emitState(scanning = false, remainingSec = 0)
+                            syncDutyCycle()
+                            return@launch
+                        }
+                    }
                     emitState(scanning = true, remainingSec = sec)
                 }
             }
@@ -503,10 +865,20 @@ internal class DefaultTpmsRepository(
     }
 
     override fun stopScan() {
+        val wasDiscovery = manualDiscoveryActive
+        val tracker = sessionTracker
         manualDiscoveryActive = false
         discoveryTimerJob?.cancel()
         discoveryTimerJob = null
+        btEnableJob?.cancel()
+        btEnableJob = null
+        bluetoothEnabling = false
         stopHardwareScan()
+        if (wasDiscovery && tracker != null) {
+            rawBleDeviceCount = tracker.rawDeviceCount
+            finishDiscoveryLogSummary(tracker)
+        }
+        sessionTracker = null
         if (!store.isMonitoringEnabled() || store.boundCount() == 0) {
             unregisterReceiversIfNeeded()
         }
@@ -516,7 +888,7 @@ internal class DefaultTpmsRepository(
     override fun setMonitoringEnabled(enabled: Boolean) {
         store.setMonitoringEnabled(enabled)
         scope.launch {
-            try { dataStore.edit { it[KEY_MONITORING_ENABLED] = enabled } } catch (_: Throwable) {}
+            try { persistence.saveMonitoringEnabled(enabled) } catch (_: Throwable) {}
         }
         if (!enabled) {
             dutyCycleJob?.cancel()
@@ -536,7 +908,7 @@ internal class DefaultTpmsRepository(
         store.setUnit(unit)
         emitState()
         scope.launch {
-            try { dataStore.edit { it[KEY_UNIT] = unit.name } } catch (_: Throwable) {}
+            try { persistence.saveUnit(unit) } catch (_: Throwable) {}
         }
     }
 
@@ -564,10 +936,15 @@ internal class DefaultTpmsRepository(
 
     override fun close() {
         manualDiscoveryActive = false
+        bluetoothEnabling = false
+        btEnableJob?.cancel()
+        btEnableJob = null
         discoveryTimerJob?.cancel()
         discoveryTimerJob = null
         dutyCycleJob?.cancel()
         dutyCycleJob = null
+        persistCacheJob?.cancel()
+        persistCacheJob = null
         stopHardwareScan()
         unregisterReceiversIfNeeded()
     }
@@ -601,7 +978,11 @@ internal class DefaultTpmsRepository(
                     continue
                 }
                 // Duty-cycled LOW_POWER window: 10s passive scan, then 50s sleep.
-                val started = startHardwareScan(ScanSettings.SCAN_MODE_LOW_POWER)
+                val started = startHardwareScan(
+                    scanMode = ScanSettings.SCAN_MODE_LOW_POWER,
+                    isDiscovery = false,
+                    isRestart = false,
+                )
                 if (started) {
                     delay(TPMS_DUTY_SCAN_MS)
                     if (!manualDiscoveryActive) {
@@ -624,8 +1005,8 @@ internal class DefaultTpmsRepository(
             monitoringEnabled = store.isMonitoringEnabled(),
             boundCount = store.boundCount(),
             screenOff = screenOff,
-            gear = LiveCanBus.gear,
-            nowMs = SystemClock.elapsedRealtime(),
+            gear = gearProvider(),
+            nowMs = elapsedMs(),
         )
         if (pausedReason != decision.pauseReason) {
             pausedReason = decision.pauseReason
@@ -634,72 +1015,438 @@ internal class DefaultTpmsRepository(
         return decision
     }
 
-    @SuppressLint("MissingPermission")
-    private fun startHardwareScan(scanMode: Int): Boolean {
+    private fun startHardwareScan(
+        scanMode: Int,
+        isDiscovery: Boolean,
+        isRestart: Boolean,
+    ): Boolean {
         stopHardwareScan()
-        val adapter = bluetoothAdapter() ?: return false
-        val enabled = try {
-            adapter.isEnabled
-        } catch (_: SecurityException) {
-            false
-        } catch (_: IllegalStateException) {
-            false
+        val filterPlan = resolveTpmsFilterPlan(
+            isDiscovery = isDiscovery,
+            boundCount = store.boundCount(),
+            boundMacAddresses = store.boundMacAddresses(),
+        )
+        val modeName = if (isDiscovery) "discovery" else "duty"
+        val filterDesc = when (filterPlan) {
+            TpmsFilterPlan.Unfiltered -> "none"
+            is TpmsFilterPlan.BoundMacs -> "macs:${filterPlan.macAddresses.size}"
+            is TpmsFilterPlan.ServiceUuids ->
+                "uuids:${filterPlan.uuids.joinToString(",") { it.toShortBleUuidString() }}"
         }
-        if (!enabled) return false
+        val scanModeName = when (scanMode) {
+            ScanSettings.SCAN_MODE_LOW_LATENCY -> "LOW_LATENCY"
+            ScanSettings.SCAN_MODE_BALANCED -> "BALANCED"
+            ScanSettings.SCAN_MODE_LOW_POWER -> "LOW_POWER"
+            else -> scanMode.toString()
+        }
+        if (!isRestart) {
+            appLog.writeProbe(
+                "tpms scan start mode=$modeName filters=$filterDesc scanMode=$scanModeName " +
+                    "btOn=${hardware.isBluetoothEnabled()} locOn=${hardware.isLocationEnabled()} " +
+                    "finePerm=${hardware.hasFineLocationPermission()}",
+            )
+        }
 
-        val scanner = try {
-            adapter.bluetoothLeScanner
-        } catch (_: SecurityException) {
-            null
-        } catch (_: IllegalStateException) {
-            null
-        } ?: return false
-
-        val callback = object : ScanCallback() {
-            override fun onScanResult(callbackType: Int, result: ScanResult) {
-                handleScanResult(result)
-            }
-
-            override fun onBatchScanResults(results: MutableList<ScanResult>) {
-                results.forEach(::handleScanResult)
+        val listener = object : TpmsScanListener {
+            override fun onAdvertisement(ad: RawBleAdvertisement) {
+                handleAdvertisement(ad)
             }
 
             override fun onScanFailed(errorCode: Int) {
+                val errName = formatTpmsScanError(errorCode)
+                appLog.writeProbe("tpms scan failed errorCode=$errorCode name=$errName mode=$modeName")
                 stopHardwareScan()
                 if (manualDiscoveryActive) {
+                    sessionTracker?.let {
+                        rawBleDeviceCount = it.rawDeviceCount
+                        finishDiscoveryLogSummary(it)
+                    }
+                    sessionTracker = null
                     manualDiscoveryActive = false
                     discoveryTimerJob?.cancel()
+                    discoveryTimerJob = null
+                    lastScanError = "$errName ($errorCode)"
                     emitState(scanning = false, remainingSec = 0)
                 }
             }
         }
 
-        // Strictly hardware-offloaded ScanFilters so Bluetooth controller discards non-TPMS beacons
-        // (phones, watches, headsets) without waking the UIS8581A CPU.
-        val filters = buildHardwareScanFilters()
+        return when (val result = hardware.startBleScan(scanMode, filterPlan, listener)) {
+            TpmsScanStartResult.Started -> {
+                hardwareScanActive = true
+                true
+            }
+            TpmsScanStartResult.BluetoothOff -> {
+                appLog.writeProbe("tpms scan failed reason=bluetooth_off mode=$modeName")
+                if (isDiscovery) lastScanError = "Bluetooth đã tắt trước khi khởi chạy quét"
+                false
+            }
+            TpmsScanStartResult.ScannerUnavailable -> {
+                appLog.writeProbe("tpms scan failed reason=scanner_unavailable mode=$modeName")
+                if (isDiscovery) lastScanError = "Bộ quét BLE chưa sẵn sàng"
+                false
+            }
+            is TpmsScanStartResult.Exception -> {
+                appLog.writeProbe("tpms scan failed reason=exception err=${result.errorClass}:${result.message} mode=$modeName")
+                if (isDiscovery) lastScanError = "Lỗi khởi chạy quét BLE (${result.errorClass})"
+                false
+            }
+        }
+    }
+
+    private fun stopHardwareScan() {
+        hardwareScanActive = false
+        hardware.stopBleScan()
+    }
+
+    private fun handleAdvertisement(ad: RawBleAdvertisement) {
+        val mac = ad.macAddress
+        val hasFbb0 = ad.serviceUuids.any { it == TPMS_SERVICE_UUID_FBB0 }
+        val hasElink = hasFbb0 || ad.serviceUuids.any { it == TPMS_SERVICE_UUID_FBC0 }
+
+        var decoded: TpmsPacket? = null
+        for ((companyId, bytes) in ad.manufacturerData) {
+            decoded = parseTpmsAdvertisement(
+                companyId = companyId,
+                manufacturerData = bytes,
+                macAddress = mac,
+                rssi = ad.rssi,
+                hasFbb0Uuid = hasFbb0,
+                hasElinkUuid = hasElink,
+            )
+            if (decoded != null) break
+        }
+        if (decoded == null && ad.rawBytes != null) {
+            decoded = ad.rawBytes.decodeTpmsScanRecord(macAddress = mac, rssi = ad.rssi)
+        }
+
+        val tracker = sessionTracker
+        var countChanged = false
+        if (manualDiscoveryActive && tracker != null) {
+            val outcome = tracker.recordPacket(macAddress = mac, sensorId = decoded?.sensorId)
+            if (outcome.isNewMac) {
+                rawBleDeviceCount = outcome.rawDeviceCount
+                countChanged = true
+            }
+            if (outcome.shouldLogRaw) {
+                val cleanName = ad.deviceName.orEmpty().trim()
+                    .replace(Regex("\\s+"), "_")
+                    .take(32)
+                    .ifEmpty { "none" }
+                val uuidsStr = formatServiceUuidsForLog(ad.serviceUuids)
+                val msdStr = formatManufacturerDataForLog(ad.manufacturerData)
+                val sdStr = formatServiceDataForLog(ad.serviceData)
+                val parsedStr = decoded?.variant?.name ?: "none"
+                appLog.writeProbe(
+                    "tpms raw mac=$mac rssi=${ad.rssi} name=$cleanName uuids=$uuidsStr msd=$msdStr sd=$sdStr parsed=$parsedStr",
+                )
+            }
+        }
+
+        if (decoded != null) {
+            val updatedWheel = store.onPacket(decoded, clockMs())
+            emitState()
+            if (updatedWheel) {
+                scheduleCachePersist()
+            }
+        } else if (countChanged) {
+            emitState()
+        }
+    }
+
+    private fun logUsbDevicesMetadata() {
+        val devices = runCatching { hardware.readUsbDevicesMetadata() }.getOrElse { emptyList() }
+        appLog.writeProbe("tpms usb devices=[${formatUsbDevicesForLog(devices)}]")
+    }
+
+    private fun finishDiscoveryLogSummary(tracker: TpmsDiscoverySessionTracker) {
+        appLog.writeProbe(tracker.formatSummary(elapsedMs()))
+    }
+
+    private fun scheduleCachePersist() {
+        persistCacheJob?.cancel()
+        persistCacheJob = scope.launch {
+            delay(TPMS_CACHE_PERSIST_DEBOUNCE_MS)
+            val encoded = store.wheelMap().encodeTpmsCache()
+            try { persistence.saveCache(encoded) } catch (_: Throwable) {}
+        }
+    }
+
+    private fun persistBindingsAndCacheNow() {
+        val map = store.wheelMap()
+        val bindings = WheelPosition.entries.associateWith { map[it]?.sensorId }
+        val encoded = map.encodeTpmsCache()
+        scope.launch {
+            try { persistence.saveBindingsAndCache(bindings, encoded) } catch (_: Throwable) {}
+        }
+    }
+
+    private fun registerReceiversIfNeeded() {
+        if (receiversRegistered) return
+        receiversRegistered = hardware.registerSystemStateListeners(
+            onBluetoothStateChanged = ::onSystemBluetoothStateChanged,
+            onLocationProvidersChanged = { refreshAvailability() },
+            onScreenOff = {
+                screenOff = true
+                if (!manualDiscoveryActive) {
+                    stopHardwareScan()
+                }
+                evaluateDutyPolicyNow()
+            },
+            onScreenOn = {
+                screenOff = false
+                evaluateDutyPolicyNow()
+                syncDutyCycle()
+            },
+        )
+    }
+
+    private fun onSystemBluetoothStateChanged(btState: Int) {
+        val stateName = bluetoothStateName(btState)
+        val duringScan = manualDiscoveryActive || hardwareScanActive
+        appLog.writeProbe("tpms bt state=$stateName during_scan=$duringScan")
+        if (btState != BluetoothAdapter.STATE_ON) {
+            val wasManual = manualDiscoveryActive
+            if (wasManual) {
+                sessionTracker?.let {
+                    rawBleDeviceCount = it.rawDeviceCount
+                    finishDiscoveryLogSummary(it)
+                }
+                sessionTracker = null
+            }
+            stopHardwareScan()
+            manualDiscoveryActive = false
+            discoveryTimerJob?.cancel()
+            discoveryTimerJob = null
+            if (wasManual && (btState == BluetoothAdapter.STATE_OFF || btState == BluetoothAdapter.STATE_TURNING_OFF)) {
+                lastScanError = "Bluetooth đã bị tắt trong lúc quét"
+            }
+        } else {
+            syncDutyCycle()
+        }
+        refreshAvailability()
+    }
+
+    private fun unregisterReceiversIfNeeded() {
+        if (!receiversRegistered) return
+        hardware.unregisterSystemStateListeners()
+        receiversRegistered = false
+    }
+
+    private fun computeAvailability(): TpmsAvailability = evaluateTpmsAvailability(
+        hasBleFeature = hardware.hasBleFeature(),
+        hasAdapter = hardware.hasAdapter(),
+        hasScanPermission = hardware.hasScanPermission(),
+        sdkInt = hardware.sdkInt,
+        isLocationEnabled = hardware.isLocationEnabled(),
+        isBluetoothEnabled = hardware.isBluetoothEnabled(),
+        isBluetoothEnabling = bluetoothEnabling,
+        hasLeScanner = hardware.hasLeScanner(),
+    )
+
+    private fun emitState(
+        scanning: Boolean = manualDiscoveryActive,
+        remainingSec: Int = _state.value.scanRemainingSec,
+        availabilityOverride: TpmsAvailability? = null,
+    ) {
+        if (BuildConfig.DEBUG) {
+            TpmsDebugOverride.state?.let {
+                _state.value = it
+                return
+            }
+        }
+        _state.value = TpmsUiState(
+            unit = store.unit(),
+            availability = availabilityOverride ?: computeAvailability(),
+            monitoringEnabled = store.isMonitoringEnabled(),
+            monitoringPausedReason = pausedReason,
+            scanning = scanning,
+            scanRemainingSec = if (scanning) remainingSec else 0,
+            rawBleDeviceCount = rawBleDeviceCount,
+            lastScanError = lastScanError,
+            lastScanCompletedEmpty = lastScanCompletedEmpty,
+            wheels = store.wheelMap(),
+            discovered = store.discoveredList(),
+        )
+    }
+}
+
+private class AndroidTpmsHardwareBridge(
+    private val appContext: Context,
+) : TpmsHardwareBridge {
+
+    override val sdkInt: Int get() = Build.VERSION.SDK_INT
+
+    @Volatile private var activeScanner: BluetoothLeScanner? = null
+    @Volatile private var activeCallback: ScanCallback? = null
+    @Volatile private var systemReceiver: BroadcastReceiver? = null
+
+    private fun bluetoothAdapter(): BluetoothAdapter? =
+        runCatching { appContext.getSystemService(BluetoothManager::class.java)?.adapter }.getOrNull()
+
+    override fun hasBleFeature(): Boolean =
+        appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)
+
+    override fun hasAdapter(): Boolean = bluetoothAdapter() != null
+
+    override fun hasScanPermission(): Boolean =
+        requiredTpmsPermissions(sdkInt).all { perm ->
+            ContextCompat.checkSelfPermission(appContext, perm) == PackageManager.PERMISSION_GRANTED
+        }
+
+    override fun hasFineLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    override fun isLocationEnabled(): Boolean {
+        val lm = appContext.getSystemService(LocationManager::class.java) ?: return false
+        return runCatching { LocationManagerCompat.isLocationEnabled(lm) }.getOrDefault(false)
+    }
+
+    override fun isBluetoothEnabled(): Boolean =
+        runCatching { bluetoothAdapter()?.isEnabled == true }.getOrDefault(false)
+
+    override fun hasLeScanner(): Boolean =
+        runCatching { bluetoothAdapter()?.bluetoothLeScanner != null }.getOrDefault(false)
+
+    @Suppress("DEPRECATION")
+    @SuppressLint("MissingPermission")
+    override fun requestBackgroundBluetoothEnable(): Boolean {
+        if (Build.VERSION.SDK_INT > Build.VERSION_CODES.R) return false
+        val adapter = bluetoothAdapter() ?: return false
+        return runCatching { adapter.enable() }.getOrDefault(false)
+    }
+
+    override fun registerOneShotBluetoothStateListener(onStateChanged: (Int) -> Unit): () -> Unit {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == BluetoothAdapter.ACTION_STATE_CHANGED) {
+                    val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                    onStateChanged(state)
+                }
+            }
+        }
+        val registered = runCatching {
+            ContextCompat.registerReceiver(
+                appContext,
+                receiver,
+                IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+            true
+        }.getOrDefault(false)
+        val unregistered = AtomicBoolean(!registered)
+        return {
+            if (unregistered.compareAndSet(false, true)) {
+                try {
+                    appContext.unregisterReceiver(receiver)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    override fun registerSystemStateListeners(
+        onBluetoothStateChanged: (Int) -> Unit,
+        onLocationProvidersChanged: () -> Unit,
+        onScreenOff: () -> Unit,
+        onScreenOn: () -> Unit,
+    ): Boolean {
+        if (systemReceiver != null) return true
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                        val btState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                        onBluetoothStateChanged(btState)
+                    }
+                    LocationManager.PROVIDERS_CHANGED_ACTION -> onLocationProvidersChanged()
+                    Intent.ACTION_SCREEN_OFF -> onScreenOff()
+                    Intent.ACTION_SCREEN_ON -> onScreenOn()
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(LocationManager.PROVIDERS_CHANGED_ACTION)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        val ok = runCatching {
+            ContextCompat.registerReceiver(
+                appContext,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+            true
+        }.getOrDefault(false)
+        if (ok) systemReceiver = receiver
+        return ok
+    }
+
+    override fun unregisterSystemStateListeners() {
+        val receiver = systemReceiver ?: return
+        systemReceiver = null
+        try {
+            appContext.unregisterReceiver(receiver)
+        } catch (_: Throwable) {
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun startBleScan(
+        scanMode: Int,
+        filterPlan: TpmsFilterPlan,
+        listener: TpmsScanListener,
+    ): TpmsScanStartResult {
+        stopBleScan()
+        val adapter = bluetoothAdapter() ?: return TpmsScanStartResult.ScannerUnavailable
+        val enabled = runCatching { adapter.isEnabled }.getOrDefault(false)
+        if (!enabled) return TpmsScanStartResult.BluetoothOff
+
+        val scanner = runCatching { adapter.bluetoothLeScanner }.getOrNull()
+            ?: return TpmsScanStartResult.ScannerUnavailable
+
+        val callback = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                result.toRawAdvertisement()?.let(listener::onAdvertisement)
+            }
+
+            override fun onBatchScanResults(results: MutableList<ScanResult>) {
+                results.forEach { it.toRawAdvertisement()?.let(listener::onAdvertisement) }
+            }
+
+            override fun onScanFailed(errorCode: Int) {
+                listener.onScanFailed(errorCode)
+            }
+        }
+
+        val filters: List<ScanFilter>? = when (filterPlan) {
+            TpmsFilterPlan.Unfiltered -> null
+            is TpmsFilterPlan.BoundMacs -> filterPlan.macAddresses.map { mac ->
+                ScanFilter.Builder().setDeviceAddress(mac).build()
+            }
+            is TpmsFilterPlan.ServiceUuids -> filterPlan.uuids.map { uuid ->
+                ScanFilter.Builder().setServiceUuid(ParcelUuid(uuid)).build()
+            }
+        }
         val settings = ScanSettings.Builder()
             .setScanMode(scanMode)
             .build()
 
-        val started = try {
+        return try {
             scanner.startScan(filters, settings, callback)
-            true
-        } catch (_: SecurityException) {
-            false
-        } catch (_: IllegalStateException) {
-            false
-        } catch (_: Throwable) {
-            false
+            activeScanner = scanner
+            activeCallback = callback
+            TpmsScanStartResult.Started
+        } catch (t: Throwable) {
+            TpmsScanStartResult.Exception(t.javaClass.simpleName, t.message)
         }
-        if (!started) return false
-
-        activeScanner = scanner
-        activeCallback = callback
-        return true
     }
 
     @SuppressLint("MissingPermission")
-    private fun stopHardwareScan() {
+    override fun stopBleScan() {
         val scanner = activeScanner
         val callback = activeCallback
         activeScanner = null
@@ -709,151 +1456,110 @@ internal class DefaultTpmsRepository(
                 if (bluetoothAdapter()?.isEnabled == true) {
                     scanner.stopScan(callback)
                 }
-            } catch (_: SecurityException) {
-            } catch (_: IllegalStateException) {
             } catch (_: Throwable) {
             }
         }
     }
 
-    private fun buildHardwareScanFilters(): List<ScanFilter> = listOf(
-        ScanFilter.Builder().setServiceUuid(ParcelUuid(TPMS_SERVICE_UUID_FBB0)).build(),
-        ScanFilter.Builder().setServiceUuid(ParcelUuid(TPMS_SERVICE_UUID_FBC0)).build(),
-        ScanFilter.Builder().setManufacturerData(TPMS_COMPANY_TPMSII, ByteArray(0)).build(),
-        ScanFilter.Builder().setManufacturerData(TPMS_COMPANY_ELINK_LE, ByteArray(0)).build(),
-        ScanFilter.Builder().setManufacturerData(TPMS_COMPANY_GENERIC_AC00, ByteArray(0)).build(),
-    )
-
-    private fun handleScanResult(result: ScanResult) {
-        val mac = result.device?.address ?: return
-        val record = result.scanRecord ?: return
-        val uuids = record.serviceUuids
-        val hasFbb0 = uuids?.any { it.uuid == TPMS_SERVICE_UUID_FBB0 } == true
-        val hasElink = hasFbb0 || uuids?.any { it.uuid == TPMS_SERVICE_UUID_FBC0 } == true
-
-        val msd = record.manufacturerSpecificData
-        var decoded: TpmsPacket? = null
-        if (msd != null && msd.size() > 0) {
-            for (i in 0 until msd.size()) {
-                val companyId = msd.keyAt(i)
-                val bytes = msd.valueAt(i) ?: continue
-                decoded = parseTpmsAdvertisement(
-                    companyId = companyId,
-                    manufacturerData = bytes,
-                    macAddress = mac,
-                    rssi = result.rssi,
-                    hasFbb0Uuid = hasFbb0,
-                    hasElinkUuid = hasElink,
+    /** Strictly read-only USB metadata snapshot (NEVER calls openDevice/claimInterface/requestPermission). */
+    override fun readUsbDevicesMetadata(): List<UsbDeviceMeta> {
+        val usbManager = appContext.getSystemService(UsbManager::class.java) ?: return emptyList()
+        return runCatching {
+            usbManager.deviceList.values.map { dev ->
+                UsbDeviceMeta(
+                    vendorId = dev.vendorId,
+                    productId = dev.productId,
+                    deviceClass = dev.deviceClass,
+                    productName = runCatching { dev.productName }.getOrNull(),
+                    manufacturerName = runCatching { dev.manufacturerName }.getOrNull(),
                 )
-                if (decoded != null) break
             }
-        }
-        if (decoded == null) {
-            val rawBytes = record.bytes
-            if (rawBytes != null) {
-                decoded = rawBytes.decodeTpmsScanRecord(macAddress = mac, rssi = result.rssi)
-            }
-        }
-        val packet = decoded ?: return
-        val updatedWheel = store.onPacket(packet, System.currentTimeMillis())
-        emitState()
-        if (updatedWheel) {
-            scheduleCachePersist()
-        }
+        }.getOrDefault(emptyList())
     }
 
-    private fun scheduleCachePersist() {
-        persistCacheJob?.cancel()
-        persistCacheJob = scope.launch {
-            delay(TPMS_CACHE_PERSIST_DEBOUNCE_MS)
-            val encoded = store.wheelMap().encodeTpmsCache()
-            try { dataStore.edit { it[KEY_CACHE_JSON] = encoded } } catch (_: Throwable) {}
-        }
-    }
-
-    private fun persistBindingsAndCacheNow() {
-        val map = store.wheelMap()
-        val encoded = map.encodeTpmsCache()
-        scope.launch {
-            try {
-                dataStore.edit { prefs ->
-                    WheelPosition.entries.forEach { pos ->
-                        val key = keyForWheel(pos)
-                        val id = map[pos]?.sensorId
-                        if (id.isNullOrBlank()) prefs.remove(key) else prefs[key] = id
-                    }
-                    prefs[KEY_CACHE_JSON] = encoded
+    @SuppressLint("MissingPermission")
+    private fun ScanResult.toRawAdvertisement(): RawBleAdvertisement? {
+        val mac = device?.address ?: return null
+        val record = scanRecord
+        val uuids = record?.serviceUuids?.map { it.uuid }.orEmpty()
+        val msdEntries = buildList {
+            val msd = record?.manufacturerSpecificData
+            if (msd != null) {
+                for (i in 0 until msd.size()) {
+                    val bytes = msd.valueAt(i) ?: continue
+                    add(msd.keyAt(i) to bytes)
                 }
-            } catch (_: Throwable) {
             }
         }
-    }
-
-    private fun registerReceiversIfNeeded() {
-        if (receiversRegistered) return
-        val filter = IntentFilter().apply {
-            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_SCREEN_ON)
-        }
-        val ok = runCatching {
-            ContextCompat.registerReceiver(
-                appContext,
-                systemStateReceiver,
-                filter,
-                ContextCompat.RECEIVER_EXPORTED,
-            )
-            true
-        }.getOrDefault(false)
-        receiversRegistered = ok
-    }
-
-    private fun unregisterReceiversIfNeeded() {
-        if (!receiversRegistered) return
-        try { appContext.unregisterReceiver(systemStateReceiver) } catch (_: Throwable) {}
-        receiversRegistered = false
-    }
-
-    private fun bluetoothAdapter(): BluetoothAdapter? =
-        runCatching { appContext.getSystemService(BluetoothManager::class.java)?.adapter }.getOrNull()
-
-    private fun hasScanPermission(): Boolean =
-        requiredTpmsPermissions().all { perm ->
-            ContextCompat.checkSelfPermission(appContext, perm) == PackageManager.PERMISSION_GRANTED
-        }
-
-    private fun computeAvailability(): TpmsAvailability {
-        if (!appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) {
-            return TpmsAvailability.UNSUPPORTED
-        }
-        val adapter = bluetoothAdapter() ?: return TpmsAvailability.UNSUPPORTED
-        if (!hasScanPermission()) return TpmsAvailability.NO_PERMISSION
-        val enabled = try {
-            adapter.isEnabled
-        } catch (_: SecurityException) {
-            false
-        } catch (_: IllegalStateException) {
-            false
-        }
-        if (!enabled) return TpmsAvailability.BLUETOOTH_OFF
-        return TpmsAvailability.READY
-    }
-
-    private fun emitState(
-        scanning: Boolean = manualDiscoveryActive,
-        remainingSec: Int = _state.value.scanRemainingSec,
-        availabilityOverride: TpmsAvailability? = null,
-    ) {
-        _state.value = TpmsUiState(
-            unit = store.unit(),
-            availability = availabilityOverride ?: computeAvailability(),
-            monitoringEnabled = store.isMonitoringEnabled(),
-            monitoringPausedReason = pausedReason,
-            scanning = scanning,
-            scanRemainingSec = if (scanning) remainingSec else 0,
-            wheels = store.wheelMap(),
-            discovered = store.discoveredList(),
+        val sdEntries = record?.serviceData?.entries?.mapNotNull { (parcelUuid, bytes) ->
+            val uuid = parcelUuid?.uuid ?: return@mapNotNull null
+            val payload = bytes ?: return@mapNotNull null
+            uuid to payload
+        }.orEmpty()
+        val name = record?.deviceName ?: runCatching { device?.name }.getOrNull()
+        return RawBleAdvertisement(
+            macAddress = mac,
+            rssi = rssi,
+            deviceName = name,
+            serviceUuids = uuids,
+            manufacturerData = msdEntries,
+            serviceData = sdEntries,
+            rawBytes = record?.bytes,
         )
+    }
+}
+
+private class DataStoreTpmsPersistence(
+    appContext: Context,
+) : TpmsPersistence {
+    private val dataStore = appContext.activityCenterDataStore
+
+    override suspend fun load(): PersistedTpmsData {
+        val prefs = dataStore.data
+            .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+            .first()
+        val savedUnit = if (prefs[KEY_UNIT] == TpmsPressureUnit.PSI.name) {
+            TpmsPressureUnit.PSI
+        } else {
+            TpmsPressureUnit.BAR
+        }
+        val savedMonitoring = prefs[KEY_MONITORING_ENABLED] ?: false
+        val bindings = mapOf(
+            WheelPosition.FL to prefs[KEY_ID_FL],
+            WheelPosition.FR to prefs[KEY_ID_FR],
+            WheelPosition.RL to prefs[KEY_ID_RL],
+            WheelPosition.RR to prefs[KEY_ID_RR],
+        )
+        val cached = prefs[KEY_CACHE_JSON].decodeTpmsCache()
+        return PersistedTpmsData(
+            unit = savedUnit,
+            monitoringEnabled = savedMonitoring,
+            bindings = bindings,
+            cachedReadings = cached,
+        )
+    }
+
+    override suspend fun saveMonitoringEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_MONITORING_ENABLED] = enabled }
+    }
+
+    override suspend fun saveUnit(unit: TpmsPressureUnit) {
+        dataStore.edit { it[KEY_UNIT] = unit.name }
+    }
+
+    override suspend fun saveCache(encodedJson: String) {
+        dataStore.edit { it[KEY_CACHE_JSON] = encodedJson }
+    }
+
+    override suspend fun saveBindingsAndCache(bindings: Map<WheelPosition, String?>, encodedJson: String) {
+        dataStore.edit { prefs ->
+            WheelPosition.entries.forEach { pos ->
+                val key = keyForWheel(pos)
+                val id = bindings[pos]
+                if (id.isNullOrBlank()) prefs.remove(key) else prefs[key] = id
+            }
+            prefs[KEY_CACHE_JSON] = encodedJson
+        }
     }
 
     private fun keyForWheel(pos: WheelPosition) = when (pos) {

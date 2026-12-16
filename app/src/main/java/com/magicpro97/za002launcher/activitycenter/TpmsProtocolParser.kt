@@ -500,3 +500,73 @@ private fun ByteArray.readInt16Le(offset: Int): Int {
     val raw = (this[offset].toInt() and 0xFF) or ((this[offset + 1].toInt() and 0xFF) shl 8)
     return raw.toShort().toInt()
 }
+
+private const val BT_BASE_UUID_SUFFIX = "-0000-1000-8000-00805F9B34FB"
+private val HEX_CHARS = "0123456789ABCDEF".toCharArray()
+
+/** Formats a byte array into compact uppercase hex for diagnostic `AppLog` lines (pure-JVM). */
+internal fun ByteArray.toCompactHex(maxBytes: Int = 32): String {
+    if (isEmpty()) return ""
+    val limit = size.coerceAtMost(maxBytes.coerceAtLeast(0))
+    val sb = StringBuilder(limit * 2 + 8)
+    for (i in 0 until limit) {
+        val v = this[i].toInt() and 0xFF
+        sb.append(HEX_CHARS[v ushr 4])
+        sb.append(HEX_CHARS[v and 0x0F])
+    }
+    if (size > limit) {
+        sb.append("..(+").append(size - limit).append(')')
+    }
+    return sb.toString()
+}
+
+/** Shortens standard 16-bit Bluetooth SIG UUIDs (`0000XXXX-0000-1000-8000-00805F9B34FB`) to `XXXX`. */
+internal fun UUID.toShortBleUuidString(): String {
+    val upper = toString().uppercase(Locale.US)
+    return if (upper.startsWith("0000") && upper.endsWith(BT_BASE_UUID_SUFFIX)) {
+        upper.substring(4, 8)
+    } else {
+        upper
+    }
+}
+
+/** Formats advertised BLE Service UUIDs for compact `AppLog` diagnostics. */
+internal fun formatServiceUuidsForLog(uuids: List<UUID>): String {
+    if (uuids.isEmpty()) return "none"
+    return uuids.joinToString(",") { it.toShortBleUuidString() }
+}
+
+/** Formats BLE Manufacturer Specific Data entries as `<companyIdHex>:<payloadHex>` for `AppLog`. */
+internal fun formatManufacturerDataForLog(
+    entries: List<Pair<Int, ByteArray>>,
+    maxEntries: Int = 4,
+    maxBytesPerEntry: Int = 24,
+): String {
+    if (entries.isEmpty()) return "none"
+    return entries.take(maxEntries).joinToString(";") { (companyId, payload) ->
+        String.format(Locale.US, "%04X:%s", companyId and 0xFFFF, payload.toCompactHex(maxBytesPerEntry))
+    }
+}
+
+/** Formats BLE Service Data entries as `<uuid>:<payloadHex>` for `AppLog`. */
+internal fun formatServiceDataForLog(
+    entries: List<Pair<UUID, ByteArray>>,
+    maxEntries: Int = 4,
+    maxBytesPerEntry: Int = 24,
+): String {
+    if (entries.isEmpty()) return "none"
+    return entries.take(maxEntries).joinToString(";") { (uuid, payload) ->
+        "${uuid.toShortBleUuidString()}:${payload.toCompactHex(maxBytesPerEntry)}"
+    }
+}
+
+/** Maps Android `ScanCallback.SCAN_FAILED_*` codes to stable human-readable constant names. */
+internal fun formatTpmsScanError(errorCode: Int): String = when (errorCode) {
+    1 -> "SCAN_FAILED_ALREADY_STARTED"
+    2 -> "SCAN_FAILED_APPLICATION_REGISTRATION_FAILED"
+    3 -> "SCAN_FAILED_INTERNAL_ERROR"
+    4 -> "SCAN_FAILED_FEATURE_UNSUPPORTED"
+    5 -> "SCAN_FAILED_OUT_OF_HARDWARE_RESOURCES"
+    6 -> "SCAN_FAILED_SCANNING_TOO_FREQUENTLY"
+    else -> "SCAN_FAILED_UNKNOWN($errorCode)"
+}

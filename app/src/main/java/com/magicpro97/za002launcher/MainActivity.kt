@@ -1,9 +1,11 @@
 package com.magicpro97.za002launcher
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.PendingIntent
 import android.app.role.RoleManager
+import android.bluetooth.BluetoothAdapter
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -38,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -267,10 +270,33 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var tpmsPermissionAsked = false
+
     private val tpmsPermissionRequest = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) {
+    ) { results ->
+        syncLocationPermissions()
+        val perms = requiredTpmsPermissions()
+        val allGranted = perms.all { perm ->
+            results[perm] == true ||
+                ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED
+        }
+        if (!allGranted) {
+            val permanentlyDenied = perms.any { perm ->
+                ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED &&
+                    !ActivityCompat.shouldShowRequestPermissionRationale(this, perm)
+            }
+            if (permanentlyDenied) {
+                openAppDetailsSettingsForTpms()
+            }
+        }
         viewModel.onTpmsPermissionResult()
+    }
+
+    private val bluetoothEnableRequest = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        viewModel.onBluetoothEnableResult(result.resultCode == Activity.RESULT_OK)
     }
 
     private val projectionConsent = registerForActivityResult(
@@ -391,6 +417,9 @@ class MainActivity : AppCompatActivity() {
                     when (event) {
                         is HomeEvent.Toast -> toast(event.message)
                         HomeEvent.Open360FullScreen -> open360Entry()
+                        HomeEvent.RequestTpmsPermission -> requestTpmsPermissions()
+                        HomeEvent.OpenLocationSettings -> openLocationSettings()
+                        HomeEvent.RequestEnableBluetooth -> requestEnableBluetooth()
                     }
                 }
             }
@@ -471,7 +500,7 @@ class MainActivity : AppCompatActivity() {
             ) { syncLocationPermissions() }
 
             LaunchedEffect(Unit) {
-                if (!hasCoarseLocation()) askLocation.launch(LOCATION_PERMISSIONS)
+                if (!hasFineLocation()) askLocation.launch(LOCATION_PERMISSIONS)
             }
 
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -559,7 +588,7 @@ class MainActivity : AppCompatActivity() {
                     onGrantNotificationAccess = ::openNotificationSettings,
                     onToggleTpmsScan = viewModel::toggleTpmsScan,
                     onToggleTpmsMonitoring = viewModel::toggleTpmsMonitoring,
-                    onRequestTpmsPermission = { tpmsPermissionRequest.launch(requiredTpmsPermissions()) },
+                    onRequestTpmsPermission = ::requestTpmsPermissions,
                     onSelectTpmsUnit = viewModel::selectTpmsUnit,
                     onBindTpmsSensor = viewModel::bindTpmsSensor,
                     onUnbindTpmsWheel = viewModel::unbindTpmsWheel,
@@ -1287,6 +1316,65 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         } catch (_: ActivityNotFoundException) {
             toast("Không mở được cài đặt quyền đọc thông báo")
+        }
+    }
+
+    private fun requestTpmsPermissions() {
+        val perms = requiredTpmsPermissions()
+        val missing = perms.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            viewModel.onTpmsPermissionResult()
+            return
+        }
+        val permanentlyDenied = tpmsPermissionAsked &&
+            missing.none { ActivityCompat.shouldShowRequestPermissionRationale(this, it) }
+        if (permanentlyDenied) {
+            openAppDetailsSettingsForTpms()
+            return
+        }
+        tpmsPermissionAsked = true
+        tpmsPermissionRequest.launch(perms)
+    }
+
+    private fun openAppDetailsSettingsForTpms() {
+        BootHomeGuard.onUserOpenedApp()
+        toast(getString(R.string.ac_tpms_perm_settings_toast))
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    "package:$packageName".toUri(),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (_: Throwable) {
+            openSystemSettings()
+        }
+    }
+
+    private fun openLocationSettings() {
+        BootHomeGuard.onUserOpenedApp()
+        try {
+            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            openSystemSettings()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun requestEnableBluetooth() {
+        BootHomeGuard.onUserOpenedApp()
+        val launched = runCatching {
+            bluetoothEnableRequest.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            true
+        }.getOrElse { false }
+        if (!launched) {
+            try {
+                startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            } catch (_: Throwable) {
+                openSystemSettings()
+            }
         }
     }
 

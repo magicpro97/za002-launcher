@@ -264,8 +264,41 @@ class TpmsProtocolParserTest {
 
         val restored = store.wheelMap().encodeTpmsCache().decodeTpmsCache()
         assertEquals("123456", restored[WheelPosition.RR]?.sensorId)
+        assertEquals("80:EA:CA:12:34:56", restored[WheelPosition.RR]?.macAddress)
         assertEquals(TPMS_PROTO_TPMSII, restored[WheelPosition.RR]?.protocol)
         assertEquals(88, restored[WheelPosition.RR]?.batteryPercent)
+    }
+
+    @Test
+    fun formatsRawBleHexUuidsAndScanErrorsForAppLog() {
+        assertEquals("", ByteArray(0).toCompactHex())
+        assertEquals("00ACFF12", byteArrayOf(0x00, 0xAC.toByte(), 0xFF.toByte(), 0x12).toCompactHex())
+        assertEquals("0102..(+2)", byteArrayOf(1, 2, 3, 4).toCompactHex(maxBytes = 2))
+
+        assertEquals("FBB0", TPMS_SERVICE_UUID_FBB0.toShortBleUuidString())
+        assertEquals("FBB0,FBC0", formatServiceUuidsForLog(listOf(TPMS_SERVICE_UUID_FBB0, TPMS_SERVICE_UUID_FBC0)))
+        assertEquals("none", formatServiceUuidsForLog(emptyList()))
+
+        val msd = formatManufacturerDataForLog(
+            listOf(
+                0x00AC to byteArrayOf(0xB2.toByte(), 0x4B, 0x55),
+                0x0100 to byteArrayOf(0x12, 0x34),
+            ),
+        )
+        assertEquals("00AC:B24B55;0100:1234", msd)
+        assertEquals("none", formatManufacturerDataForLog(emptyList()))
+
+        val sd = formatServiceDataForLog(listOf(TPMS_SERVICE_UUID_FBB0 to byteArrayOf(0xAA.toByte(), 0x55)))
+        assertEquals("FBB0:AA55", sd)
+        assertEquals("none", formatServiceDataForLog(emptyList()))
+
+        assertEquals("SCAN_FAILED_ALREADY_STARTED", formatTpmsScanError(1))
+        assertEquals("SCAN_FAILED_APPLICATION_REGISTRATION_FAILED", formatTpmsScanError(2))
+        assertEquals("SCAN_FAILED_INTERNAL_ERROR", formatTpmsScanError(3))
+        assertEquals("SCAN_FAILED_FEATURE_UNSUPPORTED", formatTpmsScanError(4))
+        assertEquals("SCAN_FAILED_OUT_OF_HARDWARE_RESOURCES", formatTpmsScanError(5))
+        assertEquals("SCAN_FAILED_SCANNING_TOO_FREQUENTLY", formatTpmsScanError(6))
+        assertEquals("SCAN_FAILED_UNKNOWN(99)", formatTpmsScanError(99))
     }
 
     private fun encryptTeaFirst8Bytes(plain: ByteArray): ByteArray {

@@ -34,8 +34,10 @@ import com.magicpro97.za002launcher.activitycenter.ActivityCenterNotificationRep
 import com.magicpro97.za002launcher.activitycenter.ActivityNotification
 import com.magicpro97.za002launcher.activitycenter.HEALTH_POLL_INTERVAL_MS
 import com.magicpro97.za002launcher.activitycenter.ScreenToolsRepository
+import com.magicpro97.za002launcher.activitycenter.TpmsAvailability
 import com.magicpro97.za002launcher.activitycenter.TpmsPressureUnit
 import com.magicpro97.za002launcher.activitycenter.TpmsRepository
+import com.magicpro97.za002launcher.activitycenter.TpmsSystemAction
 import com.magicpro97.za002launcher.activitycenter.VehicleHealthRepository
 import com.magicpro97.za002launcher.activitycenter.VehicleHealthSnapshot
 import com.magicpro97.za002launcher.activitycenter.WheelPosition
@@ -386,6 +388,13 @@ class HomeViewModel @Inject constructor(
                 _events.emit(HomeEvent.Toast(msg))
             }
         }
+        viewModelScope.launch {
+            tpmsRepo.systemActions.collect { action ->
+                when (action) {
+                    TpmsSystemAction.REQUEST_ENABLE_BLUETOOTH -> _events.emit(HomeEvent.RequestEnableBluetooth)
+                }
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             loadIviCameraMapOnce(appLog)
         }
@@ -489,10 +498,20 @@ class HomeViewModel @Inject constructor(
         notificationRepo.loadAppIcon(packageName)
 
     fun toggleTpmsScan() {
-        if (tpmsRepo.state.value.scanning) {
+        val current = tpmsRepo.state.value
+        if (current.scanning) {
             tpmsRepo.stopScan()
-        } else {
-            tpmsRepo.startBoundedScan()
+            return
+        }
+        if (current.availability == TpmsAvailability.BLUETOOTH_ENABLING) return
+        tpmsRepo.refreshAvailability()
+        when (tpmsRepo.state.value.availability) {
+            TpmsAvailability.NO_PERMISSION -> _events.tryEmit(HomeEvent.RequestTpmsPermission)
+            TpmsAvailability.LOCATION_OFF -> _events.tryEmit(HomeEvent.OpenLocationSettings)
+            TpmsAvailability.BLUETOOTH_OFF -> tpmsRepo.enableBluetoothAndScan()
+            TpmsAvailability.BLUETOOTH_ENABLING -> Unit
+            TpmsAvailability.READY, TpmsAvailability.SCANNER_UNAVAILABLE -> tpmsRepo.startBoundedScan()
+            TpmsAvailability.UNSUPPORTED -> _events.tryEmit(HomeEvent.Toast("Thiết bị không hỗ trợ cảm biến BLE TPMS"))
         }
     }
 
@@ -502,7 +521,21 @@ class HomeViewModel @Inject constructor(
 
     fun onTpmsPermissionResult() {
         tpmsRepo.refreshAvailability()
-        if (!tpmsRepo.state.value.scanning) {
+        if (tpmsRepo.state.value.scanning) return
+        when (tpmsRepo.state.value.availability) {
+            TpmsAvailability.READY -> tpmsRepo.startBoundedScan()
+            TpmsAvailability.BLUETOOTH_OFF -> tpmsRepo.enableBluetoothAndScan()
+            TpmsAvailability.LOCATION_OFF -> _events.tryEmit(HomeEvent.OpenLocationSettings)
+            else -> Unit
+        }
+    }
+
+    fun onBluetoothEnableResult(enabled: Boolean) {
+        tpmsRepo.refreshAvailability()
+        if (enabled &&
+            tpmsRepo.state.value.availability == TpmsAvailability.READY &&
+            !tpmsRepo.state.value.scanning
+        ) {
             tpmsRepo.startBoundedScan()
         }
     }
@@ -547,6 +580,7 @@ class HomeViewModel @Inject constructor(
         val coarseNewlyGranted = coarse && !_hasCoarseLocation.value
         _hasCoarseLocation.value = coarse
         _hasFineLocation.value = fine
+        tpmsRepo.refreshAvailability()
         if (coarse || fine) {
             address.start()
         }

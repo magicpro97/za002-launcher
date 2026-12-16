@@ -238,6 +238,9 @@ internal data class HomeActions(
 sealed interface HomeEvent {
     data class Toast(val message: String) : HomeEvent
     data object Open360FullScreen : HomeEvent
+    data object RequestTpmsPermission : HomeEvent
+    data object OpenLocationSettings : HomeEvent
+    data object RequestEnableBluetooth : HomeEvent
 }
 
 private val CLOCK_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
