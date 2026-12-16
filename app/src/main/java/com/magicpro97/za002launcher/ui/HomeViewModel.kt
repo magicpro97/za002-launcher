@@ -59,6 +59,7 @@ import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
 import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
 import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.SideCamOverlay
@@ -292,6 +293,7 @@ class HomeViewModel @Inject constructor(
             adasAudioAlert = prefs.adasAudioAlert,
             adasCameraFeedMode = prefs.adasCameraFeedMode,
             adasCameraAngle = prefs.adasCameraAngle,
+            quadTileInsets = prefs.quadTileInsets,
             adasSurroundEnabled = prefs.adasSurroundEnabled,
             turnSignalCamEnabled = prefs.turnSignalCamEnabled,
             turnCameraDvrLayout = prefs.turnCameraDvrLayout,
@@ -664,6 +666,10 @@ class HomeViewModel @Inject constructor(
 
     fun setAdasCameraFeedMode(mode: CameraFeedMode) {
         viewModelScope.launch { carPrefs.setAdasCameraFeedMode(mode) }
+    }
+
+    fun setQuadTileInset(quadrant: CameraQuadrant, inset: QuadTileInset) {
+        viewModelScope.launch { carPrefs.setQuadTileInset(quadrant, inset) }
     }
 
     fun setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int) {

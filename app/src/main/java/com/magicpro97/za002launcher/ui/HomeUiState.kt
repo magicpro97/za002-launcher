@@ -25,6 +25,7 @@ import com.magicpro97.za002launcher.data.Weather
 import com.magicpro97.za002launcher.detect.AdasViewMode
 import com.magicpro97.za002launcher.detect.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
@@ -118,6 +119,7 @@ data class HomeUiState(
     val adasViewMode: AdasViewMode = AdasViewMode.AR,
     val adasAudioAlert: Boolean = true,
     val adasCameraFeedMode: CameraFeedMode = CameraFeedMode.QUAD_2X2,
+    val quadTileInsets: Map<CameraQuadrant, QuadTileInset> = emptyMap(),
     val adasCameraAngle: CameraViewAngle = CameraViewAngle.FRONT,
     val adasSurroundEnabled: Boolean = true,
     val turnSignalCamEnabled: Boolean = true,
@@ -195,6 +197,7 @@ internal data class HomeActions(
     val onToggleTurnSignalCam: () -> Unit = {},
     val onTurnCameraTrial: (TurnCameraTrial?) -> Unit = {},
     val onConfirmTurnCameraLayout: (Boolean) -> Unit = {},
+    val onSetQuadTileInset: (CameraQuadrant, QuadTileInset) -> Unit = { _, _ -> },
     val onSetCameraSlot: (CameraViewAngle, Int, Int) -> Unit = { _, _, _ -> },
     val onResetTurnCameraSlots: () -> Unit = {},
     val onToggleReplaceStock360: () -> Unit = {},

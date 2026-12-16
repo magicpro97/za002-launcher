@@ -36,6 +36,7 @@ import com.magicpro97.za002launcher.detect.AdasViewMode
 import com.magicpro97.za002launcher.detect.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraMap
 import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.encodeQuadOrder
 import com.magicpro97.za002launcher.detect.encodeQuadRotations
@@ -88,6 +89,7 @@ data class CarPreferences(
     val adasAudioAlert: Boolean = true,
     val adasCameraFeedMode: CameraFeedMode = CameraFeedMode.QUAD_2X2,
     val cameraMap: CameraMap = CameraMap.DEFAULT,
+    val quadTileInsets: Map<CameraQuadrant, QuadTileInset> = emptyMap(),
     val adasCameraAngle: CameraViewAngle = CameraViewAngle.FRONT,
     val adasSurroundEnabled: Boolean = true,
     val turnSignalCamEnabled: Boolean = true,
@@ -163,6 +165,7 @@ interface CarPrefsRepository {
     suspend fun setAdasViewMode(mode: AdasViewMode)
     suspend fun setAdasAudioAlert(enabled: Boolean)
     suspend fun setAdasCameraFeedMode(mode: CameraFeedMode)
+    suspend fun setQuadTileInset(quadrant: CameraQuadrant, inset: QuadTileInset)
     suspend fun setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int)
     suspend fun resetCameraMap(sidesOnly: Boolean = false)
     suspend fun setAdasCameraAngle(angle: CameraViewAngle)
@@ -271,6 +274,15 @@ internal object CameraMapMigration : DataMigration<Preferences> {
     override suspend fun cleanUp() = Unit
 }
 
+private val quadTileInsetKeys = CameraQuadrant.entries.associateWith {
+    stringPreferencesKey("adas_quad_tile_inset_${it.index}")
+}
+
+internal fun Preferences.readQuadTileInsets(): Map<CameraQuadrant, QuadTileInset> =
+    quadTileInsetKeys.mapNotNull { (quadrant, key) ->
+        this[key]?.let(QuadTileInset::decode)?.let { quadrant to it }
+    }.toMap()
+
 private val cameraBooleanPrefs by lazy { listOf(KEY_ADAS_SURROUND_ENABLED_SHARED, KEY_TURN_CAMERA_DVR_LAYOUT) }
 private const val MAX_CALIBRATION_CHARS = 4096
 
@@ -284,7 +296,7 @@ internal fun readNightMode(prefs: Preferences): NightMode =
     parseNightMode(prefs[KEY_NIGHT_MODE]) ?: NightMode.AUTO
 
 internal fun exportLauncherConfig(prefs: Preferences): JSONObject = JSONObject().apply {
-    for (key in cameraStringPrefs.keys + mapKeys + cameraBooleanPrefs) {
+    for (key in cameraStringPrefs.keys + mapKeys + cameraBooleanPrefs + quadTileInsetKeys.values) {
         put(key.name, prefs[key] ?: JSONObject.NULL)
     }
     put(KEY_NIGHT_MODE.name, readNightMode(prefs).name)
@@ -333,6 +345,9 @@ internal fun applyLauncherConfig(prefs: MutablePreferences, json: JSONObject): I
         restored += suppliedMapKeys.size
     }
     for (key in cameraBooleanPrefs) restore(key) { it as? Boolean }
+    for (key in quadTileInsetKeys.values) restore(key) {
+        (it as? String)?.takeIf { value -> QuadTileInset.decode(value) != null }
+    }
     return restored
 }
 
@@ -438,6 +453,7 @@ internal class DefaultCarPrefsRepository(
                 adasAudioAlert = p[KEY_ADAS_AUDIO_ALERT] ?: true,
                 adasCameraFeedMode = parseCameraFeedMode(p[KEY_ADAS_CAMERA_FEED_MODE_SHARED]),
                 cameraMap = p.readCameraMap(),
+                quadTileInsets = p.readQuadTileInsets(),
                 adasCameraAngle = parseCameraViewAngle(p[KEY_ADAS_CAMERA_ANGLE_SHARED]),
                 adasSurroundEnabled = p[KEY_ADAS_SURROUND_ENABLED_SHARED] ?: true,
                 turnSignalCamEnabled = p[KEY_TURN_SIGNAL_CAM_ENABLED] ?: true,
@@ -504,6 +520,13 @@ internal class DefaultCarPrefsRepository(
 
     override suspend fun setAdasCameraFeedMode(mode: CameraFeedMode) {
         dataStore.edit { it[KEY_ADAS_CAMERA_FEED_MODE_SHARED] = mode.name }
+    }
+
+    override suspend fun setQuadTileInset(quadrant: CameraQuadrant, inset: QuadTileInset) {
+        val key = quadTileInsetKeys.getValue(quadrant)
+        dataStore.edit { prefs ->
+            if (inset == QuadTileInset.NONE) prefs.remove(key) else prefs[key] = inset.encode()
+        }
     }
 
     override suspend fun setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int) =

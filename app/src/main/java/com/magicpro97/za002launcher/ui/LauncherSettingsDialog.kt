@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -60,6 +61,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.CarColor
 import com.magicpro97.za002launcher.Home
@@ -77,6 +80,7 @@ import com.magicpro97.za002launcher.detect.AdasViewMode
 import com.magicpro97.za002launcher.detect.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.inkOn
@@ -105,6 +109,12 @@ internal fun LauncherSettingsDialog(
     var pickingSlot by remember { mutableStateOf<QuickLaunchSlot?>(null) }
     var calibratingTurnCamera by remember { mutableStateOf(false) }
     val tilesByPkg = remember(state.tiles) { state.tiles.associateBy { it.packageName } }
+
+    var aligningQuad by remember { mutableStateOf(false) }
+    if (aligningQuad) {
+        QuadTileInsetEditor(state.quadTileInsets, actions.onSetQuadTileInset) { aligningQuad = false }
+        return
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -393,6 +403,9 @@ internal fun LauncherSettingsDialog(
 
                             val quadConfig by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
                             val frontSlot = quadConfig.cameraMap.slot(CameraViewAngle.FRONT)
+                            TextButton(onClick = { aligningQuad = true }, enabled = quadEnabled) {
+                                Text(stringResource(R.string.settings_cam_quad_insets))
+                            }
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1026,6 +1039,70 @@ private fun QuadAngleMapRow(
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
             )
+        }
+    }
+}
+
+@Composable
+private fun QuadTileInsetEditor(
+    insets: Map<CameraQuadrant, QuadTileInset>,
+    onChange: (CameraQuadrant, QuadTileInset) -> Unit,
+    onClose: () -> Unit,
+) {
+    val palette = LocalLauncherPalette.current
+    var quadrant by remember { mutableStateOf(CameraQuadrant.TOP_LEFT) }
+    val inset = insets[quadrant] ?: QuadTileInset.NONE
+    Box(Modifier.fillMaxSize()) {
+        Popup(
+            alignment = Alignment.CenterEnd,
+            onDismissRequest = onClose,
+            properties = PopupProperties(focusable = true),
+        ) {
+            Surface(
+                modifier = Modifier.padding(12.dp).width(360.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = palette.background,
+                contentColor = palette.ink,
+                shadowElevation = 8.dp,
+            ) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    Text(stringResource(R.string.settings_cam_quad_insets), fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.settings_cam_quad_insets_hint), color = palette.inkDim)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        CameraQuadrant.entries.forEach { slot ->
+                            val label = stringResource(R.string.settings_cam_quad_insets_slot, slot.index)
+                            QuadChoiceButton(label, label, slot == quadrant, true, { quadrant = slot }, Modifier.weight(1f))
+                        }
+                    }
+                    QuadInsetEdge(R.string.settings_cam_quad_insets_left, inset.left) { onChange(quadrant, inset.copy(left = it)) }
+                    QuadInsetEdge(R.string.settings_cam_quad_insets_top, inset.top) { onChange(quadrant, inset.copy(top = it)) }
+                    QuadInsetEdge(R.string.settings_cam_quad_insets_right, inset.right) { onChange(quadrant, inset.copy(right = it)) }
+                    QuadInsetEdge(R.string.settings_cam_quad_insets_bottom, inset.bottom) { onChange(quadrant, inset.copy(bottom = it)) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(onClick = { onChange(quadrant, QuadTileInset.NONE) }, enabled = inset != QuadTileInset.NONE) {
+                            Text(stringResource(R.string.settings_cam_quad_reset))
+                        }
+                        TextButton(onClick = onClose) { Text(stringResource(R.string.action_close)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuadInsetEdge(labelRes: Int, percent: Int, onChange: (Int) -> Unit) {
+    val edge = stringResource(labelRes)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("$edge: $percent%", Modifier.weight(1f))
+        for (delta in listOf(-5, 5)) {
+            val next = (percent + delta).coerceIn(0, QuadTileInset.MAX_PERCENT)
+            val symbol = if (delta < 0) "−" else "+"
+            TextButton(
+                onClick = { onChange(next) },
+                enabled = next != percent,
+                modifier = Modifier.semantics { contentDescription = "$edge $symbol" },
+            ) { Text(symbol) }
         }
     }
 }

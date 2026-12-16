@@ -128,6 +128,13 @@
     <string name="settings_cam_feed_single">Nguyên khung</string>
     <string name="settings_cam_front_label">Chỉnh 4 ô góc cam (TL/TR/BL/BR)</string>
     <string name="settings_cam_quad_reset">Mặc định ZA002</string>
+    <string name="settings_cam_quad_insets">Căn chỉnh ghép cam</string>
+    <string name="settings_cam_quad_insets_hint">Bật 4 Cam ở màn hình chính để xem thay đổi trực tiếp.</string>
+    <string name="settings_cam_quad_insets_slot">Cam %1$d</string>
+    <string name="settings_cam_quad_insets_left">Mép trái</string>
+    <string name="settings_cam_quad_insets_top">Mép trên</string>
+    <string name="settings_cam_quad_insets_right">Mép phải</string>
+    <string name="settings_cam_quad_insets_bottom">Mép dưới</string>
     <string name="settings_cam_quad_tl">TL</string>
     <string name="settings_cam_quad_tr">TR</string>
     <string name="settings_cam_quad_bl">BL</string>

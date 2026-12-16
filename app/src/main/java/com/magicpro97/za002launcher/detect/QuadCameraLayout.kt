@@ -4,12 +4,14 @@ import android.annotation.SuppressLint
 import android.graphics.Matrix
 import android.graphics.RectF
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.unit.IntRect
 import com.magicpro97.za002launcher.AppLog
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 /**
  * How the head unit's primary Camera2 stream (ID `"0"`) packs its video feed:
@@ -286,6 +288,19 @@ internal fun computeCarCenteredQuadRegions(
         right = RegionRect(rightLeft, midTop, safeW, midBot),
         rear = RegionRect(0f, botTop, safeW, botTop + botH),
     )
+}
+
+/** Home placement order: FRONT, LEFT, car, RIGHT, REAR. Round shared edges, not sizes. */
+internal fun computeQuadCrossTiles(width: Int, height: Int): List<IntRect> {
+    val regions = computeCarCenteredQuadRegions(width.toFloat(), height.toFloat(), gap = 0f)
+    return with(regions) { listOf(front, left, centerCar, right, rear) }.map {
+        IntRect(
+            it.left.roundToInt().coerceIn(0, width),
+            it.top.roundToInt().coerceIn(0, height),
+            it.right.roundToInt().coerceIn(0, width),
+            it.bottom.roundToInt().coerceIn(0, height),
+        )
+    }
 }
 
 /**

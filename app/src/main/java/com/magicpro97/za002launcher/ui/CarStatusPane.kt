@@ -53,6 +53,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,7 +73,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -100,17 +106,12 @@ import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.detect.AdasViewMode
 import com.magicpro97.za002launcher.detect.BLOB_FAR_SCALE
-import com.magicpro97.za002launcher.detect.CAR_QUAD_BOT_WEIGHT
-import com.magicpro97.za002launcher.detect.CAR_QUAD_CENTER_WEIGHT
-import com.magicpro97.za002launcher.detect.CAR_QUAD_LEFT_WEIGHT
-import com.magicpro97.za002launcher.detect.CAR_QUAD_MID_WEIGHT
-import com.magicpro97.za002launcher.detect.CAR_QUAD_RIGHT_WEIGHT
-import com.magicpro97.za002launcher.detect.CAR_QUAD_TOP_WEIGHT
 import com.magicpro97.za002launcher.detect.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.detect.QuadTileInset
+import com.magicpro97.za002launcher.detect.computeQuadCrossTiles
 import com.magicpro97.za002launcher.detect.QuadCameraConfig
-import com.magicpro97.za002launcher.detect.quadPaneAngle
 import com.magicpro97.za002launcher.detect.toSurroundSide
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
@@ -239,6 +240,7 @@ internal fun CarStatusPane(
             adasAudioAlert = state.adasAudioAlert,
             adasCameraFeedMode = state.adasCameraFeedMode,
             adasCameraAngle = state.adasCameraAngle,
+            quadTileInsets = state.quadTileInsets,
             signs = signRow,
             decodeModelFile = actions.decodeModelFile,
             onSelectAdasViewMode = actions.onSetAdasViewMode,
@@ -654,6 +656,7 @@ private fun CarScreen(
     adasAudioAlert: Boolean,
     adasCameraFeedMode: CameraFeedMode,
     adasCameraAngle: CameraViewAngle,
+    quadTileInsets: Map<CameraQuadrant, QuadTileInset>,
     signs: List<CarSign>,
     decodeModelFile: suspend (File) -> Bitmap?,
     onSelectAdasViewMode: (AdasViewMode) -> Unit,
@@ -686,6 +689,7 @@ private fun CarScreen(
                     audioAlertEnabled = adasAudioAlert,
                     feedMode = adasCameraFeedMode,
                     cameraAngle = adasCameraAngle,
+                    quadTileInsets = quadTileInsets,
                     onSelectMode = onSelectAdasViewMode,
                     onSelectCameraAngle = onSelectCameraAngle,
                     onOpenCamera360 = onOpenCamera360,
@@ -966,6 +970,7 @@ private fun AdasArViewport(
     audioAlertEnabled: Boolean,
     feedMode: CameraFeedMode,
     cameraAngle: CameraViewAngle,
+    quadTileInsets: Map<CameraQuadrant, QuadTileInset>,
     onSelectMode: (AdasViewMode) -> Unit,
     onSelectCameraAngle: (CameraViewAngle) -> Unit,
     onOpenCamera360: (CameraViewAngle) -> Unit,
@@ -1001,10 +1006,9 @@ private fun AdasArViewport(
     val showCarCenteredQuad = textureVisible && feedMode == CameraFeedMode.QUAD_2X2 && cameraAngle == CameraViewAngle.ALL_4
 
     Box(
-        modifier
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+        (if (showCarCenteredQuad) modifier else modifier.padding(horizontal = 8.dp, vertical = 4.dp))
             .clip(shape)
-            .background(ASPHALT_BG, shape),
+            .background(ASPHALT_BG),
     ) {
         if (mountTextureView) {
             // Keep TextureView mounted at alpha=0f during car-centered 4 Cam or CAMERA_YIELDED so
@@ -1144,11 +1148,9 @@ private fun AdasArViewport(
                 telemetryFlow = telemetryFlow,
                 audioAlertEnabled = audioAlertEnabled,
                 config = quadConfig,
+                insets = quadTileInsets,
                 onOpenCamera360 = onOpenCamera360,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = 76.dp)
-                    .clipToBounds(),
+                modifier = Modifier.fillMaxSize().padding(bottom = 76.dp),
             )
         } else {
             // Dedicated live-frame child: fallback bitmap + AR HUD Canvas + peripheral 4-way alerts + banner/beep.
@@ -1247,6 +1249,7 @@ private fun CarCenteredQuadViewport(
     telemetryFlow: StateFlow<TelemetryState>,
     audioAlertEnabled: Boolean,
     config: QuadCameraConfig,
+    insets: Map<CameraQuadrant, QuadTileInset>,
     onOpenCamera360: (CameraViewAngle) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1286,8 +1289,8 @@ private fun CarCenteredQuadViewport(
     }
     AdasAlertBeeper(alert = alert, enabled = audioAlertEnabled)
 
-    val cameraTile: @Composable (CameraQuadrant, Modifier) -> Unit = { position, tileModifier ->
-        val angle = config.quadPaneAngle(position)
+    val cameraTile: @Composable (CameraViewAngle, Alignment) -> Unit = { angle, alignment ->
+        val quadrant = CameraQuadrant.fromIndex(config.cameraMap.quadrantOf(angle))
         val bitmap = when (angle) {
             CameraViewAngle.FRONT -> preview?.front
             CameraViewAngle.REAR -> preview?.rear
@@ -1301,38 +1304,37 @@ private fun CarCenteredQuadViewport(
             frameSeq = preview?.frameSeq ?: 0L,
             summary = surround.summaryFor(angle.toSurroundSide()),
             onClick = { onOpenCamera360(angle) },
-            modifier = tileModifier,
+            inset = insets[quadrant] ?: QuadTileInset.NONE,
+            alignment = alignment,
         )
     }
 
     Box(modifier.background(ASPHALT_BG)) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            cameraTile(CameraQuadrant.TOP_LEFT, Modifier.fillMaxWidth().weight(CAR_QUAD_TOP_WEIGHT))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(CAR_QUAD_MID_WEIGHT),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                cameraTile(CameraQuadrant.BOTTOM_LEFT, Modifier.fillMaxHeight().weight(CAR_QUAD_LEFT_WEIGHT))
+        Layout(
+            modifier = Modifier.fillMaxSize(),
+            content = {
+                cameraTile(CameraViewAngle.FRONT, Alignment.BottomCenter)
+                cameraTile(CameraViewAngle.LEFT, AbsoluteAlignment.CenterRight)
                 CenterVf3CarTile(
                     carColor = carColor,
                     leftSignal = leftSig,
                     rightSignal = rightSig,
                     blinkAlpha = blinkAlpha,
                     onClick = { onOpenCamera360(CameraViewAngle.FRONT) },
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .weight(CAR_QUAD_CENTER_WEIGHT),
                 )
-                cameraTile(CameraQuadrant.TOP_RIGHT, Modifier.fillMaxHeight().weight(CAR_QUAD_RIGHT_WEIGHT))
+                cameraTile(CameraViewAngle.RIGHT, AbsoluteAlignment.CenterLeft)
+                cameraTile(CameraViewAngle.REAR, Alignment.TopCenter)
+            },
+        ) { measurables, constraints ->
+            val width = constraints.maxWidth
+            val height = constraints.maxHeight
+            val rects = computeQuadCrossTiles(width, height)
+            val children = measurables.zip(rects) { child, rect ->
+                child.measure(Constraints.fixed(rect.width, rect.height))
             }
-            cameraTile(CameraQuadrant.BOTTOM_RIGHT, Modifier.fillMaxWidth().weight(CAR_QUAD_BOT_WEIGHT))
+            layout(width, height) {
+                children.forEachIndexed { index, child -> child.place(rects[index].left, rects[index].top) }
+            }
         }
 
         if (alert != null) {
@@ -1353,16 +1355,9 @@ private fun QuadCameraTile(
     frameSeq: Long,
     summary: SideRiskSummary,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+    inset: QuadTileInset,
+    alignment: Alignment,
 ) {
-    val palette = LocalLauncherPalette.current
-    val tileShape = RoundedCornerShape(10.dp)
-    val warnBorderColor = when (summary.level) {
-        WarnLevel.RED -> Home.red
-        WarnLevel.ORANGE -> Color(0xFFFF9800)
-        else -> if (palette.isNight) Color(0x664A6FA5) else Color(0x8838BDF8)
-    }
-    val borderWidth = if (summary.level >= WarnLevel.ORANGE) 2.5.dp else 1.5.dp
     val zoomDesc = stringResource(R.string.cd_cam_quad_zoom, label)
     val distM = summary.closestRoundedM
     val badgeText = if (distM != null && summary.level >= WarnLevel.YELLOW) "$label · ${distM}m" else label
@@ -1373,19 +1368,29 @@ private fun QuadCameraTile(
     }
 
     Box(
-        modifier
-            .clip(tileShape)
-            .background(Color(0xFF0E1524), tileShape)
-            .border(borderWidth, warnBorderColor, tileShape)
+        Modifier
+            .background(Color(0xFF0E1524))
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = zoomDesc },
     ) {
         if (bitmap != null && !bitmap.isRecycled) {
-            val img = remember(bitmap, frameSeq) { bitmap.asImageBitmap() }
+            val painter = remember(bitmap, frameSeq, inset) {
+                val roi = inset.crop(NormalizedRoi.FULL)
+                val left = (roi.left * bitmap.width).roundToInt()
+                val top = (roi.top * bitmap.height).roundToInt()
+                val right = (roi.right * bitmap.width).roundToInt()
+                val bottom = (roi.bottom * bitmap.height).roundToInt()
+                BitmapPainter(
+                    bitmap.asImageBitmap(),
+                    srcOffset = IntOffset(left, top),
+                    srcSize = IntSize((right - left).coerceAtLeast(1), (bottom - top).coerceAtLeast(1)),
+                )
+            }
             Image(
-                bitmap = img,
+                painter = painter,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                alignment = alignment,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -1417,27 +1422,22 @@ private fun CenterVf3CarTile(
     rightSignal: Boolean,
     blinkAlpha: Float,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val palette = LocalLauncherPalette.current
-    val shape = RoundedCornerShape(10.dp)
     val bayBg = if (palette.isNight) Color(0xFF10192B) else Color(0xFF162238)
-    val borderColor = if (palette.isNight) Color(0x664A6FA5) else Color(0x9938BDF8)
     val bodyColor = carColor.swatch
     val centerDesc = stringResource(R.string.cd_cam_quad_center_car)
 
     Box(
-        modifier
-            .clip(shape)
-            .background(bayBg, shape)
-            .border(1.5.dp, borderColor, shape)
+        Modifier
+            .background(bayBg)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = centerDesc },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxSize().padding(6.dp)) {
-            val cw = (size.width * 0.44f).coerceIn(28f, size.width * 0.56f)
-            val ch = (size.height * 0.78f).coerceIn(48f, size.height * 0.88f)
+        Canvas(Modifier.fillMaxSize()) {
+            val cw = size.width * 0.44f
+            val ch = size.height * 0.78f
             val cx = size.width * 0.5f
             val cy = size.height * 0.5f
             val left = cx - cw * 0.5f
