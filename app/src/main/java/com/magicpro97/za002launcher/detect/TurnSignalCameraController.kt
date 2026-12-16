@@ -22,7 +22,8 @@ internal const val TURN_SIGNAL_CAMERA_HOLD_MS = 1_800L
 internal const val TURN_CAM_OVERLAY_WINDOW_FLAGS: Int =
     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
         WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+        WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
 
 /** Active side-camera overlay driven by the vehicle's left/right turn signals. */
 enum class SideCamOverlay {

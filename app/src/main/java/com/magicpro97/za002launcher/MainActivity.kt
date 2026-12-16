@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -382,6 +384,7 @@ class MainActivity : AppCompatActivity() {
             onToggleFlipY = viewModel::toggleCameraFlipY,
             onDismissFull360 = ::closeFullScreen360,
             onOpenStock360 = ::launchStock360FromOverlay,
+            onHardwareFallback = ::applyCameraOverlayVisibility,
         ).also { host ->
             host.setNightMode(isNight)
             viewModel.onOverlayPermissionChanged(host.canDrawOverlays())
@@ -641,6 +644,7 @@ class MainActivity : AppCompatActivity() {
             appLog.writeProbe(launcherWindowLine("resume-home", null))
         }
         LauncherWindow.visible = true
+        CameraGlEngine.shared.setLauncherVisible(true)
         appLog.writeProbe(launcherWindowLine("foreground", LauncherWindow.appPane))
         restorePendingPane()
 
@@ -679,6 +683,7 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(resumeAdasAfter360Runnable)
         mainHandler.removeCallbacks(rehideSystemBarsRunnable)
         LauncherWindow.visible = false
+        CameraGlEngine.shared.setLauncherVisible(false)
         // If a vehicle signal (R or hazard) is holding our fullscreen 360 open, skip the camera yield
         // so our pipeline stays alive — we'll pull home back via vendorSuppressReturnRunnable.
         val suppressForVehicle = fullScreen360Open && fullScreen360AutoOpened
@@ -1140,9 +1145,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun confirmTurnCameraLayout(dvr: Boolean) {
         val trial = CameraPreviewBridge.turnCameraTrial.value ?: return
-        val frame = CameraPreviewBridge.sideCamPreviewFlow.value ?: return
         if (LiveCanBus.reversing || trial.dvrLayout != dvr || fullScreen360Open || pausedByExternalApp ||
-            !isParkedForTurnCamera() || frame.calibration !== trial || frame.bitmap.isRecycled
+            !isParkedForTurnCamera() || DetectGate.source != AdasSource.CAMERA
         ) return
         viewModel.confirmTurnCameraLayout(trial)
     }
@@ -1156,15 +1160,17 @@ class MainActivity : AppCompatActivity() {
         val hasOverlayPerm = host?.canDrawOverlays() == true
         viewModel.onOverlayPermissionChanged(hasOverlayPerm)
 
-        if (host != null && hasOverlayPerm) {
+        val overlayShown = if (host == null || !hasOverlayPerm) {
+            false
+        } else if (fullScreen360Open) {
+            host.hideSideOverlay()
+            host.showOrUpdateFull360(true, fullScreen360Angle)
+        } else {
+            host.hideFull360()
+            host.showOrUpdateSideOverlay(currentSideOverlay)
+        }
+        if (overlayShown) {
             viewModel.setFallbackOverlayState(SideCamOverlay.NONE, false, fullScreen360Angle)
-            if (fullScreen360Open) {
-                host.hideSideOverlay()
-                host.showOrUpdateFull360(true, fullScreen360Angle)
-            } else {
-                host.hideFull360()
-                host.showOrUpdateSideOverlay(currentSideOverlay)
-            }
         } else {
             host?.hideSideOverlay()
             host?.hideFull360()

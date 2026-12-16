@@ -5,6 +5,11 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import com.magicpro97.za002launcher.detect.gl.CameraGlTextureView
+import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
+import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
+import com.magicpro97.za002launcher.detect.gl.GlTargetId
+
 import android.media.AudioManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -998,7 +1003,7 @@ private fun SideCamComposeFallback(
     onExpand360: (CameraViewAngle) -> Unit,
 ) {
     val palette = launcherPalette(isSystemInDarkTheme())
-    val preview by CameraPreviewBridge.sideCamPreviewFlow.collectAsStateWithLifecycle()
+    val config by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
     val detect by DetectionBus.frames.collectAsStateWithLifecycle()
     val xDp = if (side == SideCamOverlay.LEFT) Home.RAIL else (Home.RAIL + Home.GRID + Home.CAR)
     val risk = side.toSurroundSideOrNull()?.let { detect?.surround?.summaryFor(it) }
@@ -1016,38 +1021,14 @@ private fun SideCamComposeFallback(
             .background(Color(0xFF0A1120), shape)
             .border(if (riskLevel == WarnLevel.RED) 3.dp else 2.dp, borderColor, shape),
     ) {
-        preview?.let { frame ->
-            val bmp = frame.bitmapFor(side)
-            if (bmp != null && !bmp.isRecycled) {
-                val bitmapPaint = remember { android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG) }
-                val srcRect = remember { android.graphics.Rect() }
-                val dstRect = remember { android.graphics.RectF() }
-                val sideAngle = side.toCameraViewAngleOrNull() ?: CameraViewAngle.LEFT
-                Canvas(Modifier.fillMaxSize().padding(top = 56.dp)) {
-                    @Suppress("UNUSED_VARIABLE")
-                    val seq = frame.frameSeq
-                    if (bmp.isRecycled) return@Canvas
-                    val (focusU, focusV) = com.magicpro97.za002launcher.detect.defaultQuadSourceFocus(
-                        sideAngle,
-                        bmp.width.toFloat(),
-                        bmp.height.toFloat(),
-                    )
-                    val tx = com.magicpro97.za002launcher.detect.focusedCropTransform(
-                        bmp.width.toFloat(),
-                        bmp.height.toFloat(),
-                        size.width,
-                        size.height,
-                        focusU,
-                        focusV,
-                    )
-                    srcRect.set(0, 0, bmp.width, bmp.height)
-                    dstRect.set(tx.offsetX, tx.offsetY, tx.offsetX + bmp.width * tx.scale, tx.offsetY + bmp.height * tx.scale)
-                    drawContext.canvas.nativeCanvas.withClip(0f, 0f, size.width, size.height) {
-                        drawBitmap(bmp, srcRect, dstRect, bitmapPaint)
-                    }
-                }
-            }
-        }
+        CameraGlTextureView(
+            GlTargetId.SIDE_CAM,
+            GlRenderSpec(
+                GlLayoutMode.SINGLE, config.feedMode, config.cameraMap,
+                side.toCameraViewAngleOrNull() ?: CameraViewAngle.LEFT,
+            ),
+            Modifier.fillMaxSize().padding(top = 56.dp),
+        )
         Row(
             Modifier
                 .fillMaxWidth()
@@ -1116,9 +1097,8 @@ private fun FullScreen360ComposeFallback(
     onClose: () -> Unit,
     onOpenStock360: () -> Unit,
 ) {
-    val quad by CameraPreviewBridge.surroundPreviewFlow.collectAsStateWithLifecycle()
-    val main by CameraPreviewBridge.fullScreen360PreviewFlow.collectAsStateWithLifecycle()
     val detect by DetectionBus.frames.collectAsStateWithLifecycle()
+    val cameraSource by com.magicpro97.za002launcher.detect.DetectGate.sourceFlow.collectAsStateWithLifecycle()
     val quadConfig by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
     AndroidView(
         factory = { ctx ->
@@ -1144,9 +1124,8 @@ private fun FullScreen360ComposeFallback(
             view.updateCameraMap(quadConfig.cameraMap)
             view.updateCarColor(state.carColor)
             view.updateCalibration(state.quadTileCalibrations, state.quadTileInsets)
-            view.updateQuadPreview(quad)
-            view.updateMainPreview(main)
             view.updateDetection(detect)
+            view.updateCameraSource(cameraSource)
         },
         onRelease = { view -> view.clearBuffers() },
         modifier = Modifier.fillMaxSize(),

@@ -1,0 +1,568 @@
+package com.magicpro97.za002launcher.detect.gl
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.SurfaceTexture
+import android.opengl.EGL14.*
+import android.opengl.EGLConfig
+import android.opengl.EGLSurface
+import android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES
+import android.opengl.GLES20.*
+import android.opengl.GLUtils
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Process
+import android.util.Log
+import android.view.Surface
+import com.magicpro97.za002launcher.detect.*
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.hypot
+
+internal enum class GlLayoutMode { SINGLE, QUAD_TWO_PIECE_VIEW, QUAD_TWO_PIECE_CALIB, FULL360_SPLIT }
+
+internal data class GlRenderSpec(
+    val layoutMode: GlLayoutMode,
+    val feedMode: CameraFeedMode,
+    val cameraMap: CameraMap,
+    val primaryAngle: CameraViewAngle = CameraViewAngle.FRONT,
+    val useRearBiasForSingle: Boolean = true,
+    val insets: Map<CameraQuadrant, QuadTileInset> = emptyMap(),
+    val calibrations: Map<CameraViewAngle, QuadTileCalibration> = QuadTileCalibration.defaults,
+    val calibrateMiniQuad: Boolean = false,
+    val selectedCalibAngle: CameraViewAngle? = null,
+    val swapSrcAngle: CameraViewAngle? = null,
+    val swapDstAngle: CameraViewAngle? = null,
+    val placeholderArgb: Int = 0xFF0A1120.toInt(),
+    val bgArgb: Int = 0xFF070C17.toInt(),
+    val primaryRectPx: RegionRect? = null,
+    val secondaryRectPx: RegionRect? = null,
+    val cornerRadiusPx: Float = 0f,
+)
+
+internal class CameraGlEngine {
+    private class Target(
+        val window: SurfaceTexture,
+        val egl: EGLSurface,
+        var width: Int,
+        var height: Int,
+        var spec: GlRenderSpec,
+        var visible: Boolean,
+        var passes: List<Pass>? = null,
+    )
+
+    private class Pass(
+        val x: Int,
+        val y: Int,
+        val width: Int,
+        val height: Int,
+        val mode: Int,
+        val cornerRadius: Float,
+        val matrices: FloatArray,
+        val rois: FloatArray,
+        val layout: FloatArray,
+        val diagonal: FloatArray,
+        val halfU: Float,
+        val halfV: Float,
+    )
+
+    private class Program(oes: Boolean) {
+        val id: Int
+        val position: Int
+        private val uniforms: Map<String, Int>
+
+        init {
+            fun compile(type: Int, source: String): Int {
+                val shader = glCreateShader(type)
+                glShaderSource(shader, source)
+                glCompileShader(shader)
+                val ok = IntArray(1)
+                glGetShaderiv(shader, GL_COMPILE_STATUS, ok, 0)
+                if (ok[0] == 0) {
+                    val detail = glGetShaderInfoLog(shader)
+                    glDeleteShader(shader)
+                    error(detail)
+                }
+                return shader
+            }
+            val vertex = compile(GL_VERTEX_SHADER, CameraGlShaders.vertex)
+            val fragment = try {
+                val header = if (oes) CameraGlShaders.oesHeader else CameraGlShaders.texture2dHeader
+                compile(GL_FRAGMENT_SHADER, header + "\n" + CameraGlShaders.fragment)
+            } catch (failure: RuntimeException) {
+                glDeleteShader(vertex)
+                throw failure
+            }
+            id = glCreateProgram()
+            glAttachShader(id, vertex)
+            glAttachShader(id, fragment)
+            glLinkProgram(id)
+            glDeleteShader(vertex)
+            glDeleteShader(fragment)
+            val ok = IntArray(1)
+            glGetProgramiv(id, GL_LINK_STATUS, ok, 0)
+            if (ok[0] == 0) {
+                val detail = glGetProgramInfoLog(id)
+                glDeleteProgram(id)
+                error(detail)
+            }
+            position = glGetAttribLocation(id, "aPos")
+            uniforms = listOf(
+                "uTex", "uViewSize", "uMode", "uHasFrame", "uPlaceholderColor", "uBgColor",
+                "uCornerRadius", "uPxToQuad[0]", "uQuadRoi[0]", "uHalfTexelQuad",
+                "uRawToTex", "uLayout", "uDiag", "uSelectedSlot", "uSwapSrcSlot", "uSwapDstSlot",
+            ).associateWith { glGetUniformLocation(id, it) }
+        }
+
+        operator fun get(name: String): Int = uniforms.getValue(name)
+    }
+
+    private val thread = HandlerThread("camera-gl", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
+    private val handler = Handler(thread.looper) { message ->
+        when (message.what) {
+            FRAME -> latchFrame()
+            REDRAW -> redraw()
+        }
+        true
+    }
+    private var display = EGL_NO_DISPLAY
+    private var config: EGLConfig? = null
+    private var context = EGL_NO_CONTEXT
+    private var pbuffer = EGL_NO_SURFACE
+    private var inputTexture: SurfaceTexture? = null
+    private var inputSurface: Surface? = null
+    private var oes = 0
+    private var texture2d = 0
+    private var oesProgram: Program? = null
+    private var program2d: Program? = null
+    private val targets = mutableMapOf<GlTargetId, Target>()
+    private val identity = CameraGlMath.identity()
+    private var rawToOes = identity
+    private val stMatrix = FloatArray(16)
+    private val previousSt = FloatArray(16)
+    private val vertices = ByteBuffer.allocateDirect(8 * Float.SIZE_BYTES)
+        .order(ByteOrder.nativeOrder()).asFloatBuffer()
+        .apply { put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); rewind() }
+    private var inputWidth = 1280
+    private var inputHeight = 720
+    private var fallbackWidth = 1280
+    private var fallbackHeight = 720
+    private var hasOesFrame = false
+    private var hasFallbackFrame = false
+    private var cameraStreaming = false
+    private var screenOff = false
+    private var yielded = false
+    private var launcherVisible = true
+    private var simulation = false
+    private var occluded = emptySet<GlTargetId>()
+    @Volatile var hasVisibleTargets = false
+        private set
+    @Volatile var stMatrixOverrideForTest: FloatArray? = null
+    @Volatile var badSurfaceErrors = 0
+        private set
+    private val closed = AtomicBoolean()
+
+    private fun initialize() {
+        if (inputSurface != null) return
+        try {
+            display = eglGetDisplay(EGL_DEFAULT_DISPLAY)
+            check(display != EGL_NO_DISPLAY && eglInitialize(display, null, 0, null, 0))
+            val choices = arrayOfNulls<EGLConfig>(1)
+            val count = IntArray(1)
+            val attrs = intArrayOf(
+                EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+                EGL_DEPTH_SIZE, 0, EGL_STENCIL_SIZE, 0,
+                EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT or EGL_PBUFFER_BIT,
+                EGL_NONE,
+            )
+            check(eglChooseConfig(display, attrs, 0, choices, 0, 1, count, 0) && count[0] > 0)
+            config = choices[0]
+            context = eglCreateContext(display, config, EGL_NO_CONTEXT, intArrayOf(EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE), 0)
+            pbuffer = eglCreatePbufferSurface(display, config, intArrayOf(EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE), 0)
+            check(context != EGL_NO_CONTEXT && pbuffer != EGL_NO_SURFACE && makeCurrent(pbuffer))
+            oesProgram = Program(true)
+            program2d = Program(false)
+            oes = createTexture(GL_TEXTURE_EXTERNAL_OES)
+            texture2d = createTexture(GL_TEXTURE_2D)
+            inputTexture = SurfaceTexture(oes).apply {
+                setOnFrameAvailableListener({
+                    if (!handler.hasMessages(FRAME)) handler.sendEmptyMessage(FRAME)
+                }, handler)
+            }
+            inputSurface = Surface(inputTexture)
+        } catch (failure: RuntimeException) {
+            releaseGl()
+            throw failure
+        }
+    }
+
+    private fun createTexture(target: Int): Int {
+        val name = IntArray(1)
+        glGenTextures(1, name, 0)
+        glBindTexture(target, name[0])
+        glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+        glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+        glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+        glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+        return name[0]
+    }
+
+    fun prepareCameraInput(width: Int, height: Int): Surface? = sync {
+        initialize()
+        if (inputWidth != width || inputHeight != height) invalidatePasses()
+        inputWidth = width
+        inputHeight = height
+        inputTexture?.setDefaultBufferSize(width, height)
+        inputSurface
+    }
+
+    fun attachTarget(id: GlTargetId, window: SurfaceTexture, width: Int, height: Int, spec: GlRenderSpec, visible: Boolean = true) {
+        post {
+            initialize()
+            targets.remove(id)?.let(::destroyTarget)
+            val surface = eglCreateWindowSurface(display, config, window, intArrayOf(EGL_NONE), 0)
+            if (surface == EGL_NO_SURFACE) {
+                surfaceError(id, "attach")
+            } else {
+                targets[id] = Target(window, surface, width, height, spec, visible)
+            }
+            recomputeOcclusion()
+            requestRedraw()
+        }
+    }
+
+    fun updateTarget(
+        id: GlTargetId, window: SurfaceTexture, width: Int, height: Int, spec: GlRenderSpec, visible: Boolean,
+    ) {
+        post {
+            val target = targets[id]?.takeIf { it.window === window } ?: return@post
+            if (target.width != width || target.height != height || target.spec != spec) {
+                target.width = width
+                target.height = height
+                target.spec = spec
+                target.passes = null
+            }
+            target.visible = visible
+            recomputeOcclusion()
+            requestRedraw()
+        }
+    }
+
+    fun detachTargetSync(id: GlTargetId, window: SurfaceTexture, timeoutMs: Long = 250): Boolean {
+        if (!thread.isAlive) return true
+        val done = CountDownLatch(1)
+        // Keep this in FIFO order with attach so immediate teardown cannot leave a stale attach queued.
+        val work = Runnable {
+            try {
+                val target = targets[id]
+                if (target?.window === window) {
+                    targets.remove(id)
+                    destroyTarget(target)
+                    recomputeOcclusion()
+                    requestRedraw()
+                }
+            } finally {
+                done.countDown()
+            }
+        }
+        if (!handler.post(work)) return !thread.isAlive
+        val finished = try {
+            done.await(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        if (!finished) handler.post { window.release() }
+        return finished
+    }
+
+    fun setCameraStreaming(streaming: Boolean) = post {
+        cameraStreaming = streaming
+        invalidatePasses()
+        if (!streaming) {
+            hasOesFrame = false
+            hasFallbackFrame = false
+        }
+        requestRedraw()
+    }
+
+    fun setScreenOff(off: Boolean) = post { screenOff = off; visibilityChanged() }
+    fun setCameraYielded(value: Boolean) = post { yielded = value; visibilityChanged() }
+    fun setLauncherVisible(visible: Boolean) = post { launcherVisible = visible; visibilityChanged() }
+    fun setSimulation(value: Boolean) = post { simulation = value; visibilityChanged() }
+
+    /** The caller can reuse its bitmap as soon as the upload completes. */
+    fun uploadFallbackMosaic(bitmap: Bitmap): Boolean = sync {
+        initialize()
+        check(makeCurrent(pbuffer))
+        glBindTexture(GL_TEXTURE_2D, texture2d)
+        if (hasFallbackFrame && fallbackWidth == bitmap.width && fallbackHeight == bitmap.height) {
+            GLUtils.texSubImage2D(GL_TEXTURE_2D, 0, 0, 0, bitmap)
+        } else {
+            GLUtils.texImage2D(GL_TEXTURE_2D, 0, bitmap, 0)
+            fallbackWidth = bitmap.width
+            fallbackHeight = bitmap.height
+            invalidatePasses()
+        }
+        hasFallbackFrame = true
+        requestRedraw()
+        true
+    } ?: false
+
+    private fun latchFrame() {
+        guarded {
+            val texture = inputTexture ?: return@guarded
+            if (!makeCurrent(pbuffer)) return@guarded
+            texture.updateTexImage()
+            texture.getTransformMatrix(stMatrix)
+            val st = stMatrixOverrideForTest ?: stMatrix
+            if (!st.contentEquals(previousSt)) {
+                st.copyInto(previousSt)
+                rawToOes = CameraGlMath.computeRawToOesMatrix(st)
+                val flipped = st[4] * st[1] - st[0] * st[5] < 0f
+                Log.i(TAG, "cam-gl stRot=${CameraGlMath.extractStRot(st)} stFlip=$flipped")
+            }
+            if (!cameraStreaming) return@guarded
+            if (!hasOesFrame) invalidatePasses()
+            hasOesFrame = true
+            redraw()
+        }
+    }
+
+    private fun invalidatePasses() = targets.values.forEach { it.passes = null }
+
+    private fun visibilityChanged() {
+        recomputeOcclusion()
+        requestRedraw()
+    }
+
+    private fun recomputeOcclusion() {
+        occluded = CameraGlMath.computeOccludedTargets(
+            screenOff, yielded, targets[GlTargetId.FULL360]?.visible == true,
+            targets[GlTargetId.SETTINGS_QUAD]?.visible == true, targets[GlTargetId.TURN_CALIB]?.visible == true,
+            simulation, launcherVisible,
+        )
+        hasVisibleTargets = targets.any { (id, target) -> target.visible && id !in occluded }
+    }
+
+    private fun requestRedraw() {
+        if (!handler.hasMessages(REDRAW)) handler.sendEmptyMessage(REDRAW)
+    }
+
+    private fun redraw() = guarded {
+        val iterator = targets.iterator()
+        while (iterator.hasNext()) {
+            val (id, target) = iterator.next()
+            if (!target.visible || id in occluded || target.width <= 0 || target.height <= 0) continue
+            if (!makeCurrent(target.egl)) {
+                surfaceError(id, "make-current")
+                destroyTarget(target)
+                iterator.remove()
+                continue
+            }
+            draw(target)
+            if (!eglSwapBuffers(display, target.egl)) {
+                surfaceError(id, "swap")
+                destroyTarget(target)
+                iterator.remove()
+            }
+        }
+        recomputeOcclusion()
+    }
+
+    private fun draw(target: Target) {
+        val live = hasOesFrame && cameraStreaming
+        val fallback = hasFallbackFrame && !live
+        val program = if (live) requireNotNull(oesProgram) else requireNotNull(program2d)
+        val spec = target.spec
+        val passes = target.passes ?: buildPasses(target, fallback).also { target.passes = it }
+        fun color(argb: Int, write: (Float, Float, Float, Float) -> Unit) {
+            write(Color.red(argb) / 255f, Color.green(argb) / 255f, Color.blue(argb) / 255f, Color.alpha(argb) / 255f)
+        }
+        color(spec.bgArgb, ::glClearColor)
+        glClear(GL_COLOR_BUFFER_BIT)
+        glUseProgram(program.id)
+        glActiveTexture(GL_TEXTURE0)
+        glBindTexture(if (live) GL_TEXTURE_EXTERNAL_OES else GL_TEXTURE_2D, if (live) oes else texture2d)
+        glUniform1i(program["uTex"], 0)
+        glUniform1i(program["uHasFrame"], if (live || fallback) 1 else 0)
+        glUniformMatrix3fv(program["uRawToTex"], 1, false, if (live) rawToOes else identity, 0)
+        color(spec.placeholderArgb) { r, g, b, a -> glUniform4f(program["uPlaceholderColor"], r, g, b, a) }
+        color(spec.bgArgb) { r, g, b, a -> glUniform4f(program["uBgColor"], r, g, b, a) }
+        glUniform1i(program["uSelectedSlot"], CameraMap.angles.indexOf(spec.selectedCalibAngle))
+        glUniform1i(program["uSwapSrcSlot"], CameraMap.angles.indexOf(spec.swapSrcAngle))
+        glUniform1i(program["uSwapDstSlot"], CameraMap.angles.indexOf(spec.swapDstAngle))
+        glEnableVertexAttribArray(program.position)
+        glVertexAttribPointer(program.position, 2, GL_FLOAT, false, 0, vertices)
+        for (pass in passes) {
+            glViewport(pass.x, target.height - pass.y - pass.height, pass.width, pass.height)
+            glUniform2f(program["uViewSize"], pass.width.toFloat(), pass.height.toFloat())
+            glUniform1f(program["uCornerRadius"], pass.cornerRadius)
+            glUniform1i(program["uMode"], pass.mode)
+            glUniform2f(program["uHalfTexelQuad"], pass.halfU, pass.halfV)
+            glUniformMatrix3fv(program["uPxToQuad[0]"], 4, false, pass.matrices, 0)
+            glUniform4fv(program["uQuadRoi[0]"], 4, pass.rois, 0)
+            glUniform4fv(program["uLayout"], 1, pass.layout, 0)
+            glUniform4fv(program["uDiag"], 1, pass.diagonal, 0)
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
+        }
+        glDisableVertexAttribArray(program.position)
+    }
+
+    private fun buildPasses(target: Target, fallback: Boolean): List<Pass> {
+        val spec = target.spec
+        val full = RegionRect(0f, 0f, target.width.toFloat(), target.height.toFloat())
+        val sourceW = (if (fallback) fallbackWidth else inputWidth).toFloat()
+        val sourceH = (if (fallback) fallbackHeight else inputHeight).toFloat()
+        return buildList {
+            if (spec.layoutMode == GlLayoutMode.FULL360_SPLIT) {
+                val miniMode = if (spec.calibrateMiniQuad) 2 else 1
+                spec.secondaryRectPx?.let { add(buildPass(spec, it, miniMode, sourceW, sourceH)) }
+            }
+            val mode = when (spec.layoutMode) {
+                GlLayoutMode.SINGLE, GlLayoutMode.FULL360_SPLIT -> 0
+                GlLayoutMode.QUAD_TWO_PIECE_VIEW -> 1
+                GlLayoutMode.QUAD_TWO_PIECE_CALIB -> 2
+            }
+            add(buildPass(spec, spec.primaryRectPx ?: full, mode, sourceW, sourceH))
+        }
+    }
+
+    private fun buildPass(spec: GlRenderSpec, rect: RegionRect, mode: Int, frameW: Float, frameH: Float): Pass {
+        val width = (rect.right.toInt() - rect.left.toInt()).coerceAtLeast(2)
+        val height = (rect.bottom.toInt() - rect.top.toInt()).coerceAtLeast(2)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val layout = if (mode == 0) null else quadTwoPieceLayout(w, h)
+        val matrices = FloatArray(36)
+        val rois = FloatArray(16)
+        var halfU = 0f
+        var halfV = 0f
+        val angles = if (layout == null) listOf(spec.primaryAngle) else CameraMap.angles
+        for ((index, angle) in angles.withIndex()) {
+            val mapping = spec.cameraMap.mappingFor(spec.feedMode, angle)
+            val roi = mapping.roi
+            val qw = frameW * (roi.right - roi.left)
+            val qh = frameH * (roi.bottom - roi.top)
+            val sideways = mapping.rotation == 90 || mapping.rotation == 270
+            val sourceW = if (sideways) qh else qw
+            val sourceH = if (sideways) qw else qh
+            halfU = 0.5f / qw
+            halfV = 0.5f / qh
+            floatArrayOf(roi.left, roi.top, roi.right - roi.left, roi.bottom - roi.top).copyInto(rois, index * 4)
+            val matrix = if (layout == null) {
+                val viewport = CameraGlMath.computeSingleCamViewportTransform(angle, sourceW, sourceH, w, h, spec.useRearBiasForSingle)
+                CameraGlMath.buildSinglePxToQuadMatrix(viewport, sourceW, sourceH, mapping.rotation, mapping.flipX, mapping.flipY)
+            } else {
+                val region = layout.region(angle)
+                val bounds = region.drawBounds
+                val inset = spec.insets[CameraQuadrant.fromIndex(spec.cameraMap.quadrantOf(angle))] ?: QuadTileInset()
+                val tile = computeQuadTileImageTransform(
+                    sourceW, sourceH, bounds.right - bounds.left, bounds.bottom - bounds.top,
+                    angle, inset, spec.calibrations[angle] ?: QuadTileCalibration.IDENTITY,
+                    region.visibleAnchor.x - bounds.left, region.visibleAnchor.y - bounds.top,
+                )
+                CameraGlMath.buildTilePxToQuadMatrix(
+                    tile, sourceW, sourceH, bounds.left, bounds.top, mapping.rotation, mapping.flipX, mapping.flipY,
+                )
+            }
+            matrix.copyInto(matrices, index * 9)
+        }
+        val cx = layout?.centerX ?: w * 0.5f
+        val cy = layout?.centerY ?: h * 0.5f
+        val diagonalLength = hypot(cx, h - cy)
+        return Pass(
+            rect.left.toInt(), rect.top.toInt(), width, height, mode,
+            if (spec.layoutMode == GlLayoutMode.FULL360_SPLIT && mode != 0) 0f else spec.cornerRadiusPx, matrices, rois,
+            floatArrayOf(w, h, layout?.frontSplitY ?: 0f, layout?.featherHalfPx ?: 0f),
+            floatArrayOf(cx, cy, (h - cy) / diagonalLength, cx / diagonalLength), halfU, halfV,
+        )
+    }
+
+    private fun makeCurrent(surface: EGLSurface): Boolean = eglMakeCurrent(display, surface, surface, context)
+
+    private fun destroyTarget(target: Target) {
+        makeCurrent(pbuffer)
+        eglDestroySurface(display, target.egl)
+    }
+
+    private fun surfaceError(id: GlTargetId, operation: String) {
+        val error = eglGetError()
+        if (error == EGL_BAD_SURFACE) badSurfaceErrors++
+        Log.w(TAG, "cam-gl $operation target=$id err=0x${error.toString(16)}")
+    }
+
+    private fun post(action: () -> Unit) {
+        if (!closed.get()) handler.post { guarded(action) }
+    }
+
+    private fun guarded(action: () -> Unit) {
+        try {
+            action()
+        } catch (failure: RuntimeException) {
+            Log.e(TAG, "Camera GL operation failed", failure)
+        }
+    }
+
+    private fun <T> sync(action: () -> T): T? {
+        if (closed.get()) return null
+        val task = FutureTask(action)
+        if (!handler.post(task)) return null
+        return try {
+            task.get()
+        } catch (failure: java.util.concurrent.ExecutionException) {
+            Log.e(TAG, "Camera GL operation failed", failure.cause)
+            null
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            null
+        }
+    }
+
+    fun close() {
+        if (closed.compareAndSet(false, true)) {
+            handler.post {
+                releaseGl()
+                thread.quitSafely()
+            }
+        }
+    }
+
+    private fun releaseGl() {
+        inputSurface?.release()
+        inputTexture?.release()
+        inputSurface = null
+        inputTexture = null
+        if (display == EGL_NO_DISPLAY) return
+        targets.values.forEach(::destroyTarget)
+        targets.clear()
+        if (pbuffer != EGL_NO_SURFACE) {
+            if (makeCurrent(pbuffer)) {
+                oesProgram?.let { glDeleteProgram(it.id) }
+                program2d?.let { glDeleteProgram(it.id) }
+                glDeleteTextures(2, intArrayOf(oes, texture2d), 0)
+            }
+            eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)
+            eglDestroySurface(display, pbuffer)
+        }
+        if (context != EGL_NO_CONTEXT) eglDestroyContext(display, context)
+        eglTerminate(display)
+        eglReleaseThread()
+        display = EGL_NO_DISPLAY
+        pbuffer = EGL_NO_SURFACE
+        context = EGL_NO_CONTEXT
+        oesProgram = null
+        program2d = null
+    }
+
+    companion object {
+        private const val FRAME = 1
+        private const val REDRAW = 2
+        private const val TAG = "CameraGlEngine"
+        val shared by lazy { CameraGlEngine() }
+    }
+}

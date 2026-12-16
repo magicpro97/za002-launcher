@@ -1,12 +1,11 @@
 package com.magicpro97.za002launcher.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -25,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -39,6 +37,10 @@ import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
 import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
+import com.magicpro97.za002launcher.detect.gl.CameraGlTextureView
+import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
+import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
+import com.magicpro97.za002launcher.detect.gl.GlTargetId
 import kotlinx.coroutines.delay
 
 @Composable
@@ -49,7 +51,6 @@ internal fun TurnCameraCalibrationDialog(
 ) {
     var parked by remember { mutableStateOf(isParkedForTurnCamera()) }
     val trial by CameraPreviewBridge.turnCameraTrial.collectAsStateWithLifecycle()
-    val frame by CameraPreviewBridge.sideCamPreviewFlow.collectAsStateWithLifecycle()
     val config by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
     val map = config.cameraMap
     val left = map.slot(CameraViewAngle.LEFT)
@@ -68,7 +69,19 @@ internal fun TurnCameraCalibrationDialog(
     val allowed = quad && parked && telemetry.gear == "P" &&
         !telemetry.turnLeft && !telemetry.turnRight && !telemetry.hazard && !CameraPreviewBridge.fullScreen360Open
     val active = trial?.takeIf { allowed }
-    val bitmap = frame?.takeIf { active != null && it.calibration === active && !it.bitmap.isRecycled }?.bitmap
+
+    fun trialMap(side: SideCamOverlay): CameraMap = if (side == SideCamOverlay.LEFT) {
+        map.withSlot(CameraViewAngle.LEFT, draftLeftCam, draftLeftRot, draftLeftFlipX, draftLeftFlipY)
+    } else {
+        map.withSlot(CameraViewAngle.RIGHT, draftRightCam, draftRightRot, draftRightFlipX, draftRightFlipY)
+    }
+
+    val activeDraft = active?.let { trialMap(it.side) }
+    LaunchedEffect(active?.side, activeDraft) {
+        if (active != null && activeDraft != null && activeDraft != active.cameraMap) {
+            actions.onTurnCameraTrial(TurnCameraTrial(active.side, active.dvrLayout, activeDraft))
+        }
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -94,23 +107,23 @@ internal fun TurnCameraCalibrationDialog(
                 Text(stringResource(if (!quad) R.string.turn_cam_quad_required else if (!allowed) R.string.turn_cam_park else R.string.turn_cam_check))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(enabled = allowed, onClick = {
-                        val draftMap = map.withSlot(CameraViewAngle.LEFT, draftLeftCam, draftLeftRot, draftLeftFlipX, draftLeftFlipY)
+                        val draftMap = trialMap(SideCamOverlay.LEFT)
                         actions.onTurnCameraTrial(TurnCameraTrial(SideCamOverlay.LEFT, dvrLayout = false, cameraMap = draftMap))
                     }) { Text(leftLabel) }
                     TextButton(enabled = allowed, onClick = {
-                        val draftMap = map.withSlot(CameraViewAngle.RIGHT, draftRightCam, draftRightRot, draftRightFlipX, draftRightFlipY)
+                        val draftMap = trialMap(SideCamOverlay.RIGHT)
                         actions.onTurnCameraTrial(TurnCameraTrial(SideCamOverlay.RIGHT, dvrLayout = false, cameraMap = draftMap))
                     }) { Text(rightLabel) }
                 }
-                if (bitmap != null) {
-                    val image = remember(frame?.frameSeq, bitmap) { bitmap.asImageBitmap() }
-                    Image(
-                        image,
-                        if (active?.side == SideCamOverlay.LEFT) leftLabel else rightLabel,
-                        Modifier.fillMaxWidth().heightIn(max = 156.dp),
+                if (active != null && activeDraft != null) {
+                    CameraGlTextureView(
+                        GlTargetId.TURN_CALIB,
+                        GlRenderSpec(
+                            GlLayoutMode.SINGLE, config.feedMode, activeDraft,
+                            if (active.side == SideCamOverlay.LEFT) CameraViewAngle.LEFT else CameraViewAngle.RIGHT,
+                        ),
+                        Modifier.fillMaxWidth().height(156.dp),
                     )
-                } else if (active != null) {
-                    Text(stringResource(R.string.turn_cam_wait))
                 }
                 // ── Left turn-signal slot (writes directly to canonical CameraMap) ──
                 HorizontalDivider()

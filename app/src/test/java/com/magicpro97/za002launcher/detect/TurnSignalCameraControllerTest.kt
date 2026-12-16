@@ -221,6 +221,7 @@ class TurnSignalCameraControllerTest {
         // Window flags must NEVER set FLAG_ALT_FOCUSABLE_IM and MUST set NOT_FOCUSABLE | NOT_TOUCH_MODAL.
         assertTrue((TURN_CAM_OVERLAY_WINDOW_FLAGS and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0)
         assertTrue((TURN_CAM_OVERLAY_WINDOW_FLAGS and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL) != 0)
+        assertTrue((TURN_CAM_OVERLAY_WINDOW_FLAGS and WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED) != 0)
         assertEquals(0, TURN_CAM_OVERLAY_WINDOW_FLAGS and WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
     }
 

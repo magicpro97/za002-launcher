@@ -23,6 +23,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.ByteBuffer
+import com.magicpro97.za002launcher.detect.gl.CameraGlMath
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
@@ -106,85 +108,44 @@ class CameraSyncEquivalenceTest {
     }
 
     @Test
-    fun cpuYuvSamplerAndGpuTextureMatrixArePixelEquivalentAcrossAllSixteenOrientations() {
-        // 32×32 synthetic 2×2 YUV mosaic (each quadrant is 16×16 luma, 8×8 chroma).
-        // Inside TOP_RIGHT quadrant (x=16..31, y=0..15), assign a unique luma to EVERY pixel (x,y)
-        // so that an asymmetric pattern can never accidentally match a wrong rotation or flip!
-        val srcW = 32
-        val srcH = 32
-        val qSize = 16
-        val yArr = ByteArray(srcW * srcH)
-        val uArr = ByteArray((srcW / 2) * (srcH / 2)) { 128.toByte() }
-        val vArr = ByteArray((srcW / 2) * (srcH / 2)) { 128.toByte() }
-
-        val qOriginX = 16
-        val qOriginY = 0
-        for (ly in 0 until qSize) {
-            for (lx in 0 until qSize) {
-                // Unique luma 0..255 encoding exact source coordinates (lx, ly) inside quadrant.
-                yArr[(qOriginY + ly) * srcW + (qOriginX + lx)] = (ly * 16 + lx).toByte()
-            }
-        }
-
-        val yBuf = ByteBuffer.wrap(yArr)
-        val uBuf = ByteBuffer.wrap(uArr)
-        val vBuf = ByteBuffer.wrap(vArr)
-
-        val roi = NormalizedRoi.QUAD_TOP_RIGHT
-        val dstW = qSize
-        val dstH = qSize
-        val argb = IntArray(dstW * dstH)
-        val luma = IntArray(dstW * dstH)
-
-        // Square viewport matching quadrant 1:1 so TextureView coordinates map directly to output pixels.
-        val viewW = dstW.toFloat()
-        val viewH = dstH.toFloat()
-
-        for (rot in listOf(0, 90, 180, 270)) {
-            for (fx in listOf(false, true)) {
-                for (fy in listOf(false, true)) {
-                    val mapping = CameraMapping(roi = roi, rotation = rot, flipX = fx, flipY = fy)
-                    yuv420ToRgbAndLuma(
-                        yBuf = yBuf, uBuf = uBuf, vBuf = vBuf,
-                        yRowStride = srcW, yPixelStride = 1,
-                        uvRowStride = srcW / 2, uvPixelStride = 1,
-                        srcW = srcW, srcH = srcH,
-                        dstW = dstW, dstH = dstH,
-                        outArgb = argb, outLuma = luma,
-                        mapping = mapping,
-                    )
-                    val gpuTx = quadrantCenterCropTransform(
-                        viewW = viewW,
-                        viewH = viewH,
-                        bufW = srcW.toFloat(),
-                        bufH = srcH.toFloat(),
-                        mapping = mapping,
-                    )
-
-                    // For every pixel in the 16×16 quadrant, verify the exact source pixel (lx, ly)
-                    // sampled by CPU YUV lands at the EXACT same output pixel (dx, dy) under GPU Matrix!
-                    for (dy in 0 until dstH) {
-                        for (dx in 0 until dstW) {
-                            val sampledCode = luma[dy * dstW + dx]
-                            val srcLx = sampledCode and 0x0F
-                            val srcLy = (sampledCode ushr 4) and 0x0F
-                            val texX = (roi.left + (srcLx + 0.5f) / qSize * roi.width) * viewW
-                            val texY = (roi.top + (srcLy + 0.5f) / qSize * roi.height) * viewH
-                            val (gx, gy) = gpuTx.mapTexturePoint(texX, texY)
-                            assertEquals("rot=$rot fx=$fx fy=$fy px=($dx,$dy) X", dx + 0.5f, gx, 1e-3f)
-                            assertEquals("rot=$rot fx=$fx fy=$fy px=($dx,$dy) Y", dy + 0.5f, gy, 1e-3f)
-                        }
+    fun yuvAndShaderSampleTheSameRectangularViewport() {
+        val frameW = 128
+        val frameH = 72
+        val quadW = frameW / 2
+        val quadH = frameH / 2
+        val luma = ByteArray(frameW * frameH) { index -> ((index % frameW) * 3 + (index / frameW) * 17).toByte() }
+        val neutral = ByteArray(frameW * frameH / 4) { 128.toByte() }
+        for ((viewW, viewH) in listOf(464 to 354, 950 to 640)) {
+            for (quadrant in 0..3) for (rotation in listOf(0, 90, 180, 270)) for (flip in 0..3) {
+                val roi = NormalizedRoi.forQuadrant(CameraQuadrant.fromIndex(quadrant))
+                val flipX = flip and 1 != 0
+                val flipY = flip and 2 != 0
+                val sideways = rotation % 180 != 0
+                val sourceW = if (sideways) quadH else quadW
+                val sourceH = if (sideways) quadW else quadH
+                val upright = IntArray(sourceW * sourceH)
+                val rgb = IntArray(upright.size)
+                yuv420ToRgbAndLuma(
+                    ByteBuffer.wrap(luma), ByteBuffer.wrap(neutral), ByteBuffer.wrap(neutral),
+                    frameW, 1, quadW, 1, frameW, frameH, sourceW, sourceH, rgb, upright,
+                    CameraMapping(roi, rotation, flipX, flipY),
+                )
+                val crop = CameraGlMath.computeSingleCamViewportTransform(
+                    CameraViewAngle.LEFT, sourceW.toFloat(), sourceH.toFloat(), viewW.toFloat(), viewH.toFloat(),
+                )
+                val gl = CameraGlMath.buildSinglePxToQuadMatrix(crop, sourceW.toFloat(), sourceH.toFloat(), rotation, flipX, flipY)
+                for (stRot in 0..3) {
+                    val oes = CameraGlMath.computeRawToOesMatrix(cameraStMatrix(stRot))
+                    for (x in listOf(3.23f, 82.79f, viewW - 2.75f)) for (y in listOf(5.37f, 124.31f, viewH - 0.8f)) {
+                        val ux = floor((x - crop.offsetX) / crop.scale).toInt().coerceIn(0, sourceW - 1)
+                        val uy = floor((y - crop.offsetY) / crop.scale).toInt().coerceIn(0, sourceH - 1)
+                        val qx = (gl[0] * x + gl[3] * y + gl[6]).coerceIn(0.5f / quadW, 1f - 0.5f / quadW)
+                        val qy = (gl[1] * x + gl[4] * y + gl[7]).coerceIn(0.5f / quadH, 1f - 0.5f / quadH)
+                        val rawX = floor((oes[0] * (roi.left + qx * roi.width) + oes[6]) * frameW).toInt()
+                        val rawY = floor((oes[4] * (roi.top + qy * roi.height) + oes[7]) * frameH).toInt()
+                        assertEquals("view=$viewW rotation=$rotation flip=$flip quadrant=$quadrant",
+                            upright[uy * sourceW + ux], luma[rawY * frameW + rawX].toInt() and 255)
                     }
-
-                    // Also verify unrotateNormalizedRect is the exact inverse of the forward transform.
-                    val box = NormalizedRoi(0.125f, 0.25f, 0.375f, 0.5f)
-                    val unrot = unrotateNormalizedRect(box.left, box.top, box.right, box.bottom, rot, fx, fy)
-                    val (cX, cY) = gpuTx.mapTexturePoint(
-                        (roi.left + unrot.centerX * roi.width) * viewW,
-                        (roi.top + unrot.centerY * roi.height) * viewH,
-                    )
-                    assertEquals("unrot center X rot=$rot fx=$fx fy=$fy", gpuTx.crop.mapNormX(box.centerX), cX, 1e-3f)
-                    assertEquals("unrot center Y rot=$rot fx=$fx fy=$fy", gpuTx.crop.mapNormY(box.centerY), cY, 1e-3f)
                 }
             }
         }
@@ -322,6 +283,7 @@ class CameraSyncEquivalenceTest {
 
         val bannedGlobalPatterns = listOf(
             Regex("\\bbaseRotDeg\\b"),
+            Regex("detachFromGLContext|attachToGLContext|reconfigurePreviewIfNeeded"),
             Regex("quad_tile_.*_base_rot"),
             Regex("quad_tile_.*_flip"),
         )
@@ -334,6 +296,9 @@ class CameraSyncEquivalenceTest {
         val violations = mutableListOf<String>()
         for (file in ktFiles) {
             val content = file.readText()
+            if (file.name in setOf("CameraOverlayHost.kt", "TurnSignalCameraController.kt")) {
+                assertTrue("${file.name} must request hardware acceleration", "FLAG_HARDWARE_ACCELERATED" in content)
+            }
             for (pattern in bannedGlobalPatterns) {
                 pattern.findAll(content).forEach { match ->
                     violations.add("${file.name}: banned pattern '${pattern.pattern}' matched '${match.value}'")

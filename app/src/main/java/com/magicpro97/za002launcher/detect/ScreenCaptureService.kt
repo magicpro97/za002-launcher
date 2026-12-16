@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -38,6 +40,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
+import android.util.Range
 import android.view.View
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
@@ -221,64 +224,28 @@ class ScreenCaptureService : Service() {
     private var projectionCallback: MediaProjection.Callback? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
-    private var surfaceChangeCallback: (() -> Unit)? = null
+    private val glEngine by lazy { CameraGlEngine.shared }
     private var cameraMode = false
     @Volatile private var previewOnlyMode = false
     @Volatile private var cameraOpening = false
-    private var dualSurfaceRejectedByHal = false
     // @Volatile so the main-thread reverse fast-path can read and close them without data races.
     @Volatile private var cameraDevice: CameraDevice? = null
     private var cameraOpenGeneration = 0
     @Volatile private var cameraSession: CameraCaptureSession? = null
-    private var sessionPreviewSurface: android.view.Surface? = null
-    private var activeYuvSizes: List<Pair<Int, Int>> = emptyList()
     private var sessionGen: Long = 0L
     private var cameraRetryMs = CAMERA_RETRY_MIN_MS
     private var cameraDestroying = false
-    private var lastParkedPreviewMs = 0L
     private var camBitmaps: Array<Bitmap>? = null
     private var camBitmapToggle = 0
     private var camArgb = IntArray(0)
-    private var fallbackPreviewBitmaps: Array<Bitmap>? = null
-    private var fallbackPreviewToggle = 0
-    private var fallbackPreviewArgb = IntArray(0)
-    private var fallbackPreviewLuma = IntArray(0)
+    private var fallbackMosaicBitmap: Bitmap? = null
+    private var fallbackMosaicArgb = IntArray(0)
+    private var lastFallbackMosaicMs = -66L
     private var lastAnalysisMap: CameraMap? = null
     private var lastAnalysisFeed: CameraFeedMode? = null
-    private var lastFallbackViewMapping: CameraMapping? = null
-    private var quadTileArgb = IntArray(0)
-    private var quadPreviewBuffers: Array<QuadPreviewSet>? = null
-    private var quadPreviewToggle = 0
-    private var quadPreviewSeq = 0L
-    private var lastQuadPreviewMs = 0L
-    private var sideCamArgb = IntArray(0)
-    private var sideCamBitmaps: Array<Bitmap>? = null
-    private var sideCamToggle = 0
-    private var sideCamSeq = 0L
-    private var lastSideCamMs = 0L
-    private var lastSideCamConfig: QuadCameraConfig? = null
-    private var lastTurnCameraCrop: CameraMapping? = null
-    private var full360Argb = IntArray(0)
-    private var full360Bitmaps: Array<Bitmap>? = null
-    private var full360Toggle = 0
-    private var full360Seq = 0L
-    private var lastFull360Ms = 0L
     private var farTileBitmap: Bitmap? = null
     private var farTileArgb = IntArray(0)
 
-    private class QuadPreviewSet(
-        val front: Bitmap,
-        val rear: Bitmap,
-        val left: Bitmap,
-        val right: Bitmap,
-    ) {
-        fun recycleAll() {
-            try { front.recycle() } catch (_: Throwable) {}
-            try { rear.recycle() } catch (_: Throwable) {}
-            try { left.recycle() } catch (_: Throwable) {}
-            try { right.recycle() } catch (_: Throwable) {}
-        }
-    }
     private var detector: FrameDetector? = null
     private var thread: HandlerThread? = null
     private lateinit var handler: Handler
@@ -334,6 +301,7 @@ class ScreenCaptureService : Service() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     screenOff = true
+                    glEngine.setScreenOff(true)
                     if (cameraMode && cameraDevice != null) {
                         handler.post {
                             log("cam yield reason=screen-off")
@@ -345,6 +313,7 @@ class ScreenCaptureService : Service() {
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     screenOff = false
+                    glEngine.setScreenOff(false)
                     if (cameraMode && !cameraDestroying && cameraDevice == null) {
                         handler.removeCallbacks(cameraRetryRunnable)
                         handler.postDelayed(cameraRetryRunnable, 800L)
@@ -414,12 +383,6 @@ class ScreenCaptureService : Service() {
         super.onCreate()
         thread = HandlerThread("detect").also { it.start() }
         handler = Handler(thread!!.looper)
-        val callback = {
-            handler.post { reconfigurePreviewIfNeeded() }
-            Unit
-        }
-        surfaceChangeCallback = callback
-        CameraPreviewBridge.onSurfaceChanged = callback
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -428,6 +391,7 @@ class ScreenCaptureService : Service() {
         screenReceiverRegistered = true
         // ponytail: single-entry-point for all Camera2 release callers (turn signal, 360, R, pause).
         CameraPreviewBridge.yieldCamera2 = ::yieldCamera2Impl
+        glEngine.setScreenOff(false)
         serviceScope.launch {
             LiveCanBus.reverseChanges.collect { reversing ->
                 if (!reversing) {
@@ -584,6 +548,7 @@ class ScreenCaptureService : Service() {
      */
     // ponytail: unified yield path — one function for all callers instead of inline duplicates.
     private fun yieldCamera2Impl(reason: String) {
+        glEngine.setCameraYielded(true)
         yieldCamera2(
             closeSession = cameraSession?.let { sess ->
                 {
@@ -693,7 +658,6 @@ class ScreenCaptureService : Service() {
     @SuppressLint("MissingPermission")
     private fun openCameraOnDetectThread(trigger: String) {
         if (cameraDestroying || !cameraMode || screenOff) return
-        dualSurfaceRejectedByHal = false
         val manager = getSystemService(CameraManager::class.java)
         if (manager == null) {
             log("cam fail trigger=$trigger reason=no-camera-manager")
@@ -717,18 +681,18 @@ class ScreenCaptureService : Service() {
             DetectGate.reportCameraError("no-id")
             return
         }
+        val characteristics = runCatching { manager.getCameraCharacteristics(targetId) }.getOrNull()
+        val fps = characteristics?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?.filter { it.upper == 30 }?.maxByOrNull { it.lower }
         val yuvSizes = runCatching {
-            val map = manager.getCameraCharacteristics(targetId)
-                .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            val map = characteristics?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             map?.getOutputSizes(ImageFormat.YUV_420_888)?.map { it.width to it.height }.orEmpty()
         }.getOrDefault(emptyList())
-        activeYuvSizes = yuvSizes
         val feedMode = CameraPreviewBridge.quadConfig.feedMode
-        val hasPreview = CameraPreviewBridge.surface?.isValid == true
         val displayW = resources.displayMetrics.widthPixels
         val displayH = resources.displayMetrics.heightPixels
         val (chosenSize, tileW, tileH) = pickCameraCaptureSizeForDisplayMode(yuvSizes, feedMode, displayW, displayH)
-        val initialPlan = buildCameraNegotiationPlan(yuvSizes, feedMode, hasPreviewSurface = hasPreview, displayW = displayW, displayH = displayH)
+        val initialPlan = buildCameraNegotiationPlan(yuvSizes, feedMode, hasPreviewSurface = true, displayW = displayW, displayH = displayH)
         val first = initialPlan.first()
         val availList = yuvSizes.joinToString(",") { "${it.first}x${it.second}" }
         val modeTag = if (feedMode == CameraFeedMode.QUAD_2X2) "QUAD" else "SINGLE"
@@ -763,16 +727,7 @@ class ScreenCaptureService : Service() {
                         }
                         cameraDevice = device
                         cameraRetryMs = CAMERA_RETRY_MIN_MS
-                        // Re-evaluate live Surface availability right at onOpened to avoid launch races.
-                        val liveSurfaceOk = CameraPreviewBridge.surface?.isValid == true
-                        val livePlan = buildCameraNegotiationPlan(
-                            sizes = activeYuvSizes,
-                            feedMode = CameraPreviewBridge.quadConfig.feedMode,
-                            hasPreviewSurface = liveSurfaceOk,
-                            displayW = resources.displayMetrics.widthPixels,
-                            displayH = resources.displayMetrics.heightPixels,
-                        )
-                        tryCameraSessionPlan(device, livePlan, attemptIdx = 0, sawDualFailure = false)
+                        tryCameraSessionPlan(device, initialPlan, attemptIdx = 0, fps = fps)
                     }
 
                     override fun onClosed(camera: CameraDevice) {
@@ -834,49 +789,12 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun reconfigurePreviewIfNeeded() {
-        if (cameraDestroying || !cameraMode || cameraOpening) return
-        val dev = cameraDevice ?: return
-        val desired = CameraPreviewBridge.surface?.takeIf { it.isValid }
-        if (desired === sessionPreviewSurface) return
-        val activeReader = imageReader
-        val currentSize = if (activeReader != null) {
-            activeReader.width to activeReader.height
-        } else {
-            CameraPreviewBridge.cameraWidth to CameraPreviewBridge.cameraHeight
-        }
-        val plan = if (desired != null) {
-            // Try upgrading to dual-surface at current size first, then smaller HAL sizes, then fall
-            // back cleanly to single-surface at current size so preview attach NEVER kills live ADAS.
-            val fallbackPlan = buildCameraNegotiationPlan(
-                sizes = activeYuvSizes,
-                feedMode = CameraPreviewBridge.quadConfig.feedMode,
-                hasPreviewSurface = true,
-                displayW = resources.displayMetrics.widthPixels,
-                displayH = resources.displayMetrics.heightPixels,
-            )
-            val prioritized = listOf(
-                CameraSessionAttempt(currentSize.first, currentSize.second, dualSurface = true),
-            ) + fallbackPlan + listOf(
-                CameraSessionAttempt(currentSize.first, currentSize.second, dualSurface = false),
-            )
-            prioritized.distinct()
-        } else {
-            listOf(CameraSessionAttempt(currentSize.first, currentSize.second, dualSurface = false))
-        }
-        log(
-            "cam reconfig id=${dev.id} surface=${if (desired != null) "attached" else "detached"} " +
-                "curSize=${currentSize.first}x${currentSize.second} steps=${plan.size}",
-        )
-        tryCameraSessionPlan(dev, plan, attemptIdx = 0, sawDualFailure = false)
-    }
-
     @Suppress("DEPRECATION")
     private fun tryCameraSessionPlan(
         device: CameraDevice,
         plan: List<CameraSessionAttempt>,
         attemptIdx: Int,
-        sawDualFailure: Boolean = false,
+        fps: Range<Int>?,
     ) {
         if (cameraDestroying || !cameraMode || cameraDevice !== device) return
         if (attemptIdx >= plan.size) {
@@ -887,18 +805,18 @@ class ScreenCaptureService : Service() {
             return
         }
         val attempt = plan[attemptIdx]
-        val preview = if (attempt.dualSurface) CameraPreviewBridge.surface?.takeIf { it.isValid } else null
+        val preview = if (attempt.dualSurface) glEngine.prepareCameraInput(attempt.width, attempt.height)?.takeIf { it.isValid } else null
         if (attempt.dualSurface && preview == null) {
             // Surface became invalid before this attempt; skip straight to next attempt.
-            tryCameraSessionPlan(device, plan, attemptIdx + 1, sawDualFailure = sawDualFailure)
+            tryCameraSessionPlan(device, plan, attemptIdx + 1, fps)
             return
         }
 
         val gen = ++sessionGen
         val oldSession = cameraSession
         cameraSession = null
-        sessionPreviewSurface = null
         DetectGate.previewActive = false
+        glEngine.setCameraStreaming(false)
         try { oldSession?.close() } catch (_: Throwable) {}
 
         val existingReader = imageReader
@@ -921,6 +839,7 @@ class ScreenCaptureService : Service() {
             val reqBuilder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(readerSurface)
                 if (preview != null) addTarget(preview)
+                if (fps != null) set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps)
                 set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
             }
             device.createCaptureSession(
@@ -932,28 +851,18 @@ class ScreenCaptureService : Service() {
                             return
                         }
                         cameraSession = session
-                        sessionPreviewSurface = preview
                         try {
                             session.setRepeatingRequest(reqBuilder.build(), null, handler)
                             DetectGate.source = AdasSource.CAMERA
                             DetectGate.previewActive = preview != null
-                            if (preview != null) {
-                                dualSurfaceRejectedByHal = false
-                            } else if (sawDualFailure) {
-                                dualSurfaceRejectedByHal = true
-                            }
+                            glEngine.setCameraYielded(false)
+                            glEngine.setCameraStreaming(preview != null)
                             log(
                                 "cam started id=${device.id} step=${attemptIdx + 1}/${plan.size} " +
                                     "chosenSize=${attempt.width}x${attempt.height} surfaces=$surfaceLabel " +
                                     "detect=${CAMERA_DETECT_W}x${CAMERA_DETECT_H} " +
-                                    "preview=${if (preview != null) "hw30fps" else "fallback-bitmap"} model=ssd300",
+                                    "preview=${if (preview != null) "gl30fps" else "gl2d"} model=ssd300",
                             )
-                            // If a TextureView Surface attached while cameraOpening/single-surface
-                            // was negotiating (e.g. resume-after-360), upgrade smoothly to dual-surface
-                            // 30fps unless the HAL genuinely rejected dual-surface for this device.
-                            if (preview == null && !dualSurfaceRejectedByHal && CameraPreviewBridge.surface?.isValid == true) {
-                                handler.post { reconfigurePreviewIfNeeded() }
-                            }
                         } catch (e: Throwable) {
                             log(
                                 "cam repeating-err id=${device.id} step=${attemptIdx + 1}/${plan.size} " +
@@ -965,7 +874,7 @@ class ScreenCaptureService : Service() {
                                     device,
                                     plan,
                                     attemptIdx + 1,
-                                    sawDualFailure = sawDualFailure || attempt.dualSurface,
+                                    fps,
                                 )
                             }
                         }
@@ -981,7 +890,7 @@ class ScreenCaptureService : Service() {
                             device,
                             plan,
                             attemptIdx + 1,
-                            sawDualFailure = sawDualFailure || attempt.dualSurface,
+                            fps,
                         )
                     }
                 },
@@ -998,7 +907,7 @@ class ScreenCaptureService : Service() {
                     device,
                     plan,
                     attemptIdx + 1,
-                    sawDualFailure = sawDualFailure || attempt.dualSurface,
+                    fps,
                 )
             }
         }
@@ -1013,9 +922,6 @@ class ScreenCaptureService : Service() {
 
     private fun closeCameraPipeline() {
         cameraOpenGeneration++
-        releaseCarCenteredQuadPreview(deferRecycle = true)
-        releaseSideCamPreview(deferRecycle = true)
-        releaseFull360Preview(deferRecycle = true)
         cameraOpening = false
         DetectGate.launcherHoldingCamera0 = false
         val sess = cameraSession
@@ -1024,8 +930,8 @@ class ScreenCaptureService : Service() {
         cameraSession = null
         cameraDevice = null
         imageReader = null
-        sessionPreviewSurface = null
         DetectGate.previewActive = false
+        glEngine.setCameraStreaming(false)
         reader?.setOnImageAvailableListener(null, null)
         try { sess?.abortCaptures() } catch (_: Throwable) {}
         try { sess?.close() } catch (_: Throwable) {}
@@ -1074,68 +980,11 @@ class ScreenCaptureService : Service() {
             val now = SystemClock.elapsedRealtime()
             val quadConfig = CameraPreviewBridge.quadConfig
 
-            // Car-centered 4 Cam (`ALL_4`) preview extraction: runs at ~10 fps for the launcher's
-            // `4 Cam` view AND the left column of Full-Screen 360 (even in gear P or R).
-            val full360Open = CameraPreviewBridge.fullScreen360Open
-            val calibrating = CameraPreviewBridge.quadCalibrationPreviewOpen
-            val wantCarCentered = shouldExtractCarCenteredQuadPreview(
-                feedMode = quadConfig.feedMode,
-                viewAngle = if (calibrating) CameraViewAngle.ALL_4 else quadConfig.viewAngle,
-                arModeActive = calibrating || CameraPreviewBridge.arModeActive,
-                gear = gear,
-                screenOff = screenOff,
-                fullScreen360Open = full360Open,
-            )
-            if (wantCarCentered) {
-                extractCarCenteredQuadPreview(
-                    image = image,
-                    quadConfig = quadConfig,
-                    fullScreen360Open = full360Open,
-                    fullScreen360Angle = CameraPreviewBridge.fullScreen360Angle,
-                    now = now,
-                )
-            } else if (CameraPreviewBridge.surroundPreviewFlow.value != null || quadPreviewBuffers != null) {
-                releaseCarCenteredQuadPreview(deferRecycle = true)
+            if (!DetectGate.previewActive && glEngine.hasVisibleTargets && now - lastFallbackMosaicMs >= 66L) {
+                if (uploadFallbackMosaic(image)) lastFallbackMosaicMs = now
             }
+            if (previewOnlyMode || shouldPauseSurroundInference(gear, screenOff)) return
 
-            // Full-Screen 360 main right-hand camera (~16 fps, zero-alloc ping-pong): extracted ONLY
-            // while Full-Screen 360 is open (works in P, R, D, 0 km/h).
-            if (full360Open && !screenOff) {
-                extractFull360MainPreview(image, quadConfig, CameraPreviewBridge.fullScreen360Angle, now)
-            } else if (CameraPreviewBridge.fullScreen360PreviewFlow.value != null || full360Bitmaps != null) {
-                releaseFull360Preview(deferRecycle = true)
-            }
-
-            // Turn-signal side-camera overlay (~16 fps, zero-alloc ping-pong): extracted ONLY while
-            // Left/Right turn-signal overlay is open (works even at 0 km/h or gear P; 0% CPU when closed).
-            val realSide = CameraPreviewBridge.requestedSideOverlay.toSurroundSideOrNull()
-            val trial = CameraPreviewBridge.turnCameraTrial.value?.takeIf {
-                realSide == null && quadConfig.feedMode == CameraFeedMode.QUAD_2X2 && isParkedForTurnCamera()
-            }
-            val sideReq = realSide ?: trial?.side?.toSurroundSideOrNull()
-            if (sideReq != null && !isReverseGear(gear) && !full360Open && !screenOff) {
-                extractSideCamPreview(image, quadConfig, sideReq, trial, now)
-            } else if (CameraPreviewBridge.sideCamPreviewFlow.value != null || sideCamBitmaps != null) {
-                releaseSideCamPreview(deferRecycle = true)
-            }
-
-            // Preview-only mode (ADAS AI disabled, camera running solely for Turn-Signal / Full-Screen 360):
-            // skip TFLite SSD300 completely so CPU/thermals stay minimal.
-            if (previewOnlyMode) {
-                return
-            }
-
-            // Thermal & hardware safety guard: pause SSD300 while screen is off or reversing (gear R).
-            // Gear P is intentionally NOT paused so front/rear collision warnings run while parked.
-            if (shouldPauseSurroundInference(gear, screenOff)) {
-                if (!wantCarCentered && !screenOff && !isReverseGear(gear) && !DetectGate.previewActive) {
-                    if (now - lastParkedPreviewMs >= 330L) {
-                        lastParkedPreviewMs = now
-                        publishParkedFallbackPreview(image, now)
-                    }
-                }
-                return
-            }
             val liveSpeed = LiveCanBus.speedKmh
             val minGapMs = if (liveSpeed != null && liveSpeed == 0) {
                 if (zeroSpeedSinceMs == 0L) zeroSpeedSinceMs = now
@@ -1216,45 +1065,6 @@ class ScreenCaptureService : Service() {
             )
             bitmap.setPixels(camArgb, 0, dstW, 0, 0, dstW, dstH)
 
-            // Fallback 1-surface mode (HAL refused dual-surface TextureView): render the active
-            // viewAngle ROI + rotation + flips for preview display while scheduled 4-way AI keeps running.
-            var fallbackOverride: Bitmap? = null
-            var bypassStaticSkip = signalChanged
-            if (!DetectGate.previewActive) {
-                val viewMapping = quadConfig.viewMapping()
-                if (viewMapping != lastFallbackViewMapping) {
-                    lastFallbackViewMapping = viewMapping
-                    bypassStaticSkip = true
-                }
-                if (viewMapping != sideMapping) {
-                    if (fallbackPreviewArgb.size != pxCount) fallbackPreviewArgb = IntArray(pxCount)
-                    if (fallbackPreviewLuma.size != pxCount) fallbackPreviewLuma = IntArray(pxCount)
-                    val fbPair = fallbackPreviewBitmaps ?: arrayOf(
-                        createBitmap(dstW, dstH),
-                        createBitmap(dstW, dstH),
-                    ).also { fallbackPreviewBitmaps = it }
-                    fallbackPreviewToggle = fallbackPreviewToggle xor 1
-                    val fbBitmap = fbPair[fallbackPreviewToggle]
-                    yuv420ToRgbAndLuma(
-                        yBuf = planes[0].buffer,
-                        uBuf = planes[1].buffer,
-                        vBuf = planes[2].buffer,
-                        yRowStride = planes[0].rowStride,
-                        yPixelStride = planes[0].pixelStride,
-                        uvRowStride = planes[1].rowStride,
-                        uvPixelStride = planes[1].pixelStride,
-                        srcW = image.width,
-                        srcH = image.height,
-                        dstW = dstW,
-                        dstH = dstH,
-                        outArgb = fallbackPreviewArgb,
-                        outLuma = fallbackPreviewLuma,
-                        mapping = viewMapping,
-                    )
-                    fbBitmap.setPixels(fallbackPreviewArgb, 0, dstW, 0, 0, dstW, dstH)
-                    fallbackOverride = fbBitmap
-                }
-            }
             val bandM = speedBand.update(speedKmh, now)
             val crop = farCropForBand(bandM)
             val includeFar = shouldIncludeFarTile(side, frontFrames, pacer)
@@ -1325,8 +1135,7 @@ class ScreenCaptureService : Service() {
                 includeFar = includeFar,
                 farTileFrame = nativeFarBitmap,
                 farTileRoi = nativeFarRoi,
-                publishedBitmapOverride = fallbackOverride,
-                bypassStaticSkip = bypassStaticSkip,
+                bypassStaticSkip = signalChanged,
             )
         } catch (e: IllegalStateException) {
             Log.w(TAG, "camera frame dropped: ${e.message}")
@@ -1335,221 +1144,17 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun extractCarCenteredQuadPreview(
-        image: Image,
-        quadConfig: QuadCameraConfig,
-        fullScreen360Open: Boolean,
-        fullScreen360Angle: CameraViewAngle,
-        now: Long,
-    ) {
-        if (now - lastQuadPreviewMs < QUAD_PREVIEW_INTERVAL_MS) return
+    private fun uploadFallbackMosaic(image: Image): Boolean {
         val planes = image.planes
-        if (planes.size < 3) return
-        lastQuadPreviewMs = now
-
-        val srcW = image.width
-        val srcH = image.height
-        val targetMaxDim = quadPreviewTargetMaxDim(srcW, srcH, fullScreen360Open, fullScreen360Angle)
-        val fMap = quadConfig.previewMapping(CameraViewAngle.FRONT)
-        val rMap = quadConfig.previewMapping(CameraViewAngle.REAR)
-        val lMap = quadConfig.previewMapping(CameraViewAngle.LEFT)
-        val riMap = quadConfig.previewMapping(CameraViewAngle.RIGHT)
-
-        val (fW, fH) = computePreviewBufferSize(srcW, srcH, fMap, targetMaxDim)
-        val (rW, rH) = computePreviewBufferSize(srcW, srcH, rMap, targetMaxDim)
-        val (lW, lH) = computePreviewBufferSize(srcW, srcH, lMap, targetMaxDim)
-        val (riW, riH) = computePreviewBufferSize(srcW, srcH, riMap, targetMaxDim)
-
-        val existing = quadPreviewBuffers
-        val sizeMatches = existing != null &&
-            existing[0].front.width == fW && existing[0].front.height == fH &&
-            existing[0].rear.width == rW && existing[0].rear.height == rH &&
-            existing[0].left.width == lW && existing[0].left.height == lH &&
-            existing[0].right.width == riW && existing[0].right.height == riH
-        val sets = if (sizeMatches) {
-            existing
-        } else {
-            val fresh = arrayOf(
-                QuadPreviewSet(
-                    front = createBitmap(fW, fH),
-                    rear = createBitmap(rW, rH),
-                    left = createBitmap(lW, lH),
-                    right = createBitmap(riW, riH),
-                ),
-                QuadPreviewSet(
-                    front = createBitmap(fW, fH),
-                    rear = createBitmap(rW, rH),
-                    left = createBitmap(lW, lH),
-                    right = createBitmap(riW, riH),
-                ),
-            )
-            quadPreviewBuffers = fresh
-            if (existing != null) {
-                handler.postDelayed({ existing.forEach { it.recycleAll() } }, 150L)
+        if (planes.size < 3) return false
+        val width = minOf(image.width, 640)
+        val height = (image.height * width / image.width).coerceAtLeast(1)
+        if (fallbackMosaicArgb.size != width * height) fallbackMosaicArgb = IntArray(width * height)
+        val bitmap = fallbackMosaicBitmap?.takeIf { it.width == width && it.height == height }
+            ?: createBitmap(width, height).also {
+                fallbackMosaicBitmap?.recycle()
+                fallbackMosaicBitmap = it
             }
-            fresh
-        }
-        quadPreviewToggle = quadPreviewToggle xor 1
-        val dst = sets[quadPreviewToggle]
-
-        val yBuf = planes[0].buffer
-        val uBuf = planes[1].buffer
-        val vBuf = planes[2].buffer
-        val yRowStride = planes[0].rowStride
-        val yPixelStride = planes[0].pixelStride
-        val uvRowStride = planes[1].rowStride
-        val uvPixelStride = planes[1].pixelStride
-
-        fun extractInto(mapping: CameraMapping, dstBitmap: Bitmap) {
-            val dstW = dstBitmap.width
-            val dstH = dstBitmap.height
-            val px = dstW * dstH
-            if (quadTileArgb.size < px) quadTileArgb = IntArray(px)
-            yuv420ToRgbAndLuma(
-                yBuf = yBuf, uBuf = uBuf, vBuf = vBuf,
-                yRowStride = yRowStride, yPixelStride = yPixelStride,
-                uvRowStride = uvRowStride, uvPixelStride = uvPixelStride,
-                srcW = srcW, srcH = srcH,
-                dstW = dstW, dstH = dstH,
-                outArgb = quadTileArgb, outLuma = null,
-                mapping = mapping,
-            )
-            dstBitmap.setPixels(quadTileArgb, 0, dstW, 0, 0, dstW, dstH)
-        }
-
-        extractInto(fMap, dst.front)
-        extractInto(rMap, dst.rear)
-        extractInto(lMap, dst.left)
-        extractInto(riMap, dst.right)
-
-        CameraPreviewBridge.publishSurroundPreview(
-            QuadSurroundPreview(
-                front = dst.front,
-                rear = dst.rear,
-                left = dst.left,
-                right = dst.right,
-                frameSeq = ++quadPreviewSeq,
-                sourceConfig = quadConfig,
-                sourceWidth = srcW,
-                sourceHeight = srcH,
-            ),
-        )
-    }
-
-    private fun releaseCarCenteredQuadPreview(deferRecycle: Boolean) {
-        // Always emit null FIRST so Compose stops referencing bitmaps before any recycle().
-        CameraPreviewBridge.publishSurroundPreview(null)
-        lastQuadPreviewMs = 0L
-        val old = quadPreviewBuffers ?: return
-        quadPreviewBuffers = null
-        if (deferRecycle) {
-            handler.postDelayed(
-                { old.forEach { it.recycleAll() } },
-                150L,
-            )
-        } else {
-            old.forEach { it.recycleAll() }
-        }
-    }
-
-    private fun extractSideCamPreview(
-        image: Image,
-        quadConfig: QuadCameraConfig,
-        side: SurroundSide,
-        trial: TurnCameraTrial?,
-        now: Long,
-    ) {
-        if (now - lastSideCamMs < SIDE_CAM_INTERVAL_MS) return
-        val planes = image.planes
-        if (planes.size < 3) return
-        lastSideCamMs = now
-        val dvr = trial?.dvrLayout ?: CameraPreviewBridge.turnCameraDvrLayout
-        val sourceMap = trial?.cameraMap ?: quadConfig.cameraMap
-        val crop = turnCameraCrop(quadConfig, side, trial)
-        val (dstW, dstH) = computePreviewBufferSize(image.width, image.height, crop, SIDE_CAM_MAX_DIM)
-        val count = dstW * dstH
-        if (sideCamArgb.size < count) sideCamArgb = IntArray(count)
-        val existing = sideCamBitmaps
-        val pair = if (existing != null && existing[0].width == dstW && existing[0].height == dstH) {
-            existing
-        } else {
-            val fresh = arrayOf(createBitmap(dstW, dstH), createBitmap(dstW, dstH))
-            sideCamBitmaps = fresh
-            if (existing != null) {
-                handler.postDelayed({ existing.forEach { try { it.recycle() } catch (_: Throwable) {} } }, 150L)
-            }
-            fresh
-        }
-        sideCamToggle = sideCamToggle xor 1
-        val dst = pair[sideCamToggle]
-        val previous = CameraPreviewBridge.sideCamPreviewFlow.value
-        if (lastSideCamConfig != quadConfig || lastTurnCameraCrop != crop || previous?.side != side ||
-            previous.calibration !== trial || previous.dvrLayout != dvr
-        ) {
-            log(
-                "cam turn crop source=Camera2-YUV size=${image.width}x${image.height} dst=${dstW}x${dstH} " +
-                    "side=$side mode=${quadConfig.feedMode} roi=${crop.roi} rotation=${crop.rotation} " +
-                    "flipX=${crop.flipX} flipY=${crop.flipY} dvr=$dvr trial=${trial != null} " +
-                    "slot=${sourceMap.slot(side.toCameraViewAngle())} map=${sourceMap.order()}",
-            )
-            lastSideCamConfig = quadConfig
-            lastTurnCameraCrop = crop
-        }
-        renderTurnCameraYuv(
-            crop, planes[0].buffer, planes[1].buffer, planes[2].buffer,
-            planes[0].rowStride, planes[0].pixelStride, planes[1].rowStride, planes[1].pixelStride,
-            image.width, image.height, dstW, dstH, sideCamArgb,
-        )
-        dst.setPixels(sideCamArgb, 0, dstW, 0, 0, dstW, dstH)
-        if (trial != null && (CameraPreviewBridge.turnCameraTrial.value !== trial || !isParkedForTurnCamera())) return
-        CameraPreviewBridge.publishSideCamPreview(
-            SideCamPreviewFrame(side = side, bitmap = dst, frameSeq = ++sideCamSeq, calibration = trial, dvrLayout = dvr),
-        )
-    }
-
-    private fun releaseSideCamPreview(deferRecycle: Boolean) {
-        CameraPreviewBridge.publishSideCamPreview(null)
-        lastSideCamMs = 0L
-        val old = sideCamBitmaps ?: return
-        sideCamBitmaps = null
-        if (deferRecycle) {
-            handler.postDelayed(
-                { old.forEach { try { it.recycle() } catch (_: Throwable) {} } },
-                150L,
-            )
-        } else {
-            old.forEach { try { it.recycle() } catch (_: Throwable) {} }
-        }
-    }
-
-    private fun extractFull360MainPreview(
-        image: Image,
-        quadConfig: QuadCameraConfig,
-        angle: CameraViewAngle,
-        now: Long,
-    ) {
-        if (angle == CameraViewAngle.ALL_4 || now - lastFull360Ms < FULL_360_MAIN_INTERVAL_MS) return
-        val planes = image.planes
-        if (planes.size < 3) return
-        lastFull360Ms = now
-        val side = angle.toSurroundSide()
-        val mapping = quadConfig.full360Mapping(angle)
-        val (dstW, dstH) = computePreviewBufferSize(image.width, image.height, mapping, FULL_360_MAIN_MAX_DIM)
-        val count = dstW * dstH
-        if (full360Argb.size < count) full360Argb = IntArray(count)
-        val existing = full360Bitmaps
-        val pair = if (existing != null && existing[0].width == dstW && existing[0].height == dstH) {
-            existing
-        } else {
-            val fresh = arrayOf(createBitmap(dstW, dstH), createBitmap(dstW, dstH))
-            full360Bitmaps = fresh
-            if (existing != null) {
-                handler.postDelayed({ existing.forEach { try { it.recycle() } catch (_: Throwable) {} } }, 150L)
-            }
-            fresh
-        }
-        full360Toggle = full360Toggle xor 1
-        val dst = pair[full360Toggle]
         yuv420ToRgbAndLuma(
             yBuf = planes[0].buffer,
             uBuf = planes[1].buffer,
@@ -1560,75 +1165,13 @@ class ScreenCaptureService : Service() {
             uvPixelStride = planes[1].pixelStride,
             srcW = image.width,
             srcH = image.height,
-            dstW = dstW,
-            dstH = dstH,
-            outArgb = full360Argb,
+            dstW = width,
+            dstH = height,
+            outArgb = fallbackMosaicArgb,
             outLuma = null,
-            mapping = mapping,
         )
-        dst.setPixels(full360Argb, 0, dstW, 0, 0, dstW, dstH)
-        CameraPreviewBridge.publishFullScreen360Preview(
-            SideCamPreviewFrame(side = side, bitmap = dst, frameSeq = ++full360Seq),
-        )
-    }
-
-    private fun releaseFull360Preview(deferRecycle: Boolean) {
-        CameraPreviewBridge.publishFullScreen360Preview(null)
-        lastFull360Ms = 0L
-        val old = full360Bitmaps ?: return
-        full360Bitmaps = null
-        if (deferRecycle) {
-            handler.postDelayed(
-                { old.forEach { try { it.recycle() } catch (_: Throwable) {} } },
-                150L,
-            )
-        } else {
-            old.forEach { try { it.recycle() } catch (_: Throwable) {} }
-        }
-    }
-
-    private fun publishParkedFallbackPreview(image: Image, now: Long) {
-        val planes = image.planes
-        if (planes.size < 3) return
-        val dstW = CAMERA_DETECT_W
-        val dstH = CAMERA_DETECT_H
-        val pxCount = dstW * dstH
-        if (fallbackPreviewArgb.size != pxCount) fallbackPreviewArgb = IntArray(pxCount)
-        if (fallbackPreviewLuma.size != pxCount) fallbackPreviewLuma = IntArray(pxCount)
-        val fbPair = fallbackPreviewBitmaps ?: arrayOf(
-            createBitmap(dstW, dstH),
-            createBitmap(dstW, dstH),
-        ).also { fallbackPreviewBitmaps = it }
-        fallbackPreviewToggle = fallbackPreviewToggle xor 1
-        val fbBitmap = fbPair[fallbackPreviewToggle]
-        val viewMapping = CameraPreviewBridge.quadConfig.viewMapping()
-        yuv420ToRgbAndLuma(
-            yBuf = planes[0].buffer,
-            uBuf = planes[1].buffer,
-            vBuf = planes[2].buffer,
-            yRowStride = planes[0].rowStride,
-            yPixelStride = planes[0].pixelStride,
-            uvRowStride = planes[1].rowStride,
-            uvPixelStride = planes[1].pixelStride,
-            srcW = image.width,
-            srcH = image.height,
-            dstW = dstW,
-            dstH = dstH,
-            outArgb = fallbackPreviewArgb,
-            outLuma = fallbackPreviewLuma,
-            mapping = viewMapping,
-        )
-        fbBitmap.setPixels(fallbackPreviewArgb, 0, dstW, 0, 0, dstW, dstH)
-        DetectionBus.latest = Frame(
-            bitmap = fbBitmap,
-            tracks = emptyList(),
-            ghosts = emptyList(),
-            lane = null,
-            detectMs = 0L,
-            capturedAtMs = now,
-            frameWidth = dstW,
-            frameHeight = dstH,
-        )
+        bitmap.setPixels(fallbackMosaicArgb, 0, width, 0, 0, width, height)
+        return glEngine.uploadFallbackMosaic(bitmap)
     }
 
     private fun runSurroundCameraInference(
@@ -1643,7 +1186,6 @@ class ScreenCaptureService : Service() {
         includeFar: Boolean,
         farTileFrame: Bitmap?,
         farTileRoi: Roi?,
-        publishedBitmapOverride: Bitmap?,
         bypassStaticSkip: Boolean,
     ) {
         val sideIdx = side.ordinal
@@ -1746,9 +1288,8 @@ class ScreenCaptureService : Service() {
             rightSignalActive = rightSig,
         )
 
-        val publishedBitmap = if (DetectGate.previewActive) null else (publishedBitmapOverride ?: bitmap)
         DetectionBus.latest = Frame(
-            bitmap = publishedBitmap,
+            bitmap = null,
             tracks = lastFrontScene.tracks,
             ghosts = lastFrontScene.ghosts,
             lane = lastFrontLane,
@@ -2117,14 +1658,7 @@ class ScreenCaptureService : Service() {
         cameraMode = false
         serviceScope.cancel()
         CameraPreviewBridge.yieldCamera2 = null
-        if (CameraPreviewBridge.onSurfaceChanged === surfaceChangeCallback) {
-            CameraPreviewBridge.onSurfaceChanged = null
-        }
-        surfaceChangeCallback = null
-        // Clear DetectionBus & surround preview BEFORE any bitmap cleanup so Compose/RenderThread never reads a recycled bitmap.
-        CameraPreviewBridge.publishSurroundPreview(null)
-        CameraPreviewBridge.publishSideCamPreview(null)
-        CameraPreviewBridge.publishFullScreen360Preview(null)
+        // Clear detections before releasing the camera pipeline.
         DetectionBus.latest = null
         if (screenReceiverRegistered) {
             try { unregisterReceiver(screenReceiver) } catch (_: Throwable) {}
@@ -2146,10 +1680,7 @@ class ScreenCaptureService : Service() {
         val projCb = projectionCallback
         val det = detector
         val bitmaps = camBitmaps
-        val fbBitmaps = fallbackPreviewBitmaps
-        val qBuffers = quadPreviewBuffers
-        val sideBuffers = sideCamBitmaps
-        val f360Buffers = full360Bitmaps
+        val mosaic = fallbackMosaicBitmap
         val farBmp = farTileBitmap
         val detectThread = thread
         imageReader = null
@@ -2158,10 +1689,7 @@ class ScreenCaptureService : Service() {
         projectionCallback = null
         detector = null
         camBitmaps = null
-        fallbackPreviewBitmaps = null
-        quadPreviewBuffers = null
-        sideCamBitmaps = null
-        full360Bitmaps = null
+        fallbackMosaicBitmap = null
         farTileBitmap = null
         thread = null
         reader?.setOnImageAvailableListener(null, null)
@@ -2178,10 +1706,7 @@ class ScreenCaptureService : Service() {
             try { proj?.stop() } catch (_: Throwable) {}
             try { det?.close() } catch (_: Throwable) {}
             bitmaps?.forEach { try { it.recycle() } catch (_: Throwable) {} }
-            fbBitmaps?.forEach { try { it.recycle() } catch (_: Throwable) {} }
-            qBuffers?.forEach { it.recycleAll() }
-            sideBuffers?.forEach { try { it.recycle() } catch (_: Throwable) {} }
-            f360Buffers?.forEach { try { it.recycle() } catch (_: Throwable) {} }
+            mosaic?.recycle()
             try { farBmp?.recycle() } catch (_: Throwable) {}
             CameraPreviewBridge.notifyCameraReleasedForStock360()
             detectThread?.quitSafely()

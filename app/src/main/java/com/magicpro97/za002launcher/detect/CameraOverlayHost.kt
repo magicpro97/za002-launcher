@@ -2,13 +2,11 @@ package com.magicpro97.za002launcher.detect
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Handler
@@ -19,6 +17,12 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
+import com.magicpro97.za002launcher.detect.gl.CameraGlMath
+import com.magicpro97.za002launcher.detect.gl.CameraTargetTextureView
+import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
+import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
+import com.magicpro97.za002launcher.detect.gl.GlTargetId
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.withClip
 import androidx.core.graphics.withSave
@@ -42,8 +46,7 @@ import kotlin.math.roundToInt
  *    cleanly above freeform pane apps (Google Maps / YouTube) without pausing or closing them.
  * 2. Built-in Full-Screen 360 Camera (`1600×720`) covering both Home and any active freeform app.
  *
- * Uses pure Canvas-drawn Views (zero per-frame allocations, zero ComposeView WindowManager
- * Recomposer crashes on Android 10) and cleans up synchronously on dismiss / Activity destroy.
+ * Each window draws its Canvas HUD above one hardware-accelerated camera TextureView.
  */
 internal class CameraOverlayHost(
     private val context: Context,
@@ -59,9 +62,11 @@ internal class CameraOverlayHost(
     private val onToggleFlipY: (CameraViewAngle) -> Unit = {},
     private val onDismissFull360: () -> Unit,
     private val onOpenStock360: () -> Unit,
+    private val onHardwareFallback: () -> Unit = {},
 ) {
     private val wm: WindowManager? = context.getSystemService(WindowManager::class.java)
     private var isNight: Boolean = false
+    private var overlayHardwareUnavailable = false
 
     private var sideView: SideCamOverlayView? = null
     private var sideWindowSide: SideCamOverlay = SideCamOverlay.NONE
@@ -71,8 +76,16 @@ internal class CameraOverlayHost(
     private var full360CollectorJob: Job? = null
 
     fun canDrawOverlays(): Boolean = runCatching {
-        Settings.canDrawOverlays(context)
+        !overlayHardwareUnavailable && Settings.canDrawOverlays(context)
     }.getOrDefault(false)
+
+    private fun onSoftwareOverlay() {
+        if (overlayHardwareUnavailable) return
+        overlayHardwareUnavailable = true
+        hideSideOverlay()
+        hideFull360()
+        onHardwareFallback()
+    }
 
     fun setNightMode(night: Boolean) {
         if (isNight == night) return
@@ -126,6 +139,7 @@ internal class CameraOverlayHost(
             isNight = isNight,
             onDismiss = onDismissTurnSignal,
             onExpand360 = { angle -> onExpandSideToFull360(angle) },
+            onSoftwareRendering = ::onSoftwareOverlay,
         )
         val added = runCatching {
             manager.addView(view, params)
@@ -138,9 +152,7 @@ internal class CameraOverlayHost(
         sideCollectorJob?.cancel()
         sideCollectorJob = scope.launch {
             launch {
-                CameraPreviewBridge.sideCamPreviewFlow.collect { frame ->
-                    sideView?.updatePreview(frame)
-                }
+                CameraPreviewBridge.quadConfigFlow.collect { sideView?.invalidate() }
             }
             launch {
                 DetectionBus.frames.collect { frame ->
@@ -188,7 +200,8 @@ internal class CameraOverlayHost(
         @Suppress("DEPRECATION")
         val flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_FULLSCREEN
+            WindowManager.LayoutParams.FLAG_FULLSCREEN or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -212,6 +225,7 @@ internal class CameraOverlayHost(
             onToggleFlipX = onToggleFlipX,
             onToggleFlipY = onToggleFlipY,
             onOpenStock360 = onOpenStock360,
+            onSoftwareRendering = ::onSoftwareOverlay,
         )
         val added = runCatching {
             manager.addView(view, params)
@@ -235,16 +249,6 @@ internal class CameraOverlayHost(
             launch {
                 CameraPreviewBridge.quadConfigFlow.collect { cfg ->
                     full360View?.updateCameraMap(cfg.cameraMap)
-                }
-            }
-            launch {
-                CameraPreviewBridge.surroundPreviewFlow.collect { quad ->
-                    full360View?.updateQuadPreview(quad)
-                }
-            }
-            launch {
-                CameraPreviewBridge.fullScreen360PreviewFlow.collect { main ->
-                    full360View?.updateMainPreview(main)
                 }
             }
             launch {
@@ -282,23 +286,65 @@ internal class CameraOverlayHost(
     private fun overlayWindowType(): Int = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
 }
 
+/** Keeps HUD drawing and input in the overlay window above the shared GLES output. */
+internal abstract class CameraHudLayout(
+    context: Context,
+    id: GlTargetId,
+    onSoftwareRendering: (() -> Unit)?,
+) : FrameLayout(context) {
+    val cameraTexture = CameraTargetTextureView(context, id, onSoftwareRendering = onSoftwareRendering)
+    private var currentSpec: GlRenderSpec? = null
+    private val hud = object : View(context) {
+        override fun onDraw(canvas: Canvas) = drawHud(canvas)
+    }
+
+    init {
+        addView(cameraTexture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(hud, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    protected fun renderSpec(spec: GlRenderSpec) {
+        if (spec == currentSpec) return
+        currentSpec = spec
+        cameraTexture.setRenderSpec(spec)
+    }
+
+    override fun invalidate() {
+        super.invalidate()
+        if (childCount == 2) getChildAt(1).invalidate()
+    }
+
+    protected abstract fun drawHud(canvas: Canvas)
+}
+
+private class CameraHudSource(angle: CameraViewAngle, width: Float, height: Float) {
+    private val config = CameraPreviewBridge.quadConfig
+    private val mapping = config.previewMapping(angle)
+    private val sideways = mapping.rotation == 90 || mapping.rotation == 270
+    private val rawW = CameraPreviewBridge.cameraWidth * mapping.roi.width
+    private val rawH = CameraPreviewBridge.cameraHeight * mapping.roi.height
+    val widthPx = if (sideways) rawH else rawW
+    val heightPx = if (sideways) rawW else rawH
+    val crop = CameraGlMath.computeSingleCamViewportTransform(angle, widthPx, heightPx, width, height)
+}
+
 /**
  * Zero-allocation Canvas overlay for the Left / Right Turn-Signal Side Camera (`464×660` scaled),
  * featuring a `>= 48dp` header (`⤢ 360`, `×`), live BSD blind-spot flashing red border & badge,
  * and AR track boxes scaled directly over the upright side-camera feed.
  */
 @SuppressLint("ViewConstructor")
-private class SideCamOverlayView(
+internal class SideCamOverlayView(
     context: Context,
     initialSide: SideCamOverlay,
     isNight: Boolean,
     private val onDismiss: () -> Unit,
     private val onExpand360: (CameraViewAngle) -> Unit,
-) : View(context) {
+    onSoftwareRendering: (() -> Unit)? = null,
+) : CameraHudLayout(context, GlTargetId.SIDE_CAM, onSoftwareRendering) {
 
     private val density = context.resources.displayMetrics.density
     private var side: SideCamOverlay = initialSide
-    private var previewFrame: SideCamPreviewFrame? = null
     private var latestDetect: Frame? = null
     private var blinkOn = true
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -320,7 +366,6 @@ private class SideCamOverlayView(
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.DEFAULT_BOLD
         textAlign = Paint.Align.LEFT
@@ -331,8 +376,6 @@ private class SideCamOverlayView(
     }
     private val clipPath = Path()
     private val outerRect = RectF()
-    private val srcRect = Rect()
-    private val dstRect = RectF()
     private val expandBtnRect = RectF()
     private val closeBtnRect = RectF()
     private val badgeRect = RectF()
@@ -360,11 +403,6 @@ private class SideCamOverlayView(
         invalidate()
     }
 
-    fun updatePreview(frame: SideCamPreviewFrame?) {
-        previewFrame = frame
-        invalidate()
-    }
-
     fun updateDetection(frame: Frame?) {
         latestDetect = frame
         val risk = activeRiskSummary()
@@ -380,7 +418,6 @@ private class SideCamOverlayView(
 
     fun clearBuffers() {
         mainHandler.removeCallbacks(blinkRunnable)
-        previewFrame = null
         latestDetect = null
     }
 
@@ -394,7 +431,7 @@ private class SideCamOverlayView(
         return latestDetect?.surround?.summaryFor(target)
     }
 
-    override fun onDraw(canvas: Canvas) {
+    override fun drawHud(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 1f || h <= 1f) return
@@ -410,34 +447,25 @@ private class SideCamOverlayView(
         clipPath.addRoundRect(outerRect, corner, corner, Path.Direction.CW)
         canvas.clipPath(clipPath)
 
-        // Background
-        fillPaint.color = bgArgb
-        canvas.drawRect(outerRect, fillPaint)
-
-        // Video region (y = headerH..h)
         val vidTop = headerH
         val vidH = (h - vidTop).coerceAtLeast(1f)
-        val bmp = previewFrame?.bitmapFor(side)
-        if (bmp != null) {
-            val sideAngle = side.toCameraViewAngleOrNull() ?: CameraViewAngle.LEFT
-            val (focusU, focusV) = defaultQuadSourceFocus(sideAngle, bmp.width.toFloat(), bmp.height.toFloat())
-            val tx = focusedCropTransform(bmp.width.toFloat(), bmp.height.toFloat(), w, vidH, focusU, focusV)
-            srcRect.set(0, 0, bmp.width, bmp.height)
-            dstRect.set(
-                tx.offsetX,
-                vidTop + tx.offsetY,
-                tx.offsetX + bmp.width * tx.scale,
-                vidTop + tx.offsetY + bmp.height * tx.scale,
-            )
+        val sideAngle = side.toCameraViewAngleOrNull() ?: CameraViewAngle.LEFT
+        val config = CameraPreviewBridge.quadConfig
+        renderSpec(GlRenderSpec(
+            GlLayoutMode.SINGLE, config.feedMode, config.cameraMap, sideAngle,
+            primaryRectPx = RegionRect(0f, vidTop, w, h),
+            cornerRadiusPx = corner, bgArgb = 0x00000000, placeholderArgb = bgArgb,
+        ))
+        val source = CameraHudSource(sideAngle, w, vidH)
+        val tx = source.crop
+        run {
             canvas.withClip(0f, vidTop, w, h) {
-                drawBitmap(bmp, srcRect, dstRect, bitmapPaint)
-
                 // Draw live ADAS tracks for this side if present.
                 val det = latestDetect
                 val risk = activeRiskSummary()
                 if (det != null && risk != null && risk.topTracks.isNotEmpty() && det.frameWidth > 0 && det.frameHeight > 0) {
-                    val scaleX = (bmp.width * tx.scale) / det.frameWidth.toFloat()
-                    val scaleY = (bmp.height * tx.scale) / det.frameHeight.toFloat()
+                    val scaleX = (source.widthPx * tx.scale) / det.frameWidth.toFloat()
+                    val scaleY = (source.heightPx * tx.scale) / det.frameHeight.toFloat()
                     strokePaint.strokeWidth = 2.5f * density
                     textPaint.textSize = 13f * density
                     for (track in risk.topTracks) {
@@ -466,10 +494,6 @@ private class SideCamOverlayView(
                     }
                 }
             }
-        } else {
-            centerTextPaint.color = 0xCCCBD5E1.toInt()
-            centerTextPaint.textSize = 16f * density
-            canvas.drawText("Đang mở camera…", w * 0.5f, vidTop + vidH * 0.5f, centerTextPaint)
         }
 
         // Top header bar (56dp with >= 48dp touch buttons)
@@ -577,12 +601,11 @@ internal class FullScreen360OverlayView(
     private val onToggleFlipY: (CameraViewAngle) -> Unit = {},
     private val onClose: () -> Unit,
     private val onOpenStock360: () -> Unit,
-) : View(context) {
+    onSoftwareRendering: (() -> Unit)? = null,
+) : CameraHudLayout(context, GlTargetId.FULL360, onSoftwareRendering) {
 
     private val density = context.resources.displayMetrics.density
     private var activeAngle = initialAngle
-    private var quadPreview: QuadSurroundPreview? = null
-    private var mainPreview: SideCamPreviewFrame? = null
     private var latestDetect: Frame? = null
     private var cameraSource: AdasSource = AdasSource.NONE
 
@@ -597,7 +620,6 @@ internal class FullScreen360OverlayView(
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.DEFAULT_BOLD
         textAlign = Paint.Align.LEFT
@@ -606,12 +628,9 @@ internal class FullScreen360OverlayView(
         typeface = Typeface.DEFAULT_BOLD
         textAlign = Paint.Align.CENTER
     }
-    private val srcRect = Rect()
-    private val dstRect = RectF()
     private val tmpRect = RectF()
     private val guidePath = Path()
     private val regionPath = Path()
-    private val quadRenderer = QuadTwoPieceRenderer()
     private val vf3Paints = Vf3CarPaintSet()
     private var carColor: CarColor = CarColor.YELLOW
     private var quadOriginX = 0f
@@ -703,16 +722,6 @@ internal class FullScreen360OverlayView(
         invalidate()
     }
 
-    fun updateQuadPreview(quad: QuadSurroundPreview?) {
-        quadPreview = quad
-        invalidate()
-    }
-
-    fun updateMainPreview(frame: SideCamPreviewFrame?) {
-        mainPreview = frame
-        invalidate()
-    }
-
     /** Updates the camera pipeline state for the busy-camera message shown when no frame arrives. */
     fun updateCameraSource(source: AdasSource) {
         if (cameraSource == source) return
@@ -727,14 +736,10 @@ internal class FullScreen360OverlayView(
 
     fun clearBuffers() {
         clearGesture()
-        quadRenderer.release()
-        quadPreview = null
-        mainPreview = null
         latestDetect = null
     }
 
     override fun onDetachedFromWindow() {
-        quadRenderer.release()
         super.onDetachedFromWindow()
     }
 
@@ -746,7 +751,7 @@ internal class FullScreen360OverlayView(
         return super.dispatchKeyEvent(event)
     }
 
-    override fun onDraw(canvas: Canvas) {
+    override fun drawHud(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 1f || h <= 1f) return
@@ -761,9 +766,24 @@ internal class FullScreen360OverlayView(
         val railH = if (calibrating) 64f * density else 0f
         val contentH = (h - contentTop - pad - railH).coerceAtLeast(1f)
 
-        // Full background
-        fillPaint.color = bgArgb
-        canvas.drawRect(0f, 0f, w, h, fillPaint)
+        val selected = effectiveCalibrationAngle()
+        val edited = calibrations + pending
+        val activeCalibrations = draft?.let { warp -> selectedTile?.let { edited + (it to warp) } } ?: edited
+        val quadRect = RegionRect(pad, contentTop, pad + leftColW, contentTop + contentH)
+        val singleRect = RegionRect(rightColLeft, contentTop, rightColLeft + rightColW, contentTop + contentH)
+        renderSpec(GlRenderSpec(
+            when {
+                !all -> GlLayoutMode.FULL360_SPLIT
+                calibrating -> GlLayoutMode.QUAD_TWO_PIECE_CALIB
+                else -> GlLayoutMode.QUAD_TWO_PIECE_VIEW
+            },
+            CameraPreviewBridge.quadConfig.feedMode, cameraMap, activeAngle,
+            insets = insets, calibrations = activeCalibrations,
+            calibrateMiniQuad = calibrating, selectedCalibAngle = selected, swapSrcAngle = selectedTile?.takeIf { swapTarget != null },
+            swapDstAngle = swapTarget, placeholderArgb = panelArgb, bgArgb = bgArgb,
+            primaryRectPx = if (all) quadRect else singleRect, secondaryRectPx = if (all) null else quadRect,
+            cornerRadiusPx = if (all) 0f else 18f * density,
+        ))
 
         val ctrlH = 50f * density
         val ctrlTop = (topBarH - ctrlH) * 0.5f
@@ -808,37 +828,16 @@ internal class FullScreen360OverlayView(
 
         drawQuad(canvas, pad, contentTop, leftColW, contentH)
         if (!all) {
-            val qp = quadPreview
-
-            // Right column: Large active camera view (canonical upright, never fine-tuned with 4-cam warp)
-            tmpRect.set(rightColLeft, contentTop, rightColLeft + rightColW, contentTop + contentH)
-            fillPaint.color = panelArgb
-            canvas.drawRoundRect(tmpRect, 18f * density, 18f * density, fillPaint)
-
-            val mp = mainPreview
-            val mainBmp = mp?.bitmap?.takeIf { !it.isRecycled }
-                ?: when (activeAngle) {
-                    CameraViewAngle.REAR -> qp?.rear
-                    CameraViewAngle.LEFT -> qp?.left
-                    CameraViewAngle.RIGHT -> qp?.right
-                    else -> qp?.front
-                }?.takeIf { !it.isRecycled }
+            tmpRect.set(singleRect.left, singleRect.top, singleRect.right, singleRect.bottom)
 
             guidePath.reset()
             guidePath.addRoundRect(tmpRect, 18f * density, 18f * density, Path.Direction.CW)
             canvas.withSave {
                 clipPath(guidePath)
 
-                if (mainBmp != null) {
-                    val tx = centerCropTransform(mainBmp.width.toFloat(), mainBmp.height.toFloat(), tmpRect.width(), tmpRect.height())
-                    srcRect.set(0, 0, mainBmp.width, mainBmp.height)
-                    dstRect.set(
-                        tmpRect.left + tx.offsetX,
-                        tmpRect.top + tx.offsetY,
-                        tmpRect.left + tx.offsetX + mainBmp.width * tx.scale,
-                        tmpRect.top + tx.offsetY + mainBmp.height * tx.scale,
-                    )
-                    drawBitmap(mainBmp, srcRect, dstRect, bitmapPaint)
+                if (cameraSource == AdasSource.CAMERA || cameraTexture.isAvailable && latestDetect != null) {
+                    val source = CameraHudSource(activeAngle, tmpRect.width(), tmpRect.height())
+                    val tx = source.crop
                     // Draw AR boxes for the active camera angle when ADAS detections exist
                     val det = latestDetect
                     val activeSide = when (activeAngle) {
@@ -849,8 +848,8 @@ internal class FullScreen360OverlayView(
                     }
                     val sideTracks = det?.surround?.summaryFor(activeSide)?.topTracks.orEmpty()
                     if (det != null && sideTracks.isNotEmpty() && det.frameWidth > 0 && det.frameHeight > 0) {
-                        val sx = (mainBmp.width * tx.scale) / det.frameWidth.toFloat()
-                        val sy = (mainBmp.height * tx.scale) / det.frameHeight.toFloat()
+                        val sx = (source.widthPx * tx.scale) / det.frameWidth.toFloat()
+                        val sy = (source.heightPx * tx.scale) / det.frameHeight.toFloat()
                         strokePaint.strokeWidth = 3f * density
                         textPaint.textSize = 14f * density
                         for (track in sideTracks) {
@@ -961,43 +960,10 @@ internal class FullScreen360OverlayView(
         quadWidth = w
         quadHeight = h
 
-        val edited = if (pending.isEmpty()) calibrations else calibrations + pending
         val selected = effectiveCalibrationAngle()
         val swap = swapTarget
-        val current = draft
-        val activeCalibrations = if (current != null && selectedTile != null) {
-            edited + (selectedTile!! to current)
-        } else {
-            edited
-        }
-        val qp = quadPreview
-        val activeMap = qp?.sourceConfig?.cameraMap ?: cameraMap
         val showFullReadout = activeAngle == CameraViewAngle.ALL_4
-
-        val layout = quadRenderer.drawComposite(
-            canvas = canvas,
-            originX = x,
-            originY = y,
-            width = w,
-            height = h,
-            bitmaps = { angle ->
-                when (angle) {
-                    CameraViewAngle.FRONT -> qp?.front
-                    CameraViewAngle.REAR -> qp?.rear
-                    CameraViewAngle.LEFT -> qp?.left
-                    CameraViewAngle.RIGHT -> qp?.right
-                    CameraViewAngle.ALL_4 -> null
-                }
-            },
-            insets = { angle ->
-                insets[CameraQuadrant.fromIndex(activeMap.quadrantOf(angle))] ?: QuadTileInset.NONE
-            },
-            calibrations = { angle ->
-                activeCalibrations[angle] ?: QuadTileCalibration.IDENTITY
-            },
-            placeholderArgb = panelArgb,
-            calibrating = calibrating,
-        )
+        val layout = quadTwoPieceLayout(w, h)
         quadLayout = layout
 
         // Calibration dim / active border / swap highlights strictly along each 2-piece polygon.
@@ -1006,23 +972,14 @@ internal class FullScreen360OverlayView(
                 val angle = region.angle
                 val isSwapSrc = swap != null && angle == selectedTile
                 val isSwapDst = swap != null && angle == swap
-                if (angle != selected && !isSwapDst) {
-                    setPolygonPath(regionPath, x, y, region.polygon)
-                    fillPaint.color = 0x66000000
-                    canvas.drawPath(regionPath, fillPaint)
-                }
                 if (isSwapSrc) {
                     setPolygonPath(regionPath, x, y, region.polygon)
-                    fillPaint.color = 0x333378FF
-                    canvas.drawPath(regionPath, fillPaint)
                     strokePaint.color = accentArgb
                     strokePaint.strokeWidth = 3f * density
                     canvas.drawPath(regionPath, strokePaint)
                 }
                 if (isSwapDst) {
                     setPolygonPath(regionPath, x, y, region.polygon)
-                    fillPaint.color = 0x3322C55E
-                    canvas.drawPath(regionPath, fillPaint)
                     strokePaint.color = greenArgb
                     strokePaint.strokeWidth = 3f * density
                     canvas.drawPath(regionPath, strokePaint)
@@ -1431,4 +1388,20 @@ internal class FullScreen360OverlayView(
         }
         return true
     }
+}
+
+/** Populates [out] with the closed polygon [points] translated by `(originX, originY)`. */
+private fun setPolygonPath(
+    out: Path,
+    originX: Float,
+    originY: Float,
+    points: List<Point2F>,
+) {
+    out.reset()
+    if (points.isEmpty()) return
+    out.moveTo(originX + points[0].x, originY + points[0].y)
+    for (i in 1 until points.size) {
+        out.lineTo(originX + points[i].x, originY + points[i].y)
+    }
+    out.close()
 }

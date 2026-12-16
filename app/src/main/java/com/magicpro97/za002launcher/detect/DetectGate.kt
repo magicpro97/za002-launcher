@@ -3,7 +3,6 @@ package com.magicpro97.za002launcher.detect
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.SystemClock
-import android.view.Surface
 import androidx.compose.runtime.Immutable
 import com.magicpro97.za002launcher.LiveCanBus
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -133,14 +132,9 @@ internal fun isParkedForTurnCamera(): Boolean =
     !LiveCanBus.reversing && canCalibrateTurnCamera(LiveCanBus.parkedFrameAtMs, SystemClock.elapsedRealtime())
 
 /**
- * Lightweight bridge passing the launcher's live AR [android.view.TextureView] [Surface], active
- * Camera2 buffer dimensions, live [QuadCameraConfig], and Turn-Signal / Full-Screen 360 preview
- * requests into [ScreenCaptureService] without adding CameraX or Activity lifecycle coupling.
+ * Shares active Camera2 dimensions, canonical routing, and preview requests with the service and UI.
  */
 internal object CameraPreviewBridge {
-    @Volatile var surface: Surface? = null
-        private set
-
     /** True while the launcher's `Cam AR` viewport is actively mounted on screen. */
     @Volatile var arModeActive: Boolean = false
 
@@ -242,19 +236,7 @@ internal object CameraPreviewBridge {
      */
     @Volatile var yieldCamera2: ((reason: String) -> Unit)? = null
 
-    @Volatile var onSurfaceChanged: (() -> Unit)? = null
 
-    fun attach(newSurface: Surface?) {
-        if (surface === newSurface) return
-        surface = newSurface
-        onSurfaceChanged?.invoke()
-    }
-
-    fun detach(oldSurface: Surface?) {
-        if (surface !== oldSurface) return
-        surface = null
-        onSurfaceChanged?.invoke()
-    }
 }
 
 /**

@@ -578,7 +578,7 @@ internal fun focusedCropTransform(
     val renderedH = srcH * scale
     val fu = focusU.coerceIn(0f, 1f)
     val fv = focusV.coerceIn(0f, 1f)
-    val offsetX = (dstW * 0.5f - renderedW * fu).coerceIn(dstW - renderedW, 0f)
-    val offsetY = (dstH * 0.5f - renderedH * fv).coerceIn(dstH - renderedH, 0f)
+    val offsetX = (dstW * 0.5f - renderedW * fu).coerceIn((dstW - renderedW).coerceAtMost(0f), 0f)
+    val offsetY = (dstH * 0.5f - renderedH * fv).coerceIn((dstH - renderedH).coerceAtMost(0f), 0f)
     return ViewportTransform(scale, offsetX, offsetY)
 }

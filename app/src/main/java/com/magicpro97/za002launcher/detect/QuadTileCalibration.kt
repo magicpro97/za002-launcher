@@ -58,7 +58,7 @@ internal const val SIDE_CAM_RIGHT_REAR_FOCUS_LANDSCAPE_U = 0.66f
  * - When `LEFT` / `RIGHT` is **landscape** (`bmpW >= bmpH`, upright `0°` sky-up space):
  *   - On `LEFT`, `u = 0` points toward the REAR (black SUV) and `u = 1` toward FRONT (scooters) -> `focusU = 0.34`.
  *   - On `RIGHT`, `u = 0` points toward FRONT (palm tree) and `u = 1` toward REAR (light pole) -> `focusU = 0.66`.
- * - Shared identically by 4-Cam (`QuadTwoPieceRenderer`) and Turn-Signal (`SideCamOverlayView`).
+ * - Shared by the GLES preview and HUD projection.
  */
 internal fun defaultQuadSourceFocus(
     angle: CameraViewAngle,
@@ -184,8 +184,8 @@ internal fun computeQuadTileImageTransform(
     val baseScale = maxOf(safeCellW / srcWidth.toFloat(), safeCellH / srcHeight.toFloat())
     val renderedW = srcWidth * baseScale
     val renderedH = srcHeight * baseScale
-    val baseDstLeft = (safeAnchorX - renderedW * focusU).coerceIn(safeCellW - renderedW, 0f)
-    val baseDstTop = (safeAnchorY - renderedH * focusV).coerceIn(safeCellH - renderedH, 0f)
+    val baseDstLeft = (safeAnchorX - renderedW * focusU).coerceIn((safeCellW - renderedW).coerceAtMost(0f), 0f)
+    val baseDstTop = (safeAnchorY - renderedH * focusV).coerceIn((safeCellH - renderedH).coerceAtMost(0f), 0f)
 
     val safeScale = QuadTileField.SCALE.clamp(warp.scale)
     val safeRot = QuadTileField.ROTATION.clamp(warp.rotDeg)
