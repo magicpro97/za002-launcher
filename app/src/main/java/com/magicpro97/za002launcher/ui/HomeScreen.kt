@@ -302,7 +302,8 @@ internal fun HomeScreen(
         }
         if (!state.canDrawOverlays && state.fallbackFull360Open) {
             FullScreen360ComposeFallback(
-                angle = state.fallbackFull360Angle,
+                state = state,
+                actions = actions,
                 isNight = isSystemInDarkTheme(),
                 onSelectAngle = actions.onSelectFull360Angle,
                 onClose = actions.onCloseFull360,
@@ -1085,7 +1086,8 @@ private fun SideCamComposeFallback(
 
 @Composable
 private fun FullScreen360ComposeFallback(
-    angle: CameraViewAngle,
+    state: HomeUiState,
+    actions: HomeActions,
     isNight: Boolean,
     onSelectAngle: (CameraViewAngle) -> Unit,
     onClose: () -> Unit,
@@ -1098,7 +1100,8 @@ private fun FullScreen360ComposeFallback(
         factory = { ctx ->
             FullScreen360OverlayView(
                 context = ctx,
-                initialAngle = angle,
+                initialAngle = state.fallbackFull360Angle,
+                onCalibrateTile = { angle, warp -> actions.onUpdateQuadTileCalibration(angle) { warp } },
                 isNight = isNight,
                 onSelectAngle = onSelectAngle,
                 onClose = onClose,
@@ -1107,7 +1110,8 @@ private fun FullScreen360ComposeFallback(
         },
         update = { view ->
             view.applyTheme(isNight)
-            view.setActiveAngle(angle)
+            view.setActiveAngle(state.fallbackFull360Angle)
+            view.updateCalibration(state.quadTileCalibrations, state.quadTileInsets)
             view.updateQuadPreview(quad)
             view.updateMainPreview(main)
             view.updateDetection(detect)

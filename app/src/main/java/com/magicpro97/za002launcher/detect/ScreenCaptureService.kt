@@ -1505,7 +1505,7 @@ class ScreenCaptureService : Service() {
         angle: CameraViewAngle,
         now: Long,
     ) {
-        if (now - lastFull360Ms < FULL_360_MAIN_INTERVAL_MS) return
+        if (angle == CameraViewAngle.ALL_4 || now - lastFull360Ms < FULL_360_MAIN_INTERVAL_MS) return
         val planes = image.planes
         if (planes.size < 3) return
         lastFull360Ms = now

@@ -30,3 +30,36 @@ internal enum class QuadTileField(val suffix: String, val range: ClosedFloatingP
     fun clamp(value: Float): Float =
         if (value.isNaN()) get(QuadTileCalibration.IDENTITY) else value.coerceIn(range)
 }
+
+internal data class CalibratedQuadTile(
+    val angle: CameraViewAngle?,
+    val rect: RegionRect,
+    val warp: QuadTileCalibration,
+)
+
+// Front, left, car, right, rear in layout order; camera paint order is back to front.
+internal val quadPaintOrder = listOf(4, 1, 3, 0, 2)
+
+internal fun calibratedQuadLayout(
+    width: Float,
+    height: Float,
+    calibrations: Map<CameraViewAngle, QuadTileCalibration>,
+): List<CalibratedQuadTile> = with(computeCarCenteredQuadRegions(width, height, gap = 0f)) {
+    fun tile(angle: CameraViewAngle?, rect: RegionRect) =
+        CalibratedQuadTile(angle, rect, calibrations[angle] ?: QuadTileCalibration.IDENTITY)
+    listOf(
+        tile(CameraViewAngle.FRONT, front),
+        tile(CameraViewAngle.LEFT, left),
+        tile(null, centerCar),
+        tile(CameraViewAngle.RIGHT, right),
+        tile(CameraViewAngle.REAR, rear),
+    )
+}
+
+internal fun QuadTileCalibration.adjust(panX: Float, panY: Float, zoom: Float, rotation: Float) =
+    QuadTileCalibration(
+        scale = QuadTileField.SCALE.clamp(scale * zoom),
+        rotDeg = QuadTileField.ROTATION.clamp(rotDeg + rotation),
+        dx = QuadTileField.X.clamp(dx + panX),
+        dy = QuadTileField.Y.clamp(dy + panY),
+    )

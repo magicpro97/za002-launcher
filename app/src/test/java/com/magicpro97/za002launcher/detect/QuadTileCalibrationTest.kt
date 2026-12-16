@@ -9,6 +9,7 @@ import com.magicpro97.za002launcher.data.readQuadTileCalibrations
 import com.magicpro97.za002launcher.data.writeQuadTileCalibration
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QuadTileCalibrationTest {
@@ -25,6 +26,33 @@ class QuadTileCalibrationTest {
         val identity = QuadTileCalibration(scale = 1f, rotDeg = 0f, dx = 0f, dy = 0f)
         assertEquals(identity, QuadTileCalibration.IDENTITY)
         assertEquals(expected.mapValues { identity }, emptyPreferences().readQuadTileCalibrations())
+    }
+
+    @Test
+    fun defaultLayoutTilesTheEntireContentIncludingCarBay() {
+        val width = 1543f
+        val height = 593f
+        val tiles = calibratedQuadLayout(width, height, emptyMap())
+        assertEquals(expected.keys, tiles.mapNotNull { it.angle }.toSet())
+        assertEquals(width * height, tiles.sumOf { (it.rect.width * it.rect.height).toDouble() }.toFloat(), 0.125f)
+        for ((i, tile) in tiles.withIndex()) {
+            val r = tile.rect
+            assertEquals(QuadTileCalibration.IDENTITY, tile.warp)
+            assertTrue(r.left >= 0f && r.top >= 0f && r.right <= width && r.bottom <= height + 0.001f)
+            for (other in tiles.drop(i + 1)) {
+                val o = other.rect
+                assertTrue(r.right <= o.left || o.right <= r.left || r.bottom <= o.top || o.bottom <= r.top)
+            }
+        }
+    }
+
+    @Test
+    fun gestureClampsAndChangesOnlyItsOwnTile() {
+        val base = calibratedQuadLayout(1600f, 640f, emptyMap())
+        val warp = QuadTileCalibration.IDENTITY.adjust(1f, -1f, 3f, 70f)
+        assertEquals(QuadTileCalibration(2f, 30f, 0.25f, -0.25f), warp)
+        val tuned = calibratedQuadLayout(1600f, 640f, mapOf(CameraViewAngle.FRONT to warp))
+        assertEquals(base.map { if (it.angle == CameraViewAngle.FRONT) it.copy(warp = warp) else it }, tuned)
     }
 
     @Test

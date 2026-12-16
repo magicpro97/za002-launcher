@@ -1088,6 +1088,7 @@ private fun QuadTileCalibrationEditor(
                     Text(stringResource(R.string.settings_cam_quad_insets), Modifier.weight(1f), fontWeight = FontWeight.Bold)
                     TextButton(onClick = onClose) { Text(stringResource(R.string.action_close)) }
                 }
+                Text(stringResource(R.string.settings_cam_quad_fine_hint), color = palette.inkDim)
                 CarCenteredQuadViewport(
                     carColor = state.carColor,
                     speedFlow = noSpeed,

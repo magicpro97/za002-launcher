@@ -39,7 +39,12 @@ This is crop alignment, not a calibrated 360° stitch. Seam alignment on the car
 
 ## Live seam calibration
 
-In Launcher Settings, choose **Căn chỉnh ghép cam**, expand **Trước / Sau / Trái / Phải**, and drag the
+In **Camera 360 → 4 Cam**, tap **Căn chỉnh**, then touch a camera tile. Drag with one finger to move
+it; pinch or rotate with two fingers to scale or turn it. The other tiles dim while you adjust;
+the rail shows the current values. Changes save when you release. **Đặt lại cam này** restores
+the selected tile; **Xong** returns to the normal full-screen layout around the VF3 marker.
+
+In Launcher Settings, choose **Căn chỉnh tinh**, expand **Trước / Sau / Trái / Phải**, and drag the
 scale, rotation or offset sliders while watching the live preview. Enable ADAS for live video; Home need
 not be set to 4 Cam while you tune. **Đặt lại** resets one camera; **Đặt lại tất cả** resets only the new
 transforms, not the source crop or camera routing. **Cắt mép cam** still adjusts the source crop. Export
@@ -49,6 +54,8 @@ the launcher configuration to back up your calibration.
 | --- | --- |
 | [Home 4 Cam at defaults](quad-affine-default.png) | With identical grid frames on baseline `1257945` and the updated renderer, the 480 × 286 camera composite (x=560–1039, y=254–539) differed by 0 of 137,280 RGB pixels. |
 | [Front slider dragged](quad-affine-overlap.png) | The scaled, translated front camera paints over the side-camera seam in the live settings preview while staying inside the preview and behind the center car. |
+| [Full-screen 4 Cam overlay — default](full360-quad-calibrate-default.png) | Full-screen Camera 360 in 4 Cam mode: five-tile cross layout (front top, left/car/right middle, rear bottom). The **Căn chỉnh** button appears in the top bar. |
+| [Full-screen 4 Cam overlay — after gesture](full360-quad-calibrate-tuned.png) | After tapping Căn chỉnh and applying a two-pointer pinch+rotate gesture on the front tile: `scale>1.5, rotDeg>15°, dx>8%, dy=25%` clamped. 63 % of pixels changed from the default frame; 83,264 of 128,000 seam pixels (y=320–400) changed. Preference round-trip confirmed by instrumentation assertion. |
 
 For the pixel comparison, build the x86_64 debug and instrumentation APKs, install the same test APK
 alongside each app APK in turn, and run `QuadTileScreenshotTest` with `-e captureQuadFixture true` on the

@@ -111,7 +111,9 @@ import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraQuadrant
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.QuadTileCalibration
-import com.magicpro97.za002launcher.detect.computeQuadCrossTiles
+import com.magicpro97.za002launcher.detect.calibratedQuadLayout
+import com.magicpro97.za002launcher.detect.quadPaintOrder
+import com.magicpro97.za002launcher.detect.toPixelRect
 import com.magicpro97.za002launcher.detect.QuadCameraConfig
 import com.magicpro97.za002launcher.detect.toSurroundSide
 import com.magicpro97.za002launcher.detect.CameraViewAngle
@@ -1315,7 +1317,6 @@ internal fun CarCenteredQuadViewport(
             onClick = onOpenCamera360?.let { open -> { open(angle) } },
             inset = insets[quadrant] ?: QuadTileInset.NONE,
             alignment = alignment,
-            calibration = calibrations[angle] ?: QuadTileCalibration.IDENTITY,
         )
     }
 
@@ -1330,7 +1331,7 @@ internal fun CarCenteredQuadViewport(
                     leftSignal = leftSig,
                     rightSignal = rightSig,
                     blinkAlpha = blinkAlpha,
-                    onClick = onOpenCamera360?.let { open -> { open(CameraViewAngle.FRONT) } },
+                    onClick = onOpenCamera360?.let { open -> { open(CameraViewAngle.ALL_4) } },
                 )
                 cameraTile(CameraViewAngle.RIGHT, AbsoluteAlignment.CenterLeft)
                 cameraTile(CameraViewAngle.REAR, Alignment.TopCenter)
@@ -1338,13 +1339,26 @@ internal fun CarCenteredQuadViewport(
         ) { measurables, constraints ->
             val width = constraints.maxWidth
             val height = constraints.maxHeight
-            val rects = computeQuadCrossTiles(width, height)
+            val tiles = calibratedQuadLayout(width.toFloat(), height.toFloat(), calibrations)
+            val rects = tiles.map { it.rect.toPixelRect(width, height) }
             val children = measurables.zip(rects) { child, rect ->
                 child.measure(Constraints.fixed(rect.width, rect.height))
             }
             layout(width, height) {
                 // Paint REAR, LEFT, RIGHT, FRONT so the front wins camera overlap; keep the VF3 above them.
-                for (index in listOf(4, 1, 3, 0, 2)) children[index].place(rects[index].left, rects[index].top)
+                for (index in quadPaintOrder) {
+                    val child = children[index]
+                    val rect = rects[index]
+                    val warp = tiles[index].warp
+                    if (warp == QuadTileCalibration.IDENTITY) child.place(rect.left, rect.top)
+                    else child.placeWithLayer(rect.left, rect.top) {
+                        scaleX = warp.scale
+                        scaleY = warp.scale
+                        rotationZ = warp.rotDeg
+                        translationX = warp.dx * size.width
+                        translationY = warp.dy * size.height
+                    }
+                }
             }
         }
 
@@ -1368,7 +1382,6 @@ private fun QuadCameraTile(
     onClick: (() -> Unit)?,
     inset: QuadTileInset,
     alignment: Alignment,
-    calibration: QuadTileCalibration,
 ) {
     val zoomDesc = stringResource(R.string.cd_cam_quad_zoom, label)
     val distM = summary.closestRoundedM
@@ -1379,16 +1392,8 @@ private fun QuadCameraTile(
         else -> Color(0x55FFFFFF)
     }
 
-    // Keep the identity draw path unchanged; a tuned tile can overdraw beyond its own cell.
-    val transform = if (calibration == QuadTileCalibration.IDENTITY) Modifier else Modifier.graphicsLayer {
-        scaleX = calibration.scale
-        scaleY = calibration.scale
-        rotationZ = calibration.rotDeg
-        translationX = calibration.dx * size.width
-        translationY = calibration.dy * size.height
-    }
     Box(
-        transform.background(Color(0xFF0E1524)).then(
+        Modifier.background(Color(0xFF0E1524)).then(
             if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = zoomDesc },
         ),

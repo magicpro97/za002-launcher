@@ -128,7 +128,8 @@
     <string name="settings_cam_feed_single">Nguyên khung</string>
     <string name="settings_cam_front_label">Chỉnh 4 ô góc cam (TL/TR/BL/BR)</string>
     <string name="settings_cam_quad_reset">Mặc định ZA002</string>
-    <string name="settings_cam_quad_insets">Căn chỉnh ghép cam</string>
+    <string name="settings_cam_quad_insets">Căn chỉnh tinh</string>
+    <string name="settings_cam_quad_fine_hint">Để căn chỉnh trực tiếp, mở Camera 360 → 4 Cam → Căn chỉnh khi xe đang đỗ.</string>
     <string name="settings_cam_quad_trim">Cắt mép cam</string>
     <string name="settings_cam_quad_preview_hint">Bật ADAS để xem hình ảnh trực tiếp.</string>
     <string name="settings_cam_quad_scale">Thu phóng</string>
@@ -155,7 +156,7 @@
     <string name="cd_cam_quad_assign">Gán cam %1$s vào ô %2$s</string>
     <string name="cd_cam_quad_rotate">Xoay cam %1$s, hiện tại %2$d độ</string>
     <string name="cd_cam_quad_zoom">Phóng to camera %1$s</string>
-    <string name="cd_cam_quad_center_car">Quay về camera trước</string>
+    <string name="cd_cam_quad_center_car">Mở 4 Cam toàn màn hình</string>
     <string name="adas_alert_collision">VA CHẠM TRƯỚC · %1$dm</string>
     <string name="adas_alert_blindspot">ĐIỂM MÙ · %1$dm</string>
     <string name="adas_alert_blindspot_left">ĐIỂM MÙ TRÁI · %1$dm</string>

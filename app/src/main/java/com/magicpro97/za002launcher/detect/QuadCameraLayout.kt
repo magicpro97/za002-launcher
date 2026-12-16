@@ -290,18 +290,16 @@ internal fun computeCarCenteredQuadRegions(
     )
 }
 
-/** Home placement order: FRONT, LEFT, car, RIGHT, REAR. Round shared edges, not sizes. */
-internal fun computeQuadCrossTiles(width: Int, height: Int): List<IntRect> {
-    val regions = computeCarCenteredQuadRegions(width.toFloat(), height.toFloat(), gap = 0f)
-    return with(regions) { listOf(front, left, centerCar, right, rear) }.map {
-        IntRect(
-            it.left.roundToInt().coerceIn(0, width),
-            it.top.roundToInt().coerceIn(0, height),
-            it.right.roundToInt().coerceIn(0, width),
-            it.bottom.roundToInt().coerceIn(0, height),
-        )
-    }
-}
+/** Pixel placement matching Home's original shared-edge rounding. */
+internal fun RegionRect.toPixelRect(width: Int, height: Int): IntRect = IntRect(
+    left.roundToInt().coerceIn(0, width),
+    top.roundToInt().coerceIn(0, height),
+    right.roundToInt().coerceIn(0, width),
+    bottom.roundToInt().coerceIn(0, height),
+)
+
+internal fun computeQuadCrossTiles(width: Int, height: Int): List<IntRect> =
+    calibratedQuadLayout(width.toFloat(), height.toFloat(), emptyMap()).map { it.rect.toPixelRect(width, height) }
 
 /**
  * Pure guard deciding whether `ScreenCaptureService` should extract the 4 rotated preview tiles

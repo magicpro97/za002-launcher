@@ -6,9 +6,9 @@
   360 use the same camera positions and rotations. A camera tile opens the selected view in 360 with one tap.
   See [emulator evidence](docs/camera-map/).
 
-- **4 Cam calibration:** **Căn chỉnh ghép cam** previews per-camera scale, rotation and horizontal/vertical
-  offsets live. Tiles can overlap at the seam. Settings are saved and included in configuration exports;
-  **Cắt mép cam** still adjusts source crop without moving the tiles.
+- **4 Cam calibration:** Open **Căn chỉnh** in full-screen 4 Cam to drag, pinch or rotate a camera
+  without clipping it at the seam. **Căn chỉnh tinh** in Launcher Settings keeps the live sliders.
+  Both share the saved, exportable calibration; **Cắt mép cam** still adjusts the source crop independently.
 
 - **Launcher night mode:** Tự động follows device time (18:00–06:00), with Sáng and Tối
   overrides that apply immediately. DataStore keeps the selection on update; configuration JSON

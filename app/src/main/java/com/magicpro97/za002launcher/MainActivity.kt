@@ -327,6 +327,8 @@ class MainActivity : AppCompatActivity() {
             onDismissTurnSignal = ::dismissTurnSignalOverlay,
             onExpandSideToFull360 = ::openFullScreen360,
             onSelectFull360Angle = ::selectFullScreen360Angle,
+            uiState = viewModel.uiState,
+            onCalibrateTile = { angle, warp -> viewModel.updateQuadTileCalibration(angle) { warp } },
             onDismissFull360 = ::closeFullScreen360,
             onOpenStock360 = ::launchStock360FromOverlay,
         ).also { host ->
@@ -938,7 +940,7 @@ class MainActivity : AppCompatActivity() {
         if (LiveCanBus.reversing) return
         mainHandler.removeCallbacks(restorePaneRunnable)
         if (viewModel.uiState.value.replaceStock360Enabled) {
-            openFullScreen360(CameraViewAngle.FRONT)
+            openFullScreen360(CameraViewAngle.ALL_4)
         } else {
             launchStock360AppFullScreen(overrideComponent = null)
         }
@@ -947,9 +949,8 @@ class MainActivity : AppCompatActivity() {
     private fun openFullScreen360(angle: CameraViewAngle) {
         if (LiveCanBus.reversing) return
         CameraPreviewBridge.setTurnCameraTrial(null)
-        val cleanAngle = if (angle == CameraViewAngle.ALL_4) CameraViewAngle.FRONT else angle
         fullScreen360Open = true
-        fullScreen360Angle = cleanAngle
+        fullScreen360Angle = angle
 
         // Hide any active turn-signal side overlay while Full-Screen 360 is up.
         currentSideOverlay = SideCamOverlay.NONE
@@ -959,9 +960,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun selectFullScreen360Angle(angle: CameraViewAngle) {
-        val cleanAngle = if (angle == CameraViewAngle.ALL_4) CameraViewAngle.FRONT else angle
-        fullScreen360Angle = cleanAngle
-        CameraPreviewBridge.fullScreen360Angle = cleanAngle
+        fullScreen360Angle = angle
+        CameraPreviewBridge.fullScreen360Angle = angle
         applyCameraOverlayVisibility()
     }
 
