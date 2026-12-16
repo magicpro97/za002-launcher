@@ -28,6 +28,16 @@ data class CameraMap private constructor(private val slots: Map<CameraViewAngle,
             (angle to CameraSlot(quadrant, rotationDeg)))
     }
 
+    /**
+     * Returns a new map where the quadrant **and** rotation of [a] and [b] are both exchanged
+     * atomically, so calibration can follow the camera rather than the display slot.
+     */
+    fun withSwap(a: CameraViewAngle, b: CameraViewAngle): CameraMap {
+        val newOrder = angles.map { when (it) { a -> quadrantOf(b); b -> quadrantOf(a); else -> quadrantOf(it) } }
+        val newRots  = angles.map { when (it) { a -> rotationOf(b); b -> rotationOf(a); else -> rotationOf(it) } }
+        return from(newOrder, newRots)
+    }
+
     fun normalizedRoi(feedMode: CameraFeedMode, angle: CameraViewAngle): NormalizedRoi =
         if (feedMode == CameraFeedMode.SINGLE_FULL || angle == CameraViewAngle.ALL_4) NormalizedRoi.FULL
         else NormalizedRoi.forQuadrant(CameraQuadrant.fromIndex(quadrantOf(angle)))
@@ -53,7 +63,7 @@ data class CameraMap private constructor(private val slots: Map<CameraViewAngle,
 
     companion object {
         // Storage order is independent of the UI cycling order. These values were verified on the car.
-        private val angles = listOf(CameraViewAngle.FRONT, CameraViewAngle.REAR, CameraViewAngle.LEFT, CameraViewAngle.RIGHT)
+        internal val angles = listOf(CameraViewAngle.FRONT, CameraViewAngle.REAR, CameraViewAngle.LEFT, CameraViewAngle.RIGHT)
         private val rotationsAllowed = setOf(0, 90, 180, 270)
         val DEFAULT = build(listOf(0, 3, 2, 1), listOf(270, 90, 270, 90))
 

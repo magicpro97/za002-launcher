@@ -25,6 +25,14 @@ internal fun renderTurnCameraYuv(
 internal const val CAMERA_DETECT_W = 320
 internal const val CAMERA_DETECT_H = 180
 
+/** Safety cap for QUAD_2X2 capture size to avoid overheating on 8-hour/day head-unit operation. */
+internal const val QUAD_CAPTURE_CAP_W = 1280
+internal const val QUAD_CAPTURE_CAP_H = 720
+
+/** Safety cap for SINGLE_FULL capture size. */
+internal const val SINGLE_CAPTURE_CAP_W = 1920
+internal const val SINGLE_CAPTURE_CAP_H = 1080
+
 /** Compact tile dimensions (~85k px total at ~10 fps) for car-centered `4 Cam` preview extraction. */
 internal const val QUAD_PREVIEW_HORIZ_W = 220
 internal const val QUAD_PREVIEW_HORIZ_H = 104
@@ -147,6 +155,48 @@ internal fun pickCameraCaptureSizeForMode(
 }
 
 /**
+ * Display-pixel–aware capture size selector: targets the actual rendered tile size on screen so
+ * the frame does not need to be magnified more than 1× at the display, subject to thermal caps.
+ *
+ * When [displayW]/[displayH] are zero (default) falls back to the ADAS-threshold variant.
+ *
+ * Returns the tile dimensions used for the [minTileW]×[minTileH] calculation as a convenience
+ * for log lines (second element of the returned pair is `Pair<Int,Int>?` = chosen size).
+ * Callers that only need the size use the top-level [pickCameraCaptureSizeForMode] overload.
+ */
+internal fun pickCameraCaptureSizeForDisplayMode(
+    sizes: List<Pair<Int, Int>>,
+    feedMode: CameraFeedMode,
+    displayW: Int,
+    displayH: Int,
+): Triple<Pair<Int, Int>?, Int, Int> {
+    if (displayW <= 0 || displayH <= 0) {
+        val chosen = pickCameraCaptureSizeForMode(sizes, feedMode)
+        return Triple(chosen, CAMERA_DETECT_W, CAMERA_DETECT_H)
+    }
+    val (minW, minH, tileW, tileH) = when (feedMode) {
+        CameraFeedMode.QUAD_2X2 -> {
+            // One tile covers half the frame in each direction; to avoid magnification
+            // the frame must be (tileDisplayW × 2) × (tileDisplayH × 2). Use the front
+            // tile (full display width × CAR_QUAD_TOP_WEIGHT height) as the worst case.
+            val regions = computeCarCenteredQuadRegions(displayW.toFloat(), displayH.toFloat())
+            val tW = regions.front.width.toInt().coerceAtLeast(1)
+            val tH = regions.front.height.toInt().coerceAtLeast(1)
+            val minW = (tW * 2).coerceAtMost(QUAD_CAPTURE_CAP_W)
+            val minH = (tH * 2).coerceAtMost(QUAD_CAPTURE_CAP_H)
+            intArrayOf(minW, minH, tW, tH)
+        }
+        CameraFeedMode.SINGLE_FULL -> {
+            val minW = displayW.coerceAtMost(SINGLE_CAPTURE_CAP_W)
+            val minH = displayH.coerceAtMost(SINGLE_CAPTURE_CAP_H)
+            intArrayOf(minW, minH, displayW, displayH)
+        }
+    }
+    val chosen = pickCameraCaptureSize(sizes, minW, minH)
+    return Triple(chosen, tileW, tileH)
+}
+
+/**
  * Builds an ordered list of HAL capture sizes to try when a strict Spreadtrum/UIS8581A Camera2 HAL
  * rejects the preferred size:
  * 1. Preferred size from [pickCameraCaptureSizeForMode] first,
@@ -156,6 +206,8 @@ internal fun pickCameraCaptureSizeForMode(
 internal fun buildCameraCaptureSizeFallbackOrder(
     sizes: List<Pair<Int, Int>>,
     feedMode: CameraFeedMode,
+    displayW: Int = 0,
+    displayH: Int = 0,
 ): List<Pair<Int, Int>> {
     val valid = sizes.filter { (w, h) -> w > 0 && h > 0 }.distinct()
     if (valid.isEmpty()) {
@@ -165,7 +217,10 @@ internal fun buildCameraCaptureSizeFallbackOrder(
             listOf(CAMERA_DETECT_W to CAMERA_DETECT_H)
         }
     }
-    val preferred = pickCameraCaptureSizeForMode(valid, feedMode) ?: valid.first()
+    val preferred = (if (displayW > 0 && displayH > 0)
+        pickCameraCaptureSizeForDisplayMode(valid, feedMode, displayW, displayH).first
+    else
+        pickCameraCaptureSizeForMode(valid, feedMode)) ?: valid.first()
     val preferredArea = preferred.first.toLong() * preferred.second.toLong()
     val smaller = valid
         .filter { it != preferred && it.first.toLong() * it.second.toLong() <= preferredArea }
@@ -192,8 +247,10 @@ internal fun buildCameraNegotiationPlan(
     sizes: List<Pair<Int, Int>>,
     feedMode: CameraFeedMode,
     hasPreviewSurface: Boolean,
+    displayW: Int = 0,
+    displayH: Int = 0,
 ): List<CameraSessionAttempt> {
-    val orderedSizes = buildCameraCaptureSizeFallbackOrder(sizes, feedMode)
+    val orderedSizes = buildCameraCaptureSizeFallbackOrder(sizes, feedMode, displayW, displayH)
     return buildList(orderedSizes.size * if (hasPreviewSurface) 2 else 1) {
         if (hasPreviewSurface) {
             for ((w, h) in orderedSizes) {

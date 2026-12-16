@@ -731,14 +731,21 @@ class ScreenCaptureService : Service() {
         activeYuvSizes = yuvSizes
         val feedMode = CameraPreviewBridge.quadConfig.feedMode
         val hasPreview = CameraPreviewBridge.surface?.isValid == true
-        val initialPlan = buildCameraNegotiationPlan(yuvSizes, feedMode, hasPreviewSurface = hasPreview)
+        val displayW = resources.displayMetrics.widthPixels
+        val displayH = resources.displayMetrics.heightPixels
+        val (chosenSize, tileW, tileH) = pickCameraCaptureSizeForDisplayMode(yuvSizes, feedMode, displayW, displayH)
+        val initialPlan = buildCameraNegotiationPlan(yuvSizes, feedMode, hasPreviewSurface = hasPreview, displayW = displayW, displayH = displayH)
         val first = initialPlan.first()
         val availList = yuvSizes.joinToString(",") { "${it.first}x${it.second}" }
+        val modeTag = if (feedMode == CameraFeedMode.QUAD_2X2) "QUAD" else "SINGLE"
         log(
             "cam open id=$targetId trigger=$trigger mode=$feedMode " +
                 "first=${first.width}x${first.height}:${if (first.dualSurface) "dual" else "single"} " +
                 "plan=${initialPlan.size} avail=[$availList]",
         )
+        val csW = chosenSize?.first ?: first.width
+        val csH = chosenSize?.second ?: first.height
+        log("cam size=${csW}x${csH} tile=${tileW}x${tileH} mode=$modeTag")
 
         closeCameraPipeline()
         DetectGate.source = AdasSource.CAMERA_OPENING

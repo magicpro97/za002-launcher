@@ -350,6 +350,7 @@ class MainActivity : AppCompatActivity() {
             onSelectFull360Angle = ::selectFullScreen360Angle,
             uiState = viewModel.uiState,
             onCalibrateTile = { angle, warp -> viewModel.updateQuadTileCalibration(angle) { warp } },
+            onSwapTiles = viewModel::swapCameraSlots,
             onDismissFull360 = ::closeFullScreen360,
             onOpenStock360 = ::launchStock360FromOverlay,
         ).also { host ->
@@ -513,6 +514,7 @@ class MainActivity : AppCompatActivity() {
                     onUpdateQuadTileCalibration = viewModel::updateQuadTileCalibration,
                     onResetQuadTileCalibrations = viewModel::resetQuadTileCalibrations,
                     onSetCameraSlot = viewModel::setCameraSlot,
+                    onSwapCameraSlots = viewModel::swapCameraSlots,
                     onResetTurnCameraSlots = viewModel::resetTurnCameraSlots,
                     onToggleReplaceStock360 = viewModel::toggleReplaceStock360,
                     onToggleAutoOpen360OnHazard = viewModel::toggleAutoOpen360OnHazard,

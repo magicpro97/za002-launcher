@@ -174,6 +174,7 @@ interface CarPrefsRepository {
     suspend fun updateQuadTileCalibration(angle: CameraViewAngle, update: (QuadTileCalibration) -> QuadTileCalibration)
     suspend fun resetQuadTileCalibrations()
     suspend fun setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int)
+    suspend fun swapCameraSlots(a: CameraViewAngle, b: CameraViewAngle)
     suspend fun resetCameraMap(sidesOnly: Boolean = false)
     suspend fun setAdasCameraAngle(angle: CameraViewAngle)
     suspend fun setAdasSurroundEnabled(enabled: Boolean)
@@ -258,7 +259,7 @@ private fun decodeLegacyCameraMap(get: (Preferences.Key<*>) -> Any?): CameraMap 
     return decodeCameraMap(get).withLegacyOverrides(front, left, right)
 }
 
-private fun MutablePreferences.writeCameraMap(map: CameraMap) {
+internal fun MutablePreferences.writeCameraMap(map: CameraMap) {
     if (map == CameraMap.DEFAULT) {
         mapKeys.forEach { remove(it) }
     } else {
@@ -269,6 +270,25 @@ private fun MutablePreferences.writeCameraMap(map: CameraMap) {
 
 internal suspend fun DataStore<Preferences>.setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int) {
     edit { it.writeCameraMap(it.readCameraMap().withSlot(angle, quadrant, rotationDeg)) }
+}
+
+/**
+ * Atomically swaps the camera slot (quadrant + rotation) **and** the tile calibration
+ * of [a] and [b] in a single DataStore [edit] so the state never goes half-committed.
+ * The center tile (`ALL_4`) is never swapped by callers, but [a] == [b] is a no-op.
+ */
+internal suspend fun DataStore<Preferences>.swapCameraSlots(a: CameraViewAngle, b: CameraViewAngle) {
+    if (a == b) return
+    edit { it.applyCameraSlotSwap(a, b) }
+}
+
+/** Applies [swapCameraSlots] directly on a [MutablePreferences] — testable without DataStore file I/O. */
+internal fun MutablePreferences.applyCameraSlotSwap(a: CameraViewAngle, b: CameraViewAngle) {
+    writeCameraMap(readCameraMap().withSwap(a, b))
+    val calibA = readQuadTileCalibration(a)
+    val calibB = readQuadTileCalibration(b)
+    writeQuadTileCalibration(a, calibB)
+    writeQuadTileCalibration(b, calibA)
 }
 
 internal object CameraMapMigration : DataMigration<Preferences> {
@@ -296,7 +316,7 @@ private val quadTileCalibrationKeys = QuadTileCalibration.slots.associateWith { 
     QuadTileField.entries.associateWith { field -> floatPreferencesKey("quad_tile_${angle.name}_${field.suffix}") }
 }
 
-private fun Preferences.readQuadTileCalibration(angle: CameraViewAngle): QuadTileCalibration {
+internal fun Preferences.readQuadTileCalibration(angle: CameraViewAngle): QuadTileCalibration {
     val keys = quadTileCalibrationKeys.getValue(angle)
     fun read(field: QuadTileField): Float =
         this[keys.getValue(field)]?.let(field::clamp) ?: field.get(QuadTileCalibration.IDENTITY)
@@ -573,6 +593,9 @@ internal class DefaultCarPrefsRepository(
 
     override suspend fun setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int) =
         dataStore.setCameraSlot(angle, quadrant, rotationDeg)
+
+    override suspend fun swapCameraSlots(a: CameraViewAngle, b: CameraViewAngle) =
+        dataStore.swapCameraSlots(a, b)
 
     override suspend fun updateQuadTileCalibration(
         angle: CameraViewAngle,

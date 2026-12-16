@@ -52,6 +52,7 @@ internal class CameraOverlayHost(
     private val onSelectFull360Angle: (CameraViewAngle) -> Unit,
     private val uiState: StateFlow<HomeUiState>,
     private val onCalibrateTile: (CameraViewAngle, QuadTileCalibration) -> Unit,
+    private val onSwapTiles: (CameraViewAngle, CameraViewAngle) -> Unit = { _, _ -> },
     private val onDismissFull360: () -> Unit,
     private val onOpenStock360: () -> Unit,
 ) {
@@ -202,6 +203,7 @@ internal class CameraOverlayHost(
             onSelectAngle = onSelectFull360Angle,
             onClose = onDismissFull360,
             onCalibrateTile = onCalibrateTile,
+            onSwapTiles = onSwapTiles,
             onOpenStock360 = onOpenStock360,
         )
         val added = runCatching {
@@ -549,6 +551,7 @@ internal class FullScreen360OverlayView(
     isNight: Boolean,
     private val onSelectAngle: (CameraViewAngle) -> Unit,
     private val onCalibrateTile: (CameraViewAngle, QuadTileCalibration) -> Unit,
+    private val onSwapTiles: (CameraViewAngle, CameraViewAngle) -> Unit = { _, _ -> },
     private val onClose: () -> Unit,
     private val onOpenStock360: () -> Unit,
 ) : View(context) {
@@ -600,6 +603,8 @@ internal class FullScreen360OverlayView(
     private var gesture: MotionEvent? = null
     private var draft: QuadTileCalibration? = null
     private var values = ""
+    // ponytail: null = no active cross-tile drag; non-null = tile under finger during drag-to-swap
+    private var swapTarget: CameraViewAngle? = null
     private val tileRects = Array(4) { RectF() } // [FRONT, REAR, LEFT, RIGHT]
     private val tabAngles = arrayOf(
         CameraViewAngle.FRONT,
@@ -892,6 +897,7 @@ internal class FullScreen360OverlayView(
     private fun drawQuad(canvas: Canvas, x: Float, y: Float, w: Float, h: Float) {
         val edited = if (pending.isEmpty()) calibrations else calibrations + pending
         val selected = selectedTile
+        val swap = swapTarget
         val current = draft
         val layout = calibratedQuadLayout(w, h, if (current != null && selected != null) edited + (selected to current) else edited)
         val qp = quadPreview
@@ -918,7 +924,11 @@ internal class FullScreen360OverlayView(
                     CameraViewAngle.ALL_4 -> null
                 }
                 val inset = config?.let { insets[CameraQuadrant.fromIndex(it.cameraMap.quadrantOf(angle))] } ?: QuadTileInset.NONE
+                // During drag-to-swap, lift the source tile (scale 1.04) to show it's being dragged.
+                val isSwapSrc = swap != null && angle == selected
+                val isSwapDst = swap != null && angle == swap
                 withSave {
+                    if (isSwapSrc) scale(1.04f, 1.04f, cell.centerX(), cell.centerY())
                     translate(warp.dx * cell.width(), warp.dy * cell.height())
                     rotate(warp.rotDeg, cell.centerX(), cell.centerY())
                     scale(warp.scale, warp.scale, cell.centerX(), cell.centerY())
@@ -929,11 +939,11 @@ internal class FullScreen360OverlayView(
                         fillPaint.color = panelArgb
                         drawRect(cell, fillPaint)
                     }
-                    if (calibrating && selected != null && angle != selected) {
+                    if (calibrating && selected != null && angle != selected && !isSwapDst) {
                         fillPaint.color = 0x66000000
                         drawRect(cell, fillPaint)
                     }
-                    if (calibrating && angle == selected) {
+                    if (calibrating && angle == selected && swap == null) {
                         strokePaint.color = accentArgb
                         strokePaint.strokeWidth = 2f * density
                         drawRect(cell, strokePaint)
@@ -944,6 +954,20 @@ internal class FullScreen360OverlayView(
                         drawRect(cell.centerX() - half, cell.centerY() - 14f * density,
                             cell.centerX() + half, cell.centerY() + 14f * density, fillPaint)
                         drawText(values, cell.centerX(), cell.centerY() + 5f * density, centerTextPaint)
+                    }
+                    // Drag-to-swap: bright accent border on source, green dashed border on target.
+                    if (isSwapSrc) {
+                        strokePaint.color = accentArgb
+                        strokePaint.strokeWidth = 3f * density
+                        drawRect(cell, strokePaint)
+                    }
+                    if (isSwapDst) {
+                        strokePaint.color = greenArgb
+                        strokePaint.strokeWidth = 3f * density
+                        drawRect(cell, strokePaint)
+                        centerTextPaint.color = greenArgb
+                        centerTextPaint.textSize = 14f * density
+                        drawText("⇄ Đổi chỗ", cell.centerX(), cell.centerY() + 5f * density, centerTextPaint)
                     }
                 }
             }
@@ -1002,6 +1026,7 @@ internal class FullScreen360OverlayView(
         gesture?.recycle()
         gesture = null
         draft = null
+        swapTarget = null
     }
 
     private fun rememberPointers(event: MotionEvent) {
@@ -1113,15 +1138,34 @@ internal class FullScreen360OverlayView(
                 if (tile >= 0) {
                     val angle = tabAngles[tile]
                     selectedTile = angle
+                    swapTarget = null
                     draft = currentWarp(angle)
                     rememberPointers(event)
                     refreshValues()
                     invalidate()
                 }
             }
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> if (draft != null) rememberPointers(event)
-            MotionEvent.ACTION_MOVE -> if (draft != null) moveTile(event)
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                // Multi-touch means calibration (pinch/rotate), not drag-to-swap.
+                swapTarget = null
+                if (draft != null) rememberPointers(event)
+            }
+            MotionEvent.ACTION_MOVE -> if (draft != null) {
+                val src = selectedTile
+                // Single-finger drag crossing into another non-null tile triggers swap preview.
+                if (src != null && event.pointerCount == 1) {
+                    val overTile = tileRects.indexOfFirst { it.contains(x, y) }
+                    val overAngle = if (overTile >= 0) tabAngles[overTile] else null
+                    val newSwapTarget = if (overAngle != null && overAngle != src) overAngle else null
+                    if (newSwapTarget != swapTarget) {
+                        swapTarget = newSwapTarget
+                        invalidate()
+                    }
+                }
+                if (swapTarget == null) moveTile(event)
+            }
             MotionEvent.ACTION_CANCEL -> {
+                swapTarget = null
                 clearGesture()
                 refreshValues()
                 invalidate()
@@ -1129,7 +1173,14 @@ internal class FullScreen360OverlayView(
             MotionEvent.ACTION_UP -> {
                 val angle = selectedTile
                 val warp = draft
+                val swap = swapTarget
+                swapTarget = null
                 clearGesture()
+                if (angle != null && swap != null) {
+                    // Cross-tile drag: swap cameras, discard the in-progress warp.
+                    onSwapTiles(angle, swap)
+                    return true
+                }
                 if (angle != null && warp != null) {
                     commitWarp(angle, warp)
                     return true

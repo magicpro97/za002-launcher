@@ -1102,6 +1102,7 @@ private fun FullScreen360ComposeFallback(
                 context = ctx,
                 initialAngle = state.fallbackFull360Angle,
                 onCalibrateTile = { angle, warp -> actions.onUpdateQuadTileCalibration(angle) { warp } },
+                onSwapTiles = actions.onSwapCameraSlots,
                 isNight = isNight,
                 onSelectAngle = onSelectAngle,
                 onClose = onClose,

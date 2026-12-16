@@ -1,13 +1,19 @@
 package com.magicpro97.za002launcher.detect
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
+import com.magicpro97.za002launcher.data.applyCameraSlotSwap
 import com.magicpro97.za002launcher.data.CameraMapMigration
 import com.magicpro97.za002launcher.data.applyLauncherConfig
 import com.magicpro97.za002launcher.data.exportLauncherConfig
 import com.magicpro97.za002launcher.data.readCameraMap
+import com.magicpro97.za002launcher.data.readQuadTileCalibration
 import com.magicpro97.za002launcher.data.setCameraSlot
+import com.magicpro97.za002launcher.data.swapCameraSlots
+import com.magicpro97.za002launcher.data.writeCameraMap
+import com.magicpro97.za002launcher.data.writeQuadTileCalibration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -138,5 +144,61 @@ class CameraMapConsistencyTest {
         val cleaned = CameraMapMigration.migrate(invalid)
         assertEquals(CameraMap.DEFAULT, cleaned.readCameraMap())
         assertTrue(cleaned.asMap().isEmpty())
+    }
+
+    @Test
+    fun withSwapExchangesBothSlotsAndBothAnglesLeaveOthersTouched() {
+        val map = CameraMap.DEFAULT // FRONT=q0r270, REAR=q3r90, LEFT=q2r270, RIGHT=q1r90
+        val swapped = map.withSwap(CameraViewAngle.FRONT, CameraViewAngle.RIGHT)
+        // After swap: FRONT at q1r90 (was RIGHT), RIGHT at q0r270 (was FRONT)
+        assertEquals(1, swapped.quadrantOf(CameraViewAngle.FRONT))
+        assertEquals(90, swapped.rotationOf(CameraViewAngle.FRONT))
+        assertEquals(0, swapped.quadrantOf(CameraViewAngle.RIGHT))
+        assertEquals(270, swapped.rotationOf(CameraViewAngle.RIGHT))
+        // REAR and LEFT unchanged
+        assertEquals(3, swapped.quadrantOf(CameraViewAngle.REAR))
+        assertEquals(90, swapped.rotationOf(CameraViewAngle.REAR))
+        assertEquals(2, swapped.quadrantOf(CameraViewAngle.LEFT))
+        assertEquals(270, swapped.rotationOf(CameraViewAngle.LEFT))
+        // Bijection maintained
+        val angles = listOf(CameraViewAngle.FRONT, CameraViewAngle.REAR, CameraViewAngle.LEFT, CameraViewAngle.RIGHT)
+        assertEquals((0..3).toSet(), angles.map(swapped::quadrantOf).toSet())
+        // Swap is symmetric (swap back = original)
+        assertEquals(map, swapped.withSwap(CameraViewAngle.FRONT, CameraViewAngle.RIGHT))
+    }
+
+    @Test
+    fun swapCameraSlotsMutatesSlotAndCalibrationTogether() {
+        // Test applyCameraSlotSwap on in-memory MutablePreferences (avoids Windows DataStore rename bug).
+        val prefs = mutablePreferencesOf()
+        // Initial state: FRONT at q1r90, RIGHT at q0r270 (swapped from default)
+        prefs.writeCameraMap(
+            CameraMap.DEFAULT.withSlot(CameraViewAngle.FRONT, 1, 90)
+                .withSlot(CameraViewAngle.RIGHT, 0, 270)
+        )
+        val calibFront = QuadTileCalibration(scale = 1.2f, rotDeg = 5f, dx = 0.1f, dy = 0.0f)
+        val calibRight = QuadTileCalibration(scale = 0.9f, rotDeg = -3f, dx = 0.0f, dy = 0.05f)
+        prefs.writeQuadTileCalibration(CameraViewAngle.FRONT, calibFront)
+        prefs.writeQuadTileCalibration(CameraViewAngle.RIGHT, calibRight)
+        // Apply the swap
+        prefs.applyCameraSlotSwap(CameraViewAngle.FRONT, CameraViewAngle.RIGHT)
+        val afterMap = prefs.readCameraMap()
+        val afterFrontCalib = prefs.readQuadTileCalibration(CameraViewAngle.FRONT)
+        val afterRightCalib = prefs.readQuadTileCalibration(CameraViewAngle.RIGHT)
+        // Slots swapped back to default positions (FRONT=q0r270, RIGHT=q1r90)
+        assertEquals(0, afterMap.quadrantOf(CameraViewAngle.FRONT))
+        assertEquals(270, afterMap.rotationOf(CameraViewAngle.FRONT))
+        assertEquals(1, afterMap.quadrantOf(CameraViewAngle.RIGHT))
+        assertEquals(90, afterMap.rotationOf(CameraViewAngle.RIGHT))
+        // Calibrations also swapped (each follows its camera)
+        assertEquals(calibRight, afterFrontCalib)
+        assertEquals(calibFront, afterRightCalib)
+        // REAR and LEFT unchanged
+        assertEquals(3, afterMap.quadrantOf(CameraViewAngle.REAR))
+        assertEquals(2, afterMap.quadrantOf(CameraViewAngle.LEFT))
+        // Applying to center tile (null) is a no-op for bijection — test via pure map swap
+        val centered = CameraMap.DEFAULT
+        // withSwap on same angle returns equal map
+        assertEquals(centered, centered.withSwap(CameraViewAngle.FRONT, CameraViewAngle.FRONT))
     }
 }

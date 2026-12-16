@@ -205,6 +205,7 @@ internal data class HomeActions(
     val onUpdateQuadTileCalibration: (CameraViewAngle, (QuadTileCalibration) -> QuadTileCalibration) -> Unit = { _, _ -> },
     val onResetQuadTileCalibrations: () -> Unit = {},
     val onSetCameraSlot: (CameraViewAngle, Int, Int) -> Unit = { _, _, _ -> },
+    val onSwapCameraSlots: (CameraViewAngle, CameraViewAngle) -> Unit = { _, _ -> },
     val onResetTurnCameraSlots: () -> Unit = {},
     val onToggleReplaceStock360: () -> Unit = {},
     val onToggleAutoOpen360OnHazard: () -> Unit = {},

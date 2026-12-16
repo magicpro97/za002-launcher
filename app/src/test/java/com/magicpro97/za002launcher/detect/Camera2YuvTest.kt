@@ -367,4 +367,53 @@ class Camera2YuvTest {
         assertColor(blIdx, "RED", 76)
         assertColor(brIdx, "BLUE", 29)
     }
+
+    // --- Display-pixel–aware size selection (Task B) ---
+
+    @Test
+    fun displayBasedSizePicksCapCappedValueForQuad() {
+        val sizes = listOf(640 to 360, 1280 to 720, 1920 to 1080)
+        // 1600×720 display: front tile ≈ 1600×(0.31×720)=1600×223 → need 3200×446 → capped at 1280×720
+        val (chosen, tileW, tileH) = pickCameraCaptureSizeForDisplayMode(sizes, CameraFeedMode.QUAD_2X2, 1600, 720)
+        assertEquals(1280 to 720, chosen)
+        assertTrue("tileW should be ~1600 (full display width)", tileW >= 1500)
+        assertTrue("tileH should be ~220 (front tile height)", tileH in 200..250)
+    }
+
+    @Test
+    fun displayBasedSizePicksDisplaySizeForSingleFull() {
+        val sizes = listOf(640 to 360, 1280 to 720, 1920 to 1080)
+        val (chosen, tileW, tileH) = pickCameraCaptureSizeForDisplayMode(sizes, CameraFeedMode.SINGLE_FULL, 1600, 720)
+        // For SINGLE_FULL, min = displayW×displayH capped at 1920×1080: min=1600×720 → picks 1920×1080 (smallest ≥1600×720)
+        assertEquals(1920 to 1080, chosen)
+        assertEquals(1600, tileW)
+        assertEquals(720, tileH)
+    }
+
+    @Test
+    fun displayBasedSizeFallsBackToLargestWhenHalHasNoSufficientSize() {
+        // HAL only has 640×360: smaller than the needed 1280×720 for QUAD on 1600×720 display.
+        val sizes = listOf(640 to 360)
+        val (chosen, _, _) = pickCameraCaptureSizeForDisplayMode(sizes, CameraFeedMode.QUAD_2X2, 1600, 720)
+        // Should still return 640×360 (largest available) rather than null
+        assertEquals(640 to 360, chosen)
+    }
+
+    @Test
+    fun displayBasedSizeFallsBackToAdasThresholdWhenDisplayIsZero() {
+        val sizes = listOf(320 to 180, 640 to 360, 1280 to 720)
+        val (chosen, _, _) = pickCameraCaptureSizeForDisplayMode(sizes, CameraFeedMode.QUAD_2X2, 0, 0)
+        // Falls back to legacy ADAS: QUAD_2X2 needs ≥640×360
+        assertEquals(640 to 360, chosen)
+    }
+
+    @Test
+    fun displayBasedSizeQuadVsSingleDifferAtSameHalList() {
+        val sizes = listOf(640 to 360, 1280 to 720, 1920 to 1080)
+        val (quad, _, _) = pickCameraCaptureSizeForDisplayMode(sizes, CameraFeedMode.QUAD_2X2, 1600, 720)
+        val (single, _, _) = pickCameraCaptureSizeForDisplayMode(sizes, CameraFeedMode.SINGLE_FULL, 1600, 720)
+        // Single needs ≥1600×720 → 1920×1080; Quad capped at 1280×720 → 1280×720
+        assertEquals(1280 to 720, quad)
+        assertEquals(1920 to 1080, single)
+    }
 }

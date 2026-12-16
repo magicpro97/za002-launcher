@@ -688,6 +688,10 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { carPrefs.setCameraSlot(angle, quadrant, rotationDeg) }
     }
 
+    fun swapCameraSlots(a: CameraViewAngle, b: CameraViewAngle) {
+        viewModelScope.launch { carPrefs.swapCameraSlots(a, b) }
+    }
+
     fun setQuadAngleQuadrant(angle: CameraViewAngle, position: CameraQuadrant) {
         setCameraSlot(angle, position.index, CameraPreviewBridge.quadConfig.cameraMap.rotationOf(angle))
     }
