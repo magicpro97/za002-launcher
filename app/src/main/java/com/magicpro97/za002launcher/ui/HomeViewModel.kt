@@ -64,7 +64,6 @@ import com.magicpro97.za002launcher.detect.QuadTileCalibration
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.SideCamOverlay
-import com.magicpro97.za002launcher.detect.normalizeQuadRotation
 import com.magicpro97.za002launcher.detect.loadIviCameraMapOnce
 import com.magicpro97.za002launcher.di.VehicleRuntimeFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -293,6 +292,7 @@ class HomeViewModel @Inject constructor(
             adasViewMode = prefs.adasViewMode,
             adasAudioAlert = prefs.adasAudioAlert,
             adasCameraFeedMode = prefs.adasCameraFeedMode,
+            cameraMap = prefs.cameraMap,
             adasCameraAngle = prefs.adasCameraAngle,
             quadTileInsets = prefs.quadTileInsets,
             quadTileCalibrations = prefs.quadTileCalibrations,
@@ -684,8 +684,14 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { carPrefs.resetQuadTileCalibrations() }
     }
 
-    fun setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int) {
-        viewModelScope.launch { carPrefs.setCameraSlot(angle, quadrant, rotationDeg) }
+    fun setCameraSlot(
+        angle: CameraViewAngle,
+        quadrant: Int,
+        rotationDeg: Int,
+        flipX: Boolean? = null,
+        flipY: Boolean? = null,
+    ) {
+        viewModelScope.launch { carPrefs.setCameraSlot(angle, quadrant, rotationDeg, flipX, flipY) }
     }
 
     fun swapCameraSlots(a: CameraViewAngle, b: CameraViewAngle) {
@@ -693,16 +699,28 @@ class HomeViewModel @Inject constructor(
     }
 
     fun setQuadAngleQuadrant(angle: CameraViewAngle, position: CameraQuadrant) {
-        setCameraSlot(angle, position.index, CameraPreviewBridge.quadConfig.cameraMap.rotationOf(angle))
+        if (angle == CameraViewAngle.ALL_4) return
+        val targetAngle = CameraPreviewBridge.quadConfig.cameraMap.angleOf(position.index)
+        if (targetAngle == angle) return
+        swapCameraSlots(angle, targetAngle)
     }
 
     fun cycleQuadAngleRotation(angle: CameraViewAngle) = rotateCamera(angle, 90)
     fun cycleQuadAngleRotationCCW(angle: CameraViewAngle) = rotateCamera(angle, -90)
 
-    private fun rotateCamera(angle: CameraViewAngle, delta: Int) {
+    fun rotateCamera(angle: CameraViewAngle, deltaDeg: Int) {
         if (angle == CameraViewAngle.ALL_4) return
-        val slot = CameraPreviewBridge.quadConfig.cameraMap.slot(angle)
-        setCameraSlot(angle, slot.quadrant, normalizeQuadRotation(slot.rotationDeg + delta))
+        viewModelScope.launch { carPrefs.rotateCamera(angle, deltaDeg) }
+    }
+
+    fun toggleCameraFlipX(angle: CameraViewAngle) {
+        if (angle == CameraViewAngle.ALL_4) return
+        viewModelScope.launch { carPrefs.toggleCameraFlipX(angle) }
+    }
+
+    fun toggleCameraFlipY(angle: CameraViewAngle) {
+        if (angle == CameraViewAngle.ALL_4) return
+        viewModelScope.launch { carPrefs.toggleCameraFlipY(angle) }
     }
 
     fun resetQuadCameraOrder() {

@@ -177,7 +177,7 @@ class CameraMapConsistencyTest {
                 .withSlot(CameraViewAngle.RIGHT, 0, 270)
         )
         val calibFront = QuadTileCalibration(scale = 1.2f, rotDeg = 5f, dx = 0.1f, dy = 0.0f)
-        val calibRight = QuadTileCalibration(scale = 0.9f, rotDeg = -3f, dx = 0.0f, dy = 0.05f)
+        val calibRight = QuadTileCalibration(scale = 1.4f, rotDeg = -3f, dx = 0.0f, dy = 0.05f)
         prefs.writeQuadTileCalibration(CameraViewAngle.FRONT, calibFront)
         prefs.writeQuadTileCalibration(CameraViewAngle.RIGHT, calibRight)
         // Apply the swap

@@ -155,8 +155,14 @@
     <string name="settings_cam_quad_tr">TR</string>
     <string name="settings_cam_quad_bl">BL</string>
     <string name="settings_cam_quad_br">BR</string>
+    <string name="settings_cam_rot_ccw">-90°</string>
+    <string name="settings_cam_rot_cw">+90°</string>
+    <string name="settings_cam_flip_h">Lật ngang</string>
+    <string name="settings_cam_flip_v">Lật dọc</string>
     <string name="cd_cam_quad_assign">Gán cam %1$s vào ô %2$s</string>
     <string name="cd_cam_quad_rotate">Xoay cam %1$s, hiện tại %2$d độ</string>
+    <string name="cd_cam_quad_flip_h">Lật ngang cam %1$s</string>
+    <string name="cd_cam_quad_flip_v">Lật dọc cam %1$s</string>
     <string name="cd_cam_quad_zoom">Phóng to camera %1$s</string>
     <string name="cd_cam_quad_center_car">Mở 4 Cam toàn màn hình</string>
     <string name="adas_alert_collision">VA CHẠM TRƯỚC · %1$dm</string>

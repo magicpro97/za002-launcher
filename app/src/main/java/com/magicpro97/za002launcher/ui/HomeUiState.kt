@@ -24,6 +24,7 @@ import com.magicpro97.za002launcher.data.DEFAULT_BUBBLE_Y
 import com.magicpro97.za002launcher.data.Weather
 import com.magicpro97.za002launcher.detect.AdasViewMode
 import com.magicpro97.za002launcher.detect.CameraFeedMode
+import com.magicpro97.za002launcher.detect.CameraMap
 import com.magicpro97.za002launcher.detect.CameraQuadrant
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.QuadTileCalibration
@@ -120,6 +121,7 @@ data class HomeUiState(
     val adasViewMode: AdasViewMode = AdasViewMode.AR,
     val adasAudioAlert: Boolean = true,
     val adasCameraFeedMode: CameraFeedMode = CameraFeedMode.QUAD_2X2,
+    val cameraMap: CameraMap = CameraMap.DEFAULT,
     val quadTileInsets: Map<CameraQuadrant, QuadTileInset> = emptyMap(),
     val quadTileCalibrations: Map<CameraViewAngle, QuadTileCalibration> = QuadTileCalibration.defaults,
     val adasCameraAngle: CameraViewAngle = CameraViewAngle.FRONT,
@@ -195,6 +197,8 @@ internal data class HomeActions(
     val onCycleQuadAngleRotation: (CameraViewAngle) -> Unit,
     /** Rotate CCW (counter-clockwise −90°) for one view angle — used by AR camera ⟲ button. */
     val onCycleQuadAngleRotationCCW: (CameraViewAngle) -> Unit,
+    val onToggleCameraFlipX: (CameraViewAngle) -> Unit = {},
+    val onToggleCameraFlipY: (CameraViewAngle) -> Unit = {},
     val onResetQuadCameraOrder: () -> Unit,
     val onSetAdasCameraAngle: (CameraViewAngle) -> Unit,
     val onToggleAdasSurround: () -> Unit,
@@ -204,7 +208,7 @@ internal data class HomeActions(
     val onSetQuadTileInset: (CameraQuadrant, QuadTileInset) -> Unit = { _, _ -> },
     val onUpdateQuadTileCalibration: (CameraViewAngle, (QuadTileCalibration) -> QuadTileCalibration) -> Unit = { _, _ -> },
     val onResetQuadTileCalibrations: () -> Unit = {},
-    val onSetCameraSlot: (CameraViewAngle, Int, Int) -> Unit = { _, _, _ -> },
+    val onSetCameraSlot: (CameraViewAngle, Int, Int, Boolean?, Boolean?) -> Unit = { _, _, _, _, _ -> },
     val onSwapCameraSlots: (CameraViewAngle, CameraViewAngle) -> Unit = { _, _ -> },
     val onResetTurnCameraSlots: () -> Unit = {},
     val onToggleReplaceStock360: () -> Unit = {},

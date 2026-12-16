@@ -1096,6 +1096,7 @@ private fun FullScreen360ComposeFallback(
     val quad by CameraPreviewBridge.surroundPreviewFlow.collectAsStateWithLifecycle()
     val main by CameraPreviewBridge.fullScreen360PreviewFlow.collectAsStateWithLifecycle()
     val detect by DetectionBus.frames.collectAsStateWithLifecycle()
+    val quadConfig by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
     AndroidView(
         factory = { ctx ->
             FullScreen360OverlayView(
@@ -1103,6 +1104,11 @@ private fun FullScreen360ComposeFallback(
                 initialAngle = state.fallbackFull360Angle,
                 onCalibrateTile = { angle, warp -> actions.onUpdateQuadTileCalibration(angle) { warp } },
                 onSwapTiles = actions.onSwapCameraSlots,
+                onRotateCamera = { angle, delta ->
+                    if (delta < 0) actions.onCycleQuadAngleRotationCCW(angle) else actions.onCycleQuadAngleRotation(angle)
+                },
+                onToggleFlipX = actions.onToggleCameraFlipX,
+                onToggleFlipY = actions.onToggleCameraFlipY,
                 isNight = isNight,
                 onSelectAngle = onSelectAngle,
                 onClose = onClose,
@@ -1112,6 +1118,7 @@ private fun FullScreen360ComposeFallback(
         update = { view ->
             view.applyTheme(isNight)
             view.setActiveAngle(state.fallbackFull360Angle)
+            view.updateCameraMap(quadConfig.cameraMap)
             view.updateCalibration(state.quadTileCalibrations, state.quadTileInsets)
             view.updateQuadPreview(quad)
             view.updateMainPreview(main)

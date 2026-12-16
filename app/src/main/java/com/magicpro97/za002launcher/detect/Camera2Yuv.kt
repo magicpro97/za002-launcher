@@ -1,12 +1,12 @@
 package com.magicpro97.za002launcher.detect
 
 import java.nio.ByteBuffer
+import kotlin.math.roundToInt
 
 internal fun turnCameraCrop(config: QuadCameraConfig, side: SurroundSide, trial: TurnCameraTrial? = null): CameraMapping {
     // DVR layout does not choose pixels. A trial previews a draft of the same map.
     val map = trial?.cameraMap ?: config.cameraMap
-    val angle = side.toCameraViewAngle()
-    return CameraMapping(map.normalizedRoi(config.feedMode, angle), map.rotationFor(config.feedMode, angle))
+    return map.mappingFor(config.feedMode, side.toCameraViewAngle())
 }
 
 /** Shared by the turn overlay and its parked preview; both use the same map. */
@@ -15,10 +15,15 @@ internal fun renderTurnCameraYuv(
     yRowStride: Int, yPixelStride: Int, uvRowStride: Int, uvPixelStride: Int,
     srcW: Int, srcH: Int, dstW: Int, dstH: Int, argb: IntArray,
 ) {
-    val roi = crop.roi
-    yuv420ToRgbAndLuma(y, u, v, yRowStride, yPixelStride, uvRowStride, uvPixelStride, srcW, srcH,
-        dstW, dstH, argb, roiLeft = roi.left, roiTop = roi.top, roiRight = roi.right,
-        roiBottom = roi.bottom, rotationDeg = crop.rotation)
+    yuv420ToRgbAndLuma(
+        yBuf = y, uBuf = u, vBuf = v,
+        yRowStride = yRowStride, yPixelStride = yPixelStride,
+        uvRowStride = uvRowStride, uvPixelStride = uvPixelStride,
+        srcW = srcW, srcH = srcH,
+        dstW = dstW, dstH = dstH,
+        outArgb = argb, outLuma = null,
+        mapping = crop,
+    )
 }
 
 /** Target analysis frame dimensions for direct Camera2 ADAS (16:9 low-bandwidth road view). */
@@ -33,12 +38,36 @@ internal const val QUAD_CAPTURE_CAP_H = 720
 internal const val SINGLE_CAPTURE_CAP_W = 1920
 internal const val SINGLE_CAPTURE_CAP_H = 1080
 
-/** Compact tile dimensions (~85k px total at ~10 fps) for car-centered `4 Cam` preview extraction. */
-internal const val QUAD_PREVIEW_HORIZ_W = 220
-internal const val QUAD_PREVIEW_HORIZ_H = 104
-internal const val QUAD_PREVIEW_SIDE_W = 112
-internal const val QUAD_PREVIEW_SIDE_H = 176
+/** Aspect-ratio-preserving thermal cap (longest edge in px) for preview extraction buffers. */
+internal const val QUAD_PREVIEW_MAX_DIM = 256
+internal const val SIDE_CAM_MAX_DIM = 360
+internal const val FULL_360_MAIN_MAX_DIM = 480
 internal const val QUAD_PREVIEW_INTERVAL_MS = 100L
+
+/**
+ * Computes aspect-ratio-preserving destination dimensions for YUV extraction after [mapping]
+ * rotation, bounded so the longer edge is [targetMaxDim] (even dimensions, >= 2).
+ */
+internal fun computePreviewBufferSize(
+    srcBufW: Int,
+    srcBufH: Int,
+    mapping: CameraMapping,
+    targetMaxDim: Int,
+): Pair<Int, Int> {
+    if (srcBufW <= 0 || srcBufH <= 0 || targetMaxDim <= 0) {
+        val fallback = (targetMaxDim and 1.inv()).coerceAtLeast(2)
+        return fallback to fallback
+    }
+    val quadW = (srcBufW * mapping.roi.width).coerceAtLeast(1f)
+    val quadH = (srcBufH * mapping.roi.height).coerceAtLeast(1f)
+    val swapped = mapping.rotation == 90 || mapping.rotation == 270
+    val effW = if (swapped) quadH else quadW
+    val effH = if (swapped) quadW else quadH
+    val scale = targetMaxDim.toFloat() / maxOf(effW, effH)
+    val w = ((effW * scale).roundToInt() and 1.inv()).coerceAtLeast(2)
+    val h = ((effH * scale).roundToInt() and 1.inv()).coerceAtLeast(2)
+    return w to h
+}
 
 /** Matches `CameraDevice.StateCallback.ERROR_*` constants for pure JVM unit testing. */
 internal const val CAMERA_DEV_ERROR_IN_USE = 1
@@ -263,12 +292,52 @@ internal fun buildCameraNegotiationPlan(
     }
 }
 
+/** Convenience overload taking a unified [CameraMapping] (ROI + rotation + H/V flips). */
+internal fun yuv420ToRgbAndLuma(
+    yBuf: ByteBuffer,
+    uBuf: ByteBuffer,
+    vBuf: ByteBuffer,
+    yRowStride: Int,
+    yPixelStride: Int,
+    uvRowStride: Int,
+    uvPixelStride: Int,
+    srcW: Int,
+    srcH: Int,
+    dstW: Int,
+    dstH: Int,
+    outArgb: IntArray,
+    outLuma: IntArray? = null,
+    mapping: CameraMapping,
+) {
+    yuv420ToRgbAndLuma(
+        yBuf = yBuf,
+        uBuf = uBuf,
+        vBuf = vBuf,
+        yRowStride = yRowStride,
+        yPixelStride = yPixelStride,
+        uvRowStride = uvRowStride,
+        uvPixelStride = uvPixelStride,
+        srcW = srcW,
+        srcH = srcH,
+        dstW = dstW,
+        dstH = dstH,
+        outArgb = outArgb,
+        outLuma = outLuma,
+        roiLeft = mapping.roi.left,
+        roiTop = mapping.roi.top,
+        roiRight = mapping.roi.right,
+        roiBottom = mapping.roi.bottom,
+        rotationDeg = mapping.rotation,
+        flipX = mapping.flipX,
+        flipY = mapping.flipY,
+    )
+}
+
 /**
  * Single-pass, zero-allocation nearest-neighbor converter from `ImageFormat.YUV_420_888` planes
  * inside the normalized ROI `[roiLeft..roiRight] × [roiTop..roiBottom]` with clockwise rotation
- * [rotationDeg] (`0 / 90 / 180 / 270`) into pre-allocated [outArgb] (for `Bitmap.setPixels` →
- * TFLite SSD) and [outLuma] (for lane detection & static-frame signature). Defaults to full frame
- * `[0..1, 0..1]` and `0°` rotation for backward compatibility.
+ * [rotationDeg] (`0 / 90 / 180 / 270`) followed by post-rotation mirrors [flipX]/[flipY] into
+ * pre-allocated [outArgb] and [outLuma].
  */
 internal fun yuv420ToRgbAndLuma(
     yBuf: ByteBuffer,
@@ -289,6 +358,8 @@ internal fun yuv420ToRgbAndLuma(
     roiRight: Float = 1f,
     roiBottom: Float = 1f,
     rotationDeg: Int = 0,
+    flipX: Boolean = false,
+    flipY: Boolean = false,
 ) {
     if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) return
     val rLeft = roiLeft.coerceIn(0f, 1f)
@@ -312,13 +383,15 @@ internal fun yuv420ToRgbAndLuma(
     var dstIdx = 0
     when (rot) {
         90 -> {
-            // 90° CW inverse sampling: su = v, sv = 1 - u
+            // 90° CW inverse sampling after post-rotation flip: su = vf, sv = 1 - uf
             for (dy in 0 until dstH) {
-                val sx = (cropX + dy * cropW / dstH).coerceIn(cropX, maxSx)
+                val fy = if (flipY) dstH - 1 - dy else dy
+                val sx = (cropX + fy * cropW / dstH).coerceIn(cropX, maxSx)
                 val yColOff = sx * yPixelStride
                 val uvColOff = (sx shr 1) * uvPixelStride
                 for (dx in 0 until dstW) {
-                    val sy = (cropY + (dstW - 1 - dx) * cropH / dstW).coerceIn(cropY, maxSy)
+                    val fx = if (flipX) dstW - 1 - dx else dx
+                    val sy = (cropY + (dstW - 1 - fx) * cropH / dstW).coerceIn(cropY, maxSy)
                     val yOff = sy * yRowStride + yColOff
                     val uvOff = (sy shr 1) * uvRowStride + uvColOff
 
@@ -337,13 +410,15 @@ internal fun yuv420ToRgbAndLuma(
             }
         }
         180 -> {
-            // 180° inverse sampling: su = 1 - u, sv = 1 - v
+            // 180° inverse sampling after post-rotation flip: su = 1 - uf, sv = 1 - vf
             for (dy in 0 until dstH) {
-                val sy = (cropY + (dstH - 1 - dy) * cropH / dstH).coerceIn(cropY, maxSy)
+                val fy = if (flipY) dstH - 1 - dy else dy
+                val sy = (cropY + (dstH - 1 - fy) * cropH / dstH).coerceIn(cropY, maxSy)
                 val yRowOff = sy * yRowStride
                 val uvRowOff = (sy shr 1) * uvRowStride
                 for (dx in 0 until dstW) {
-                    val sx = (cropX + (dstW - 1 - dx) * cropW / dstW).coerceIn(cropX, maxSx)
+                    val fx = if (flipX) dstW - 1 - dx else dx
+                    val sx = (cropX + (dstW - 1 - fx) * cropW / dstW).coerceIn(cropX, maxSx)
                     val yOff = yRowOff + sx * yPixelStride
                     val uvOff = uvRowOff + (sx shr 1) * uvPixelStride
 
@@ -362,13 +437,15 @@ internal fun yuv420ToRgbAndLuma(
             }
         }
         270 -> {
-            // 270° CW (90° CCW) inverse sampling: su = 1 - v, sv = u
+            // 270° CW (90° CCW) inverse sampling after post-rotation flip: su = 1 - vf, sv = uf
             for (dy in 0 until dstH) {
-                val sx = (cropX + (dstH - 1 - dy) * cropW / dstH).coerceIn(cropX, maxSx)
+                val fy = if (flipY) dstH - 1 - dy else dy
+                val sx = (cropX + (dstH - 1 - fy) * cropW / dstH).coerceIn(cropX, maxSx)
                 val yColOff = sx * yPixelStride
                 val uvColOff = (sx shr 1) * uvPixelStride
                 for (dx in 0 until dstW) {
-                    val sy = (cropY + dx * cropH / dstW).coerceIn(cropY, maxSy)
+                    val fx = if (flipX) dstW - 1 - dx else dx
+                    val sy = (cropY + fx * cropH / dstW).coerceIn(cropY, maxSy)
                     val yOff = sy * yRowStride + yColOff
                     val uvOff = (sy shr 1) * uvRowStride + uvColOff
 
@@ -387,13 +464,15 @@ internal fun yuv420ToRgbAndLuma(
             }
         }
         else -> {
-            // 0°: su = u, sv = v
+            // 0°: su = uf, sv = vf
             for (dy in 0 until dstH) {
-                val sy = (cropY + dy * cropH / dstH).coerceIn(cropY, maxSy)
+                val fy = if (flipY) dstH - 1 - dy else dy
+                val sy = (cropY + fy * cropH / dstH).coerceIn(cropY, maxSy)
                 val yRowOff = sy * yRowStride
                 val uvRowOff = (sy shr 1) * uvRowStride
                 for (dx in 0 until dstW) {
-                    val sx = (cropX + dx * cropW / dstW).coerceIn(cropX, maxSx)
+                    val fx = if (flipX) dstW - 1 - dx else dx
+                    val sx = (cropX + fx * cropW / dstW).coerceIn(cropX, maxSx)
                     val yOff = yRowOff + sx * yPixelStride
                     val uvOff = uvRowOff + (sx shr 1) * uvPixelStride
 

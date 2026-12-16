@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.stringResource
@@ -42,30 +43,31 @@ import kotlinx.coroutines.delay
 
 @Composable
 internal fun TurnCameraCalibrationDialog(
-    savedDvr: Boolean,
     telemetry: TelemetryState,
     actions: HomeActions,
     onDismiss: () -> Unit,
 ) {
-    var draftDvr by remember { mutableStateOf(savedDvr) }
     var parked by remember { mutableStateOf(isParkedForTurnCamera()) }
     val trial by CameraPreviewBridge.turnCameraTrial.collectAsStateWithLifecycle()
     val frame by CameraPreviewBridge.sideCamPreviewFlow.collectAsStateWithLifecycle()
     val config by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
-    var seenSides by remember(config) { mutableStateOf(emptySet<SideCamOverlay>()) }
     val map = config.cameraMap
     val left = map.slot(CameraViewAngle.LEFT)
     val right = map.slot(CameraViewAngle.RIGHT)
     var draftLeftCam by remember(left) { mutableStateOf(left.quadrant) }
     var draftLeftRot by remember(left) { mutableStateOf(left.rotationDeg) }
+    var draftLeftFlipX by remember(left) { mutableStateOf(left.flipX) }
+    var draftLeftFlipY by remember(left) { mutableStateOf(left.flipY) }
     var draftRightCam by remember(right) { mutableStateOf(right.quadrant) }
     var draftRightRot by remember(right) { mutableStateOf(right.rotationDeg) }
+    var draftRightFlipX by remember(right) { mutableStateOf(right.flipX) }
+    var draftRightFlipY by remember(right) { mutableStateOf(right.flipY) }
     var leftDropOpen by remember { mutableStateOf(false) }
     var rightDropOpen by remember { mutableStateOf(false) }
     val quad = config.feedMode == CameraFeedMode.QUAD_2X2
     val allowed = quad && parked && telemetry.gear == "P" &&
         !telemetry.turnLeft && !telemetry.turnRight && !telemetry.hazard && !CameraPreviewBridge.fullScreen360Open
-    val active = trial?.takeIf { allowed && it.dvrLayout == draftDvr }
+    val active = trial?.takeIf { allowed }
     val bitmap = frame?.takeIf { active != null && it.calibration === active && !it.bitmap.isRecycled }?.bitmap
 
     LaunchedEffect(Unit) {
@@ -76,17 +78,11 @@ internal fun TurnCameraCalibrationDialog(
     }
     LaunchedEffect(allowed) {
         if (!allowed) {
-            seenSides = emptySet()
             actions.onTurnCameraTrial(null)
         }
     }
-    LaunchedEffect(if (bitmap != null) active else null) {
-        if (bitmap != null && active != null) seenSides = seenSides + active.side
-    }
     DisposableEffect(Unit) { onDispose { actions.onTurnCameraTrial(null) } }
 
-    val currentLabel = stringResource(R.string.turn_cam_current)
-    val dvrLabel = stringResource(R.string.turn_cam_dvr)
     val leftLabel = stringResource(R.string.turn_cam_left)
     val rightLabel = stringResource(R.string.turn_cam_right)
     AlertDialog(
@@ -94,40 +90,32 @@ internal fun TurnCameraCalibrationDialog(
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text(stringResource(R.string.turn_cam_calibration)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.turn_cam_saved, if (savedDvr) dvrLabel else currentLabel))
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(if (!quad) R.string.turn_cam_quad_required else if (!allowed) R.string.turn_cam_park else R.string.turn_cam_check))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((dvr, label) in listOf(false to currentLabel, true to dvrLabel)) {
-                        FilterChip(selected = draftDvr == dvr, enabled = allowed, label = { Text(label) },
-                            onClick = {
-                                if (draftDvr != dvr) {
-                                    actions.onTurnCameraTrial(null)
-                                    draftDvr = dvr
-                                    seenSides = emptySet()
-                                }
-                            })
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(enabled = allowed, onClick = {
-                        actions.onTurnCameraTrial(TurnCameraTrial(SideCamOverlay.LEFT, draftDvr, map.withSlot(CameraViewAngle.LEFT, draftLeftCam, draftLeftRot)))
+                        val draftMap = map.withSlot(CameraViewAngle.LEFT, draftLeftCam, draftLeftRot, draftLeftFlipX, draftLeftFlipY)
+                        actions.onTurnCameraTrial(TurnCameraTrial(SideCamOverlay.LEFT, dvrLayout = false, cameraMap = draftMap))
                     }) { Text(leftLabel) }
                     TextButton(enabled = allowed, onClick = {
-                        actions.onTurnCameraTrial(TurnCameraTrial(SideCamOverlay.RIGHT, draftDvr, map.withSlot(CameraViewAngle.RIGHT, draftRightCam, draftRightRot)))
+                        val draftMap = map.withSlot(CameraViewAngle.RIGHT, draftRightCam, draftRightRot, draftRightFlipX, draftRightFlipY)
+                        actions.onTurnCameraTrial(TurnCameraTrial(SideCamOverlay.RIGHT, dvrLayout = false, cameraMap = draftMap))
                     }) { Text(rightLabel) }
                 }
                 if (bitmap != null) {
                     val image = remember(frame?.frameSeq, bitmap) { bitmap.asImageBitmap() }
-                    Image(image, if (active?.side == SideCamOverlay.LEFT) leftLabel else rightLabel,
-                        Modifier.fillMaxWidth().heightIn(max = 156.dp))
+                    Image(
+                        image,
+                        if (active?.side == SideCamOverlay.LEFT) leftLabel else rightLabel,
+                        Modifier.fillMaxWidth().heightIn(max = 156.dp),
+                    )
                 } else if (active != null) {
                     Text(stringResource(R.string.turn_cam_wait))
                 }
-                // ── Cam override section ─────────────────────────────────────
+                // ── Left turn-signal slot (writes directly to canonical CameraMap) ──
                 HorizontalDivider()
                 Text(stringResource(R.string.turn_cam_signal_left))
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box {
                         TextButton(onClick = { leftDropOpen = true }) { Text("Cam $draftLeftCam ▾") }
                         DropdownMenu(expanded = leftDropOpen, onDismissRequest = { leftDropOpen = false }) {
@@ -138,15 +126,31 @@ internal fun TurnCameraCalibrationDialog(
                             }
                         }
                     }
-                    TextButton(onClick = { draftLeftRot = ((draftLeftRot - 90 + 360) % 360) }) { Text("⟲") }
-                    TextButton(onClick = { draftLeftRot = (draftLeftRot + 90) % 360 }) { Text("⟳") }
+                    TextButton(onClick = { draftLeftRot = ((draftLeftRot - 90 + 360) % 360) }) { Text(stringResource(R.string.settings_cam_rot_ccw)) }
+                    TextButton(onClick = { draftLeftRot = (draftLeftRot + 90) % 360 }) { Text(stringResource(R.string.settings_cam_rot_cw)) }
                     Text("${draftLeftRot}°")
-                    TextButton(onClick = { actions.onSetCameraSlot(CameraViewAngle.LEFT, draftLeftCam, draftLeftRot) }) {
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = draftLeftFlipX,
+                        onClick = { draftLeftFlipX = !draftLeftFlipX },
+                        label = { Text(stringResource(R.string.settings_cam_flip_h)) },
+                    )
+                    FilterChip(
+                        selected = draftLeftFlipY,
+                        onClick = { draftLeftFlipY = !draftLeftFlipY },
+                        label = { Text(stringResource(R.string.settings_cam_flip_v)) },
+                    )
+                    TextButton(onClick = {
+                        actions.onSetCameraSlot(CameraViewAngle.LEFT, draftLeftCam, draftLeftRot, draftLeftFlipX, draftLeftFlipY)
+                    }) {
                         Text(stringResource(R.string.turn_cam_save))
                     }
                 }
+                // ── Right turn-signal slot (writes directly to canonical CameraMap) ──
+                HorizontalDivider()
                 Text(stringResource(R.string.turn_cam_signal_right))
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box {
                         TextButton(onClick = { rightDropOpen = true }) { Text("Cam $draftRightCam ▾") }
                         DropdownMenu(expanded = rightDropOpen, onDismissRequest = { rightDropOpen = false }) {
@@ -157,10 +161,24 @@ internal fun TurnCameraCalibrationDialog(
                             }
                         }
                     }
-                    TextButton(onClick = { draftRightRot = ((draftRightRot - 90 + 360) % 360) }) { Text("⟲") }
-                    TextButton(onClick = { draftRightRot = (draftRightRot + 90) % 360 }) { Text("⟳") }
+                    TextButton(onClick = { draftRightRot = ((draftRightRot - 90 + 360) % 360) }) { Text(stringResource(R.string.settings_cam_rot_ccw)) }
+                    TextButton(onClick = { draftRightRot = (draftRightRot + 90) % 360 }) { Text(stringResource(R.string.settings_cam_rot_cw)) }
                     Text("${draftRightRot}°")
-                    TextButton(onClick = { actions.onSetCameraSlot(CameraViewAngle.RIGHT, draftRightCam, draftRightRot) }) {
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = draftRightFlipX,
+                        onClick = { draftRightFlipX = !draftRightFlipX },
+                        label = { Text(stringResource(R.string.settings_cam_flip_h)) },
+                    )
+                    FilterChip(
+                        selected = draftRightFlipY,
+                        onClick = { draftRightFlipY = !draftRightFlipY },
+                        label = { Text(stringResource(R.string.settings_cam_flip_v)) },
+                    )
+                    TextButton(onClick = {
+                        actions.onSetCameraSlot(CameraViewAngle.RIGHT, draftRightCam, draftRightRot, draftRightFlipX, draftRightFlipY)
+                    }) {
                         Text(stringResource(R.string.turn_cam_save))
                     }
                 }
@@ -170,18 +188,17 @@ internal fun TurnCameraCalibrationDialog(
                     val defaultRight = CameraMap.DEFAULT.slot(CameraViewAngle.RIGHT)
                     draftLeftCam = defaultLeft.quadrant
                     draftLeftRot = defaultLeft.rotationDeg
+                    draftLeftFlipX = defaultLeft.flipX
+                    draftLeftFlipY = defaultLeft.flipY
                     draftRightCam = defaultRight.quadrant
                     draftRightRot = defaultRight.rotationDeg
+                    draftRightFlipX = defaultRight.flipX
+                    draftRightFlipY = defaultRight.flipY
                     actions.onResetTurnCameraSlots()
                 }) { Text(stringResource(R.string.turn_cam_reset_overrides)) }
             }
         },
-        confirmButton = {
-            TextButton(enabled = allowed && draftDvr != savedDvr && bitmap != null && seenSides.size == 2,
-                onClick = { actions.onConfirmTurnCameraLayout(draftDvr) }) {
-                Text(stringResource(R.string.turn_cam_save))
-            }
-        },
+        confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.turn_cam_close)) } },
     )
 }

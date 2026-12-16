@@ -447,28 +447,28 @@ internal fun LauncherSettingsDialog(
                                     )
                                 }
                             }
-                            // AR Cam: dropdown (Cam 0–3) + ⟲⟳ rotation — same layout as xi-nhan.
-                            // Maps to onSetQuadAngleQuadrant(FRONT) + onCycleQuadAngleRotation(FRONT).
+                            // AR Cam: dropdown (Cam 0–3) + -90°/+90° + Lật H/V — synced with CameraMap.
                             var arCamDropdownOpen by remember { mutableStateOf(false) }
                             val arCamIndex = frontSlot.quadrant
                             val arRotDeg = frontSlot.rotationDeg
                             Row(
                                 Modifier.fillMaxWidth().alpha(if (quadEnabled) 1f else 0.4f),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
                                     text = stringResource(R.string.adas_cam_angle_front),
-                                    color = palette.inkDim,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.width(60.dp),
+                                    color = palette.ink,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.width(52.dp),
                                 )
                                 Box {
                                     TextButton(
                                         onClick = { if (quadEnabled) arCamDropdownOpen = true },
-                                        modifier = Modifier.heightIn(min = 44.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp),
                                     ) {
-                                        Text("Cam $arCamIndex  ▾", color = palette.accent, fontSize = 13.sp)
+                                        Text("Cam $arCamIndex ▾", color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     }
                                     DropdownMenu(
                                         expanded = arCamDropdownOpen,
@@ -488,49 +488,76 @@ internal fun LauncherSettingsDialog(
                                         }
                                     }
                                 }
-                                Row {
-                                    TextButton(
-                                        onClick = { actions.onCycleQuadAngleRotationCCW(CameraViewAngle.FRONT) },
-                                        enabled = quadEnabled,
-                                        modifier = Modifier.heightIn(min = 44.dp),
-                                    ) { Text("⟲", color = palette.accent, fontSize = 16.sp) }
-                                    TextButton(
-                                        onClick = { actions.onCycleQuadAngleRotation(CameraViewAngle.FRONT) },
-                                        enabled = quadEnabled,
-                                        modifier = Modifier.heightIn(min = 44.dp),
-                                    ) { Text("⟳", color = palette.accent, fontSize = 16.sp) }
-                                    Text(
-                                        text = "${arRotDeg}°",
-                                        color = palette.inkDim,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.align(Alignment.CenterVertically).width(36.dp),
-                                    )
-                                }
+                                Spacer(Modifier.weight(1f))
+                                QuadOrientationButton(
+                                    label = stringResource(R.string.settings_cam_rot_ccw),
+                                    description = stringResource(R.string.cd_cam_quad_rotate, stringResource(R.string.adas_cam_angle_front), arRotDeg),
+                                    active = false,
+                                    enabled = quadEnabled,
+                                    onClick = { actions.onCycleQuadAngleRotationCCW(CameraViewAngle.FRONT) },
+                                    modifier = Modifier.width(52.dp),
+                                )
+                                QuadOrientationButton(
+                                    label = "${arRotDeg}°",
+                                    description = stringResource(R.string.cd_cam_quad_rotate, stringResource(R.string.adas_cam_angle_front), arRotDeg),
+                                    active = false,
+                                    enabled = quadEnabled,
+                                    onClick = { actions.onCycleQuadAngleRotation(CameraViewAngle.FRONT) },
+                                    modifier = Modifier.width(56.dp),
+                                )
+                                QuadOrientationButton(
+                                    label = "↔",
+                                    description = stringResource(R.string.cd_cam_quad_flip_h, stringResource(R.string.adas_cam_angle_front)),
+                                    active = frontSlot.flipX,
+                                    enabled = quadEnabled,
+                                    onClick = { actions.onToggleCameraFlipX(CameraViewAngle.FRONT) },
+                                    modifier = Modifier.width(48.dp),
+                                )
+                                QuadOrientationButton(
+                                    label = "↕",
+                                    description = stringResource(R.string.cd_cam_quad_flip_v, stringResource(R.string.adas_cam_angle_front)),
+                                    active = frontSlot.flipY,
+                                    enabled = quadEnabled,
+                                    onClick = { actions.onToggleCameraFlipY(CameraViewAngle.FRONT) },
+                                    modifier = Modifier.width(48.dp),
+                                )
                             }
 
                             QuadAngleMapRow(
                                 angleLabel = stringResource(R.string.adas_cam_angle_rear),
                                 selectedQuadrant = CameraQuadrant.fromIndex(quadConfig.cameraMap.quadrantOf(CameraViewAngle.REAR)),
                                 rotationDeg = quadConfig.cameraMap.rotationOf(CameraViewAngle.REAR),
+                                flipX = quadConfig.cameraMap.flipXOf(CameraViewAngle.REAR),
+                                flipY = quadConfig.cameraMap.flipYOf(CameraViewAngle.REAR),
                                 enabled = quadEnabled,
                                 onSelect = { q -> actions.onSetQuadAngleQuadrant(CameraViewAngle.REAR, q) },
                                 onCycleRotation = { actions.onCycleQuadAngleRotation(CameraViewAngle.REAR) },
+                                onToggleFlipX = { actions.onToggleCameraFlipX(CameraViewAngle.REAR) },
+                                onToggleFlipY = { actions.onToggleCameraFlipY(CameraViewAngle.REAR) },
                             )
                             QuadAngleMapRow(
                                 angleLabel = stringResource(R.string.adas_cam_angle_left),
                                 selectedQuadrant = CameraQuadrant.fromIndex(quadConfig.cameraMap.quadrantOf(CameraViewAngle.LEFT)),
                                 rotationDeg = quadConfig.cameraMap.rotationOf(CameraViewAngle.LEFT),
+                                flipX = quadConfig.cameraMap.flipXOf(CameraViewAngle.LEFT),
+                                flipY = quadConfig.cameraMap.flipYOf(CameraViewAngle.LEFT),
                                 enabled = quadEnabled,
                                 onSelect = { q -> actions.onSetQuadAngleQuadrant(CameraViewAngle.LEFT, q) },
                                 onCycleRotation = { actions.onCycleQuadAngleRotation(CameraViewAngle.LEFT) },
+                                onToggleFlipX = { actions.onToggleCameraFlipX(CameraViewAngle.LEFT) },
+                                onToggleFlipY = { actions.onToggleCameraFlipY(CameraViewAngle.LEFT) },
                             )
                             QuadAngleMapRow(
                                 angleLabel = stringResource(R.string.adas_cam_angle_right),
                                 selectedQuadrant = CameraQuadrant.fromIndex(quadConfig.cameraMap.quadrantOf(CameraViewAngle.RIGHT)),
                                 rotationDeg = quadConfig.cameraMap.rotationOf(CameraViewAngle.RIGHT),
+                                flipX = quadConfig.cameraMap.flipXOf(CameraViewAngle.RIGHT),
+                                flipY = quadConfig.cameraMap.flipYOf(CameraViewAngle.RIGHT),
                                 enabled = quadEnabled,
                                 onSelect = { q -> actions.onSetQuadAngleQuadrant(CameraViewAngle.RIGHT, q) },
                                 onCycleRotation = { actions.onCycleQuadAngleRotation(CameraViewAngle.RIGHT) },
+                                onToggleFlipX = { actions.onToggleCameraFlipX(CameraViewAngle.RIGHT) },
+                                onToggleFlipY = { actions.onToggleCameraFlipY(CameraViewAngle.RIGHT) },
                             )
                         }
 
@@ -854,7 +881,6 @@ internal fun LauncherSettingsDialog(
             if (telemetry.gear == "R") onDismiss()
         }
         TurnCameraCalibrationDialog(
-            savedDvr = state.turnCameraDvrLayout,
             telemetry = telemetry,
             actions = actions,
         ) {
@@ -993,19 +1019,22 @@ private fun QuadAngleMapRow(
     angleLabel: String,
     selectedQuadrant: CameraQuadrant,
     rotationDeg: Int,
+    flipX: Boolean,
+    flipY: Boolean,
     enabled: Boolean,
     onSelect: (CameraQuadrant) -> Unit,
     onCycleRotation: () -> Unit,
+    onToggleFlipX: () -> Unit,
+    onToggleFlipY: () -> Unit,
 ) {
     val palette = LocalLauncherPalette.current
-    val rotShape = RoundedCornerShape(12.dp)
     val rotDesc = stringResource(R.string.cd_cam_quad_rotate, angleLabel, rotationDeg)
     Row(
         Modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.45f),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Text(
             text = angleLabel,
@@ -1013,7 +1042,7 @@ private fun QuadAngleMapRow(
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
-            modifier = Modifier.width(52.dp),
+            modifier = Modifier.width(50.dp),
         )
         QuadChoiceButton(
             label = stringResource(R.string.settings_cam_quad_tl),
@@ -1047,26 +1076,62 @@ private fun QuadAngleMapRow(
             onClick = { onSelect(CameraQuadrant.BOTTOM_RIGHT) },
             modifier = Modifier.weight(1f),
         )
-        Box(
-            Modifier
-                .width(64.dp)
-                .height(48.dp)
-                .clip(rotShape)
-                .background(palette.panel, rotShape)
-                .border(1.dp, palette.accent.copy(alpha = 0.65f), rotShape)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onCycleRotation)
-                .semantics { contentDescription = rotDesc }
-                .padding(horizontal = 4.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "${rotationDeg}°",
-                color = palette.ink,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-            )
-        }
+        QuadOrientationButton(
+            label = "${rotationDeg}°",
+            description = rotDesc,
+            active = false,
+            enabled = enabled,
+            onClick = onCycleRotation,
+            modifier = Modifier.width(56.dp),
+        )
+        QuadOrientationButton(
+            label = "↔",
+            description = stringResource(R.string.cd_cam_quad_flip_h, angleLabel),
+            active = flipX,
+            enabled = enabled,
+            onClick = onToggleFlipX,
+            modifier = Modifier.width(48.dp),
+        )
+        QuadOrientationButton(
+            label = "↕",
+            description = stringResource(R.string.cd_cam_quad_flip_v, angleLabel),
+            active = flipY,
+            enabled = enabled,
+            onClick = onToggleFlipY,
+            modifier = Modifier.width(48.dp),
+        )
+    }
+}
+
+@Composable
+private fun QuadOrientationButton(
+    label: String,
+    description: String,
+    active: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalLauncherPalette.current
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier
+            .height(48.dp)
+            .clip(shape)
+            .background(if (active) palette.actionFill else palette.panel, shape)
+            .border(1.dp, if (active) palette.actionFill else palette.accent.copy(alpha = 0.65f), shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description }
+            .padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (active) palette.onAccent else palette.ink,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
     }
 }
 
@@ -1118,10 +1183,17 @@ private fun QuadTileCalibrationEditor(
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     for (angle in QuadTileCalibration.slots) {
                         val tile = state.quadTileCalibrations.getValue(angle)
+                        val slot = config.cameraMap.slot(angle)
                         val isExpanded = expanded == angle
                         val expansion = stringResource(
                             if (isExpanded) R.string.settings_cam_quad_expanded else R.string.settings_cam_quad_collapsed,
                         )
+                        val angleName = stringResource(cameraAngleLabel(angle))
+                        val orientSummary = buildString {
+                            append("Cam ${slot.quadrant} · ${slot.rotationDeg}°")
+                            if (slot.flipX) append(" · ↔")
+                            if (slot.flipY) append(" · ↕")
+                        }
                         HorizontalDivider()
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -1132,10 +1204,47 @@ private fun QuadTileCalibrationEditor(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(stringResource(cameraAngleLabel(angle)), fontWeight = FontWeight.SemiBold)
+                            Text("$angleName · $orientSummary", fontWeight = FontWeight.SemiBold)
                             Text(if (isExpanded) "▴" else "▾")
                         }
                         if (isExpanded) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                QuadOrientationButton(
+                                    label = stringResource(R.string.settings_cam_rot_ccw),
+                                    description = stringResource(R.string.cd_cam_quad_rotate, angleName, slot.rotationDeg),
+                                    active = false,
+                                    enabled = true,
+                                    onClick = { actions.onCycleQuadAngleRotationCCW(angle) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                QuadOrientationButton(
+                                    label = stringResource(R.string.settings_cam_rot_cw),
+                                    description = stringResource(R.string.cd_cam_quad_rotate, angleName, slot.rotationDeg),
+                                    active = false,
+                                    enabled = true,
+                                    onClick = { actions.onCycleQuadAngleRotation(angle) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                QuadOrientationButton(
+                                    label = stringResource(R.string.settings_cam_flip_h),
+                                    description = stringResource(R.string.cd_cam_quad_flip_h, angleName),
+                                    active = slot.flipX,
+                                    enabled = true,
+                                    onClick = { actions.onToggleCameraFlipX(angle) },
+                                    modifier = Modifier.weight(1.25f),
+                                )
+                                QuadOrientationButton(
+                                    label = stringResource(R.string.settings_cam_flip_v),
+                                    description = stringResource(R.string.cd_cam_quad_flip_v, angleName),
+                                    active = slot.flipY,
+                                    enabled = true,
+                                    onClick = { actions.onToggleCameraFlipY(angle) },
+                                    modifier = Modifier.weight(1.15f),
+                                )
+                            }
                             QuadCalibrationSlider(R.string.settings_cam_quad_scale, QuadTileField.SCALE, tile) { value ->
                                 actions.onUpdateQuadTileCalibration(angle) { it.copy(scale = value) }
                             }
@@ -1191,6 +1300,7 @@ private fun QuadTileInsetEditor(
     onClose: () -> Unit,
 ) {
     val palette = LocalLauncherPalette.current
+    val config by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
     var quadrant by remember { mutableStateOf(CameraQuadrant.TOP_LEFT) }
     val inset = insets[quadrant] ?: QuadTileInset.NONE
     Box(Modifier.fillMaxSize()) {
@@ -1200,7 +1310,7 @@ private fun QuadTileInsetEditor(
             properties = PopupProperties(focusable = true),
         ) {
             Surface(
-                modifier = Modifier.padding(12.dp).width(360.dp),
+                modifier = Modifier.padding(12.dp).width(380.dp),
                 shape = RoundedCornerShape(16.dp),
                 color = palette.background,
                 contentColor = palette.ink,
@@ -1211,8 +1321,16 @@ private fun QuadTileInsetEditor(
                     Text(stringResource(R.string.settings_cam_quad_insets_hint), color = palette.inkDim)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         CameraQuadrant.entries.forEach { slot ->
-                            val label = stringResource(R.string.settings_cam_quad_insets_slot, slot.index)
-                            QuadChoiceButton(label, label, slot == quadrant, true, { quadrant = slot }, Modifier.weight(1f))
+                            val assigned = stringResource(cameraAngleLabel(config.cameraMap.angleOf(slot.index)))
+                            val slotLabel = stringResource(R.string.settings_cam_quad_insets_slot, slot.index)
+                            QuadChoiceButton(
+                                label = "$slotLabel · $assigned",
+                                description = "$slotLabel $assigned",
+                                selected = slot == quadrant,
+                                enabled = true,
+                                onClick = { quadrant = slot },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                     QuadInsetEdge(R.string.settings_cam_quad_insets_left, inset.left) { onChange(quadrant, inset.copy(left = it)) }

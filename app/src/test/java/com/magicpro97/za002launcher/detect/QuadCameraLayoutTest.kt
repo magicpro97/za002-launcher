@@ -526,6 +526,17 @@ class QuadCameraLayoutTest {
                 screenOff = false,
             ),
         )
+        // When Full-Screen 360 is open (e.g. auto-360 on reverse gear R), mini-quad MUST keep extracting.
+        assertTrue(
+            shouldExtractCarCenteredQuadPreview(
+                feedMode = CameraFeedMode.QUAD_2X2,
+                viewAngle = CameraViewAngle.REAR,
+                arModeActive = false,
+                gear = "R",
+                screenOff = false,
+                fullScreen360Open = true,
+            ),
+        )
     }
 
     private data class QuadScenario(

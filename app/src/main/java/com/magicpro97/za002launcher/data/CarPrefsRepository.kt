@@ -40,8 +40,11 @@ import com.magicpro97.za002launcher.detect.QuadTileCalibration
 import com.magicpro97.za002launcher.detect.QuadTileField
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.CameraViewAngle
+import com.magicpro97.za002launcher.detect.encodeQuadFlips
 import com.magicpro97.za002launcher.detect.encodeQuadOrder
 import com.magicpro97.za002launcher.detect.encodeQuadRotations
+import com.magicpro97.za002launcher.detect.normalizeQuadRotation
+import com.magicpro97.za002launcher.detect.parseQuadFlipsOrNull
 import com.magicpro97.za002launcher.detect.parseQuadOrderOrNull
 import com.magicpro97.za002launcher.detect.parseQuadRotationsOrNull
 import com.magicpro97.za002launcher.encodeFullscreenQuickSlots
@@ -173,7 +176,16 @@ interface CarPrefsRepository {
     suspend fun setQuadTileInset(quadrant: CameraQuadrant, inset: QuadTileInset)
     suspend fun updateQuadTileCalibration(angle: CameraViewAngle, update: (QuadTileCalibration) -> QuadTileCalibration)
     suspend fun resetQuadTileCalibrations()
-    suspend fun setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int)
+    suspend fun setCameraSlot(
+        angle: CameraViewAngle,
+        quadrant: Int,
+        rotationDeg: Int,
+        flipX: Boolean? = null,
+        flipY: Boolean? = null,
+    )
+    suspend fun rotateCamera(angle: CameraViewAngle, deltaDeg: Int)
+    suspend fun toggleCameraFlipX(angle: CameraViewAngle)
+    suspend fun toggleCameraFlipY(angle: CameraViewAngle)
     suspend fun swapCameraSlots(a: CameraViewAngle, b: CameraViewAngle)
     suspend fun resetCameraMap(sidesOnly: Boolean = false)
     suspend fun setAdasCameraAngle(angle: CameraViewAngle)
@@ -207,6 +219,7 @@ private val KEY_ADAS_ENABLED_SHARED = booleanPreferencesKey("capture_enabled")
 private val KEY_ADAS_CAMERA_FEED_MODE_SHARED = stringPreferencesKey("adas_camera_feed_mode")
 private val KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED = stringPreferencesKey("adas_custom_quad_order")
 private val KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED = stringPreferencesKey("adas_custom_quad_rotations")
+private val KEY_ADAS_CUSTOM_QUAD_FLIPS_SHARED = stringPreferencesKey("adas_custom_quad_flips")
 private val KEY_ADAS_CAMERA_ANGLE_SHARED = stringPreferencesKey("adas_camera_angle")
 private val KEY_ADAS_SURROUND_ENABLED_SHARED = booleanPreferencesKey("adas_surround_enabled")
 
@@ -236,18 +249,40 @@ private val cameraStringPrefs = mapOf<Preferences.Key<String>, (String) -> Boole
     KEY_ADAS_CAMERA_ANGLE_SHARED to { value -> CameraViewAngle.entries.any { it.name == value } },
 )
 
-private val mapKeys = listOf(KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED, KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED)
+private val mapKeys = listOf(
+    KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED,
+    KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED,
+    KEY_ADAS_CUSTOM_QUAD_FLIPS_SHARED,
+)
 private val legacyFront = stringPreferencesKey("adas_front_quadrant")
 private val legacySides = listOf("left", "right").map { side ->
     intPreferencesKey("turn_signal_${side}_cam_index") to intPreferencesKey("turn_signal_${side}_rotation")
 }
 private val legacyCameraKeys = listOf(legacyFront) + legacySides.flatMap { listOf(it.first, it.second) }
 
+// One-time cleanup keys from pre-unification build (ae82fe9); never written or exported.
+private const val LEGACY_TILE_PREFIX = "quad_tile_"
+private const val LEGACY_ROT_SUFFIX = "_base_rot"
+private const val LEGACY_MIRROR_X_SUFFIX = "_flipx"
+private const val LEGACY_MIRROR_Y_SUFFIX = "_flipy"
+private val legacyTileRotKeys = QuadTileCalibration.slots.associateWith { angle ->
+    intPreferencesKey("$LEGACY_TILE_PREFIX${angle.name}$LEGACY_ROT_SUFFIX")
+}
+private val legacyTileMirrorXKeys = QuadTileCalibration.slots.associateWith { angle ->
+    booleanPreferencesKey("$LEGACY_TILE_PREFIX${angle.name}$LEGACY_MIRROR_X_SUFFIX")
+}
+private val legacyTileMirrorYKeys = QuadTileCalibration.slots.associateWith { angle ->
+    booleanPreferencesKey("$LEGACY_TILE_PREFIX${angle.name}$LEGACY_MIRROR_Y_SUFFIX")
+}
+private val legacyOrientationKeys: List<Preferences.Key<*>> =
+    legacyTileRotKeys.values.toList() + legacyTileMirrorXKeys.values.toList() + legacyTileMirrorYKeys.values.toList()
+
 internal fun Preferences.readCameraMap(): CameraMap = decodeCameraMap(asMap()::get)
 
 private fun decodeCameraMap(get: (Preferences.Key<*>) -> Any?): CameraMap = CameraMap.from(
     parseQuadOrderOrNull(get(KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED) as? String),
     parseQuadRotationsOrNull(get(KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED) as? String),
+    parseQuadFlipsOrNull(get(KEY_ADAS_CUSTOM_QUAD_FLIPS_SHARED) as? String),
 )
 
 private fun decodeLegacyCameraMap(get: (Preferences.Key<*>) -> Any?): CameraMap {
@@ -259,23 +294,74 @@ private fun decodeLegacyCameraMap(get: (Preferences.Key<*>) -> Any?): CameraMap 
     return decodeCameraMap(get).withLegacyOverrides(front, left, right)
 }
 
+private fun mergeLegacyOrientationKeys(base: CameraMap, get: (Preferences.Key<*>) -> Any?): CameraMap {
+    var result = base
+    for (angle in CameraMap.angles) {
+        val extraRot = (get(legacyTileRotKeys.getValue(angle)) as? Number)?.toInt() ?: 0
+        val extraFlipX = (get(legacyTileMirrorXKeys.getValue(angle)) as? Boolean) ?: false
+        val extraFlipY = (get(legacyTileMirrorYKeys.getValue(angle)) as? Boolean) ?: false
+        if (extraRot != 0 || extraFlipX || extraFlipY) {
+            val cur = result.slot(angle)
+            result = result.withSlot(
+                angle = angle,
+                quadrant = cur.quadrant,
+                rotationDeg = normalizeQuadRotation(cur.rotationDeg + extraRot),
+                flipX = cur.flipX || extraFlipX,
+                flipY = cur.flipY || extraFlipY,
+            )
+        }
+    }
+    return result
+}
+
 internal fun MutablePreferences.writeCameraMap(map: CameraMap) {
     if (map == CameraMap.DEFAULT) {
         mapKeys.forEach { remove(it) }
     } else {
         this[KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED] = encodeQuadOrder(map.order())
         this[KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED] = encodeQuadRotations(map.rotations())
+        val flips = map.flips()
+        if (flips.all { it == 0 }) {
+            remove(KEY_ADAS_CUSTOM_QUAD_FLIPS_SHARED)
+        } else {
+            this[KEY_ADAS_CUSTOM_QUAD_FLIPS_SHARED] = encodeQuadFlips(flips)
+        }
     }
 }
 
-internal suspend fun DataStore<Preferences>.setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int) {
-    edit { it.writeCameraMap(it.readCameraMap().withSlot(angle, quadrant, rotationDeg)) }
+internal suspend fun DataStore<Preferences>.setCameraSlot(
+    angle: CameraViewAngle,
+    quadrant: Int,
+    rotationDeg: Int,
+    flipX: Boolean? = null,
+    flipY: Boolean? = null,
+) {
+    edit { prefs ->
+        val map = prefs.readCameraMap()
+        val cur = map.slot(angle)
+        prefs.writeCameraMap(map.withSlot(angle, quadrant, rotationDeg, flipX ?: cur.flipX, flipY ?: cur.flipY))
+    }
+}
+
+internal suspend fun DataStore<Preferences>.rotateCamera(angle: CameraViewAngle, deltaDeg: Int) {
+    if (angle == CameraViewAngle.ALL_4) return
+    edit { it.writeCameraMap(it.readCameraMap().withRotationStep(angle, deltaDeg)) }
+}
+
+internal suspend fun DataStore<Preferences>.toggleCameraFlipX(angle: CameraViewAngle) {
+    if (angle == CameraViewAngle.ALL_4) return
+    edit { it.writeCameraMap(it.readCameraMap().withFlipXToggled(angle)) }
+}
+
+internal suspend fun DataStore<Preferences>.toggleCameraFlipY(angle: CameraViewAngle) {
+    if (angle == CameraViewAngle.ALL_4) return
+    edit { it.writeCameraMap(it.readCameraMap().withFlipYToggled(angle)) }
 }
 
 /**
- * Atomically swaps the camera slot (quadrant + rotation) **and** the tile calibration
+ * Atomically swaps the camera slot (quadrant + rotation + flips) **and** the tile framing
  * of [a] and [b] in a single DataStore [edit] so the state never goes half-committed.
- * The center tile (`ALL_4`) is never swapped by callers, but [a] == [b] is a no-op.
+ * The center tile (`ALL_4`) is never swapped by callers, and [a] == [b] is a no-op.
  */
 internal suspend fun DataStore<Preferences>.swapCameraSlots(a: CameraViewAngle, b: CameraViewAngle) {
     if (a == b) return
@@ -284,6 +370,7 @@ internal suspend fun DataStore<Preferences>.swapCameraSlots(a: CameraViewAngle, 
 
 /** Applies [swapCameraSlots] directly on a [MutablePreferences] — testable without DataStore file I/O. */
 internal fun MutablePreferences.applyCameraSlotSwap(a: CameraViewAngle, b: CameraViewAngle) {
+    if (a == b || a == CameraViewAngle.ALL_4 || b == CameraViewAngle.ALL_4) return
     writeCameraMap(readCameraMap().withSwap(a, b))
     val calibA = readQuadTileCalibration(a)
     val calibB = readQuadTileCalibration(b)
@@ -303,6 +390,23 @@ internal object CameraMapMigration : DataMigration<Preferences> {
     override suspend fun cleanUp() = Unit
 }
 
+/**
+ * One-time migration from ae82fe9: folds legacy per-tile 90° snap rotation and H/V mirror flags
+ * into the single canonical [CameraMap] and deletes all 12 legacy orientation keys.
+ */
+internal object CameraOrientationMigration : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        legacyOrientationKeys.any { it in currentData.asMap() }
+
+    override suspend fun migrate(currentData: Preferences): Preferences = currentData.toMutablePreferences().apply {
+        val merged = mergeLegacyOrientationKeys(currentData.readCameraMap(), currentData.asMap()::get)
+        writeCameraMap(merged)
+        legacyOrientationKeys.forEach { remove(it) }
+    }
+
+    override suspend fun cleanUp() = Unit
+}
+
 private val quadTileInsetKeys = CameraQuadrant.entries.associateWith {
     stringPreferencesKey("adas_quad_tile_inset_${it.index}")
 }
@@ -315,26 +419,13 @@ internal fun Preferences.readQuadTileInsets(): Map<CameraQuadrant, QuadTileInset
 private val quadTileCalibrationKeys = QuadTileCalibration.slots.associateWith { angle ->
     QuadTileField.entries.associateWith { field -> floatPreferencesKey("quad_tile_${angle.name}_${field.suffix}") }
 }
-private val quadTileBaseRotKeys = QuadTileCalibration.slots.associateWith { angle ->
-    intPreferencesKey("quad_tile_${angle.name}_base_rot")
-}
-private val quadTileFlipXKeys = QuadTileCalibration.slots.associateWith { angle ->
-    booleanPreferencesKey("quad_tile_${angle.name}_flipx")
-}
-private val quadTileFlipYKeys = QuadTileCalibration.slots.associateWith { angle ->
-    booleanPreferencesKey("quad_tile_${angle.name}_flipy")
-}
 
 internal fun Preferences.readQuadTileCalibration(angle: CameraViewAngle): QuadTileCalibration {
     val keys = quadTileCalibrationKeys.getValue(angle)
     fun read(field: QuadTileField): Float =
         this[keys.getValue(field)]?.let(field::clamp) ?: field.get(QuadTileCalibration.IDENTITY)
-    val baseRot = (this[quadTileBaseRotKeys.getValue(angle)] ?: 0).let { ((it % 360) + 360) % 360 }
     return QuadTileCalibration(
         read(QuadTileField.SCALE), read(QuadTileField.ROTATION), read(QuadTileField.X), read(QuadTileField.Y),
-        baseRotDeg = baseRot,
-        flipX = this[quadTileFlipXKeys.getValue(angle)] ?: false,
-        flipY = this[quadTileFlipYKeys.getValue(angle)] ?: false,
     )
 }
 
@@ -349,12 +440,11 @@ internal fun MutablePreferences.writeQuadTileCalibration(
         val value = field.clamp(field.get(tile))
         if (value == field.get(QuadTileCalibration.IDENTITY)) remove(key) else this[key] = value
     }
-    val brKey = quadTileBaseRotKeys.getValue(angle)
-    if (tile.baseRotDeg == 0) remove(brKey) else this[brKey] = tile.baseRotDeg
-    val fxKey = quadTileFlipXKeys.getValue(angle)
-    if (!tile.flipX) remove(fxKey) else this[fxKey] = true
-    val fyKey = quadTileFlipYKeys.getValue(angle)
-    if (!tile.flipY) remove(fyKey) else this[fyKey] = true
+}
+
+internal fun MutablePreferences.clearAllQuadTileCalibrations() {
+    for (keys in quadTileCalibrationKeys.values) for (key in keys.values) remove(key)
+    for (key in legacyOrientationKeys) remove(key)
 }
 
 private val cameraBooleanPrefs by lazy { listOf(KEY_ADAS_SURROUND_ENABLED_SHARED, KEY_TURN_CAMERA_DVR_LAYOUT) }
@@ -376,8 +466,6 @@ internal fun exportLauncherConfig(prefs: Preferences): JSONObject = JSONObject()
     for (keys in quadTileCalibrationKeys.values) for ((field, key) in keys) {
         put(key.name, prefs[key]?.let { field.clamp(it).toDouble() } ?: JSONObject.NULL)
     }
-    for (key in quadTileBaseRotKeys.values) put(key.name, prefs[key] ?: JSONObject.NULL)
-    for (key in quadTileFlipXKeys.values + quadTileFlipYKeys.values) put(key.name, prefs[key] ?: JSONObject.NULL)
     put(KEY_NIGHT_MODE.name, readNightMode(prefs).name)
 }
 
@@ -419,9 +507,14 @@ internal fun applyLauncherConfig(prefs: MutablePreferences, json: JSONObject): I
     }
     cameraStringPrefs.forEach { (key, valid) -> restore(key) { (it as? String)?.takeIf(valid) } }
     val suppliedMapKeys = (mapKeys + legacyCameraKeys).filter { json.has(it.name) }
-    if (suppliedMapKeys.isNotEmpty()) {
-        prefs.writeCameraMap(decodeLegacyCameraMap { key -> json.opt(key.name).takeUnless { it === JSONObject.NULL } })
-        restored += suppliedMapKeys.size
+    val suppliedLegacyOrientKeys = legacyOrientationKeys.filter { json.has(it.name) }
+    if (suppliedMapKeys.isNotEmpty() || suppliedLegacyOrientKeys.isNotEmpty()) {
+        val jsonGet: (Preferences.Key<*>) -> Any? = { key -> json.opt(key.name).takeUnless { it === JSONObject.NULL } }
+        val baseMap = if (suppliedMapKeys.isNotEmpty()) decodeLegacyCameraMap(jsonGet) else prefs.readCameraMap()
+        val mergedMap = if (suppliedLegacyOrientKeys.isNotEmpty()) mergeLegacyOrientationKeys(baseMap, jsonGet) else baseMap
+        prefs.writeCameraMap(mergedMap)
+        legacyOrientationKeys.forEach { prefs.remove(it) }
+        restored += suppliedMapKeys.size + suppliedLegacyOrientKeys.size
     }
     for (key in cameraBooleanPrefs) restore(key) { it as? Boolean }
     for (key in quadTileInsetKeys.values) restore(key) {
@@ -430,8 +523,6 @@ internal fun applyLauncherConfig(prefs: MutablePreferences, json: JSONObject): I
     for (keys in quadTileCalibrationKeys.values) for ((field, key) in keys) {
         restore(key) { (it as? Number)?.toFloat()?.let(field::clamp) }
     }
-    for (key in quadTileBaseRotKeys.values) restore(key) { (it as? Number)?.toInt()?.let { v -> ((v % 360) + 360) % 360 } }
-    for (key in quadTileFlipXKeys.values + quadTileFlipYKeys.values) restore(key) { it as? Boolean }
     return restored
 }
 
@@ -449,6 +540,7 @@ private val Context.launcherDataStore: DataStore<Preferences> by preferencesData
             SharedPreferencesMigration(context, "windows"),
             SharedPreferencesMigration(context, "detect"),
             CameraMapMigration,
+            CameraOrientationMigration,
         )
     },
 )
@@ -616,8 +708,22 @@ internal class DefaultCarPrefsRepository(
         }
     }
 
-    override suspend fun setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int) =
-        dataStore.setCameraSlot(angle, quadrant, rotationDeg)
+    override suspend fun setCameraSlot(
+        angle: CameraViewAngle,
+        quadrant: Int,
+        rotationDeg: Int,
+        flipX: Boolean?,
+        flipY: Boolean?,
+    ) = dataStore.setCameraSlot(angle, quadrant, rotationDeg, flipX, flipY)
+
+    override suspend fun rotateCamera(angle: CameraViewAngle, deltaDeg: Int) =
+        dataStore.rotateCamera(angle, deltaDeg)
+
+    override suspend fun toggleCameraFlipX(angle: CameraViewAngle) =
+        dataStore.toggleCameraFlipX(angle)
+
+    override suspend fun toggleCameraFlipY(angle: CameraViewAngle) =
+        dataStore.toggleCameraFlipY(angle)
 
     override suspend fun swapCameraSlots(a: CameraViewAngle, b: CameraViewAngle) =
         dataStore.swapCameraSlots(a, b)
@@ -630,9 +736,7 @@ internal class DefaultCarPrefsRepository(
     }
 
     override suspend fun resetQuadTileCalibrations() {
-        dataStore.edit { prefs ->
-            for (keys in quadTileCalibrationKeys.values) for (key in keys.values) prefs.remove(key)
-        }
+        dataStore.edit { prefs -> prefs.clearAllQuadTileCalibrations() }
     }
 
     override suspend fun resetCameraMap(sidesOnly: Boolean) {
@@ -640,7 +744,13 @@ internal class DefaultCarPrefsRepository(
             val defaults = CameraMap.DEFAULT
             val map = if (sidesOnly) {
                 listOf(CameraViewAngle.LEFT, CameraViewAngle.RIGHT).fold(prefs.readCameraMap()) { map, angle ->
-                    map.withSlot(angle, defaults.quadrantOf(angle), defaults.rotationOf(angle))
+                    map.withSlot(
+                        angle = angle,
+                        quadrant = defaults.quadrantOf(angle),
+                        rotationDeg = defaults.rotationOf(angle),
+                        flipX = defaults.flipXOf(angle),
+                        flipY = defaults.flipYOf(angle),
+                    )
                 }
             } else defaults
             prefs.writeCameraMap(map)

@@ -137,6 +137,8 @@ data class QuadViewportTransform(
     val m11: Float,
     val m12: Float,
     val rotationDeg: Int,
+    val flipX: Boolean = false,
+    val flipY: Boolean = false,
     private val preTranslateX: Float,
     private val preTranslateY: Float,
     private val preScaleX: Float,
@@ -146,13 +148,16 @@ data class QuadViewportTransform(
     private val postTranslateY: Float,
     val crop: CropTransform,
 ) {
-    /** Applies the exact 5-step GPU affine transform into a reusable Android [Matrix] with zero allocations. */
+    /** Applies the exact GPU affine transform (crop + rotate + flip + center-crop) with zero allocations. */
     fun applyTo(matrix: Matrix): Matrix {
         matrix.reset()
         matrix.postTranslate(preTranslateX, preTranslateY)
         matrix.postScale(preScaleX, preScaleY)
         if (rotationDeg != 0) {
             matrix.postRotate(rotationDeg.toFloat())
+        }
+        if (flipX || flipY) {
+            matrix.postScale(if (flipX) -1f else 1f, if (flipY) -1f else 1f)
         }
         matrix.postScale(fitScale, fitScale)
         matrix.postTranslate(postTranslateX, postTranslateY)
@@ -316,15 +321,15 @@ internal fun shouldExtractCarCenteredQuadPreview(
     fullScreen360Open: Boolean = false,
 ): Boolean {
     if (feedMode != CameraFeedMode.QUAD_2X2 || screenOff) return false
-    if (isReverseGear(gear)) return false
     if (fullScreen360Open) return true
+    if (isReverseGear(gear)) return false
     return viewAngle == CameraViewAngle.ALL_4 && arModeActive
 }
 
 /**
- * Maps a normalized bounding box `[left..right] × [top..bottom]` detected on a straightened image
- * (rotated clockwise by [rotationDeg]) back into the unrotated source quadrant's normalized
- * `[0..1] × [0..1]` space (used when drawing surround detections inside the unrotated `ALL_4` grid).
+ * Maps a normalized bounding box `[left..right] × [top..bottom]` detected on a canonical upright
+ * image (rotated CW by [rotationDeg], then flipped by [flipX]/[flipY]) back into the raw source
+ * quadrant's normalized `[0..1] × [0..1]` space.
  */
 internal fun unrotateNormalizedRect(
     left: Float,
@@ -332,11 +337,17 @@ internal fun unrotateNormalizedRect(
     right: Float,
     bottom: Float,
     rotationDeg: Int,
+    flipX: Boolean = false,
+    flipY: Boolean = false,
 ): NormalizedRoi {
-    val u0 = left.coerceIn(0f, 1f)
-    val v0 = top.coerceIn(0f, 1f)
-    val u1 = right.coerceIn(u0, 1f)
-    val v1 = bottom.coerceIn(v0, 1f)
+    val cl0 = left.coerceIn(0f, 1f)
+    val ct0 = top.coerceIn(0f, 1f)
+    val cl1 = right.coerceIn(cl0, 1f)
+    val ct1 = bottom.coerceIn(ct0, 1f)
+    val u0 = if (flipX) 1f - cl1 else cl0
+    val u1 = if (flipX) 1f - cl0 else cl1
+    val v0 = if (flipY) 1f - ct1 else ct0
+    val v1 = if (flipY) 1f - ct0 else ct1
     return when (normalizeQuadRotation(rotationDeg)) {
         90 -> NormalizedRoi(left = v0, top = 1f - u1, right = v1, bottom = 1f - u0)
         180 -> NormalizedRoi(left = 1f - u1, top = 1f - v1, right = 1f - u0, bottom = 1f - v0)
@@ -346,14 +357,15 @@ internal fun unrotateNormalizedRect(
 }
 
 /**
- * Composes a normalized box [subNormalized] (defined in the straightened image rotated clockwise
- * by [rotationDeg]) inside [parentRoi] of the full raw Camera2 buffer. Used to extract crisp
- * native-resolution `farRoi` tiles directly from high-res YUV quadrants without downscaling twice.
+ * Composes a normalized box [subNormalized] (defined in the canonical upright image with
+ * [rotationDeg], [flipX], [flipY]) inside [parentRoi] of the full raw Camera2 buffer.
  */
 internal fun subRoiInSource(
     parentRoi: NormalizedRoi,
     subNormalized: NormalizedRoi,
     rotationDeg: Int,
+    flipX: Boolean = false,
+    flipY: Boolean = false,
 ): NormalizedRoi {
     val unrot = unrotateNormalizedRect(
         left = subNormalized.left,
@@ -361,6 +373,8 @@ internal fun subRoiInSource(
         right = subNormalized.right,
         bottom = subNormalized.bottom,
         rotationDeg = rotationDeg,
+        flipX = flipX,
+        flipY = flipY,
     )
     return NormalizedRoi(
         left = (parentRoi.left + unrot.left * parentRoi.width).coerceIn(parentRoi.left, parentRoi.right),
@@ -496,8 +510,27 @@ internal fun quadrantCenterCropTransform(
     viewH: Float,
     bufW: Float,
     bufH: Float,
+    mapping: CameraMapping,
+): QuadViewportTransform = quadrantCenterCropTransform(
+    viewW = viewW,
+    viewH = viewH,
+    bufW = bufW,
+    bufH = bufH,
+    roi = mapping.roi,
+    rotationDeg = mapping.rotation,
+    flipX = mapping.flipX,
+    flipY = mapping.flipY,
+)
+
+internal fun quadrantCenterCropTransform(
+    viewW: Float,
+    viewH: Float,
+    bufW: Float,
+    bufH: Float,
     roi: NormalizedRoi,
     rotationDeg: Int = 0,
+    flipX: Boolean = false,
+    flipY: Boolean = false,
 ): QuadViewportTransform {
     val rot = normalizeQuadRotation(rotationDeg)
     if (viewW <= 0f || viewH <= 0f || bufW <= 0f || bufH <= 0f || roi.width <= 0f || roi.height <= 0f) {
@@ -509,6 +542,8 @@ internal fun quadrantCenterCropTransform(
             m11 = 1f,
             m12 = 0f,
             rotationDeg = 0,
+            flipX = false,
+            flipY = false,
             preTranslateX = 0f,
             preTranslateY = 0f,
             preScaleX = 1f,
@@ -535,6 +570,12 @@ internal fun quadrantCenterCropTransform(
 
     val ax = fitScale * preScaleX
     val ay = fitScale * preScaleY
+    val sxSign = if (flipX) -1f else 1f
+    val sySign = if (flipY) -1f else 1f
+    val axX = sxSign * ax
+    val ayX = sxSign * ay
+    val axY = sySign * ax
+    val ayY = sySign * ay
     val m00: Float
     val m01: Float
     val m02: Float
@@ -544,35 +585,35 @@ internal fun quadrantCenterCropTransform(
     when (rot) {
         90 -> {
             m00 = 0f
-            m01 = -ay
-            m02 = postTx + ay * cy
-            m10 = ax
+            m01 = -ayX
+            m02 = postTx + ayX * cy
+            m10 = axY
             m11 = 0f
-            m12 = postTy - ax * cx
+            m12 = postTy - axY * cx
         }
         180 -> {
-            m00 = -ax
+            m00 = -axX
             m01 = 0f
-            m02 = postTx + ax * cx
+            m02 = postTx + axX * cx
             m10 = 0f
-            m11 = -ay
-            m12 = postTy + ay * cy
+            m11 = -ayY
+            m12 = postTy + ayY * cy
         }
         270 -> {
             m00 = 0f
-            m01 = ay
-            m02 = postTx - ay * cy
-            m10 = -ax
+            m01 = ayX
+            m02 = postTx - ayX * cy
+            m10 = -axY
             m11 = 0f
-            m12 = postTy + ax * cx
+            m12 = postTy + axY * cx
         }
         else -> {
-            m00 = ax
+            m00 = axX
             m01 = 0f
-            m02 = postTx - ax * cx
+            m02 = postTx - axX * cx
             m10 = 0f
-            m11 = ay
-            m12 = postTy - ay * cy
+            m11 = ayY
+            m12 = postTy - ayY * cy
         }
     }
 
@@ -588,6 +629,8 @@ internal fun quadrantCenterCropTransform(
         m11 = m11,
         m12 = m12,
         rotationDeg = rot,
+        flipX = flipX,
+        flipY = flipY,
         preTranslateX = -cx,
         preTranslateY = -cy,
         preScaleX = preScaleX,

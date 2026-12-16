@@ -49,15 +49,19 @@ internal data class QuadCameraConfig(
 
     fun roiFor(side: SurroundSide): NormalizedRoi = cameraMap.normalizedRoi(feedMode, side.toCameraViewAngle())
     fun rotationFor(side: SurroundSide): Int = cameraMap.rotationFor(feedMode, side.toCameraViewAngle())
+    fun flipXFor(side: SurroundSide): Boolean = cameraMap.flipXFor(feedMode, side.toCameraViewAngle())
+    fun flipYFor(side: SurroundSide): Boolean = cameraMap.flipYFor(feedMode, side.toCameraViewAngle())
+    fun mappingFor(side: SurroundSide): CameraMapping = cameraMap.mappingFor(feedMode, side.toCameraViewAngle())
 
-    /** Source crop and CW rotation for one camera or the uncropped overview. */
-    fun previewMapping(angle: CameraViewAngle = viewAngle): CameraMapping = CameraMapping(
-        roi = cameraMap.normalizedRoi(feedMode, angle),
-        rotation = cameraMap.rotationFor(feedMode, angle),
-    )
+    /** Source crop, CW rotation, and post-rotation flips for one camera or the uncropped overview. */
+    fun previewMapping(angle: CameraViewAngle = viewAngle): CameraMapping =
+        cameraMap.mappingFor(feedMode, angle)
 
-    fun viewRoi(): NormalizedRoi = previewMapping().roi
-    fun viewRotationDeg(): Int = previewMapping().rotation
+    fun viewMapping(): CameraMapping = previewMapping(viewAngle)
+    fun viewRoi(): NormalizedRoi = viewMapping().roi
+    fun viewRotationDeg(): Int = viewMapping().rotation
+    fun viewFlipX(): Boolean = viewMapping().flipX
+    fun viewFlipY(): Boolean = viewMapping().flipY
 }
 
 internal fun QuadCameraConfig.quadPaneAngle(position: CameraQuadrant): CameraViewAngle =
@@ -67,7 +71,12 @@ internal fun QuadCameraConfig.full360Mapping(angle: CameraViewAngle): CameraMapp
     previewMapping(angle.toSurroundSide().toCameraViewAngle())
 
 @Immutable
-internal data class CameraMapping(val roi: NormalizedRoi, val rotation: Int) {
+internal data class CameraMapping(
+    val roi: NormalizedRoi,
+    val rotation: Int,
+    val flipX: Boolean = false,
+    val flipY: Boolean = false,
+) {
     fun uprightAspect(bufferWidth: Int, bufferHeight: Int): Float {
         val aspect = bufferWidth * roi.width / (bufferHeight * roi.height)
         return if (rotation == 90 || rotation == 270) 1f / aspect else aspect

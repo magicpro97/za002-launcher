@@ -351,6 +351,9 @@ class MainActivity : AppCompatActivity() {
             uiState = viewModel.uiState,
             onCalibrateTile = { angle, warp -> viewModel.updateQuadTileCalibration(angle) { warp } },
             onSwapTiles = viewModel::swapCameraSlots,
+            onRotateCamera = viewModel::rotateCamera,
+            onToggleFlipX = viewModel::toggleCameraFlipX,
+            onToggleFlipY = viewModel::toggleCameraFlipY,
             onDismissFull360 = ::closeFullScreen360,
             onOpenStock360 = ::launchStock360FromOverlay,
         ).also { host ->
@@ -504,6 +507,8 @@ class MainActivity : AppCompatActivity() {
                     onSetQuadAngleQuadrant = viewModel::setQuadAngleQuadrant,
                     onCycleQuadAngleRotation = viewModel::cycleQuadAngleRotation,
                     onCycleQuadAngleRotationCCW = viewModel::cycleQuadAngleRotationCCW,
+                    onToggleCameraFlipX = viewModel::toggleCameraFlipX,
+                    onToggleCameraFlipY = viewModel::toggleCameraFlipY,
                     onResetQuadCameraOrder = viewModel::resetQuadCameraOrder,
                     onSetAdasCameraAngle = viewModel::setAdasCameraAngle,
                     onToggleAdasSurround = viewModel::toggleAdasSurround,

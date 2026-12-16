@@ -53,7 +53,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,12 +72,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -91,6 +87,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.withClip
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.CAR_BOX_W
 import com.magicpro97.za002launcher.CarColor
@@ -107,13 +104,16 @@ import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.detect.AdasViewMode
 import com.magicpro97.za002launcher.detect.BLOB_FAR_SCALE
 import com.magicpro97.za002launcher.detect.CameraFeedMode
+import com.magicpro97.za002launcher.detect.CameraMapping
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraQuadrant
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.QuadTileCalibration
 import com.magicpro97.za002launcher.detect.calibratedQuadLayout
+import com.magicpro97.za002launcher.detect.computeQuadTileImageTransform
 import com.magicpro97.za002launcher.detect.quadPaintOrder
 import com.magicpro97.za002launcher.detect.toPixelRect
+import com.magicpro97.za002launcher.detect.unrotateNormalizedRect
 import com.magicpro97.za002launcher.detect.QuadCameraConfig
 import com.magicpro97.za002launcher.detect.toSurroundSide
 import com.magicpro97.za002launcher.detect.CameraViewAngle
@@ -856,8 +856,7 @@ private class TextureMatrixCache {
     var lastViewH = 0
     var lastBufW = 0
     var lastBufH = 0
-    var lastRoi: NormalizedRoi? = null
-    var lastRotationDeg = -1
+    var lastMapping: CameraMapping? = null
 
     fun applyIfChanged(
         tv: TextureView,
@@ -865,20 +864,18 @@ private class TextureMatrixCache {
         viewH: Int,
         bufW: Int,
         bufH: Int,
-        roi: NormalizedRoi,
-        rotationDeg: Int,
+        mapping: CameraMapping,
     ) {
         if (viewW <= 0 || viewH <= 0) return
         val safeBufW = bufW.coerceAtLeast(1)
         val safeBufH = bufH.coerceAtLeast(1)
-        val normRot = normalizeQuadRotation(rotationDeg)
+        val normMapping = mapping.copy(rotation = normalizeQuadRotation(mapping.rotation))
         if (
             viewW == lastViewW &&
             viewH == lastViewH &&
             safeBufW == lastBufW &&
             safeBufH == lastBufH &&
-            roi == lastRoi &&
-            normRot == lastRotationDeg
+            normMapping == lastMapping
         ) {
             return
         }
@@ -886,15 +883,13 @@ private class TextureMatrixCache {
         lastViewH = viewH
         lastBufW = safeBufW
         lastBufH = safeBufH
-        lastRoi = roi
-        lastRotationDeg = normRot
+        lastMapping = normMapping
         quadrantCenterCropTransform(
             viewW = viewW.toFloat(),
             viewH = viewH.toFloat(),
             bufW = safeBufW.toFloat(),
             bufH = safeBufH.toFloat(),
-            roi = roi,
-            rotationDeg = normRot,
+            mapping = normMapping,
         ).applyTo(matrix)
         tv.setTransform(matrix)
     }
@@ -906,8 +901,7 @@ private class ArCropCache {
     private var lastViewH = 0f
     private var lastBufW = 0f
     private var lastBufH = 0f
-    private var lastRoi: NormalizedRoi? = null
-    private var lastRotationDeg = -1
+    private var lastMapping: CameraMapping? = null
     private var scaleX = 1f
     private var scaleY = 1f
     private var offsetX = 0f
@@ -918,17 +912,15 @@ private class ArCropCache {
         viewH: Float,
         bufW: Float,
         bufH: Float,
-        roi: NormalizedRoi,
-        rotationDeg: Int = 0,
+        mapping: CameraMapping,
     ) {
-        val normRot = normalizeQuadRotation(rotationDeg)
+        val normMapping = mapping.copy(rotation = normalizeQuadRotation(mapping.rotation))
         if (
             viewW == lastViewW &&
             viewH == lastViewH &&
             bufW == lastBufW &&
             bufH == lastBufH &&
-            roi == lastRoi &&
-            normRot == lastRotationDeg
+            normMapping == lastMapping
         ) {
             return
         }
@@ -936,9 +928,8 @@ private class ArCropCache {
         lastViewH = viewH
         lastBufW = bufW
         lastBufH = bufH
-        lastRoi = roi
-        lastRotationDeg = normRot
-        val crop = quadrantCenterCropTransform(viewW, viewH, bufW, bufH, roi, normRot).crop
+        lastMapping = normMapping
+        val crop = quadrantCenterCropTransform(viewW, viewH, bufW, bufH, normMapping).crop
         scaleX = crop.scaleX
         scaleY = crop.scaleY
         offsetX = crop.offsetX
@@ -990,7 +981,7 @@ private fun AdasArViewport(
     val errorReason by DetectGate.cameraErrorReasonFlow.collectAsStateWithLifecycle()
     val cameraSize by CameraPreviewBridge.cameraSizeFlow.collectAsStateWithLifecycle()
     val quadConfig by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
-    val (viewRoi, viewRotationDeg) = quadConfig.previewMapping(cameraAngle)
+    val viewMapping = quadConfig.previewMapping(cameraAngle)
     val shape = RoundedCornerShape(16.dp)
     val matrixCache = remember { TextureMatrixCache() }
     var activeSurface by remember { mutableStateOf<Surface?>(null) }
@@ -1035,8 +1026,7 @@ private fun AdasArViewport(
                                     viewH = h,
                                     bufW = CameraPreviewBridge.cameraWidth,
                                     bufH = CameraPreviewBridge.cameraHeight,
-                                    roi = cfg.viewRoi(),
-                                    rotationDeg = cfg.viewRotationDeg(),
+                                    mapping = cfg.viewMapping(),
                                 )
                                 activeSurface?.let { old ->
                                     CameraPreviewBridge.detach(old)
@@ -1055,8 +1045,7 @@ private fun AdasArViewport(
                                     viewH = h,
                                     bufW = CameraPreviewBridge.cameraWidth,
                                     bufH = CameraPreviewBridge.cameraHeight,
-                                    roi = cfg.viewRoi(),
-                                    rotationDeg = cfg.viewRotationDeg(),
+                                    mapping = cfg.viewMapping(),
                                 )
                             }
 
@@ -1081,8 +1070,7 @@ private fun AdasArViewport(
                         viewH = tv.height,
                         bufW = cameraSize.first,
                         bufH = cameraSize.second,
-                        roi = viewRoi,
-                        rotationDeg = viewRotationDeg,
+                        mapping = viewMapping,
                     )
                 },
                 onRelease = { tv ->
@@ -1171,8 +1159,7 @@ private fun AdasArViewport(
                 config = quadConfig,
                 bufWidth = cameraSize.first,
                 bufHeight = cameraSize.second,
-                viewRoi = viewRoi,
-                viewRotationDeg = viewRotationDeg,
+                viewMapping = viewMapping,
                 shape = shape,
                 speedFlow = speedFlow,
                 speedLimit = speedLimit,
@@ -1300,7 +1287,7 @@ internal fun CarCenteredQuadViewport(
     }
     AdasAlertBeeper(alert = alert, enabled = audioAlertEnabled)
 
-    val cameraTile: @Composable (CameraViewAngle, Alignment) -> Unit = { angle, alignment ->
+    val cameraTile: @Composable (CameraViewAngle) -> Unit = { angle ->
         val quadrant = CameraQuadrant.fromIndex(config.cameraMap.quadrantOf(angle))
         val bitmap = when (angle) {
             CameraViewAngle.FRONT -> preview?.front
@@ -1310,13 +1297,14 @@ internal fun CarCenteredQuadViewport(
             CameraViewAngle.ALL_4 -> null
         }
         QuadCameraTile(
+            angle = angle,
             label = stringResource(cameraAngleLabel(angle)),
             bitmap = bitmap,
             frameSeq = preview?.frameSeq ?: 0L,
             summary = surround.summaryFor(angle.toSurroundSide()),
             onClick = onOpenCamera360?.let { open -> { open(angle) } },
             inset = insets[quadrant] ?: QuadTileInset.NONE,
-            alignment = alignment,
+            warp = calibrations[angle] ?: QuadTileCalibration.IDENTITY,
         )
     }
 
@@ -1324,8 +1312,8 @@ internal fun CarCenteredQuadViewport(
         Layout(
             modifier = Modifier.fillMaxSize().clipToBounds(),
             content = {
-                cameraTile(CameraViewAngle.FRONT, Alignment.BottomCenter)
-                cameraTile(CameraViewAngle.LEFT, AbsoluteAlignment.CenterRight)
+                cameraTile(CameraViewAngle.FRONT)
+                cameraTile(CameraViewAngle.LEFT)
                 CenterVf3CarTile(
                     carColor = carColor,
                     leftSignal = leftSig,
@@ -1333,8 +1321,8 @@ internal fun CarCenteredQuadViewport(
                     blinkAlpha = blinkAlpha,
                     onClick = onOpenCamera360?.let { open -> { open(CameraViewAngle.ALL_4) } },
                 )
-                cameraTile(CameraViewAngle.RIGHT, AbsoluteAlignment.CenterLeft)
-                cameraTile(CameraViewAngle.REAR, Alignment.TopCenter)
+                cameraTile(CameraViewAngle.RIGHT)
+                cameraTile(CameraViewAngle.REAR)
             },
         ) { measurables, constraints ->
             val width = constraints.maxWidth
@@ -1345,19 +1333,11 @@ internal fun CarCenteredQuadViewport(
                 child.measure(Constraints.fixed(rect.width, rect.height))
             }
             layout(width, height) {
-                // Paint REAR, LEFT, RIGHT, FRONT so the front wins camera overlap; keep the VF3 above them.
+                // Fixed non-overlapping tile bounds; zoom/pan/tilt apply strictly inside each tile's clipped image layer.
                 for (index in quadPaintOrder) {
                     val child = children[index]
                     val rect = rects[index]
-                    val warp = tiles[index].warp
-                    if (warp == QuadTileCalibration.IDENTITY) child.place(rect.left, rect.top)
-                    else child.placeWithLayer(rect.left, rect.top) {
-                        scaleX = warp.scale
-                        scaleY = warp.scale
-                        rotationZ = warp.rotDeg
-                        translationX = warp.dx * size.width
-                        translationY = warp.dy * size.height
-                    }
+                    child.place(rect.left, rect.top)
                 }
             }
         }
@@ -1375,13 +1355,14 @@ internal fun CarCenteredQuadViewport(
 
 @Composable
 private fun QuadCameraTile(
+    angle: CameraViewAngle,
     label: String,
     bitmap: Bitmap?,
     frameSeq: Long,
     summary: SideRiskSummary,
     onClick: (() -> Unit)?,
     inset: QuadTileInset,
-    alignment: Alignment,
+    warp: QuadTileCalibration,
 ) {
     val zoomDesc = stringResource(R.string.cd_cam_quad_zoom, label)
     val distM = summary.closestRoundedM
@@ -1393,31 +1374,41 @@ private fun QuadCameraTile(
     }
 
     Box(
-        Modifier.background(Color(0xFF0E1524)).then(
-            if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
-                .semantics { contentDescription = zoomDesc },
-        ),
+        Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .background(Color(0xFF0E1524))
+            .then(
+                if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
+                    .semantics { contentDescription = zoomDesc },
+            ),
     ) {
         if (bitmap != null && !bitmap.isRecycled) {
-            val painter = remember(bitmap, frameSeq, inset) {
-                val roi = inset.crop(NormalizedRoi.FULL)
-                val left = (roi.left * bitmap.width).roundToInt()
-                val top = (roi.top * bitmap.height).roundToInt()
-                val right = (roi.right * bitmap.width).roundToInt()
-                val bottom = (roi.bottom * bitmap.height).roundToInt()
-                BitmapPainter(
-                    bitmap.asImageBitmap(),
-                    srcOffset = IntOffset(left, top),
-                    srcSize = IntSize((right - left).coerceAtLeast(1), (bottom - top).coerceAtLeast(1)),
+            val bitmapPaint = remember { android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG) }
+            val srcRect = remember { android.graphics.Rect() }
+            val dstRect = remember { android.graphics.RectF() }
+            Canvas(Modifier.fillMaxSize().clipToBounds()) {
+                @Suppress("UNUSED_VARIABLE")
+                val seq = frameSeq
+                if (bitmap.isRecycled) return@Canvas
+                val tx = computeQuadTileImageTransform(
+                    bmpW = bitmap.width.toFloat(),
+                    bmpH = bitmap.height.toFloat(),
+                    cellW = size.width,
+                    cellH = size.height,
+                    angle = angle,
+                    inset = inset,
+                    warp = warp,
                 )
+                srcRect.set(tx.srcLeft, tx.srcTop, tx.srcLeft + tx.srcWidth, tx.srcTop + tx.srcHeight)
+                dstRect.set(tx.baseDstLeft, tx.baseDstTop, tx.baseDstRight, tx.baseDstBottom)
+                drawContext.canvas.nativeCanvas.withClip(0f, 0f, size.width, size.height) {
+                    translate(tx.translateX, tx.translateY)
+                    rotate(tx.rotDeg, tx.pivotX, tx.pivotY)
+                    scale(tx.warpScale, tx.warpScale, tx.pivotX, tx.pivotY)
+                    drawBitmap(bitmap, srcRect, dstRect, bitmapPaint)
+                }
             }
-            Image(
-                painter = painter,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alignment = alignment,
-                modifier = Modifier.fillMaxSize(),
-            )
         }
         Box(
             Modifier
@@ -1547,8 +1538,7 @@ private fun AdasArLiveOverlay(
     config: QuadCameraConfig,
     bufWidth: Int,
     bufHeight: Int,
-    viewRoi: NormalizedRoi,
-    viewRotationDeg: Int,
+    viewMapping: CameraMapping,
     shape: RoundedCornerShape,
     speedFlow: kotlinx.coroutines.flow.Flow<Int?>,
     speedLimit: Int?,
@@ -1609,8 +1599,7 @@ private fun AdasArLiveOverlay(
                 previewActive = previewActive,
                 bufWidth = bufWidth,
                 bufHeight = bufHeight,
-                viewRoi = viewRoi,
-                viewRotationDeg = viewRotationDeg,
+                viewMapping = viewMapping,
                 cropCache = cropCache,
                 densityScale = densityScale,
                 corridorPath = corridorPath,
@@ -1732,8 +1721,7 @@ private fun DrawScope.drawArOverlay(
     previewActive: Boolean,
     bufWidth: Int,
     bufHeight: Int,
-    viewRoi: NormalizedRoi,
-    viewRotationDeg: Int,
+    viewMapping: CameraMapping,
     cropCache: ArCropCache,
     densityScale: Float,
     corridorPath: Path,
@@ -1745,9 +1733,9 @@ private fun DrawScope.drawArOverlay(
     val srcH = f.frameHeight.toFloat()
     if (srcW <= 0f || srcH <= 0f) return
     if (previewActive && bufWidth > 0 && bufHeight > 0) {
-        cropCache.ensureUpdated(size.width, size.height, bufWidth.toFloat(), bufHeight.toFloat(), viewRoi, viewRotationDeg)
+        cropCache.ensureUpdated(size.width, size.height, bufWidth.toFloat(), bufHeight.toFloat(), viewMapping)
     } else {
-        cropCache.ensureUpdated(size.width, size.height, srcW, srcH, NormalizedRoi.FULL, rotationDeg = 0)
+        cropCache.ensureUpdated(size.width, size.height, srcW, srcH, CameraMapping(NormalizedRoi.FULL, 0))
     }
 
     val effectiveAngle = if (feedMode == CameraFeedMode.SINGLE_FULL) CameraViewAngle.FRONT else cameraAngle
@@ -1906,35 +1894,23 @@ private fun DrawScope.drawQuadAll4Tracks(
         val summary = frame.surround.summaryFor(side)
         val tracks = if (side == SurroundSide.FRONT) summary.topTracks.ifEmpty { frame.arTracks } else summary.topTracks
         if (tracks.isEmpty()) continue
-        val (qRoi, sideRot) = config.previewMapping(side.toCameraViewAngle())
+        val mapping = config.previewMapping(side.toCameraViewAngle())
+        val qRoi = mapping.roi
         for (t in tracks) {
             val w = t.warning
-            val u0 = (w.left / srcW).coerceIn(0f, 1f)
-            val v0 = (w.top / srcH).coerceIn(0f, 1f)
-            val u1 = (w.right / srcW).coerceIn(u0, 1f)
-            val v1 = (w.bottom / srcH).coerceIn(v0, 1f)
-            val su0: Float
-            val sv0: Float
-            val su1: Float
-            val sv1: Float
-            when (sideRot) {
-                90 -> {
-                    su0 = v0; sv0 = 1f - u1; su1 = v1; sv1 = 1f - u0
-                }
-                180 -> {
-                    su0 = 1f - u1; sv0 = 1f - v1; su1 = 1f - u0; sv1 = 1f - v0
-                }
-                270 -> {
-                    su0 = 1f - v1; sv0 = u0; su1 = 1f - v0; sv1 = u1
-                }
-                else -> {
-                    su0 = u0; sv0 = v0; su1 = u1; sv1 = v1
-                }
-            }
-            val l = cropCache.mapSubNormX(su0, qRoi)
-            val top = cropCache.mapSubNormY(sv0, qRoi)
-            val r = cropCache.mapSubNormX(su1, qRoi)
-            val b = cropCache.mapSubNormY(sv1, qRoi)
+            val unrot = unrotateNormalizedRect(
+                left = w.left / srcW,
+                top = w.top / srcH,
+                right = w.right / srcW,
+                bottom = w.bottom / srcH,
+                rotationDeg = mapping.rotation,
+                flipX = mapping.flipX,
+                flipY = mapping.flipY,
+            )
+            val l = cropCache.mapSubNormX(unrot.left, qRoi)
+            val top = cropCache.mapSubNormY(unrot.top, qRoi)
+            val r = cropCache.mapSubNormX(unrot.right, qRoi)
+            val b = cropCache.mapSubNormY(unrot.bottom, qRoi)
             val bw = (r - l).coerceAtLeast(10f * densityScale)
             val bh = (b - top).coerceAtLeast(10f * densityScale)
             val ink = Color(OverlayRenderer.colorFor(w.level))

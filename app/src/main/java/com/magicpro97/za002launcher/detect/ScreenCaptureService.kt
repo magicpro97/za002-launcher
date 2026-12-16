@@ -209,11 +209,7 @@ class ScreenCaptureService : Service() {
         private const val FAR_TILE_PX = 300
         private const val HIGH_RES_QUAD_MIN_W = 640
         private const val HIGH_RES_QUAD_MIN_H = 360
-        private const val SIDE_CAM_W = 360
-        private const val SIDE_CAM_H = 240
         private const val SIDE_CAM_INTERVAL_MS = 60L
-        private const val FULL_360_MAIN_W = 480
-        private const val FULL_360_MAIN_H = 270
         private const val FULL_360_MAIN_INTERVAL_MS = 60L
     }
 
@@ -249,10 +245,8 @@ class ScreenCaptureService : Service() {
     private var fallbackPreviewLuma = IntArray(0)
     private var lastAnalysisMap: CameraMap? = null
     private var lastAnalysisFeed: CameraFeedMode? = null
-    private var lastFallbackViewRoi: NormalizedRoi? = null
-    private var lastFallbackViewRotation: Int = -1
-    private var quadHorizArgb = IntArray(0)
-    private var quadSideArgb = IntArray(0)
+    private var lastFallbackViewMapping: CameraMapping? = null
+    private var quadTileArgb = IntArray(0)
     private var quadPreviewBuffers: Array<QuadPreviewSet>? = null
     private var quadPreviewToggle = 0
     private var quadPreviewSeq = 0L
@@ -775,6 +769,8 @@ class ScreenCaptureService : Service() {
                             sizes = activeYuvSizes,
                             feedMode = CameraPreviewBridge.quadConfig.feedMode,
                             hasPreviewSurface = liveSurfaceOk,
+                            displayW = resources.displayMetrics.widthPixels,
+                            displayH = resources.displayMetrics.heightPixels,
                         )
                         tryCameraSessionPlan(device, livePlan, attemptIdx = 0, sawDualFailure = false)
                     }
@@ -856,6 +852,8 @@ class ScreenCaptureService : Service() {
                 sizes = activeYuvSizes,
                 feedMode = CameraPreviewBridge.quadConfig.feedMode,
                 hasPreviewSurface = true,
+                displayW = resources.displayMetrics.widthPixels,
+                displayH = resources.displayMetrics.heightPixels,
             )
             val prioritized = listOf(
                 CameraSessionAttempt(currentSize.first, currentSize.second, dualSurface = true),
@@ -1191,10 +1189,9 @@ class ScreenCaptureService : Service() {
                 rightSignal = rightSig,
                 speedKmh = speedKmh,
             )
-            val sideRoi = quadConfig.roiFor(side)
-            val sideRot = quadConfig.rotationFor(side)
+            val sideMapping = quadConfig.mappingFor(side)
 
-            // 1-pass zero-allocation YUV ROI extraction + rotation for the single scheduled side this tick.
+            // 1-pass zero-allocation YUV ROI extraction + rotation + flips for the single scheduled side this tick.
             yuv420ToRgbAndLuma(
                 yBuf = planes[0].buffer,
                 uBuf = planes[1].buffer,
@@ -1209,27 +1206,21 @@ class ScreenCaptureService : Service() {
                 dstH = dstH,
                 outArgb = camArgb,
                 outLuma = gray,
-                roiLeft = sideRoi.left,
-                roiTop = sideRoi.top,
-                roiRight = sideRoi.right,
-                roiBottom = sideRoi.bottom,
-                rotationDeg = sideRot,
+                mapping = sideMapping,
             )
             bitmap.setPixels(camArgb, 0, dstW, 0, 0, dstW, dstH)
 
             // Fallback 1-surface mode (HAL refused dual-surface TextureView): render the active
-            // viewAngle ROI + rotation for preview display while scheduled 4-way AI keeps running.
+            // viewAngle ROI + rotation + flips for preview display while scheduled 4-way AI keeps running.
             var fallbackOverride: Bitmap? = null
             var bypassStaticSkip = signalChanged
             if (!DetectGate.previewActive) {
-                val viewRoi = quadConfig.viewRoi()
-                val viewRot = quadConfig.viewRotationDeg()
-                if (viewRoi != lastFallbackViewRoi || viewRot != lastFallbackViewRotation) {
-                    lastFallbackViewRoi = viewRoi
-                    lastFallbackViewRotation = viewRot
+                val viewMapping = quadConfig.viewMapping()
+                if (viewMapping != lastFallbackViewMapping) {
+                    lastFallbackViewMapping = viewMapping
                     bypassStaticSkip = true
                 }
-                if (viewRoi != sideRoi || viewRot != sideRot) {
+                if (viewMapping != sideMapping) {
                     if (fallbackPreviewArgb.size != pxCount) fallbackPreviewArgb = IntArray(pxCount)
                     if (fallbackPreviewLuma.size != pxCount) fallbackPreviewLuma = IntArray(pxCount)
                     val fbPair = fallbackPreviewBitmaps ?: arrayOf(
@@ -1252,11 +1243,7 @@ class ScreenCaptureService : Service() {
                         dstH = dstH,
                         outArgb = fallbackPreviewArgb,
                         outLuma = fallbackPreviewLuma,
-                        roiLeft = viewRoi.left,
-                        roiTop = viewRoi.top,
-                        roiRight = viewRoi.right,
-                        roiBottom = viewRoi.bottom,
-                        rotationDeg = viewRot,
+                        mapping = viewMapping,
                     )
                     fbBitmap.setPixels(fallbackPreviewArgb, 0, dstW, 0, 0, dstW, dstH)
                     fallbackOverride = fbBitmap
@@ -1267,13 +1254,13 @@ class ScreenCaptureService : Service() {
             val includeFar = shouldIncludeFarTile(side, frontFrames, pacer)
 
             // When the Camera2 front quadrant has >= 640×360 native pixels, extract the far tile
-            // straight from raw YUV (rotated upright) so distant highway vehicles stay above the
+            // straight from raw YUV (rotated & flipped upright) so distant highway vehicles stay above the
             // 21 px SSD300 readability floor instead of suffering a double downscale.
             var nativeFarBitmap: Bitmap? = null
             var nativeFarRoi: Roi? = null
             if (side == SurroundSide.FRONT && includeFar) {
-                val quadW = image.width * sideRoi.width
-                val quadH = image.height * sideRoi.height
+                val quadW = image.width * sideMapping.roi.width
+                val quadH = image.height * sideMapping.roi.height
                 if (quadW >= HIGH_RES_QUAD_MIN_W && quadH >= HIGH_RES_QUAD_MIN_H) {
                     val fRoi = farRoi(dstW, dstH, crop.widthPx)
                     val normFar = NormalizedRoi(
@@ -1282,7 +1269,13 @@ class ScreenCaptureService : Service() {
                         right = (fRoi.x + fRoi.w).toFloat() / dstW,
                         bottom = (fRoi.y + fRoi.h).toFloat() / dstH,
                     )
-                    val srcFarRoi = subRoiInSource(sideRoi, normFar, sideRot)
+                    val srcFarRoi = subRoiInSource(
+                        parentRoi = sideMapping.roi,
+                        subNormalized = normFar,
+                        rotationDeg = sideMapping.rotation,
+                        flipX = sideMapping.flipX,
+                        flipY = sideMapping.flipY,
+                    )
                     val farPxCount = FAR_TILE_PX * FAR_TILE_PX
                     if (farTileArgb.size != farPxCount) farTileArgb = IntArray(farPxCount)
                     val fBmp = farTileBitmap ?: createBitmap(FAR_TILE_PX, FAR_TILE_PX).also { farTileBitmap = it }
@@ -1304,7 +1297,9 @@ class ScreenCaptureService : Service() {
                         roiTop = srcFarRoi.top,
                         roiRight = srcFarRoi.right,
                         roiBottom = srcFarRoi.bottom,
-                        rotationDeg = sideRot,
+                        rotationDeg = sideMapping.rotation,
+                        flipX = sideMapping.flipX,
+                        flipY = sideMapping.flipY,
                     )
                     fBmp.setPixels(farTileArgb, 0, FAR_TILE_PX, 0, 0, FAR_TILE_PX, FAR_TILE_PX)
                     nativeFarBitmap = fBmp
@@ -1344,24 +1339,47 @@ class ScreenCaptureService : Service() {
         if (planes.size < 3) return
         lastQuadPreviewMs = now
 
-        val hCount = QUAD_PREVIEW_HORIZ_W * QUAD_PREVIEW_HORIZ_H
-        val sCount = QUAD_PREVIEW_SIDE_W * QUAD_PREVIEW_SIDE_H
-        if (quadHorizArgb.size != hCount) quadHorizArgb = IntArray(hCount)
-        if (quadSideArgb.size != sCount) quadSideArgb = IntArray(sCount)
-        val sets = quadPreviewBuffers ?: arrayOf(
-            QuadPreviewSet(
-                front = createBitmap(QUAD_PREVIEW_HORIZ_W, QUAD_PREVIEW_HORIZ_H),
-                rear = createBitmap(QUAD_PREVIEW_HORIZ_W, QUAD_PREVIEW_HORIZ_H),
-                left = createBitmap(QUAD_PREVIEW_SIDE_W, QUAD_PREVIEW_SIDE_H),
-                right = createBitmap(QUAD_PREVIEW_SIDE_W, QUAD_PREVIEW_SIDE_H),
-            ),
-            QuadPreviewSet(
-                front = createBitmap(QUAD_PREVIEW_HORIZ_W, QUAD_PREVIEW_HORIZ_H),
-                rear = createBitmap(QUAD_PREVIEW_HORIZ_W, QUAD_PREVIEW_HORIZ_H),
-                left = createBitmap(QUAD_PREVIEW_SIDE_W, QUAD_PREVIEW_SIDE_H),
-                right = createBitmap(QUAD_PREVIEW_SIDE_W, QUAD_PREVIEW_SIDE_H),
-            ),
-        ).also { quadPreviewBuffers = it }
+        val srcW = image.width
+        val srcH = image.height
+        val fMap = quadConfig.previewMapping(CameraViewAngle.FRONT)
+        val rMap = quadConfig.previewMapping(CameraViewAngle.REAR)
+        val lMap = quadConfig.previewMapping(CameraViewAngle.LEFT)
+        val riMap = quadConfig.previewMapping(CameraViewAngle.RIGHT)
+
+        val (fW, fH) = computePreviewBufferSize(srcW, srcH, fMap, QUAD_PREVIEW_MAX_DIM)
+        val (rW, rH) = computePreviewBufferSize(srcW, srcH, rMap, QUAD_PREVIEW_MAX_DIM)
+        val (lW, lH) = computePreviewBufferSize(srcW, srcH, lMap, QUAD_PREVIEW_MAX_DIM)
+        val (riW, riH) = computePreviewBufferSize(srcW, srcH, riMap, QUAD_PREVIEW_MAX_DIM)
+
+        val existing = quadPreviewBuffers
+        val sizeMatches = existing != null &&
+            existing[0].front.width == fW && existing[0].front.height == fH &&
+            existing[0].rear.width == rW && existing[0].rear.height == rH &&
+            existing[0].left.width == lW && existing[0].left.height == lH &&
+            existing[0].right.width == riW && existing[0].right.height == riH
+        val sets = if (sizeMatches) {
+            existing
+        } else {
+            val fresh = arrayOf(
+                QuadPreviewSet(
+                    front = createBitmap(fW, fH),
+                    rear = createBitmap(rW, rH),
+                    left = createBitmap(lW, lH),
+                    right = createBitmap(riW, riH),
+                ),
+                QuadPreviewSet(
+                    front = createBitmap(fW, fH),
+                    rear = createBitmap(rW, rH),
+                    left = createBitmap(lW, lH),
+                    right = createBitmap(riW, riH),
+                ),
+            )
+            quadPreviewBuffers = fresh
+            if (existing != null) {
+                handler.postDelayed({ existing.forEach { it.recycleAll() } }, 150L)
+            }
+            fresh
+        }
         quadPreviewToggle = quadPreviewToggle xor 1
         val dst = sets[quadPreviewToggle]
 
@@ -1372,29 +1390,28 @@ class ScreenCaptureService : Service() {
         val yPixelStride = planes[0].pixelStride
         val uvRowStride = planes[1].rowStride
         val uvPixelStride = planes[1].pixelStride
-        val srcW = image.width
-        val srcH = image.height
 
-        fun extractInto(side: SurroundSide, dstBitmap: Bitmap, argbBuf: IntArray, dstW: Int, dstH: Int) {
-            val (roi, rot) = quadConfig.previewMapping(side.toCameraViewAngle())
+        fun extractInto(mapping: CameraMapping, dstBitmap: Bitmap) {
+            val dstW = dstBitmap.width
+            val dstH = dstBitmap.height
+            val px = dstW * dstH
+            if (quadTileArgb.size < px) quadTileArgb = IntArray(px)
             yuv420ToRgbAndLuma(
                 yBuf = yBuf, uBuf = uBuf, vBuf = vBuf,
                 yRowStride = yRowStride, yPixelStride = yPixelStride,
                 uvRowStride = uvRowStride, uvPixelStride = uvPixelStride,
                 srcW = srcW, srcH = srcH,
                 dstW = dstW, dstH = dstH,
-                outArgb = argbBuf, outLuma = null,
-                roiLeft = roi.left, roiTop = roi.top,
-                roiRight = roi.right, roiBottom = roi.bottom,
-                rotationDeg = rot,
+                outArgb = quadTileArgb, outLuma = null,
+                mapping = mapping,
             )
-            dstBitmap.setPixels(argbBuf, 0, dstW, 0, 0, dstW, dstH)
+            dstBitmap.setPixels(quadTileArgb, 0, dstW, 0, 0, dstW, dstH)
         }
 
-        extractInto(SurroundSide.FRONT, dst.front, quadHorizArgb, QUAD_PREVIEW_HORIZ_W, QUAD_PREVIEW_HORIZ_H)
-        extractInto(SurroundSide.REAR, dst.rear, quadHorizArgb, QUAD_PREVIEW_HORIZ_W, QUAD_PREVIEW_HORIZ_H)
-        extractInto(SurroundSide.LEFT, dst.left, quadSideArgb, QUAD_PREVIEW_SIDE_W, QUAD_PREVIEW_SIDE_H)
-        extractInto(SurroundSide.RIGHT, dst.right, quadSideArgb, QUAD_PREVIEW_SIDE_W, QUAD_PREVIEW_SIDE_H)
+        extractInto(fMap, dst.front)
+        extractInto(rMap, dst.rear)
+        extractInto(lMap, dst.left)
+        extractInto(riMap, dst.right)
 
         CameraPreviewBridge.publishSurroundPreview(
             QuadSurroundPreview(
@@ -1437,24 +1454,33 @@ class ScreenCaptureService : Service() {
         val planes = image.planes
         if (planes.size < 3) return
         lastSideCamMs = now
-        val count = SIDE_CAM_W * SIDE_CAM_H
-        if (sideCamArgb.size != count) sideCamArgb = IntArray(count)
-        val pair = sideCamBitmaps ?: arrayOf(
-            createBitmap(SIDE_CAM_W, SIDE_CAM_H),
-            createBitmap(SIDE_CAM_W, SIDE_CAM_H),
-        ).also { sideCamBitmaps = it }
-        sideCamToggle = sideCamToggle xor 1
-        val dst = pair[sideCamToggle]
         val dvr = trial?.dvrLayout ?: CameraPreviewBridge.turnCameraDvrLayout
         val sourceMap = trial?.cameraMap ?: quadConfig.cameraMap
         val crop = turnCameraCrop(quadConfig, side, trial)
+        val (dstW, dstH) = computePreviewBufferSize(image.width, image.height, crop, SIDE_CAM_MAX_DIM)
+        val count = dstW * dstH
+        if (sideCamArgb.size < count) sideCamArgb = IntArray(count)
+        val existing = sideCamBitmaps
+        val pair = if (existing != null && existing[0].width == dstW && existing[0].height == dstH) {
+            existing
+        } else {
+            val fresh = arrayOf(createBitmap(dstW, dstH), createBitmap(dstW, dstH))
+            sideCamBitmaps = fresh
+            if (existing != null) {
+                handler.postDelayed({ existing.forEach { try { it.recycle() } catch (_: Throwable) {} } }, 150L)
+            }
+            fresh
+        }
+        sideCamToggle = sideCamToggle xor 1
+        val dst = pair[sideCamToggle]
         val previous = CameraPreviewBridge.sideCamPreviewFlow.value
         if (lastSideCamConfig != quadConfig || lastTurnCameraCrop != crop || previous?.side != side ||
             previous.calibration !== trial || previous.dvrLayout != dvr
         ) {
             log(
-                "cam turn crop source=Camera2-YUV size=${image.width}x${image.height} " +
-                    "side=$side mode=${quadConfig.feedMode} roi=${crop.roi} rotation=${crop.rotation} dvr=$dvr trial=${trial != null} " +
+                "cam turn crop source=Camera2-YUV size=${image.width}x${image.height} dst=${dstW}x${dstH} " +
+                    "side=$side mode=${quadConfig.feedMode} roi=${crop.roi} rotation=${crop.rotation} " +
+                    "flipX=${crop.flipX} flipY=${crop.flipY} dvr=$dvr trial=${trial != null} " +
                     "slot=${sourceMap.slot(side.toCameraViewAngle())} map=${sourceMap.order()}",
             )
             lastSideCamConfig = quadConfig
@@ -1463,9 +1489,9 @@ class ScreenCaptureService : Service() {
         renderTurnCameraYuv(
             crop, planes[0].buffer, planes[1].buffer, planes[2].buffer,
             planes[0].rowStride, planes[0].pixelStride, planes[1].rowStride, planes[1].pixelStride,
-            image.width, image.height, SIDE_CAM_W, SIDE_CAM_H, sideCamArgb,
+            image.width, image.height, dstW, dstH, sideCamArgb,
         )
-        dst.setPixels(sideCamArgb, 0, SIDE_CAM_W, 0, 0, SIDE_CAM_W, SIDE_CAM_H)
+        dst.setPixels(sideCamArgb, 0, dstW, 0, 0, dstW, dstH)
         if (trial != null && (CameraPreviewBridge.turnCameraTrial.value !== trial || !isParkedForTurnCamera())) return
         CameraPreviewBridge.publishSideCamPreview(
             SideCamPreviewFrame(side = side, bitmap = dst, frameSeq = ++sideCamSeq, calibration = trial, dvrLayout = dvr),
@@ -1498,15 +1524,23 @@ class ScreenCaptureService : Service() {
         if (planes.size < 3) return
         lastFull360Ms = now
         val side = angle.toSurroundSide()
-        val count = FULL_360_MAIN_W * FULL_360_MAIN_H
-        if (full360Argb.size != count) full360Argb = IntArray(count)
-        val pair = full360Bitmaps ?: arrayOf(
-            createBitmap(FULL_360_MAIN_W, FULL_360_MAIN_H),
-            createBitmap(FULL_360_MAIN_W, FULL_360_MAIN_H),
-        ).also { full360Bitmaps = it }
+        val mapping = quadConfig.full360Mapping(angle)
+        val (dstW, dstH) = computePreviewBufferSize(image.width, image.height, mapping, FULL_360_MAIN_MAX_DIM)
+        val count = dstW * dstH
+        if (full360Argb.size < count) full360Argb = IntArray(count)
+        val existing = full360Bitmaps
+        val pair = if (existing != null && existing[0].width == dstW && existing[0].height == dstH) {
+            existing
+        } else {
+            val fresh = arrayOf(createBitmap(dstW, dstH), createBitmap(dstW, dstH))
+            full360Bitmaps = fresh
+            if (existing != null) {
+                handler.postDelayed({ existing.forEach { try { it.recycle() } catch (_: Throwable) {} } }, 150L)
+            }
+            fresh
+        }
         full360Toggle = full360Toggle xor 1
         val dst = pair[full360Toggle]
-        val (roi, rot) = quadConfig.full360Mapping(angle)
         yuv420ToRgbAndLuma(
             yBuf = planes[0].buffer,
             uBuf = planes[1].buffer,
@@ -1517,17 +1551,13 @@ class ScreenCaptureService : Service() {
             uvPixelStride = planes[1].pixelStride,
             srcW = image.width,
             srcH = image.height,
-            dstW = FULL_360_MAIN_W,
-            dstH = FULL_360_MAIN_H,
+            dstW = dstW,
+            dstH = dstH,
             outArgb = full360Argb,
             outLuma = null,
-            roiLeft = roi.left,
-            roiTop = roi.top,
-            roiRight = roi.right,
-            roiBottom = roi.bottom,
-            rotationDeg = rot,
+            mapping = mapping,
         )
-        dst.setPixels(full360Argb, 0, FULL_360_MAIN_W, 0, 0, FULL_360_MAIN_W, FULL_360_MAIN_H)
+        dst.setPixels(full360Argb, 0, dstW, 0, 0, dstW, dstH)
         CameraPreviewBridge.publishFullScreen360Preview(
             SideCamPreviewFrame(side = side, bitmap = dst, frameSeq = ++full360Seq),
         )
@@ -1562,9 +1592,7 @@ class ScreenCaptureService : Service() {
         ).also { fallbackPreviewBitmaps = it }
         fallbackPreviewToggle = fallbackPreviewToggle xor 1
         val fbBitmap = fbPair[fallbackPreviewToggle]
-        val quadConfig = CameraPreviewBridge.quadConfig
-        val viewRoi = quadConfig.viewRoi()
-        val viewRot = quadConfig.viewRotationDeg()
+        val viewMapping = CameraPreviewBridge.quadConfig.viewMapping()
         yuv420ToRgbAndLuma(
             yBuf = planes[0].buffer,
             uBuf = planes[1].buffer,
@@ -1579,11 +1607,7 @@ class ScreenCaptureService : Service() {
             dstH = dstH,
             outArgb = fallbackPreviewArgb,
             outLuma = fallbackPreviewLuma,
-            roiLeft = viewRoi.left,
-            roiTop = viewRoi.top,
-            roiRight = viewRoi.right,
-            roiBottom = viewRoi.bottom,
-            rotationDeg = viewRot,
+            mapping = viewMapping,
         )
         fbBitmap.setPixels(fallbackPreviewArgb, 0, dstW, 0, 0, dstW, dstH)
         DetectionBus.latest = Frame(
