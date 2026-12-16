@@ -1091,10 +1091,11 @@ class ScreenCaptureService : Service() {
             // Car-centered 4 Cam (`ALL_4`) preview extraction: runs at ~10 fps for the launcher's
             // `4 Cam` view AND the left column of Full-Screen 360 (even in gear P or R).
             val full360Open = CameraPreviewBridge.fullScreen360Open
+            val calibrating = CameraPreviewBridge.quadCalibrationPreviewOpen
             val wantCarCentered = shouldExtractCarCenteredQuadPreview(
                 feedMode = quadConfig.feedMode,
-                viewAngle = quadConfig.viewAngle,
-                arModeActive = CameraPreviewBridge.arModeActive,
+                viewAngle = if (calibrating) CameraViewAngle.ALL_4 else quadConfig.viewAngle,
+                arModeActive = calibrating || CameraPreviewBridge.arModeActive,
                 gear = gear,
                 screenOff = screenOff,
                 fullScreen360Open = full360Open,

@@ -36,6 +36,8 @@ import com.magicpro97.za002launcher.detect.AdasViewMode
 import com.magicpro97.za002launcher.detect.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraMap
 import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.detect.QuadTileCalibration
+import com.magicpro97.za002launcher.detect.QuadTileField
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.encodeQuadOrder
@@ -90,6 +92,7 @@ data class CarPreferences(
     val adasCameraFeedMode: CameraFeedMode = CameraFeedMode.QUAD_2X2,
     val cameraMap: CameraMap = CameraMap.DEFAULT,
     val quadTileInsets: Map<CameraQuadrant, QuadTileInset> = emptyMap(),
+    val quadTileCalibrations: Map<CameraViewAngle, QuadTileCalibration> = QuadTileCalibration.defaults,
     val adasCameraAngle: CameraViewAngle = CameraViewAngle.FRONT,
     val adasSurroundEnabled: Boolean = true,
     val turnSignalCamEnabled: Boolean = true,
@@ -166,6 +169,8 @@ interface CarPrefsRepository {
     suspend fun setAdasAudioAlert(enabled: Boolean)
     suspend fun setAdasCameraFeedMode(mode: CameraFeedMode)
     suspend fun setQuadTileInset(quadrant: CameraQuadrant, inset: QuadTileInset)
+    suspend fun updateQuadTileCalibration(angle: CameraViewAngle, update: (QuadTileCalibration) -> QuadTileCalibration)
+    suspend fun resetQuadTileCalibrations()
     suspend fun setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int)
     suspend fun resetCameraMap(sidesOnly: Boolean = false)
     suspend fun setAdasCameraAngle(angle: CameraViewAngle)
@@ -283,6 +288,30 @@ internal fun Preferences.readQuadTileInsets(): Map<CameraQuadrant, QuadTileInset
         this[key]?.let(QuadTileInset::decode)?.let { quadrant to it }
     }.toMap()
 
+private val quadTileCalibrationKeys = QuadTileCalibration.slots.associateWith { angle ->
+    QuadTileField.entries.associateWith { field -> floatPreferencesKey("quad_tile_${angle.name}_${field.suffix}") }
+}
+
+private fun Preferences.readQuadTileCalibration(angle: CameraViewAngle): QuadTileCalibration {
+    val keys = quadTileCalibrationKeys.getValue(angle)
+    fun read(field: QuadTileField): Float =
+        this[keys.getValue(field)]?.let(field::clamp) ?: field.get(QuadTileCalibration.IDENTITY)
+    return QuadTileCalibration(read(QuadTileField.SCALE), read(QuadTileField.ROTATION), read(QuadTileField.X), read(QuadTileField.Y))
+}
+
+internal fun Preferences.readQuadTileCalibrations(): Map<CameraViewAngle, QuadTileCalibration> =
+    QuadTileCalibration.slots.associateWith(::readQuadTileCalibration)
+
+internal fun MutablePreferences.writeQuadTileCalibration(
+    angle: CameraViewAngle,
+    tile: QuadTileCalibration,
+) {
+    for ((field, key) in quadTileCalibrationKeys.getValue(angle)) {
+        val value = field.clamp(field.get(tile))
+        if (value == field.get(QuadTileCalibration.IDENTITY)) remove(key) else this[key] = value
+    }
+}
+
 private val cameraBooleanPrefs by lazy { listOf(KEY_ADAS_SURROUND_ENABLED_SHARED, KEY_TURN_CAMERA_DVR_LAYOUT) }
 private const val MAX_CALIBRATION_CHARS = 4096
 
@@ -298,6 +327,9 @@ internal fun readNightMode(prefs: Preferences): NightMode =
 internal fun exportLauncherConfig(prefs: Preferences): JSONObject = JSONObject().apply {
     for (key in cameraStringPrefs.keys + mapKeys + cameraBooleanPrefs + quadTileInsetKeys.values) {
         put(key.name, prefs[key] ?: JSONObject.NULL)
+    }
+    for (keys in quadTileCalibrationKeys.values) for ((field, key) in keys) {
+        put(key.name, prefs[key]?.let { field.clamp(it).toDouble() } ?: JSONObject.NULL)
     }
     put(KEY_NIGHT_MODE.name, readNightMode(prefs).name)
 }
@@ -347,6 +379,9 @@ internal fun applyLauncherConfig(prefs: MutablePreferences, json: JSONObject): I
     for (key in cameraBooleanPrefs) restore(key) { it as? Boolean }
     for (key in quadTileInsetKeys.values) restore(key) {
         (it as? String)?.takeIf { value -> QuadTileInset.decode(value) != null }
+    }
+    for (keys in quadTileCalibrationKeys.values) for ((field, key) in keys) {
+        restore(key) { (it as? Number)?.toFloat()?.let(field::clamp) }
     }
     return restored
 }
@@ -454,6 +489,7 @@ internal class DefaultCarPrefsRepository(
                 adasCameraFeedMode = parseCameraFeedMode(p[KEY_ADAS_CAMERA_FEED_MODE_SHARED]),
                 cameraMap = p.readCameraMap(),
                 quadTileInsets = p.readQuadTileInsets(),
+                quadTileCalibrations = p.readQuadTileCalibrations(),
                 adasCameraAngle = parseCameraViewAngle(p[KEY_ADAS_CAMERA_ANGLE_SHARED]),
                 adasSurroundEnabled = p[KEY_ADAS_SURROUND_ENABLED_SHARED] ?: true,
                 turnSignalCamEnabled = p[KEY_TURN_SIGNAL_CAM_ENABLED] ?: true,
@@ -531,6 +567,19 @@ internal class DefaultCarPrefsRepository(
 
     override suspend fun setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int) =
         dataStore.setCameraSlot(angle, quadrant, rotationDeg)
+
+    override suspend fun updateQuadTileCalibration(
+        angle: CameraViewAngle,
+        update: (QuadTileCalibration) -> QuadTileCalibration,
+    ) {
+        dataStore.edit { prefs -> prefs.writeQuadTileCalibration(angle, update(prefs.readQuadTileCalibration(angle))) }
+    }
+
+    override suspend fun resetQuadTileCalibrations() {
+        dataStore.edit { prefs ->
+            for (keys in quadTileCalibrationKeys.values) for (key in keys.values) prefs.remove(key)
+        }
+    }
 
     override suspend fun resetCameraMap(sidesOnly: Boolean) {
         dataStore.edit { prefs ->

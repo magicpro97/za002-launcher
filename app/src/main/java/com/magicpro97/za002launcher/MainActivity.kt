@@ -491,6 +491,8 @@ class MainActivity : AppCompatActivity() {
                     onTurnCameraTrial = ::setTurnCameraTrial,
                     onConfirmTurnCameraLayout = ::confirmTurnCameraLayout,
                     onSetQuadTileInset = viewModel::setQuadTileInset,
+                    onUpdateQuadTileCalibration = viewModel::updateQuadTileCalibration,
+                    onResetQuadTileCalibrations = viewModel::resetQuadTileCalibrations,
                     onSetCameraSlot = viewModel::setCameraSlot,
                     onResetTurnCameraSlots = viewModel::resetTurnCameraSlots,
                     onToggleReplaceStock360 = viewModel::toggleReplaceStock360,

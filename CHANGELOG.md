@@ -6,9 +6,9 @@
   360 use the same camera positions and rotations. A camera tile opens the selected view in 360 with one tap.
   See [emulator evidence](docs/camera-map/).
 
-- **4 Cam layout:** Front, rear and side views meet without borders around the car. Use
-  **Căn chỉnh ghép cam** to trim each camera's edges live without moving the tiles; the settings
-  are saved and included in launcher configuration exports.
+- **4 Cam calibration:** **Căn chỉnh ghép cam** previews per-camera scale, rotation and horizontal/vertical
+  offsets live. Tiles can overlap at the seam. Settings are saved and included in configuration exports;
+  **Cắt mép cam** still adjusts source crop without moving the tiles.
 
 - **Launcher night mode:** Tự động follows device time (18:00–06:00), with Sáng and Tối
   overrides that apply immediately. DataStore keeps the selection on update; configuration JSON

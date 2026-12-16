@@ -110,6 +110,7 @@ import com.magicpro97.za002launcher.detect.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraQuadrant
 import com.magicpro97.za002launcher.detect.QuadTileInset
+import com.magicpro97.za002launcher.detect.QuadTileCalibration
 import com.magicpro97.za002launcher.detect.computeQuadCrossTiles
 import com.magicpro97.za002launcher.detect.QuadCameraConfig
 import com.magicpro97.za002launcher.detect.toSurroundSide
@@ -152,6 +153,8 @@ import kotlin.math.sin
 
 private const val CAR_PHOTO_SCALE = 0.50f
 private const val CAR_VIEW_H = 362f
+private const val QUAD_DOCK_H = 76
+internal const val QUAD_HOME_ASPECT_RATIO = Home.CAR / (CAR_VIEW_H - QUAD_DOCK_H)
 private const val MAP_LEFT = 32f
 private const val MAP_TOP = 54f
 private const val MAP_W = 400f
@@ -241,6 +244,7 @@ internal fun CarStatusPane(
             adasCameraFeedMode = state.adasCameraFeedMode,
             adasCameraAngle = state.adasCameraAngle,
             quadTileInsets = state.quadTileInsets,
+            quadTileCalibrations = state.quadTileCalibrations,
             signs = signRow,
             decodeModelFile = actions.decodeModelFile,
             onSelectAdasViewMode = actions.onSetAdasViewMode,
@@ -657,6 +661,7 @@ private fun CarScreen(
     adasCameraFeedMode: CameraFeedMode,
     adasCameraAngle: CameraViewAngle,
     quadTileInsets: Map<CameraQuadrant, QuadTileInset>,
+    quadTileCalibrations: Map<CameraViewAngle, QuadTileCalibration>,
     signs: List<CarSign>,
     decodeModelFile: suspend (File) -> Bitmap?,
     onSelectAdasViewMode: (AdasViewMode) -> Unit,
@@ -690,6 +695,7 @@ private fun CarScreen(
                     feedMode = adasCameraFeedMode,
                     cameraAngle = adasCameraAngle,
                     quadTileInsets = quadTileInsets,
+                    quadTileCalibrations = quadTileCalibrations,
                     onSelectMode = onSelectAdasViewMode,
                     onSelectCameraAngle = onSelectCameraAngle,
                     onOpenCamera360 = onOpenCamera360,
@@ -971,6 +977,7 @@ private fun AdasArViewport(
     feedMode: CameraFeedMode,
     cameraAngle: CameraViewAngle,
     quadTileInsets: Map<CameraQuadrant, QuadTileInset>,
+    quadTileCalibrations: Map<CameraViewAngle, QuadTileCalibration>,
     onSelectMode: (AdasViewMode) -> Unit,
     onSelectCameraAngle: (CameraViewAngle) -> Unit,
     onOpenCamera360: (CameraViewAngle) -> Unit,
@@ -1149,8 +1156,9 @@ private fun AdasArViewport(
                 audioAlertEnabled = audioAlertEnabled,
                 config = quadConfig,
                 insets = quadTileInsets,
+                calibrations = quadTileCalibrations,
                 onOpenCamera360 = onOpenCamera360,
-                modifier = Modifier.fillMaxSize().padding(bottom = 76.dp),
+                modifier = Modifier.fillMaxSize().padding(bottom = QUAD_DOCK_H.dp),
             )
         } else {
             // Dedicated live-frame child: fallback bitmap + AR HUD Canvas + peripheral 4-way alerts + banner/beep.
@@ -1242,7 +1250,7 @@ private fun AdasArViewport(
 
 /** Car-centered overview; the four fixed mosaic positions are arranged around the VF3. */
 @Composable
-private fun CarCenteredQuadViewport(
+internal fun CarCenteredQuadViewport(
     carColor: CarColor,
     speedFlow: kotlinx.coroutines.flow.Flow<Int?>,
     speedLimit: Int?,
@@ -1250,7 +1258,8 @@ private fun CarCenteredQuadViewport(
     audioAlertEnabled: Boolean,
     config: QuadCameraConfig,
     insets: Map<CameraQuadrant, QuadTileInset>,
-    onOpenCamera360: (CameraViewAngle) -> Unit,
+    calibrations: Map<CameraViewAngle, QuadTileCalibration>,
+    onOpenCamera360: ((CameraViewAngle) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val livePreview by CameraPreviewBridge.surroundPreviewFlow.collectAsStateWithLifecycle()
@@ -1303,15 +1312,16 @@ private fun CarCenteredQuadViewport(
             bitmap = bitmap,
             frameSeq = preview?.frameSeq ?: 0L,
             summary = surround.summaryFor(angle.toSurroundSide()),
-            onClick = { onOpenCamera360(angle) },
+            onClick = onOpenCamera360?.let { open -> { open(angle) } },
             inset = insets[quadrant] ?: QuadTileInset.NONE,
             alignment = alignment,
+            calibration = calibrations[angle] ?: QuadTileCalibration.IDENTITY,
         )
     }
 
     Box(modifier.background(ASPHALT_BG)) {
         Layout(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().clipToBounds(),
             content = {
                 cameraTile(CameraViewAngle.FRONT, Alignment.BottomCenter)
                 cameraTile(CameraViewAngle.LEFT, AbsoluteAlignment.CenterRight)
@@ -1320,7 +1330,7 @@ private fun CarCenteredQuadViewport(
                     leftSignal = leftSig,
                     rightSignal = rightSig,
                     blinkAlpha = blinkAlpha,
-                    onClick = { onOpenCamera360(CameraViewAngle.FRONT) },
+                    onClick = onOpenCamera360?.let { open -> { open(CameraViewAngle.FRONT) } },
                 )
                 cameraTile(CameraViewAngle.RIGHT, AbsoluteAlignment.CenterLeft)
                 cameraTile(CameraViewAngle.REAR, Alignment.TopCenter)
@@ -1333,11 +1343,12 @@ private fun CarCenteredQuadViewport(
                 child.measure(Constraints.fixed(rect.width, rect.height))
             }
             layout(width, height) {
-                children.forEachIndexed { index, child -> child.place(rects[index].left, rects[index].top) }
+                // Paint REAR, LEFT, RIGHT, FRONT so the front wins camera overlap; keep the VF3 above them.
+                for (index in listOf(4, 1, 3, 0, 2)) children[index].place(rects[index].left, rects[index].top)
             }
         }
 
-        if (alert != null) {
+        if (alert != null && onOpenCamera360 != null) {
             AdasEmergencyBanner(
                 alert = alert,
                 modifier = Modifier
@@ -1354,9 +1365,10 @@ private fun QuadCameraTile(
     bitmap: Bitmap?,
     frameSeq: Long,
     summary: SideRiskSummary,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     inset: QuadTileInset,
     alignment: Alignment,
+    calibration: QuadTileCalibration,
 ) {
     val zoomDesc = stringResource(R.string.cd_cam_quad_zoom, label)
     val distM = summary.closestRoundedM
@@ -1367,11 +1379,19 @@ private fun QuadCameraTile(
         else -> Color(0x55FFFFFF)
     }
 
+    // Keep the identity draw path unchanged; a tuned tile can overdraw beyond its own cell.
+    val transform = if (calibration == QuadTileCalibration.IDENTITY) Modifier else Modifier.graphicsLayer {
+        scaleX = calibration.scale
+        scaleY = calibration.scale
+        rotationZ = calibration.rotDeg
+        translationX = calibration.dx * size.width
+        translationY = calibration.dy * size.height
+    }
     Box(
-        Modifier
-            .background(Color(0xFF0E1524))
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = zoomDesc },
+        transform.background(Color(0xFF0E1524)).then(
+            if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = zoomDesc },
+        ),
     ) {
         if (bitmap != null && !bitmap.isRecycled) {
             val painter = remember(bitmap, frameSeq, inset) {
@@ -1421,7 +1441,7 @@ private fun CenterVf3CarTile(
     leftSignal: Boolean,
     rightSignal: Boolean,
     blinkAlpha: Float,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     val palette = LocalLauncherPalette.current
     val bayBg = if (palette.isNight) Color(0xFF10192B) else Color(0xFF162238)
@@ -1429,10 +1449,10 @@ private fun CenterVf3CarTile(
     val centerDesc = stringResource(R.string.cd_cam_quad_center_car)
 
     Box(
-        Modifier
-            .background(bayBg)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = centerDesc },
+        Modifier.background(bayBg).then(
+            if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = centerDesc },
+        ),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
@@ -2509,7 +2529,7 @@ private fun AdasModeSegment(
     }
 }
 
-private fun cameraAngleLabel(angle: CameraViewAngle): Int = when (angle) {
+internal fun cameraAngleLabel(angle: CameraViewAngle): Int = when (angle) {
     CameraViewAngle.FRONT -> R.string.adas_cam_angle_front
     CameraViewAngle.REAR -> R.string.adas_cam_angle_rear
     CameraViewAngle.LEFT -> R.string.adas_cam_angle_left

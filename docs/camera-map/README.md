@@ -36,3 +36,22 @@ The emulator uses its virtual camera; these screenshots are not car footage. Tur
 `QuadCrossLayoutTest` checks exact pixel tiling at even and odd viewport sizes, crop-only changes, and configuration export/import. Lint passed and the app JVM suite reported `319 tests 0 fail`.
 
 This is crop alignment, not a calibrated 360° stitch. Seam alignment on the car is unverified.
+
+## Live seam calibration
+
+In Launcher Settings, choose **Căn chỉnh ghép cam**, expand **Trước / Sau / Trái / Phải**, and drag the
+scale, rotation or offset sliders while watching the live preview. Enable ADAS for live video; Home need
+not be set to 4 Cam while you tune. **Đặt lại** resets one camera; **Đặt lại tất cả** resets only the new
+transforms, not the source crop or camera routing. **Cắt mép cam** still adjusts the source crop. Export
+the launcher configuration to back up your calibration.
+
+| Emulator screenshot (1600 × 720) | Observed |
+| --- | --- |
+| [Home 4 Cam at defaults](quad-affine-default.png) | With identical grid frames on baseline `1257945` and the updated renderer, the 480 × 286 camera composite (x=560–1039, y=254–539) differed by 0 of 137,280 RGB pixels. |
+| [Front slider dragged](quad-affine-overlap.png) | The scaled, translated front camera paints over the side-camera seam in the live settings preview while staying inside the preview and behind the center car. |
+
+For the pixel comparison, build the x86_64 debug and instrumentation APKs, install the same test APK
+alongside each app APK in turn, and run `QuadTileScreenshotTest` with `-e captureQuadFixture true` on the
+emulator. Pull `files/quad-fixed.png` via `adb exec-out run-as com.magicpro97.za002launcher cat files/quad-fixed.png`
+and compare the camera composite, not unrelated clock or weather pixels. The grid fixture verifies
+rendering, not lens alignment. Seam quality on the physical car is still unverified.

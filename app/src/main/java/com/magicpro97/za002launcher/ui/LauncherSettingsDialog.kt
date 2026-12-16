@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -28,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -35,6 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +55,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -80,11 +84,14 @@ import com.magicpro97.za002launcher.detect.AdasViewMode
 import com.magicpro97.za002launcher.detect.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.detect.QuadTileCalibration
+import com.magicpro97.za002launcher.detect.QuadTileField
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.inkOn
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -111,8 +118,13 @@ internal fun LauncherSettingsDialog(
     val tilesByPkg = remember(state.tiles) { state.tiles.associateBy { it.packageName } }
 
     var aligningQuad by remember { mutableStateOf(false) }
+    var trimmingQuad by remember { mutableStateOf(false) }
     if (aligningQuad) {
-        QuadTileInsetEditor(state.quadTileInsets, actions.onSetQuadTileInset) { aligningQuad = false }
+        QuadTileCalibrationEditor(state, telemetryFlow, actions) { aligningQuad = false }
+        return
+    }
+    if (trimmingQuad) {
+        QuadTileInsetEditor(state.quadTileInsets, actions.onSetQuadTileInset) { trimmingQuad = false }
         return
     }
 
@@ -403,8 +415,13 @@ internal fun LauncherSettingsDialog(
 
                             val quadConfig by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
                             val frontSlot = quadConfig.cameraMap.slot(CameraViewAngle.FRONT)
-                            TextButton(onClick = { aligningQuad = true }, enabled = quadEnabled) {
-                                Text(stringResource(R.string.settings_cam_quad_insets))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { aligningQuad = true }, enabled = quadEnabled) {
+                                    Text(stringResource(R.string.settings_cam_quad_insets))
+                                }
+                                TextButton(onClick = { trimmingQuad = true }, enabled = quadEnabled) {
+                                    Text(stringResource(R.string.settings_cam_quad_trim))
+                                }
                             }
                             Row(
                                 Modifier.fillMaxWidth(),
@@ -1044,6 +1061,119 @@ private fun QuadAngleMapRow(
 }
 
 @Composable
+private fun QuadTileCalibrationEditor(
+    state: HomeUiState,
+    telemetryFlow: StateFlow<TelemetryState>,
+    actions: HomeActions,
+    onClose: () -> Unit,
+) {
+    val palette = LocalLauncherPalette.current
+    val config by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
+    val noSpeed = remember { flowOf<Int?>(null) }
+    var expanded by remember { mutableStateOf<CameraViewAngle?>(null) }
+    DisposableEffect(Unit) {
+        CameraPreviewBridge.quadCalibrationPreviewOpen = true
+        onDispose { CameraPreviewBridge.quadCalibrationPreviewOpen = false }
+    }
+
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.width(520.dp).height(684.dp),
+            shape = RoundedCornerShape(16.dp),
+            color = palette.background,
+            contentColor = palette.ink,
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.settings_cam_quad_insets), Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                    TextButton(onClick = onClose) { Text(stringResource(R.string.action_close)) }
+                }
+                CarCenteredQuadViewport(
+                    carColor = state.carColor,
+                    speedFlow = noSpeed,
+                    speedLimit = null,
+                    telemetryFlow = telemetryFlow,
+                    audioAlertEnabled = false,
+                    config = config,
+                    insets = state.quadTileInsets,
+                    calibrations = state.quadTileCalibrations,
+                    onOpenCamera360 = null,
+                    // Match the Home pane's aspect so ContentScale.Crop shows the same seam.
+                    modifier = Modifier.height(204.dp).aspectRatio(QUAD_HOME_ASPECT_RATIO).align(Alignment.CenterHorizontally),
+                )
+                if (!state.adasEnabled) {
+                    Text(stringResource(R.string.settings_cam_quad_preview_hint), color = palette.inkDim)
+                }
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    for (angle in QuadTileCalibration.slots) {
+                        val tile = state.quadTileCalibrations.getValue(angle)
+                        val isExpanded = expanded == angle
+                        val expansion = stringResource(
+                            if (isExpanded) R.string.settings_cam_quad_expanded else R.string.settings_cam_quad_collapsed,
+                        )
+                        HorizontalDivider()
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .clickable(role = Role.Button) { expanded = if (isExpanded) null else angle }
+                                .semantics {
+                                    stateDescription = expansion
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(stringResource(cameraAngleLabel(angle)), fontWeight = FontWeight.SemiBold)
+                            Text(if (isExpanded) "▴" else "▾")
+                        }
+                        if (isExpanded) {
+                            QuadCalibrationSlider(R.string.settings_cam_quad_scale, QuadTileField.SCALE, tile) { value ->
+                                actions.onUpdateQuadTileCalibration(angle) { it.copy(scale = value) }
+                            }
+                            QuadCalibrationSlider(R.string.settings_cam_quad_rotation, QuadTileField.ROTATION, tile) { value ->
+                                actions.onUpdateQuadTileCalibration(angle) { it.copy(rotDeg = value) }
+                            }
+                            QuadCalibrationSlider(R.string.settings_cam_quad_dx, QuadTileField.X, tile) { value ->
+                                actions.onUpdateQuadTileCalibration(angle) { it.copy(dx = value) }
+                            }
+                            QuadCalibrationSlider(R.string.settings_cam_quad_dy, QuadTileField.Y, tile) { value ->
+                                actions.onUpdateQuadTileCalibration(angle) { it.copy(dy = value) }
+                            }
+                            TextButton(
+                                onClick = { actions.onUpdateQuadTileCalibration(angle) { QuadTileCalibration.IDENTITY } },
+                                enabled = tile != QuadTileCalibration.IDENTITY,
+                            ) { Text(stringResource(R.string.settings_cam_quad_reset_tile)) }
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = actions.onResetQuadTileCalibrations,
+                    enabled = state.quadTileCalibrations.values.any { it != QuadTileCalibration.IDENTITY },
+                ) { Text(stringResource(R.string.settings_cam_quad_reset_all)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuadCalibrationSlider(labelRes: Int, field: QuadTileField, tile: QuadTileCalibration, onChange: (Float) -> Unit) {
+    val value = field.get(tile)
+    val label = stringResource(labelRes)
+    val display = when (field) {
+        QuadTileField.SCALE -> stringResource(R.string.settings_cam_quad_scale_value, value)
+        QuadTileField.ROTATION -> stringResource(R.string.settings_cam_quad_rotation_value, value)
+        QuadTileField.X, QuadTileField.Y -> stringResource(R.string.settings_cam_quad_offset_value, value * 100)
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("$label: $display", Modifier.width(156.dp))
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = field.range,
+            modifier = Modifier.weight(1f).semantics { contentDescription = label },
+        )
+    }
+}
+
+@Composable
 private fun QuadTileInsetEditor(
     insets: Map<CameraQuadrant, QuadTileInset>,
     onChange: (CameraQuadrant, QuadTileInset) -> Unit,
@@ -1066,7 +1196,7 @@ private fun QuadTileInsetEditor(
                 shadowElevation = 8.dp,
             ) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-                    Text(stringResource(R.string.settings_cam_quad_insets), fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.settings_cam_quad_trim), fontWeight = FontWeight.Bold)
                     Text(stringResource(R.string.settings_cam_quad_insets_hint), color = palette.inkDim)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         CameraQuadrant.entries.forEach { slot ->

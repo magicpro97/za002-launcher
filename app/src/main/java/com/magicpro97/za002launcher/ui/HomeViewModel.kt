@@ -60,6 +60,7 @@ import com.magicpro97.za002launcher.detect.TurnCameraTrial
 import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
 import com.magicpro97.za002launcher.detect.CameraQuadrant
 import com.magicpro97.za002launcher.detect.QuadTileInset
+import com.magicpro97.za002launcher.detect.QuadTileCalibration
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.SideCamOverlay
@@ -294,6 +295,7 @@ class HomeViewModel @Inject constructor(
             adasCameraFeedMode = prefs.adasCameraFeedMode,
             adasCameraAngle = prefs.adasCameraAngle,
             quadTileInsets = prefs.quadTileInsets,
+            quadTileCalibrations = prefs.quadTileCalibrations,
             adasSurroundEnabled = prefs.adasSurroundEnabled,
             turnSignalCamEnabled = prefs.turnSignalCamEnabled,
             turnCameraDvrLayout = prefs.turnCameraDvrLayout,
@@ -670,6 +672,14 @@ class HomeViewModel @Inject constructor(
 
     fun setQuadTileInset(quadrant: CameraQuadrant, inset: QuadTileInset) {
         viewModelScope.launch { carPrefs.setQuadTileInset(quadrant, inset) }
+    }
+
+    fun updateQuadTileCalibration(angle: CameraViewAngle, update: (QuadTileCalibration) -> QuadTileCalibration) {
+        viewModelScope.launch { carPrefs.updateQuadTileCalibration(angle, update) }
+    }
+
+    fun resetQuadTileCalibrations() {
+        viewModelScope.launch { carPrefs.resetQuadTileCalibrations() }
     }
 
     fun setCameraSlot(angle: CameraViewAngle, quadrant: Int, rotationDeg: Int) {

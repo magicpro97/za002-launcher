@@ -165,6 +165,9 @@ internal object CameraPreviewBridge {
         cb?.invoke()
     }
 
+    /** Settings requests the same quad preview from an already-running Camera2 session. */
+    @Volatile var quadCalibrationPreviewOpen: Boolean = false
+
     private val _surroundPreview = MutableStateFlow<QuadSurroundPreview?>(null)
     val surroundPreviewFlow: StateFlow<QuadSurroundPreview?> = _surroundPreview.asStateFlow()
 
