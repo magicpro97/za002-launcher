@@ -300,6 +300,8 @@ class HomeViewModel @Inject constructor(
             turnSignalCamEnabled = prefs.turnSignalCamEnabled,
             turnCameraDvrLayout = prefs.turnCameraDvrLayout,
             replaceStock360Enabled = prefs.replaceStock360Enabled,
+            autoOpen360OnHazard = prefs.autoOpen360OnHazard,
+            autoOpen360OnReverse = prefs.autoOpen360OnReverse,
             returnHomeAfterBootEnabled = prefs.returnHomeAfterBootEnabled,
             startupNavigatorEnabled = ovl.startupNavigatorEnabled,
             quickApps = prefs.quickApps,
@@ -734,6 +736,16 @@ class HomeViewModel @Inject constructor(
     fun toggleReplaceStock360() {
         val next = !prefsFlow.value.replaceStock360Enabled
         viewModelScope.launch { carPrefs.setReplaceStock360Enabled(next) }
+    }
+
+    fun toggleAutoOpen360OnHazard() {
+        val next = !prefsFlow.value.autoOpen360OnHazard
+        viewModelScope.launch { carPrefs.setAutoOpen360OnHazard(next) }
+    }
+
+    fun toggleAutoOpen360OnReverse() {
+        val next = !prefsFlow.value.autoOpen360OnReverse
+        viewModelScope.launch { carPrefs.setAutoOpen360OnReverse(next) }
     }
 
     fun toggleReturnHomeAfterBoot() {

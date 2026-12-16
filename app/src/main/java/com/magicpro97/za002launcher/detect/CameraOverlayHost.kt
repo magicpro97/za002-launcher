@@ -232,6 +232,11 @@ internal class CameraOverlayHost(
                     full360View?.updateDetection(frame)
                 }
             }
+            launch {
+                DetectGate.sourceFlow.collect { source ->
+                    full360View?.updateCameraSource(source)
+                }
+            }
         }
         return true
     }
@@ -553,6 +558,7 @@ internal class FullScreen360OverlayView(
     private var quadPreview: QuadSurroundPreview? = null
     private var mainPreview: SideCamPreviewFrame? = null
     private var latestDetect: Frame? = null
+    private var cameraSource: AdasSource = AdasSource.NONE
 
     private var bgArgb = 0xFF080E1A.toInt()
     private var panelArgb = 0xFF121C30.toInt()
@@ -649,6 +655,13 @@ internal class FullScreen360OverlayView(
 
     fun updateMainPreview(frame: SideCamPreviewFrame?) {
         mainPreview = frame
+        invalidate()
+    }
+
+    /** Updates the camera pipeline state for the busy-camera message shown when no frame arrives. */
+    fun updateCameraSource(source: AdasSource) {
+        if (cameraSource == source) return
+        cameraSource = source
         invalidate()
     }
 
@@ -771,7 +784,6 @@ internal class FullScreen360OverlayView(
                     tmpRect.top + tx.offsetY + mainBmp.height * tx.scale,
                 )
                 drawBitmap(mainBmp, srcRect, dstRect, bitmapPaint)
-
                 // Draw AR boxes for the active camera angle when ADAS detections exist
                 val det = latestDetect
                 val activeSide = when (activeAngle) {
@@ -809,9 +821,29 @@ internal class FullScreen360OverlayView(
                     }
                 }
             } else {
-                centerTextPaint.color = inkDimArgb
                 centerTextPaint.textSize = 18f * density
-                drawText("Đang kết nối luồng Camera 360…", tmpRect.centerX(), tmpRect.centerY(), centerTextPaint)
+                when (cameraSource) {
+                    AdasSource.CAMERA_YIELDED -> {
+                        // Camera is held by another app — explicit message, not a black screen.
+                        // ponytail: steeringAngle placeholder — when steering angle is available,
+                        // pass it to drawRearParkingGuides; blocked on CAN frame decoding (docs/vehicle-signals.md:92).
+                        centerTextPaint.color = amberArgb
+                        drawText(
+                            "Camera đang được ứng dụng khác sử dụng",
+                            tmpRect.centerX(), tmpRect.centerY() - 12f * density, centerTextPaint,
+                        )
+                        centerTextPaint.textSize = 14f * density
+                        centerTextPaint.color = inkDimArgb
+                        drawText(
+                            "Đang chờ camera được giải phóng…",
+                            tmpRect.centerX(), tmpRect.centerY() + 12f * density, centerTextPaint,
+                        )
+                    }
+                    else -> {
+                        centerTextPaint.color = inkDimArgb
+                        drawText("Đang kết nối luồng Camera 360…", tmpRect.centerX(), tmpRect.centerY(), centerTextPaint)
+                    }
+                }
             }
 
             // Static parking guide lines whenever REAR camera is active
@@ -1019,6 +1051,11 @@ internal class FullScreen360OverlayView(
     private fun drawRearParkingGuides(canvas: Canvas, rect: RectF) {
         val w = rect.width()
         val h = rect.height()
+        // ponytail: steeringAngleDeg: Float = 0f — named place for future steering-angle-driven
+        // guide lines. Defaults to straight (0°) until CAN frame decoding for the VF3 steering
+        // angle signal is available (blocked: docs/vehicle-signals.md:92, different CAN frame type).
+        // When the angle is known: pass it here and skew xTopL/xTopR proportionally.
+        @Suppress("UNUSED_VARIABLE") val steeringAngleDeg = 0f
         val xBotL = rect.left + w * 0.16f
         val xBotR = rect.left + w * 0.84f
         val xTopL = rect.left + w * 0.34f

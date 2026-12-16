@@ -59,6 +59,11 @@ enum class SideCamOverlay {
  * - Manual dismiss (`×`) suppresses the current turn until that side's signal stays continuously
  *   OFF for at least [holdMs], then re-arms automatically for the next turn.
  * - Reverse always wins, even when the stock app (not our full-screen overlay) owns the camera.
+ *
+ * Full-screen 360 priority (via [requestedFull360]):
+ * - Reverse (R) → [CameraViewAngle.REAR] (when [autoOpen360OnReverse] is true).
+ * - Hazard (both blinkers) → [CameraViewAngle.ALL_4] (when [autoOpen360OnHazard] is true).
+ * - Closing is deferred by the same [holdMs] hold window to avoid flicker across CAN blinks.
  */
 internal class TurnSignalCameraController(
     private val holdMs: Long = TURN_SIGNAL_CAMERA_HOLD_MS,
@@ -70,6 +75,15 @@ internal class TurnSignalCameraController(
     private var suppressedSide: SideCamOverlay = SideCamOverlay.NONE
     private var lastSuppressedSignalMs: Long = Long.MIN_VALUE
 
+    /** The full-screen 360 angle that vehicle signals currently request (or null = none/close). */
+    var requestedFull360: CameraViewAngle? = null
+        private set
+
+    private var lastFull360SignalMs: Long = Long.MIN_VALUE
+
+    /** True while the driving signal (R gear or hazard) is currently asserted ON. */
+    private var full360SignalActive: Boolean = false
+
     fun update(
         leftSignal: Boolean,
         rightSignal: Boolean,
@@ -78,7 +92,34 @@ internal class TurnSignalCameraController(
         fullScreen360Open: Boolean,
         nowMs: Long,
         gear: String? = null,
+        /** When false, hazard never opens the full-screen 360 overlay. */
+        autoOpen360OnHazard: Boolean = true,
+        /** When false, reverse gear never opens the full-screen 360 overlay. */
+        autoOpen360OnReverse: Boolean = true,
     ): SideCamOverlay {
+        // ── Full-360 priority (always evaluated, independent of side-overlay toggles) ───────────
+        val full360Signal: CameraViewAngle? = when {
+            isReverseGear(gear) && autoOpen360OnReverse -> CameraViewAngle.REAR
+            (hazard || (leftSignal && rightSignal)) && autoOpen360OnHazard -> CameraViewAngle.ALL_4
+            else -> null
+        }
+        if (full360Signal != null) {
+            requestedFull360 = full360Signal
+            lastFull360SignalMs = nowMs
+            full360SignalActive = true
+        } else {
+            full360SignalActive = false
+            if (lastFull360SignalMs != Long.MIN_VALUE) {
+                val offMs = nowMs - lastFull360SignalMs
+                if (offMs >= holdMs || offMs < 0L) {
+                    requestedFull360 = null
+                    lastFull360SignalMs = Long.MIN_VALUE
+                }
+                // else: in hold window, keep requestedFull360 open
+            }
+        }
+
+        // ── Side overlay (gated by turnSignalCamEnabled, reverse, and fullScreen360Open) ────────
         if (!turnSignalCamEnabled || fullScreen360Open || isReverseGear(gear)) {
             activeSide = SideCamOverlay.NONE
             lastActiveSignalMs = Long.MIN_VALUE
@@ -128,6 +169,7 @@ internal class TurnSignalCameraController(
                 lastActiveSignalMs = Long.MIN_VALUE
             }
         }
+
         return activeSide
     }
 
@@ -157,6 +199,11 @@ internal class TurnSignalCameraController(
             val rem = (holdMs - (nowMs - lastSuppressedSignalMs)).coerceAtLeast(1L)
             next = if (next == null) rem else minOf(next, rem)
         }
+        // Full-360 hold: schedule expiry only while in the hold window (signal OFF, waiting to close).
+        if (requestedFull360 != null && !full360SignalActive && lastFull360SignalMs != Long.MIN_VALUE) {
+            val rem = (holdMs - (nowMs - lastFull360SignalMs)).coerceAtLeast(1L)
+            next = if (next == null) rem else minOf(next, rem)
+        }
         return next
     }
 
@@ -165,6 +212,9 @@ internal class TurnSignalCameraController(
         lastActiveSignalMs = Long.MIN_VALUE
         suppressedSide = SideCamOverlay.NONE
         lastSuppressedSignalMs = Long.MIN_VALUE
+        requestedFull360 = null
+        lastFull360SignalMs = Long.MIN_VALUE
+        full360SignalActive = false
     }
 }
 

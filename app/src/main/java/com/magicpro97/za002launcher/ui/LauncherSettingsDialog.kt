@@ -716,6 +716,16 @@ internal fun LauncherSettingsDialog(
                                 checked = state.replaceStock360Enabled,
                                 onToggle = actions.onToggleReplaceStock360,
                             )
+                            SettingsSwitchRow(
+                                label = stringResource(R.string.settings_auto_360_hazard),
+                                checked = state.autoOpen360OnHazard,
+                                onToggle = actions.onToggleAutoOpen360OnHazard,
+                            )
+                            SettingsSwitchRow(
+                                label = stringResource(R.string.settings_auto_360_reverse),
+                                checked = state.autoOpen360OnReverse,
+                                onToggle = actions.onToggleAutoOpen360OnReverse,
+                            )
                             if (!state.canDrawOverlays) {
                                 ActionPill(
                                     label = stringResource(R.string.settings_overlay_perm_warn),

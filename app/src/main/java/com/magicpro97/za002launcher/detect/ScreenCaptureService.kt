@@ -436,11 +436,11 @@ class ScreenCaptureService : Service() {
         CameraPreviewBridge.yieldCamera2 = ::yieldCamera2Impl
         serviceScope.launch {
             LiveCanBus.reverseChanges.collect { reversing ->
-                if (reversing) {
-                    overlay?.invalidate()
-                    yieldCamera2Impl("reverse")
+                if (!reversing) {
+                    // Reverse ended: resume camera pipeline if it was interrupted.
+                    handler.post { reconcileReverse() }
                 }
-                handler.post { reconcileReverse() }
+                // No yield on reverse — camera stays alive so our fullscreen 360 (REAR) keeps frames.
             }
         }
     }
@@ -704,11 +704,6 @@ class ScreenCaptureService : Service() {
     @SuppressLint("MissingPermission")
     private fun openCameraOnDetectThread(trigger: String) {
         if (cameraDestroying || !cameraMode || screenOff) return
-        if (LiveCanBus.reversing) {
-            log("cam defer trigger=$trigger reason=reverse")
-            DetectGate.source = AdasSource.CAMERA_YIELDED
-            return
-        }
         dualSurfaceRejectedByHal = false
         val manager = getSystemService(CameraManager::class.java)
         if (manager == null) {
@@ -768,13 +763,6 @@ class ScreenCaptureService : Service() {
                         cameraOpening = false
                         if (cameraDestroying || !cameraMode) {
                             try { device.close() } catch (_: Throwable) {}
-                            return
-                        }
-                        if (LiveCanBus.reversing) {
-                            log("cam yield-on-open id=$targetId reason=reverse")
-                            try { device.close() } catch (_: Throwable) {}
-                            DetectGate.launcherHoldingCamera0 = false
-                            DetectGate.source = AdasSource.CAMERA_YIELDED
                             return
                         }
                         cameraDevice = device
@@ -849,7 +837,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun reconfigurePreviewIfNeeded() {
-        if (cameraDestroying || !cameraMode || cameraOpening || LiveCanBus.reversing) return
+        if (cameraDestroying || !cameraMode || cameraOpening) return
         val dev = cameraDevice ?: return
         val desired = CameraPreviewBridge.surface?.takeIf { it.isValid }
         if (desired === sessionPreviewSurface) return
@@ -1017,7 +1005,6 @@ class ScreenCaptureService : Service() {
     }
 
     private fun scheduleCameraRetry() {
-        if (LiveCanBus.reversing) return
         if (cameraDestroying || !cameraMode) return
         handler.removeCallbacks(cameraRetryRunnable)
         handler.postDelayed(cameraRetryRunnable, cameraRetryMs)
@@ -1083,7 +1070,6 @@ class ScreenCaptureService : Service() {
     private fun onCameraFrame(reader: ImageReader) {
         val image = reader.acquireLatestImage() ?: return
         try {
-            if (LiveCanBus.reversing) return
             val gear = LiveCanBus.gear
             val now = SystemClock.elapsedRealtime()
             val quadConfig = CameraPreviewBridge.quadConfig

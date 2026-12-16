@@ -98,6 +98,8 @@ data class CarPreferences(
     val turnSignalCamEnabled: Boolean = true,
     val turnCameraDvrLayout: Boolean = false,
     val replaceStock360Enabled: Boolean = true,
+    val autoOpen360OnHazard: Boolean = true,
+    val autoOpen360OnReverse: Boolean = true,
     val returnHomeAfterBootEnabled: Boolean = true,
     val quickApps: QuickAppsConfig = QuickAppsConfig(),
 )
@@ -178,6 +180,8 @@ interface CarPrefsRepository {
     suspend fun setTurnSignalCamEnabled(enabled: Boolean)
     suspend fun confirmTurnCameraLayout(dvr: Boolean, canSave: () -> Boolean)
     suspend fun setReplaceStock360Enabled(enabled: Boolean)
+    suspend fun setAutoOpen360OnHazard(enabled: Boolean)
+    suspend fun setAutoOpen360OnReverse(enabled: Boolean)
     suspend fun setReturnHomeAfterBootEnabled(enabled: Boolean)
     suspend fun setQuickSlotPackage(slot: QuickLaunchSlot, packageName: String?)
     suspend fun setQuickSlotFullscreen(slot: QuickLaunchSlot, fullscreen: Boolean)
@@ -495,6 +499,8 @@ internal class DefaultCarPrefsRepository(
                 turnSignalCamEnabled = p[KEY_TURN_SIGNAL_CAM_ENABLED] ?: true,
                 turnCameraDvrLayout = p[KEY_TURN_CAMERA_DVR_LAYOUT] ?: false,
                 replaceStock360Enabled = p[KEY_REPLACE_STOCK_360_ENABLED] ?: true,
+                autoOpen360OnHazard = p[KEY_AUTO_360_ON_HAZARD] ?: true,
+                autoOpen360OnReverse = p[KEY_AUTO_360_ON_REVERSE] ?: true,
                 returnHomeAfterBootEnabled = p[KEY_RETURN_HOME_AFTER_BOOT_ENABLED] ?: true,
                 quickApps = quickApps,
             )
@@ -613,6 +619,14 @@ internal class DefaultCarPrefsRepository(
 
     override suspend fun setReplaceStock360Enabled(enabled: Boolean) {
         writeReplaceStock360Enabled(dataStore, enabled)
+    }
+
+    override suspend fun setAutoOpen360OnHazard(enabled: Boolean) {
+        dataStore.edit { it[KEY_AUTO_360_ON_HAZARD] = enabled }
+    }
+
+    override suspend fun setAutoOpen360OnReverse(enabled: Boolean) {
+        dataStore.edit { it[KEY_AUTO_360_ON_REVERSE] = enabled }
     }
 
     override suspend fun setReturnHomeAfterBootEnabled(enabled: Boolean) {
@@ -787,6 +801,8 @@ private val KEY_LAST_RESTORE_SUCCESS_MS = longPreferencesKey("last_restore_succe
 private val KEY_TURN_SIGNAL_CAM_ENABLED = booleanPreferencesKey("turn_signal_cam_enabled")
 private val KEY_TURN_CAMERA_DVR_LAYOUT = booleanPreferencesKey("turn_camera_dvr_layout")
 private val KEY_REPLACE_STOCK_360_ENABLED = booleanPreferencesKey("replace_stock_360_enabled")
+private val KEY_AUTO_360_ON_HAZARD = booleanPreferencesKey("auto_360_on_hazard")
+private val KEY_AUTO_360_ON_REVERSE = booleanPreferencesKey("auto_360_on_reverse")
 private val KEY_RETURN_HOME_AFTER_BOOT_ENABLED = booleanPreferencesKey("return_home_after_boot_enabled")
 private val KEY_QUICK_NAV_PKG = stringPreferencesKey("quick_slot_nav_pkg")
 private val KEY_QUICK_MEDIA1_PKG = stringPreferencesKey("quick_slot_media1_pkg")

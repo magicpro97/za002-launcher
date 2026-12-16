@@ -95,6 +95,8 @@
     <string name="turn_cam_signal_right">Xi-nhan phải</string>
     <string name="turn_cam_reset_overrides">Khôi phục mặc định</string>
     <string name="settings_replace_stock_360">Dùng camera launcher khi bấm nút 360 (số R luôn dùng Cam 360 gốc)</string>
+    <string name="settings_auto_360_hazard">Tự mở 4 cam khi bật đèn hazard</string>
+    <string name="settings_auto_360_reverse">Tự mở cam lùi (REAR) khi vào số R</string>
     <string name="settings_return_home_after_boot">Tự về Launcher sau khi Cam 360 khởi động xong</string>
     <string name="settings_startup_navigator_warn">Cài đặt xe đang bật Tự mở dẫn đường lúc khởi động (startup_navigator=1) — khiến máy nhảy sang app bản đồ sau Cam 360.</string>
     <string name="settings_open_car_settings">Mở Cài đặt xe</string>
