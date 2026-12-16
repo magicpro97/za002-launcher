@@ -315,12 +315,27 @@ internal fun Preferences.readQuadTileInsets(): Map<CameraQuadrant, QuadTileInset
 private val quadTileCalibrationKeys = QuadTileCalibration.slots.associateWith { angle ->
     QuadTileField.entries.associateWith { field -> floatPreferencesKey("quad_tile_${angle.name}_${field.suffix}") }
 }
+private val quadTileBaseRotKeys = QuadTileCalibration.slots.associateWith { angle ->
+    intPreferencesKey("quad_tile_${angle.name}_base_rot")
+}
+private val quadTileFlipXKeys = QuadTileCalibration.slots.associateWith { angle ->
+    booleanPreferencesKey("quad_tile_${angle.name}_flipx")
+}
+private val quadTileFlipYKeys = QuadTileCalibration.slots.associateWith { angle ->
+    booleanPreferencesKey("quad_tile_${angle.name}_flipy")
+}
 
 internal fun Preferences.readQuadTileCalibration(angle: CameraViewAngle): QuadTileCalibration {
     val keys = quadTileCalibrationKeys.getValue(angle)
     fun read(field: QuadTileField): Float =
         this[keys.getValue(field)]?.let(field::clamp) ?: field.get(QuadTileCalibration.IDENTITY)
-    return QuadTileCalibration(read(QuadTileField.SCALE), read(QuadTileField.ROTATION), read(QuadTileField.X), read(QuadTileField.Y))
+    val baseRot = (this[quadTileBaseRotKeys.getValue(angle)] ?: 0).let { ((it % 360) + 360) % 360 }
+    return QuadTileCalibration(
+        read(QuadTileField.SCALE), read(QuadTileField.ROTATION), read(QuadTileField.X), read(QuadTileField.Y),
+        baseRotDeg = baseRot,
+        flipX = this[quadTileFlipXKeys.getValue(angle)] ?: false,
+        flipY = this[quadTileFlipYKeys.getValue(angle)] ?: false,
+    )
 }
 
 internal fun Preferences.readQuadTileCalibrations(): Map<CameraViewAngle, QuadTileCalibration> =
@@ -334,6 +349,12 @@ internal fun MutablePreferences.writeQuadTileCalibration(
         val value = field.clamp(field.get(tile))
         if (value == field.get(QuadTileCalibration.IDENTITY)) remove(key) else this[key] = value
     }
+    val brKey = quadTileBaseRotKeys.getValue(angle)
+    if (tile.baseRotDeg == 0) remove(brKey) else this[brKey] = tile.baseRotDeg
+    val fxKey = quadTileFlipXKeys.getValue(angle)
+    if (!tile.flipX) remove(fxKey) else this[fxKey] = true
+    val fyKey = quadTileFlipYKeys.getValue(angle)
+    if (!tile.flipY) remove(fyKey) else this[fyKey] = true
 }
 
 private val cameraBooleanPrefs by lazy { listOf(KEY_ADAS_SURROUND_ENABLED_SHARED, KEY_TURN_CAMERA_DVR_LAYOUT) }
@@ -355,6 +376,8 @@ internal fun exportLauncherConfig(prefs: Preferences): JSONObject = JSONObject()
     for (keys in quadTileCalibrationKeys.values) for ((field, key) in keys) {
         put(key.name, prefs[key]?.let { field.clamp(it).toDouble() } ?: JSONObject.NULL)
     }
+    for (key in quadTileBaseRotKeys.values) put(key.name, prefs[key] ?: JSONObject.NULL)
+    for (key in quadTileFlipXKeys.values + quadTileFlipYKeys.values) put(key.name, prefs[key] ?: JSONObject.NULL)
     put(KEY_NIGHT_MODE.name, readNightMode(prefs).name)
 }
 
@@ -407,6 +430,8 @@ internal fun applyLauncherConfig(prefs: MutablePreferences, json: JSONObject): I
     for (keys in quadTileCalibrationKeys.values) for ((field, key) in keys) {
         restore(key) { (it as? Number)?.toFloat()?.let(field::clamp) }
     }
+    for (key in quadTileBaseRotKeys.values) restore(key) { (it as? Number)?.toInt()?.let { v -> ((v % 360) + 360) % 360 } }
+    for (key in quadTileFlipXKeys.values + quadTileFlipYKeys.values) restore(key) { it as? Boolean }
     return restored
 }
 

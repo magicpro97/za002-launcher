@@ -103,8 +103,72 @@ class QuadTileCalibrationTest {
         val exported = JSONObject(exportLauncherConfig(prefs).toString())
         val restored = mutablePreferencesOf()
         applyLauncherConfig(restored, exported)
-        assertEquals(original.keys().asSequence().toSet(), exported.keys().asSequence().filter { it.startsWith("quad_tile_") }.toSet())
+        // The original 16 float keys must all be present (new keys for baseRot/flip may also be present).
+        val exportedQuadKeys = exported.keys().asSequence().filter { it.startsWith("quad_tile_") }.toSet()
+        assertTrue(exportedQuadKeys.containsAll(original.keys().asSequence().toSet()))
         original.keys().forEach { key -> assertEquals(original.getDouble(key), exported.getDouble(key), 0.0) }
         assertEquals(expected, restored.readQuadTileCalibrations())
+    }
+
+    // --- baseRotDeg + flip (new fields) ---
+
+    @Test
+    fun baseRotStepWrapsAround360() {
+        assertEquals(90, QuadTileCalibration.IDENTITY.withBaseRotStep(90).baseRotDeg)
+        assertEquals(180, QuadTileCalibration.IDENTITY.withBaseRotStep(90).withBaseRotStep(90).baseRotDeg)
+        assertEquals(270, QuadTileCalibration.IDENTITY.withBaseRotStep(-90).baseRotDeg)
+        assertEquals(0, QuadTileCalibration.IDENTITY.withBaseRotStep(-90).withBaseRotStep(90).baseRotDeg)
+        // Full wrap
+        assertEquals(0, QuadTileCalibration(baseRotDeg = 270).withBaseRotStep(90).baseRotDeg)
+        assertEquals(270, QuadTileCalibration(baseRotDeg = 0).withBaseRotStep(-90).baseRotDeg)
+    }
+
+    @Test
+    fun flipTogglesAreIndependent() {
+        val base = QuadTileCalibration.IDENTITY
+        val fx = base.withFlipXToggled()
+        assertEquals(true, fx.flipX)
+        assertEquals(false, fx.flipY)
+        assertEquals(base, fx.withFlipXToggled())   // double-toggle = identity
+        val fy = base.withFlipYToggled()
+        assertEquals(false, fy.flipX)
+        assertEquals(true, fy.flipY)
+        // Both flipped
+        val both = fx.withFlipYToggled()
+        assertEquals(true, both.flipX)
+        assertEquals(true, both.flipY)
+    }
+
+    @Test
+    fun adjustPreservesBaseRotAndFlipFields() {
+        val before = QuadTileCalibration(baseRotDeg = 90, flipX = true, flipY = false)
+        val after = before.adjust(0.1f, -0.05f, 1.1f, 5f)
+        assertEquals(90, after.baseRotDeg)
+        assertEquals(true, after.flipX)
+        assertEquals(false, after.flipY)
+    }
+
+    @Test
+    fun writeAndReadPreservesBaseRotAndFlip() {
+        val prefs = mutablePreferencesOf()
+        val tile = QuadTileCalibration(scale = 1.1f, rotDeg = 2f, dx = 0f, dy = 0f, baseRotDeg = 180, flipX = true, flipY = false)
+        prefs.writeQuadTileCalibration(CameraViewAngle.FRONT, tile)
+        val read = prefs.readQuadTileCalibrations()[CameraViewAngle.FRONT]!!
+        assertEquals(tile, read)
+        // Identity (no extra keys stored)
+        prefs.writeQuadTileCalibration(CameraViewAngle.REAR, QuadTileCalibration.IDENTITY)
+        assertEquals(QuadTileCalibration.IDENTITY, prefs.readQuadTileCalibrations()[CameraViewAngle.REAR])
+    }
+
+    @Test
+    fun jsonRoundTripPreservesBaseRotAndFlip() {
+        val tile = QuadTileCalibration(scale = 1f, rotDeg = 0f, dx = 0f, dy = 0f, baseRotDeg = 90, flipX = true, flipY = true)
+        val prefs = mutablePreferencesOf()
+        prefs.writeQuadTileCalibration(CameraViewAngle.LEFT, tile)
+        val exported = exportLauncherConfig(prefs)
+        val restored = mutablePreferencesOf()
+        applyLauncherConfig(restored, exported)
+        val read = restored.readQuadTileCalibrations()[CameraViewAngle.LEFT]!!
+        assertEquals(tile, read)
     }
 }

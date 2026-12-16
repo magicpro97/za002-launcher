@@ -1,11 +1,15 @@
 package com.magicpro97.za002launcher.detect
 
-// ponytail: 4-DOF affine per tile; upgrade to full homography only if sliders cannot reach a matching seam.
+// ponytail: 4-DOF affine per tile + 90° snap rotation + H/V flip;
+//           upgrade to full homography only if sliders cannot reach a matching seam.
 data class QuadTileCalibration(
     val scale: Float = 1f,
-    val rotDeg: Float = 0f,
+    val rotDeg: Float = 0f,     // fine-tune ±30°, stacks on top of baseRotDeg
     val dx: Float = 0f,
     val dy: Float = 0f,
+    val baseRotDeg: Int = 0,    // 90° snap rotation: 0 / 90 / 180 / 270
+    val flipX: Boolean = false, // horizontal mirror (left ↔ right)
+    val flipY: Boolean = false, // vertical mirror   (top  ↔ bottom)
 ) {
     companion object {
         val IDENTITY = QuadTileCalibration()
@@ -62,4 +66,17 @@ internal fun QuadTileCalibration.adjust(panX: Float, panY: Float, zoom: Float, r
         rotDeg = QuadTileField.ROTATION.clamp(rotDeg + rotation),
         dx = QuadTileField.X.clamp(dx + panX),
         dy = QuadTileField.Y.clamp(dy + panY),
+        baseRotDeg = baseRotDeg,
+        flipX = flipX,
+        flipY = flipY,
     )
+
+/** Returns a copy with [baseRotDeg] rotated by [deltaDeg] (must be a multiple of 90). */
+internal fun QuadTileCalibration.withBaseRotStep(deltaDeg: Int): QuadTileCalibration =
+    copy(baseRotDeg = ((baseRotDeg + deltaDeg) % 360 + 360) % 360)
+
+/** Returns a copy with [flipX] toggled. */
+internal fun QuadTileCalibration.withFlipXToggled(): QuadTileCalibration = copy(flipX = !flipX)
+
+/** Returns a copy with [flipY] toggled. */
+internal fun QuadTileCalibration.withFlipYToggled(): QuadTileCalibration = copy(flipY = !flipY)

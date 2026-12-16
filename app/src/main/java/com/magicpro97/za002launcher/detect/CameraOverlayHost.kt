@@ -606,6 +606,8 @@ internal class FullScreen360OverlayView(
     // ponytail: null = no active cross-tile drag; non-null = tile under finger during drag-to-swap
     private var swapTarget: CameraViewAngle? = null
     private val tileRects = Array(4) { RectF() } // [FRONT, REAR, LEFT, RIGHT]
+    // Calibration action buttons: [tileIdx][btnIdx] 0=⟲CCW 1=⟳CW 2=↔flipX 3=↕flipY
+    private val tileButtonRects = Array(4) { Array(4) { RectF() } }
     private val tabAngles = arrayOf(
         CameraViewAngle.FRONT,
         CameraViewAngle.REAR,
@@ -927,11 +929,16 @@ internal class FullScreen360OverlayView(
                 // During drag-to-swap, lift the source tile (scale 1.04) to show it's being dragged.
                 val isSwapSrc = swap != null && angle == selected
                 val isSwapDst = swap != null && angle == swap
+                val tileIdx = tabAngles.indexOf(angle)
                 withSave {
                     if (isSwapSrc) scale(1.04f, 1.04f, cell.centerX(), cell.centerY())
                     translate(warp.dx * cell.width(), warp.dy * cell.height())
                     rotate(warp.rotDeg, cell.centerX(), cell.centerY())
                     scale(warp.scale, warp.scale, cell.centerX(), cell.centerY())
+                    // Apply flip and base 90° rotation on top of fine-tune transforms.
+                    if (warp.flipX) scale(-1f, 1f, cell.centerX(), cell.centerY())
+                    if (warp.flipY) scale(1f, -1f, cell.centerX(), cell.centerY())
+                    if (warp.baseRotDeg != 0) rotate(warp.baseRotDeg.toFloat(), cell.centerX(), cell.centerY())
                     if (bitmap != null && !bitmap.isRecycled) {
                         cropQuadSource(bitmap, cell, angle, inset)
                         drawBitmap(bitmap, srcRect, cell, bitmapPaint)
@@ -968,6 +975,25 @@ internal class FullScreen360OverlayView(
                         centerTextPaint.color = greenArgb
                         centerTextPaint.textSize = 14f * density
                         drawText("⇄ Đổi chỗ", cell.centerX(), cell.centerY() + 5f * density, centerTextPaint)
+                    }
+                }
+                // Draw calibration buttons outside the transformed withSave block so
+                // they stay at fixed screen positions regardless of the tile warp.
+                if (calibrating && swap == null && tileIdx in 0..3) {
+                    val btnSz = 24f * density
+                    val btnPad = 4f * density
+                    val btnY = cell.bottom - btnPad - btnSz
+                    val btnLabels = arrayOf("⟲", "⟳", "↔", "↕")
+                    for (bi in 0..3) {
+                        val bx = cell.left + btnPad + (btnSz + btnPad) * bi
+                        tileButtonRects[tileIdx][bi].set(bx, btnY, bx + btnSz, btnY + btnSz)
+                        fillPaint.color = if (
+                            (bi == 2 && warp.flipX) || (bi == 3 && warp.flipY)
+                        ) accentArgb else 0xCC1A2640.toInt()
+                        drawRoundRect(tileButtonRects[tileIdx][bi], 4f * density, 4f * density, fillPaint)
+                        centerTextPaint.color = Color.WHITE
+                        centerTextPaint.textSize = 12f * density
+                        drawText(btnLabels[bi], bx + btnSz * 0.5f, btnY + btnSz * 0.5f + 5f * density, centerTextPaint)
                     }
                 }
             }
@@ -1180,6 +1206,26 @@ internal class FullScreen360OverlayView(
                     // Cross-tile drag: swap cameras, discard the in-progress warp.
                     onSwapTiles(angle, swap)
                     return true
+                }
+                // Check calibration action buttons before committing a warp.
+                if (calibrating && swap == null) {
+                    for (tileIdx in 0..3) {
+                        for (bi in 0..3) {
+                            if (tileButtonRects[tileIdx][bi].contains(x, y)) {
+                                val tileAngle = tabAngles[tileIdx]
+                                val cur = currentWarp(tileAngle)
+                                val updated = when (bi) {
+                                    0 -> cur.withBaseRotStep(-90)
+                                    1 -> cur.withBaseRotStep(+90)
+                                    2 -> cur.withFlipXToggled()
+                                    3 -> cur.withFlipYToggled()
+                                    else -> cur
+                                }
+                                commitWarp(tileAngle, updated)
+                                return true
+                            }
+                        }
+                    }
                 }
                 if (angle != null && warp != null) {
                     commitWarp(angle, warp)
