@@ -10,7 +10,6 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.os.Looper
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +22,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.magicpro97.za002launcher.Vf3UsbCan
 import com.magicpro97.za002launcher.LiveCanBus
+import com.magicpro97.za002launcher.GEAR_KEY
+import com.magicpro97.za002launcher.gearText
+import com.magicpro97.za002launcher.readSettingsInt
 import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
@@ -32,7 +34,8 @@ import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
 import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
 import com.magicpro97.za002launcher.ui.Rail
 import com.magicpro97.za002launcher.ui.HomeViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import com.magicpro97.za002launcher.ui.TelemetryState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -217,6 +220,7 @@ class MemoryLeakInstrumentationTest {
         val original = runBlocking { prefs.preferences.first() }
         val watch = WatchedReferences()
         val previousGear = LiveCanBus.gear
+        val previousMirroredGear = context.readSettingsInt(GEAR_KEY)
         val originalLive = DetectGate.live
         val originalSource = DetectGate.source
         val parkedHandler = Handler(Looper.getMainLooper())
@@ -227,8 +231,10 @@ class MemoryLeakInstrumentationTest {
             }
         }
         grantLauncherTestPermissions(includeCamera = true)
-        parkedHandler.post(parked)
         try {
+            shellForMemoryTest("settings put system $GEAR_KEY 101")
+            check(context.readSettingsInt(GEAR_KEY) == 101) { "Parked gear mirror was not set" }
+            parkedHandler.post(parked)
             runBlocking {
                 prefs.setAdasViewMode(AdasViewMode.AR)
                 prefs.setAdasCameraFeedMode(CameraFeedMode.QUAD_2X2)
@@ -239,14 +245,14 @@ class MemoryLeakInstrumentationTest {
                     DetectGate.live = true
                     DetectGate.source = AdasSource.CAMERA
                     await("AR viewport mounted", 5_000) { CameraPreviewBridge.arModeActive }
+                    lateinit var telemetry: StateFlow<TelemetryState>
                     scenario.onActivity {
                         watch.add("activity-$cycle", it)
                         watch.add("home preview-$cycle", checkNotNull(it.window.decorView.preview()))
-                        val model = ViewModelProvider(it)[HomeViewModel::class.java]
-                        val signals = model.javaClass.getDeclaredField("carSignals").apply { isAccessible = true }.get(model)
-                        val gear = signals.javaClass.getDeclaredField("_gear").apply { isAccessible = true }.get(signals)
-                        @Suppress("UNCHECKED_CAST")
-                        (gear as MutableStateFlow<String?>).value = "P"
+                        telemetry = ViewModelProvider(it)[HomeViewModel::class.java].telemetry
+                    }
+                    await("parked telemetry (cycle $cycle)", 5_000) {
+                        telemetry.value.gear == "P" && isParkedForTurnCamera()
                     }
                     click(Rail.LAUNCHER_SETTINGS.label)
                     watchWindow("settings-$cycle", watch)
@@ -255,10 +261,9 @@ class MemoryLeakInstrumentationTest {
                     click(context.getString(side))
                     await("active calibration trial", 5_000) { CameraPreviewBridge.turnCameraTrial.value != null }
                     watchWindow("calibration-$cycle", watch, expectPreview = true)
-                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                    instrumentation.waitForIdleSync()
-                    assertNull(CameraPreviewBridge.turnCameraTrial.value)
-                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    click(context.getString(R.string.turn_cam_close))
+                    await("trial reset (cycle $cycle)", 5_000) { CameraPreviewBridge.turnCameraTrial.value == null }
+                    click(context.getString(R.string.action_close))
                     runBlocking {
                         prefs.setAdasViewMode(AdasViewMode.SIMULATION)
                         await("simulation disposed the AR viewport", 5_000) { !CameraPreviewBridge.arModeActive }
@@ -282,9 +287,15 @@ class MemoryLeakInstrumentationTest {
             assertFalse(CameraPreviewBridge.arModeActive)
             watch.assertCleared()
         } finally {
+            if (previousMirroredGear == null) {
+                shellForMemoryTest("settings delete system $GEAR_KEY")
+            } else {
+                shellForMemoryTest("settings put system $GEAR_KEY $previousMirroredGear")
+            }
             instrumentation.runOnMainSync {
                 parkedHandler.removeCallbacks(parked)
                 LiveCanBus.gear = previousGear
+                LiveCanBus.setMirroredGear(previousMirroredGear?.let(::gearText))
                 LiveCanBus.updateParkedFrame(null, 0, 0)
                 DetectGate.live = originalLive
                 DetectGate.source = originalSource
@@ -453,6 +464,11 @@ class MemoryLeakInstrumentationTest {
     }
 }
 
+private fun shellForMemoryTest(command: String): String {
+    val descriptor = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+    return android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { it.readText() }
+}
+
 internal fun grantLauncherTestPermissions(includeCamera: Boolean = false) {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val app = instrumentation.targetContext.packageName
@@ -462,10 +478,7 @@ internal fun grantLauncherTestPermissions(includeCamera: Boolean = false) {
         "android.permission.POST_NOTIFICATIONS",
     )
     if (includeCamera) permissions.add("android.permission.CAMERA")
-    for (permission in permissions) {
-        val grant = instrumentation.uiAutomation.executeShellCommand("pm grant $app $permission")
-        android.os.ParcelFileDescriptor.AutoCloseInputStream(grant).use { it.readBytes() }
-    }
+    for (permission in permissions) shellForMemoryTest("pm grant $app $permission")
 }
 
 internal fun log(message: String) {
