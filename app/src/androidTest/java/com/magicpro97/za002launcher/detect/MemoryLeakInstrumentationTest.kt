@@ -3,6 +3,7 @@ package com.magicpro97.za002launcher.detect
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
@@ -10,9 +11,11 @@ import android.os.SystemClock
 import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inspector.WindowInspector
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -101,7 +104,6 @@ class MemoryLeakInstrumentationTest {
             views.forEachIndexed { index, view -> watch.add("target-$cycle-$index", view.cameraTexture) }
             watch.add("first-upload-$cycle", bitmap)
             instrumentation.runOnMainSync {
-                windows.addView(full, overlayParams(520, 292, 10))
                 windows.addView(side, overlayParams(320, 220, 560))
                 side.updateDetection(
                     Frame(null, emptyList(), emptyList(), null, 0L, surround = SurroundSnapshot(
@@ -109,38 +111,46 @@ class MemoryLeakInstrumentationTest {
                     )),
                 )
             }
+            if (cycle == 0) {
+                val blink = SideCamOverlayView::class.java.getDeclaredField("blinkOn").apply { isAccessible = true }
+                await("red side warning blink", 1_500) {
+                    var active = true
+                    instrumentation.runOnMainSync { active = blink.getBoolean(side) }
+                    !active
+                }
+            }
             if (input != null) {
                 val canvas = input.lockCanvas(null)
                 try { canvas.drawColor(Color.GREEN) } finally { input.unlockCanvasAndPost(canvas) }
-                verifyPixel(full.cameraTexture, watch, "oes-$cycle", Color.GREEN)
+                verifyPixel(side, GlLayoutMode.SINGLE, watch, "oes-$cycle", Color.GREEN)
             }
-            // Prefer the fallback texture for this cycle after flushing the one OES frame.
+            // Clear the OES frame so the remaining checks read the fallback upload.
             engine.setCameraStreaming(false)
             engine.setCameraStreaming(true)
-            val spec = GlRenderSpec(GlLayoutMode.SINGLE, CameraFeedMode.QUAD_2X2, CameraMap.DEFAULT)
             bitmap.eraseColor(Color.GREEN)
             assertTrue(engine.uploadFallbackMosaic(bitmap))
-            instrumentation.runOnMainSync { full.cameraTexture.setRenderSpec(spec) }
-            verifyPixel(full.cameraTexture, watch, "single-$cycle", Color.GREEN)
+            verifyPixel(side, GlLayoutMode.SINGLE, watch, "single-$cycle", Color.GREEN)
+            instrumentation.runOnMainSync { windows.addView(full, overlayParams(520, 292, 10)) }
             val resized = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
             try {
                 watch.add("resized-upload-$cycle", resized)
                 resized.eraseColor(Color.BLUE)
                 assertTrue(engine.uploadFallbackMosaic(resized))
-                instrumentation.runOnMainSync {
-                    full.cameraTexture.setRenderSpec(spec.copy(layoutMode = GlLayoutMode.QUAD_TWO_PIECE_VIEW))
-                }
-                verifyPixel(full.cameraTexture, watch, "quad-$cycle", Color.BLUE)
+                verifyPixel(full, GlLayoutMode.QUAD_TWO_PIECE_VIEW, watch, "quad-$cycle", Color.BLUE)
                 resized.eraseColor(Color.GREEN)
                 assertTrue(engine.uploadFallbackMosaic(resized))
                 instrumentation.runOnMainSync {
-                    full.cameraTexture.setRenderSpec(spec.copy(layoutMode = GlLayoutMode.QUAD_TWO_PIECE_CALIB))
+                    val button = FullScreen360OverlayView::class.java.getDeclaredField("calibrateRect")
+                        .apply { isAccessible = true }.get(full) as RectF
+                    val time = SystemClock.uptimeMillis()
+                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val event = MotionEvent.obtain(time, time, action, button.centerX(), button.centerY(), 0)
+                        try { full.onTouchEvent(event) } finally { event.recycle() }
+                    }
                 }
-                verifyPixel(full.cameraTexture, watch, "calib-$cycle", Color.GREEN)
-                instrumentation.runOnMainSync {
-                    full.cameraTexture.setRenderSpec(spec.copy(layoutMode = GlLayoutMode.FULL360_SPLIT))
-                }
-                verifyPixel(full.cameraTexture, watch, "split-$cycle", Color.GREEN)
+                verifyPixel(full, GlLayoutMode.QUAD_TWO_PIECE_CALIB, watch, "calib-$cycle", Color.GREEN)
+                instrumentation.runOnMainSync { full.setActiveAngle(CameraViewAngle.LEFT) }
+                verifyPixel(full, GlLayoutMode.FULL360_SPLIT, watch, "split-$cycle", Color.GREEN)
             } finally {
                 resized.recycle()
             }
@@ -156,13 +166,29 @@ class MemoryLeakInstrumentationTest {
         }
     }
 
-    private fun verifyPixel(view: CameraTargetTextureView, watch: WatchedReferences, label: String, color: Int) {
+    private fun verifyPixel(
+        view: CameraHudLayout,
+        expectedMode: GlLayoutMode,
+        watch: WatchedReferences,
+        label: String,
+        color: Int,
+    ) {
+        val specField = CameraHudLayout::class.java.getDeclaredField("currentSpec").apply { isAccessible = true }
         await(label, 3_000) {
             var output: Bitmap? = null
-            instrumentation.runOnMainSync { if (view.isAvailable) output = view.bitmap }
+            var region: RegionRect? = null
+            instrumentation.runOnMainSync {
+                val spec = specField.get(view) as? GlRenderSpec
+                if (view.cameraTexture.isAvailable && spec?.layoutMode == expectedMode) {
+                    region = spec.primaryRectPx
+                    output = view.cameraTexture.bitmap
+                }
+            }
             val bitmap = output ?: return@await false
             try {
-                val pixel = bitmap.getPixel(bitmap.width / 3, bitmap.height / 3)
+                val x = region?.let { (it.left + it.right) / 2 } ?: bitmap.width / 2f
+                val y = region?.let { it.top + (it.bottom - it.top) * 0.15f } ?: bitmap.height / 3f
+                val pixel = bitmap.getPixel(x.toInt().coerceIn(0, bitmap.width - 1), y.toInt().coerceIn(0, bitmap.height - 1))
                 val matches = kotlin.math.abs(Color.green(pixel) - Color.green(color)) < 12 &&
                     kotlin.math.abs(Color.blue(pixel) - Color.blue(color)) < 12
                 if (matches) watch.add(label, bitmap)
@@ -183,9 +209,9 @@ class MemoryLeakInstrumentationTest {
         val prefs = DefaultCarPrefsRepository(context)
         val original = runBlocking { prefs.preferences.first() }
         val watch = WatchedReferences()
-        val hadPermission = context.checkSelfPermission(android.Manifest.permission.CAMERA) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
         val previousGear = LiveCanBus.gear
+        val originalLive = DetectGate.live
+        val originalSource = DetectGate.source
         val parkedHandler = Handler(Looper.getMainLooper())
         val parked = object : Runnable {
             override fun run() {
@@ -193,10 +219,7 @@ class MemoryLeakInstrumentationTest {
                 parkedHandler.postDelayed(this, 150)
             }
         }
-        val grant = instrumentation.uiAutomation.executeShellCommand(
-            "pm grant ${context.packageName} android.permission.CAMERA",
-        )
-        android.os.ParcelFileDescriptor.AutoCloseInputStream(grant).use { it.readBytes() }
+        grantLauncherTestPermissions(includeCamera = true)
         parkedHandler.post(parked)
         try {
             runBlocking {
@@ -206,9 +229,12 @@ class MemoryLeakInstrumentationTest {
             }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 repeat(20) { cycle ->
+                    DetectGate.live = true
+                    DetectGate.source = AdasSource.CAMERA
+                    await("AR viewport mounted", 5_000) { CameraPreviewBridge.arModeActive }
                     scenario.onActivity {
                         watch.add("activity-$cycle", it)
-                        it.window.decorView.preview()?.let { preview -> watch.add("home preview-$cycle", preview) }
+                        watch.add("home preview-$cycle", checkNotNull(it.window.decorView.preview()))
                         val model = ViewModelProvider(it)[HomeViewModel::class.java]
                         val signals = model.javaClass.getDeclaredField("carSignals").apply { isAccessible = true }.get(model)
                         val gear = signals.javaClass.getDeclaredField("_gear").apply { isAccessible = true }.get(signals)
@@ -228,6 +254,7 @@ class MemoryLeakInstrumentationTest {
                     instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                     runBlocking {
                         prefs.setAdasViewMode(AdasViewMode.SIMULATION)
+                        await("simulation disposed the AR viewport", 5_000) { !CameraPreviewBridge.arModeActive }
                         prefs.setAdasCameraFeedMode(CameraFeedMode.SINGLE_FULL)
                         withTimeout(5_000) {
                             CameraPreviewBridge.quadConfigFlow.first { it.feedMode == CameraFeedMode.SINGLE_FULL }
@@ -252,8 +279,9 @@ class MemoryLeakInstrumentationTest {
                 parkedHandler.removeCallbacks(parked)
                 LiveCanBus.gear = previousGear
                 LiveCanBus.updateParkedFrame(null, 0, 0)
+                DetectGate.live = originalLive
+                DetectGate.source = originalSource
             }
-            if (!hadPermission) log("Camera runtime grant retained for subsequent emulator camera tests")
             runBlocking {
                 prefs.setAdasViewMode(original.adasViewMode)
                 prefs.setAdasCameraFeedMode(original.adasCameraFeedMode)
@@ -263,15 +291,19 @@ class MemoryLeakInstrumentationTest {
     }
 
     private fun watchWindow(label: String, watch: WatchedReferences, expectPreview: Boolean = false) {
-        instrumentation.waitForIdleSync()
-        instrumentation.runOnMainSync {
-            val windows = WindowInspector.getGlobalWindowViews()
-            assertTrue("$label no dialog attached", windows.size >= 2)
-            val decor = windows.last()
-            watch.add(label, decor)
-            val preview = decor.preview()
-            if (expectPreview) assertNotNull("$label preview is not attached", preview)
-            preview?.let { watch.add("$label preview", it) }
+        await("$label attached window", 5_000) {
+            var attached = false
+            instrumentation.runOnMainSync {
+                val windows = WindowInspector.getGlobalWindowViews()
+                if (windows.size < 2) return@runOnMainSync
+                val decor = windows.last()
+                val preview = decor.preview()
+                if (expectPreview && preview == null) return@runOnMainSync
+                watch.add(label, decor)
+                preview?.let { watch.add("$label preview", it) }
+                attached = true
+            }
+            attached
         }
     }
 
@@ -284,20 +316,23 @@ class MemoryLeakInstrumentationTest {
     private fun click(label: String) {
         await("click $label", 5_000) {
             val window = instrumentation.uiAutomation.rootInActiveWindow ?: return@await false
-            window.findAccessibilityNodeInfosByText(label).any {
-                var candidate: android.view.accessibility.AccessibilityNodeInfo? = it
-                if (!it.text.toString().equals(label, ignoreCase = true) &&
-                    !it.contentDescription.toString().equals(label, ignoreCase = true)) return@any false
-                while (candidate != null) {
-                    if (candidate.isClickable && candidate.performAction(
-                            android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK,
-                        )) return@any true
-                    candidate = candidate.parent
-                }
-                false
+            var candidate = window.findLabel(label)
+            while (candidate != null) {
+                if (candidate.isEnabled && candidate.isClickable &&
+                    candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                ) return@await true
+                candidate = candidate.parent
             }
+            false
         }
         instrumentation.waitForIdleSync()
+    }
+
+    private fun AccessibilityNodeInfo.findLabel(label: String): AccessibilityNodeInfo? {
+        if (label.equals(text?.toString(), ignoreCase = true) ||
+            label.equals(contentDescription?.toString(), ignoreCase = true)
+        ) return this
+        return (0 until childCount).firstNotNullOfOrNull { getChild(it)?.findLabel(label) }
     }
 
     @Test
@@ -408,6 +443,21 @@ class MemoryLeakInstrumentationTest {
         val delta = end[metric] - start[metric]
         log("$metric warm=${start[metric]} KiB final=${end[metric]} KiB delta=$delta KiB")
         assertTrue("$metric grew by $delta KiB (limit $limit)", delta <= limit)
+    }
+}
+
+internal fun grantLauncherTestPermissions(includeCamera: Boolean = false) {
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val app = instrumentation.targetContext.packageName
+    val permissions = mutableListOf(
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.POST_NOTIFICATIONS",
+    )
+    if (includeCamera) permissions.add("android.permission.CAMERA")
+    for (permission in permissions) {
+        val grant = instrumentation.uiAutomation.executeShellCommand("pm grant $app $permission")
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(grant).use { it.readBytes() }
     }
 }
 

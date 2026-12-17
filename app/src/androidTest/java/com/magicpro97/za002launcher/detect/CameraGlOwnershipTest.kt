@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher.detect
 
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
+import android.os.SystemClock
 import android.os.Handler
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
@@ -102,6 +103,59 @@ class CameraGlOwnershipTest {
             engine.awaitExit()
             caller?.join(5_000)
             if (!bitmap.isRecycled) bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun runningBitmapUploadKeepsBorrowAcrossInterruptAndTimeout() {
+        for (interrupt in listOf(true, false)) {
+            val engine = CameraGlEngine()
+            val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+            val reading = CountDownLatch(1)
+            val allowRead = CountDownLatch(1)
+            val returned = CountDownLatch(1)
+            val observedLiveBitmap = CountDownLatch(1)
+            val sync = CameraGlEngine::class.java.getDeclaredMethod("sync", Function0::class.java)
+                .apply { isAccessible = true }
+            val upload = {
+                reading.countDown()
+                check(allowRead.await(10, TimeUnit.SECONDS))
+                if (!bitmap.isRecycled) {
+                    bitmap.getPixel(0, 0)
+                    observedLiveBitmap.countDown()
+                }
+            }
+            var callerFailure: Throwable? = null
+            val caller = thread {
+                try {
+                    sync.invoke(engine, upload)
+                    assertEquals(interrupt, Thread.currentThread().isInterrupted)
+                } catch (failure: Throwable) {
+                    callerFailure = failure
+                } finally {
+                    bitmap.recycle()
+                    returned.countDown()
+                }
+            }
+            try {
+                assertTrue(reading.await(5, TimeUnit.SECONDS))
+                if (interrupt) caller.interrupt()
+                val until = SystemClock.elapsedRealtime() + 7_000
+                while (caller.state != Thread.State.WAITING && returned.count > 0 &&
+                    SystemClock.elapsedRealtime() < until
+                ) SystemClock.sleep(5)
+                assertEquals(Thread.State.WAITING, caller.state)
+                assertEquals("caller returned before the GL owner finished borrowing the bitmap", 1L, returned.count)
+            } finally {
+                allowRead.countDown()
+                caller.join(5_000)
+                engine.close()
+                engine.awaitExit()
+            }
+            callerFailure?.let { throw AssertionError("GL upload caller failed", it) }
+            assertEquals(0L, observedLiveBitmap.count)
+            assertEquals(0L, returned.count)
+            assertTrue(bitmap.isRecycled)
         }
     }
 

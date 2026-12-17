@@ -23,6 +23,7 @@ class LeakCanaryStrictModeTest {
 
     @Test
     fun launcherTeardownPassesLeakCanary() {
+        grantLauncherTestPermissions()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         ActivityScenario.launch(MainActivity::class.java).use { it.recreate() }
         InstrumentationRegistry.getInstrumentation().waitForIdleSync()
