@@ -200,12 +200,9 @@ class TurnSignalCameraControllerTest {
     }
 
     @Test
-    fun previewOnlyRequiresAdasOffAndAnOpenPreview() {
-        // Preview-only mode activates only when ADAS AI is OFF and an overlay/360 needs camera frames.
-        assertTrue(shouldRunCameraPreviewOnly(adasEnabled = false, turnSignalOverlayActive = true, fullScreen360Open = false))
-        assertTrue(shouldRunCameraPreviewOnly(adasEnabled = false, turnSignalOverlayActive = false, fullScreen360Open = true))
-        assertFalse(shouldRunCameraPreviewOnly(adasEnabled = false, turnSignalOverlayActive = false, fullScreen360Open = false))
-        assertFalse(shouldRunCameraPreviewOnly(adasEnabled = true, turnSignalOverlayActive = true, fullScreen360Open = true))
+    fun backgroundOverlayRequestsPreviewEvenWhenAdasIsEnabled() {
+        assertEquals(CameraDemand.PreviewOnly, cameraDemand(false, true, true, true))
+        assertEquals(CameraDemand.Idle, cameraDemand(false, true, true, false))
     }
 
     @Test

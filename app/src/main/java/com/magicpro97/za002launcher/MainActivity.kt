@@ -57,6 +57,7 @@ import com.magicpro97.za002launcher.activitycenter.ScreenToolsService
 import com.magicpro97.za002launcher.activitycenter.requiredTpmsPermissions
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.AppGridRepository
+import com.magicpro97.za002launcher.data.DefaultAppGridRepository
 import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.detect.CameraOverlayHost
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
@@ -70,7 +71,9 @@ import com.magicpro97.za002launcher.detect.CameraFeedMode
 import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
 import com.magicpro97.za002launcher.detect.TurnSignalCameraController
 import com.magicpro97.za002launcher.detect.launcherWindowLine
-import com.magicpro97.za002launcher.detect.shouldRunCameraPreviewOnly
+import com.magicpro97.za002launcher.detect.CameraDemand
+import com.magicpro97.za002launcher.detect.Stock360Handover
+import com.magicpro97.za002launcher.detect.cameraDemand
 import com.magicpro97.za002launcher.ui.ActivityCenterActions
 import com.magicpro97.za002launcher.ui.HomeActions
 import com.magicpro97.za002launcher.ui.HomeEvent
@@ -104,7 +107,6 @@ class MainActivity : AppCompatActivity() {
     private var pipActive = false
 
     /** Prevents spamming `cap idle` on every resume before MediaProjection consent is granted. */
-    private var capIdleLogged = false
 
     /** Prevents re-dispatching CATEGORY_HOME in a loop if the ROM ignores it. */
     private var homeRedirectAttempted = false
@@ -132,32 +134,14 @@ class MainActivity : AppCompatActivity() {
     private var lastTelemetryTurnLeft = false
     private var lastTelemetryTurnRight = false
     private var lastTelemetryHazard = false
-    private var previewOnlyRequested = false
+    private var stockToken: Long? = null
+    private var stockLaunched = false
     private val turnSignalExpiryRunnable = Runnable {
         evaluateTurnSignalOverlay(
             leftSignal = lastTelemetryTurnLeft,
             rightSignal = lastTelemetryTurnRight,
             hazard = lastTelemetryHazard,
         )
-    }
-    /**
-     * Pulls the launcher back to foreground after a vendor app (ivicar) steals the screen while
-     * our fullscreen 360 is auto-open (R or hazard). Fires 200 ms after [onPause] to let the vendor
-     * activity settle, then immediately replaces it via CATEGORY_HOME.
-     */
-    private val vendorSuppressReturnRunnable = Runnable {
-        if (fullScreen360Open && fullScreen360AutoOpened) {
-            val homeIntent = android.content.Intent(android.content.Intent.ACTION_MAIN)
-                .addCategory(android.content.Intent.CATEGORY_HOME)
-                .addFlags(
-                    android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
-                        android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED,
-                )
-            try {
-                startActivity(homeIntent)
-                appLog.writeProbe("vendor-suppress pull-home reason=360-auto-open")
-            } catch (_: Throwable) {}
-        }
     }
     private val restorePaneRunnable = Runnable {
         if (LiveCanBus.reversing) return@Runnable
@@ -191,20 +175,6 @@ class MainActivity : AppCompatActivity() {
             activeSlot,
             userInitiated = false,
         )
-    }
-    private val resumeAdasAfter360Runnable = Runnable {
-        if (!DetectGate.enabled) return@Runnable
-        if (LiveCanBus.reversing) return@Runnable
-        when {
-            hasCameraPermission() && (
-                !DetectGate.live ||
-                    DetectGate.source == AdasSource.CAMERA_YIELDED ||
-                    DetectGate.source == AdasSource.CAMERA_ERROR
-                ) -> {
-                startCameraAdas("resume-after-360")
-            }
-            !DetectGate.live && DetectGate.consent != null -> startCapture("resume-after-360")
-        }
     }
     private val rehideSystemBarsRunnable = Runnable {
         val imeVisible = isImeVisible()
@@ -435,26 +405,14 @@ class MainActivity : AppCompatActivity() {
         // Cold-start / post-reboot ADAS auto-resume once DataStore emits persisted `adasEnabled=true`.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                viewModel.adasEnabled.collect { enabled ->
-                    if (
-                        enabled &&
-                        !DetectGate.live &&
-                        !LiveCanBus.reversing &&
-                        hasCameraPermission()
-                    ) {
-                        startCameraAdas("datastore-restore")
-                    }
-                }
+                viewModel.adasEnabled.collect { applyCameraOverlayVisibility() }
             }
         }
         // Reverse gear: open our fullscreen 360 (REAR) and keep our camera pipeline alive.
         lifecycleScope.launch {
             var wasReversing = false
             LiveCanBus.reverseChanges.collect { reversing ->
-                if (reversing) {
-                    // Cancel any pending ADAS-resume — camera stays alive for our REAR view.
-                    mainHandler.removeCallbacks(resumeAdasAfter360Runnable)
-                }
+                if (reversing && !stockLaunched) clearStockHandover()
                 // Trigger the unified priority evaluation (handles full360 open/close via hold).
                 evaluateTurnSignalOverlay(lastTelemetryTurnLeft, lastTelemetryTurnRight, lastTelemetryHazard)
                 if (!reversing && wasReversing && LauncherWindow.visible) {
@@ -463,6 +421,7 @@ class MainActivity : AppCompatActivity() {
                     mainHandler.removeCallbacks(restorePaneRunnable)
                     mainHandler.postDelayed(restorePaneRunnable, 400L)
                 }
+                applyCameraOverlayVisibility()
                 wasReversing = reversing
             }
         }
@@ -656,48 +615,23 @@ class MainActivity : AppCompatActivity() {
             mainHandler.postDelayed(restorePaneRunnable, 400L)
         }
 
-        // Resume ADAS immediately (600 ms grace period after Cam 360 releases Camera2).
-        mainHandler.removeCallbacks(resumeAdasAfter360Runnable)
-        when {
-            !DetectGate.enabled -> Unit
-            LiveCanBus.reversing -> Unit
-            returningFromExternal -> mainHandler.postDelayed(resumeAdasAfter360Runnable, 600L)
-            DetectGate.live &&
-                (DetectGate.source == AdasSource.CAMERA_YIELDED || DetectGate.source == AdasSource.CAMERA_ERROR) &&
-                hasCameraPermission() -> {
-                mainHandler.postDelayed(resumeAdasAfter360Runnable, 600L)
-            }
-            DetectGate.live -> Unit
-            hasCameraPermission() -> startCameraAdas("resume")
-            DetectGate.consent != null -> startCapture("resume")
-            else -> if (!capIdleLogged) {
-                capIdleLogged = true
-                appLog.writeProbe("cap idle reason=no-consent enabled=true")
-            }
+        applyCameraOverlayVisibility()
+
+        if (DetectGate.enabled && !hasCameraPermission() && DetectGate.consent != null && !DetectGate.live) {
+            startCapture("resume")
         }
     }
 
     override fun onPause() {
         pausedByExternalApp = true
         mainHandler.removeCallbacks(restorePaneRunnable)
-        mainHandler.removeCallbacks(resumeAdasAfter360Runnable)
         mainHandler.removeCallbacks(rehideSystemBarsRunnable)
         LauncherWindow.visible = false
         CameraGlEngine.shared.setLauncherVisible(false)
-        // If a vehicle signal (R or hazard) is holding our fullscreen 360 open, skip the camera yield
-        // so our pipeline stays alive — we'll pull home back via vendorSuppressReturnRunnable.
-        val suppressForVehicle = fullScreen360Open && fullScreen360AutoOpened
-        if (!suppressForVehicle) {
-            // Release Camera2 before logging hidden, so any OEM app opened by the MCU
-            // (turn signal, 360 cam, audio EQ, etc.) never hits ERROR_CAMERA_IN_USE.
-            CameraPreviewBridge.yieldCamera2?.invoke("launcher-pause")
-        }
+        if (!stockLaunched) clearStockHandover()
         appLog.writeProbe(launcherWindowLine("hidden", LauncherWindow.appPane))
         if (CameraPreviewBridge.turnCameraTrial.value != null) setTurnCameraTrial(null)
-        if (suppressForVehicle) {
-            mainHandler.removeCallbacks(vendorSuppressReturnRunnable)
-            mainHandler.postDelayed(vendorSuppressReturnRunnable, 200L)
-        }
+        applyCameraOverlayVisibility()
         super.onPause()
     }
 
@@ -715,7 +649,9 @@ class MainActivity : AppCompatActivity() {
         CameraPreviewBridge.setTurnCameraTrial(null)
         CameraPreviewBridge.fullScreen360Open = false
         fullScreen360AutoOpened = false
-        CameraPreviewBridge.onCameraReleasedForStock360 = null
+        if (!stockLaunched) clearStockHandover()
+        CameraPreviewBridge.cameraDemand = CameraDemand.Idle
+        CameraPreviewBridge.reconcileCamera?.invoke(CameraDemand.Idle)
         cameraOverlayHost?.destroy()
         cameraOverlayHost = null
         if (packageReceiverRegistered) {
@@ -744,6 +680,10 @@ class MainActivity : AppCompatActivity() {
         super.onWindowFocusChanged(hasFocus)
         viewModel.onColumnTakenChanged(viewModel.paneUp && viewModel.activePaneSlot == PaneSlot.RIGHT)
         if (hasFocus) {
+            if (LauncherWindow.visible && Stock360Handover.returnToHome()) {
+                clearStockHandover()
+                applyCameraOverlayVisibility()
+            }
             // On ZA002 (`ro.auto.homefreeform=true`), tapping the launcher (e.g. ADAS toggle,
             // volume, or dismissing the MediaProjection consent dialog) brings focus back to
             // MainActivity while the floating pane window stays visible on top of Home.
@@ -971,6 +911,7 @@ class MainActivity : AppCompatActivity() {
         rightSignal: Boolean,
         hazard: Boolean,
     ) {
+        if (Stock360Handover.blocked()) return
         val now = SystemClock.elapsedRealtime()
         val gear = if (LiveCanBus.reversing) "R" else viewModel.telemetry.value.gear
         val uiState = viewModel.uiState.value
@@ -999,20 +940,17 @@ class MainActivity : AppCompatActivity() {
 
         // Handle full-screen 360 auto-open / auto-close driven by vehicle signals.
         val requested360 = turnSignalController.requestedFull360
-        if (requested360 != null && (!fullScreen360Open || !fullScreen360AutoOpened)) {
-            // Vehicle signal wants the full-screen 360 open (or angle changed).
-            if (fullScreen360AutoOpened && fullScreen360Open && fullScreen360Angle == requested360) {
-                // Already correct — nothing to do.
-            } else {
-                appLog.writeProbe("cam auto-360 angle=$requested360 gear=$gear hazard=$hazard")
-                fullScreen360AutoOpened = true
-                fullScreen360Open = true
-                fullScreen360Angle = requested360
-                currentSideOverlay = SideCamOverlay.NONE
-                CameraPreviewBridge.setTurnCameraTrial(null)
-                mainHandler.removeCallbacks(turnSignalExpiryRunnable)
-                applyCameraOverlayVisibility()
-            }
+        if (requested360 != null &&
+            (!fullScreen360Open || !fullScreen360AutoOpened || fullScreen360Angle != requested360)
+        ) {
+            appLog.writeProbe("cam auto-360 angle=$requested360 gear=$gear hazard=$hazard")
+            fullScreen360AutoOpened = true
+            fullScreen360Open = true
+            fullScreen360Angle = requested360
+            currentSideOverlay = SideCamOverlay.NONE
+            CameraPreviewBridge.setTurnCameraTrial(null)
+            mainHandler.removeCallbacks(turnSignalExpiryRunnable)
+            applyCameraOverlayVisibility()
         } else if (requested360 == null && fullScreen360AutoOpened && fullScreen360Open) {
             // Hold window expired — close the auto-opened 360 and resume ADAS.
             appLog.writeProbe("cam auto-360 close gear=$gear")
@@ -1020,8 +958,6 @@ class MainActivity : AppCompatActivity() {
             fullScreen360Open = false
             applyCameraOverlayVisibility()
             evaluateTurnSignalOverlay(leftSignal, rightSignal, hazard) // re-arm side overlay
-            mainHandler.removeCallbacks(resumeAdasAfter360Runnable)
-            mainHandler.postDelayed(resumeAdasAfter360Runnable, 600L)
         }
     }
 
@@ -1047,7 +983,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openFullScreen360(angle: CameraViewAngle) {
-        if (LiveCanBus.reversing) return
+        if (LiveCanBus.reversing || Stock360Handover.blocked()) return
         CameraPreviewBridge.setTurnCameraTrial(null)
         fullScreen360Open = true
         fullScreen360Angle = angle
@@ -1078,50 +1014,72 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun launchStock360FromOverlay() {
-        fullScreen360Open = false
-        fullScreen360AutoOpened = false
-        currentSideOverlay = SideCamOverlay.NONE
-        applyCameraOverlayVisibility()
-        launchStock360AppFullScreen(overrideComponent = null)
+    private fun launchStock360FromOverlay() = launchStock360AppFullScreen(null)
+
+    private fun clearStockHandover() {
+        stockToken?.let { Stock360Handover.cancel(it) }
+        stockToken = null
+        stockLaunched = false
     }
 
-    /**
-     * Releases Camera2 cleanly (`onClosed` or 200 ms timeout) before launching stock App 360
-     * (`ivicar.cn.ivicaravm`) strictly in Full-Screen mode so it never opens black or squeezed into
-     * a 464×660 floating pane.
-     */
     private fun launchStock360AppFullScreen(overrideComponent: ComponentName?) {
-        if (LiveCanBus.reversing) return
+        if (LiveCanBus.reversing || Stock360Handover.blocked()) return
         val component = overrideComponent ?: appGrid.find360Component()
         if (component == null) {
             toast("Chưa cài camera 360 gốc")
             return
         }
+        val token = Stock360Handover.begin() ?: return
+        stockToken = token
+        appLog.writeProbe("cam stock pending token=$token atNs=${SystemClock.elapsedRealtimeNanos()}")
+        val expires = SystemClock.elapsedRealtime() + 1_000L
+        val reopen = fullScreen360Open
+        val wasAutomatic = fullScreen360AutoOpened
+        fullScreen360Open = false
+        fullScreen360AutoOpened = false
+        currentSideOverlay = SideCamOverlay.NONE
+        CameraPreviewBridge.setTurnCameraTrial(null)
         mainHandler.removeCallbacks(restorePaneRunnable)
-        var launched = false
-        val doLaunch = Runnable {
-            if (launched) return@Runnable
-            launched = true
-            CameraPreviewBridge.onCameraReleasedForStock360 = null
-            if (LiveCanBus.reversing) return@Runnable
-            openFullScreen(component, "360", "stock-360-fullscreen", clearPersistedPane = true)
+        applyCameraOverlayVisibility()
+
+        val restore = {
+            clearStockHandover()
+            fullScreen360Open = reopen
+            fullScreen360AutoOpened = wasAutomatic
+            applyCameraOverlayVisibility()
+            toast("Camera đang nhả, vui lòng thử lại")
         }
-        if (DetectGate.live || previewOnlyRequested) {
-            CameraPreviewBridge.onCameraReleasedForStock360 = {
-                mainHandler.post(doLaunch)
+        val timeout = Runnable {
+            if (stockToken == token && !stockLaunched) restore()
+        }
+        mainHandler.postDelayed(timeout, (expires - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+        val ack: () -> Unit = {
+            window.decorView.postOnAnimation {
+                if (stockToken != token || LiveCanBus.reversing || !LauncherWindow.visible) return@postOnAnimation
+                if (getSystemService(android.os.PowerManager::class.java)?.isInteractive != true) return@postOnAnimation
+                if (SystemClock.elapsedRealtime() >= expires) {
+                    timeout.run()
+                    return@postOnAnimation
+                }
+                if (!Stock360Handover.activate(token)) return@postOnAnimation
+                appLog.writeProbe("cam stock active token=$token atNs=${SystemClock.elapsedRealtimeNanos()}")
+                mainHandler.removeCallbacks(timeout)
+                stockLaunched = true
+                if (openFullScreen(component, "360", "stock-360-fullscreen", stockCommit = true) != "ok") {
+                    restore()
+                }
             }
-            try {
+        }
+        if (CameraPreviewBridge.reconcileCamera != null) {
+            runCatching {
                 startService(
                     Intent(this, ScreenCaptureService::class.java)
                         .setAction(ScreenCaptureService.ACTION_YIELD_FOR_STOCK_360)
-                        .putExtra(ScreenCaptureService.EXTRA_TRIGGER, "stock-360"),
+                        .putExtra(ScreenCaptureService.EXTRA_STOCK_TOKEN, token),
                 )
-            } catch (_: Throwable) {
-            }
-            mainHandler.postDelayed(doLaunch, 200L)
+            }.onSuccess { Stock360Handover.awaitIdle(token, ack) }
         } else {
-            doLaunch.run()
+            Stock360Handover.awaitIdle(token, ack)
         }
     }
 
@@ -1181,34 +1139,33 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // Start/stop camera preview-only mode automatically when ADAS AI is OFF.
-        val needPreviewOnly = shouldRunCameraPreviewOnly(
+        val internalReverse = LiveCanBus.reversing && viewModel.uiState.value.autoOpen360OnReverse
+        val overlayRequested = fullScreen360Open || currentSideOverlay != SideCamOverlay.NONE
+        val trial = CameraPreviewBridge.turnCameraTrial.value != null
+        val demand = cameraDemand(
+            homeVisible = LauncherWindow.visible,
             adasEnabled = DetectGate.enabled,
-            turnSignalOverlayActive = currentSideOverlay != SideCamOverlay.NONE || CameraPreviewBridge.turnCameraTrial.value != null,
-            fullScreen360Open = fullScreen360Open,
+            cameraPermission = hasCameraPermission(),
+            overlayVisible = (overlayShown && overlayRequested) || (LauncherWindow.visible && (overlayRequested || trial)),
+            stock = Stock360Handover.blocked(),
+            oemReverse = LiveCanBus.reversing && !internalReverse,
+            internalReverse = internalReverse,
         )
-        if (needPreviewOnly && !previewOnlyRequested && hasCameraPermission()) {
-            previewOnlyRequested = true
-            try {
+        CameraPreviewBridge.cameraDemand = demand
+        if (Stock360Handover.blocked()) return
+        val reconcile = CameraPreviewBridge.reconcileCamera
+        if (reconcile != null) {
+            reconcile(demand)
+        } else if (demand != CameraDemand.Idle) {
+            runCatching {
                 ContextCompat.startForegroundService(
                     this,
                     Intent(this, ScreenCaptureService::class.java)
-                        .setAction(ScreenCaptureService.ACTION_START_CAMERA_PREVIEW_ONLY)
-                        .putExtra(ScreenCaptureService.EXTRA_TRIGGER, if (fullScreen360Open) "full-360" else "turn-signal"),
+                        .setAction(ScreenCaptureService.ACTION_RECONCILE_CAMERA),
                 )
-            } catch (_: Throwable) {
-            }
-        } else if (!needPreviewOnly && previewOnlyRequested) {
-            previewOnlyRequested = false
-            if (!DetectGate.enabled) {
-                try {
-                    startService(
-                        Intent(this, ScreenCaptureService::class.java)
-                            .setAction(ScreenCaptureService.ACTION_RELEASE_PREVIEW_ONLY)
-                            .putExtra(ScreenCaptureService.EXTRA_TRIGGER, "overlay-closed"),
-                    )
-                } catch (_: Throwable) {
-                }
+            }.onFailure {
+                DetectGate.reportCameraError("foreground-start")
+                appLog.writeProbe("cam demand start failed: ${it.javaClass.simpleName}")
             }
         }
     }
@@ -1599,8 +1556,13 @@ class MainActivity : AppCompatActivity() {
         from: String,
         why: String,
         clearPersistedPane: Boolean = true,
-    ) {
-        if (LiveCanBus.reversing) return
+        stockCommit: Boolean = false,
+    ): String {
+        if (LiveCanBus.reversing) return "reverse"
+        if (!stockCommit && component.packageName == DefaultAppGridRepository.CAM360_PACKAGE) {
+            launchStock360AppFullScreen(component)
+            return "handover"
+        }
         BootHomeGuard.onUserOpenedApp()
         mainHandler.removeCallbacks(restorePaneRunnable)
         mainHandler.removeCallbacks(rehideSystemBarsRunnable)
@@ -1610,10 +1572,14 @@ class MainActivity : AppCompatActivity() {
         viewModel.onColumnTakenChanged(false)
         viewModel.onActivePaneChanged(null, null, persist = clearPersistedPane)
         appLog.writeProbe(paneFallbackLine("$from $why"))
-        startOpen(component, from, options = null, pane = false)
+        return startOpen(component, from, options = null, pane = false, stockCommit = stockCommit)
     }
 
-    private fun startOpen(component: ComponentName, from: String, options: Bundle?, pane: Boolean): String {
+    private fun startOpen(component: ComponentName, from: String, options: Bundle?, pane: Boolean, stockCommit: Boolean = false): String {
+        if (!stockCommit && component.packageName == DefaultAppGridRepository.CAM360_PACKAGE) {
+            launchStock360AppFullScreen(component)
+            return "handover"
+        }
         val intent = if (pane) {
             paneLaunchIntent(component)
         } else {
@@ -1646,8 +1612,13 @@ class MainActivity : AppCompatActivity() {
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(component)
 
     private fun toggleAdas() {
-        if (DetectGate.live) {
+        if (DetectGate.enabled) {
             viewModel.setAdasEnabled(false)
+            applyCameraOverlayVisibility()
+            if (hasCameraPermission()) {
+                toast("Đã tắt nhận diện ADAS")
+                return
+            }
             startService(
                 Intent(this, ScreenCaptureService::class.java)
                     .setAction(ScreenCaptureService.ACTION_STOP)
@@ -1676,6 +1647,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         viewModel.setAdasEnabled(true)
+        applyCameraOverlayVisibility()
         val started = runCatching {
             ContextCompat.startForegroundService(
                 this,
@@ -1695,23 +1667,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun startCameraAdas(trigger: String) {
         if (LiveCanBus.reversing) return
-        val started = runCatching {
-            ContextCompat.startForegroundService(
-                this,
-                Intent(this, ScreenCaptureService::class.java)
-                    .setAction(ScreenCaptureService.ACTION_START_CAMERA)
-                    .putExtra(ScreenCaptureService.EXTRA_TRIGGER, trigger),
-            )
-            true
-        }.getOrElse {
-            appLog.writeProbe("cam start fail trigger=$trigger ${it.javaClass.name}: ${it.message}")
-            false
-        }
-        if (started) {
-            capIdleLogged = false
-            appLog.writeProbe("cam start request trigger=$trigger")
-            mainHandler.postDelayed(rehideSystemBarsRunnable, 300L)
-        }
+        applyCameraOverlayVisibility()
+        appLog.writeProbe("cam demand trigger=$trigger")
+        mainHandler.postDelayed(rehideSystemBarsRunnable, 300L)
     }
 
     private fun requestMediaProjectionConsent() {
@@ -1748,7 +1706,6 @@ class MainActivity : AppCompatActivity() {
             false
         }
         if (started) {
-            capIdleLogged = false
             appLog.writeProbe("cap start request trigger=$trigger")
             mainHandler.postDelayed(rehideSystemBarsRunnable, 300L)
         }

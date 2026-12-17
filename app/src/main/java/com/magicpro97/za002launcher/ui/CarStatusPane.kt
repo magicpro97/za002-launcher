@@ -1163,9 +1163,11 @@ internal fun CarCenteredQuadViewport(
     }
 
     val surround = detect?.surround ?: SurroundSnapshot()
-    val alert = remember(detect, speed, speedLimit, overspeed) {
+    val laneDeparture by DetectionBus.laneDeparture.collectAsStateWithLifecycle()
+    val alert = remember(detect, speed, speedLimit, overspeed, laneDeparture) {
         selectEmergencyAlert(
             frame = detect,
+            laneDeparture = laneDeparture,
             currentSpeedKmh = speed,
             speedLimitKmh = speedLimit,
             wasOverspeeding = overspeed,
@@ -1321,9 +1323,11 @@ private fun AdasArLiveOverlay(
     val placedPills = remember { List(4) { PlacedPill() } }
     val cropCache = remember { ArCropCache() }
 
-    val alert = remember(detect, speed, speedLimit, overspeed) {
+    val laneDeparture by DetectionBus.laneDeparture.collectAsStateWithLifecycle()
+    val alert = remember(detect, speed, speedLimit, overspeed, laneDeparture) {
         selectEmergencyAlert(
             frame = detect,
+            laneDeparture = laneDeparture,
             currentSpeedKmh = speed,
             speedLimitKmh = speedLimit,
             wasOverspeeding = overspeed,
@@ -1799,9 +1803,11 @@ private fun DetectMapCanvas(
     val scratchPath = remember { Path() }
     val textPaint = remember { createHudTextPaint() }
 
-    val alert = remember(detect, speedInt, speedLimit, overspeed) {
+    val laneDeparture by DetectionBus.laneDeparture.collectAsStateWithLifecycle()
+    val alert = remember(detect, speedInt, speedLimit, overspeed, laneDeparture) {
         selectEmergencyAlert(
             frame = detect,
+            laneDeparture = laneDeparture,
             currentSpeedKmh = speedInt,
             speedLimitKmh = speedLimit,
             wasOverspeeding = overspeed,
@@ -2087,6 +2093,7 @@ private fun AdasEmergencyBanner(
 @Composable
 private fun AdasAlertBeeper(alert: AdasEmergencyAlert?, enabled: Boolean) {
     val limiter = remember { AdasAlertRateLimiter() }
+    val lastLaneEpisode = remember { mutableStateOf<Long?>(null) }
     val toneHolder = remember { mutableStateOf<ToneGenerator?>(null) }
 
     DisposableEffect(enabled) {
@@ -2108,7 +2115,11 @@ private fun AdasAlertBeeper(alert: AdasEmergencyAlert?, enabled: Boolean) {
     LaunchedEffect(alert, enabled) {
         if (!enabled || alert == null) return@LaunchedEffect
         val now = SystemClock.elapsedRealtime()
-        if (!limiter.shouldBeep(alert.kind, now)) return@LaunchedEffect
+        if (alert.kind == AdasAlertKind.LANE_DEPARTURE) {
+            val episode = alert.laneEpisodeAtMs ?: return@LaunchedEffect
+            if (episode == lastLaneEpisode.value || now - episode > 1_000L) return@LaunchedEffect
+            lastLaneEpisode.value = episode
+        } else if (!limiter.shouldBeep(alert.kind, now)) return@LaunchedEffect
         val tone = when (alert.kind) {
             AdasAlertKind.COLLISION,
             AdasAlertKind.BLIND_SPOT_LEFT,

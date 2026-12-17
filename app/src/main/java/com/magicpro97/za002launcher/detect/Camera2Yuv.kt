@@ -531,25 +531,6 @@ internal data class ViewportTransform(
     fun mapY(y: Float): Float = y * scale + offsetY
 }
 
-/**
- * Closes a Camera2 session and device atomically before the caller yields (launcher hidden,
- * reverse gear, 360 fullscreen, etc.). Both close calls are thread-safe per Camera2 API.
- *
- * Order: [closeSession] → [closeDevice] → [onClosed]. [onClosed] is used by the caller to log and
- * post HandlerThread cleanup; it must NOT block.
- *
- * All three lambdas may be null (e.g. camera already released): only non-null ones are called.
- */
-internal fun yieldCamera2(
-    closeSession: (() -> Unit)?,
-    closeDevice: (() -> Unit)?,
-    onClosed: () -> Unit,
-) {
-    closeSession?.invoke()
-    closeDevice?.invoke()
-    onClosed()
-}
-
 internal fun centerCropTransform(
     srcW: Float,
     srcH: Float,

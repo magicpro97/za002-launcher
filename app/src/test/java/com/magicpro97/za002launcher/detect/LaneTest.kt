@@ -39,6 +39,12 @@ class LaneTest {
     }
 
     @Test
+    fun laneCentreRightOfImageHasPositiveOffset() {
+        val lane = checkNotNull(findLane(frame(left = 115, right = 235), w, h))
+        assertTrue(lane.offset > 0f)
+    }
+
+    @Test
     fun stripesOnlyAboveTheBottomBandOrOnTheBumperAreIgnored() {
         assertEquals(20, LANE_MIN_CONTRAST)
         assertEquals(2, LANE_SCAN_STEP)

@@ -155,19 +155,6 @@ internal object CameraPreviewBridge {
     /** Currently selected large camera angle inside Full-Screen 360 (`FRONT`/`REAR`/`LEFT`/`RIGHT`). */
     @Volatile var fullScreen360Angle: CameraViewAngle = CameraViewAngle.FRONT
 
-    /**
-     * One-shot callback invoked when Camera2 finishes closing (`onClosed` or pipeline teardown)
-     * in response to `ACTION_YIELD_FOR_STOCK_360` so launching `ivicar.cn.ivicaravm` never hits a
-     * black screen.
-     */
-    @Volatile var onCameraReleasedForStock360: (() -> Unit)? = null
-
-    fun notifyCameraReleasedForStock360() {
-        val cb = onCameraReleasedForStock360
-        onCameraReleasedForStock360 = null
-        cb?.invoke()
-    }
-
     /** Settings requests the same quad preview from an already-running Camera2 session. */
     @Volatile var quadCalibrationPreviewOpen: Boolean = false
 
@@ -228,13 +215,8 @@ internal object CameraPreviewBridge {
         _quadConfig.value = QuadCameraConfig(feedMode, cameraMap, viewAngle, surroundEnabled)
     }
 
-    /**
-     * Set by [ScreenCaptureService.onCreate]; callable from the main thread to release Camera2
-     * immediately before the launcher window goes hidden. [MainActivity.onPause] calls this so any
-     * OEM app opened by the head unit's MCU (turn signal, 360 cam, audio EQ, etc.) never hits
-     * ERROR_CAMERA_IN_USE and shows a black screen.
-     */
-    @Volatile var yieldCamera2: ((reason: String) -> Unit)? = null
+    @Volatile internal var cameraDemand = CameraDemand.Idle
+    @Volatile internal var reconcileCamera: ((CameraDemand) -> Unit)? = null
 
 
 }
@@ -285,6 +267,11 @@ internal object DetectGate {
                 _cameraErrorReason.value = null
             }
         }
+
+    /** Analysis mode can change while the existing Camera2 preview remains streaming. */
+    fun setAnalysisLive(value: Boolean) {
+        _live.value = value
+    }
 
     var source: AdasSource
         get() = _source.value

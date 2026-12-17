@@ -1,7 +1,7 @@
 package com.magicpro97.za002launcher.ui
 
 import com.magicpro97.za002launcher.detect.Frame
-import com.magicpro97.za002launcher.detect.LaneFit
+import com.magicpro97.za002launcher.detect.LaneDeparture
 import com.magicpro97.za002launcher.detect.LaneLevel
 import com.magicpro97.za002launcher.detect.WarnLevel
 import kotlin.math.roundToInt
@@ -11,9 +11,6 @@ import kotlin.math.roundToInt
  * Note ORANGE_S=1.5 is the existing visual-warning threshold; this constant makes the ALERT gate
  * explicit and separable from the visual level. Raise if too many false collision alerts. */
 internal const val COLLISION_TTC_S = 1.5f
-
-/** Minimum real driving speed (km/h) required before Lane Departure Warning activates. */
-internal const val LDW_MIN_SPEED_KMH = 30
 
 /** Hysteresis margin (km/h) below posted speed limit before clearing an active overspeed alert. */
 internal const val OVERSPEED_HYSTERESIS_KMH = 2
@@ -36,6 +33,7 @@ internal data class AdasEmergencyAlert(
     val kind: AdasAlertKind,
     val distanceM: Int? = null,
     val speedLimitKmh: Int? = null,
+    val laneEpisodeAtMs: Long? = null,
 )
 
 /**
@@ -56,26 +54,7 @@ internal fun isOverspeeding(
     }
 }
 
-/**
- * Pure Lane Departure Warning check: fires only while driving at real road speed (`>= 30 km/h`),
- * with a locked lane drifting into [LaneLevel.ORANGE], AND the driver is NOT signaling in the
- * direction of drift (`offset > 0` = car drifting LEFT; `offset < 0` = car drifting RIGHT).
- */
-internal fun isLaneDepartureAlert(
-    lane: LaneFit?,
-    currentSpeedKmh: Int?,
-    leftSignalActive: Boolean,
-    rightSignalActive: Boolean,
-): Boolean {
-    val fit = lane ?: return false
-    if (fit.level != LaneLevel.ORANGE) return false
-    if (currentSpeedKmh == null || currentSpeedKmh < LDW_MIN_SPEED_KMH) return false
-    val driftingLeft = fit.offset > 0f
-    val driftingRight = fit.offset < 0f
-    if (driftingLeft && leftSignalActive) return false
-    if (driftingRight && rightSignalActive) return false
-    return true
-}
+
 
 /**
  * Compact live ADAS diagnostic summary displayed in Launcher Settings for on-road verification:
@@ -121,6 +100,7 @@ internal fun selectEmergencyAlert(
     currentSpeedKmh: Int? = null,
     speedLimitKmh: Int? = null,
     wasOverspeeding: Boolean = false,
+    laneDeparture: LaneDeparture? = null,
 ): AdasEmergencyAlert? {
     if (frame != null) {
         // Forward COLLISION: RED non-blind-spot track, TTC < COLLISION_TTC_S, and in ego lane.
@@ -155,21 +135,11 @@ internal fun selectEmergencyAlert(
             val dist = blindSpot.warning.distanceM.takeIf { it.isFinite() && it > 0f }?.roundToInt()
             return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT, dist)
         }
-        if (
-            isLaneDepartureAlert(
-                lane = frame.lane,
-                currentSpeedKmh = currentSpeedKmh,
-                leftSignalActive = surround.leftSignalActive,
-                rightSignalActive = surround.rightSignalActive,
-            )
-        ) {
-            return AdasEmergencyAlert(AdasAlertKind.LANE_DEPARTURE)
-        }
     }
     if (isOverspeeding(currentSpeedKmh, speedLimitKmh, wasOverspeeding)) {
         return AdasEmergencyAlert(AdasAlertKind.OVERSPEED, speedLimitKmh = speedLimitKmh)
     }
-    return null
+    return laneDeparture?.let { AdasEmergencyAlert(AdasAlertKind.LANE_DEPARTURE, laneEpisodeAtMs = it.episodeAtMs) }
 }
 
 /**

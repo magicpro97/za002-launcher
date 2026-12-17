@@ -50,7 +50,7 @@ data class LaneFit(
     val rightIntercept: Float,
     val topY: Float,
     val bottomY: Float,
-    /** (lane centre - frame centre) / half frame width; negative means the car sits left of it. */
+    /** (lane centre - frame centre) / half frame width; positive means the car sits left of it. */
     val offset: Float,
     val rows: Int,
 ) {

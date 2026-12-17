@@ -84,6 +84,15 @@ data class UsbCanStatus(
  * can compute speed-dependent ADAS range bands directly from USB CAN without reading static `Settings.System` keys.
  */
 internal object LiveCanBus {
+    private val _laneDriving = MutableStateFlow<com.magicpro97.za002launcher.detect.LaneDrivingSnapshot?>(null)
+    val laneDriving = _laneDriving.asStateFlow()
+
+    fun updateLaneDriving(frame: Vf3CanFrame, now: Long) {
+        _laneDriving.value = com.magicpro97.za002launcher.detect.LaneDrivingSnapshot(
+            frame.gear, frame.speedKmh, frame.turnLeft, frame.turnRight, frame.hazard, now,
+        )
+    }
+
     @Volatile var parkedFrameAtMs: Long = 0L
         private set
 
@@ -113,6 +122,7 @@ internal object LiveCanBus {
     @Volatile var rightSignal: Boolean = false
 
     fun clear() {
+        _laneDriving.value = null
         parkedFrameAtMs = 0L
         speedKmh = null
         gear = null
@@ -742,6 +752,7 @@ class Vf3UsbCan(
         totalFramesReceived++
         lastFrameAtMs = now
         LiveCanBus.updateParkedFrame(parsed.gear, parsed.speedKmh, now)
+        LiveCanBus.updateLaneDriving(parsed, now)
         LiveCanBus.speedKmh = parsed.speedKmh
         LiveCanBus.gear = parsed.gear
         LiveCanBus.leftSignal = parsed.turnLeft && !parsed.hazard

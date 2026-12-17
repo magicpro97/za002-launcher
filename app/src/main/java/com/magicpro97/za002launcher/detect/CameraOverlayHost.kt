@@ -169,6 +169,7 @@ internal class CameraOverlayHost(
         sideWindowSide = SideCamOverlay.NONE
         val view = sideView ?: return
         sideView = null
+        view.visibility = View.GONE
         view.clearBuffers()
         try {
             wm?.removeViewImmediate(view)
@@ -270,6 +271,7 @@ internal class CameraOverlayHost(
         full360CollectorJob = null
         val view = full360View ?: return
         full360View = null
+        view.visibility = View.GONE
         view.clearBuffers()
         try {
             wm?.removeViewImmediate(view)

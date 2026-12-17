@@ -1,0 +1,58 @@
+package com.magicpro97.za002launcher.detect
+
+/** Camera ownership spans a submitted open through the matching device's onClosed. */
+internal object Stock360Handover {
+    private var nextToken = 0L
+    private var token: Long? = null
+    private var active = false
+    private var owners = 0
+    private var onIdle: (() -> Unit)? = null
+
+    @Synchronized fun blocked() = token != null
+
+    @Synchronized fun begin(): Long? {
+        if (blocked()) return null
+        return (++nextToken).also { token = it }
+    }
+
+    @Synchronized fun cameraIdle() = owners == 0
+
+    @Synchronized fun isPending(request: Long) = token == request && !active
+
+    @Synchronized fun acquireCamera(): Boolean {
+        if (blocked() || owners != 0) return false
+        owners++
+        return true
+    }
+
+    @Synchronized fun releaseCamera() {
+        check(owners == 1)
+        owners--
+        onIdle?.also { onIdle = null }?.invoke()
+    }
+
+    @Synchronized fun awaitIdle(request: Long, callback: () -> Unit) {
+        if (token != request || active) return
+        if (cameraIdle()) callback() else onIdle = callback
+    }
+
+    @Synchronized fun activate(request: Long): Boolean {
+        if (token != request || active || !cameraIdle()) return false
+        active = true
+        return true
+    }
+
+    @Synchronized fun returnToHome(): Boolean {
+        val request = token ?: return false
+        if (!active) return false
+        return cancel(request)
+    }
+
+    @Synchronized fun cancel(request: Long): Boolean {
+        if (token != request) return false
+        token = null
+        active = false
+        onIdle = null
+        return true
+    }
+}

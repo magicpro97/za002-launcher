@@ -87,14 +87,16 @@ class CameraUnifiedSyncScreenshotTest {
                     CameraPreviewBridge.quadConfigFlow.first { it.cameraMap == targetMap }
                 }
             }
-            fun stopCamService(waitBeforeMs: Long = 450L) {
-                if (waitBeforeMs > 0L) SystemClock.sleep(waitBeforeMs)
-                instrumentation.runOnMainSync {
-                    context.stopService(Intent(context, ScreenCaptureService::class.java))
-                }
-                SystemClock.sleep(450)
+            instrumentation.runOnMainSync {
+                context.stopService(Intent(context, ScreenCaptureService::class.java))
             }
-            stopCamService(waitBeforeMs = 800L)
+            val cameraDeadline = SystemClock.elapsedRealtime() + 5_000L
+            while (CameraPreviewBridge.reconcileCamera != null || !Stock360Handover.cameraIdle()) {
+                check(SystemClock.elapsedRealtime() < cameraDeadline) { "Camera owner did not release fixture input" }
+                SystemClock.sleep(25L)
+            }
+            // The fixture supplies frames to the shared GL input. Keep Camera2 from attaching to it.
+            instrumentation.runOnMainSync { CameraPreviewBridge.reconcileCamera = {} }
 
             val synthetic = buildSyntheticQuad(1280, 720, targetMap)
             try {
@@ -132,20 +134,17 @@ class CameraUnifiedSyncScreenshotTest {
                 }
 
                 openFull360(activity, CameraViewAngle.ALL_4)
-                stopCamService()
                 feedOes()
                 capture(instrumentation, "sync-3a-full360-4cam-view.png")
                 ui.tap(1244f, findFull360OverlayTopY(activity) + 34f)
                 capture(instrumentation, "sync-3b-full360-4cam-calib.png")
 
                 selectFull360(activity, CameraViewAngle.LEFT)
-                stopCamService()
                 feedOes()
                 capture(instrumentation, "sync-4-full360-single.png")
 
                 closeFull360(activity)
                 signal(activity, left = true, right = false, hazard = false)
-                stopCamService()
                 signal(activity, left = true, right = false, hazard = false)
                 feedOes()
                 capture(instrumentation, "sync-5-turn-signal.png")
@@ -155,7 +154,6 @@ class CameraUnifiedSyncScreenshotTest {
                     LiveCanBus.gear = "R"
                     LiveCanBus.setMcuReverse(true)
                 }
-                stopCamService(waitBeforeMs = 800L)
                 feedOes()
                 capture(instrumentation, "sync-6-reverse-auto360.png")
             } finally {
@@ -182,7 +180,6 @@ class CameraUnifiedSyncScreenshotTest {
                     withTimeout(5_000L) { CameraPreviewBridge.quadConfigFlow.first { it.cameraMap == surroundMap } }
                 }
                 openFull360(activity, CameraViewAngle.ALL_4)
-                stopCamService()
                 engine.setCameraYielded(false)
                 engine.setScreenOff(false)
                 engine.setCameraStreaming(false)
@@ -200,7 +197,10 @@ class CameraUnifiedSyncScreenshotTest {
             SystemClock.sleep(400)
             engine.setCameraStreaming(false)
             DetectionBus.latest = null
-            instrumentation.runOnMainSync { activity.finish() }
+            instrumentation.runOnMainSync {
+                activity.finish()
+                CameraPreviewBridge.reconcileCamera = null
+            }
             runBlocking {
                 prefs.setAdasViewMode(before.adasViewMode)
                 prefs.setAdasCameraFeedMode(before.adasCameraFeedMode)
@@ -373,6 +373,12 @@ class CameraUnifiedSyncScreenshotTest {
         try {
             assertEquals(1600, screenshot.width)
             assertEquals(720, screenshot.height)
+            if (name == "sync-7-real-vf3-2piece.png") {
+                val colours = (300..1_300 step 100).flatMap { x ->
+                    (200..600 step 100).map { y -> screenshot.getPixel(x, y) }
+                }
+                assertTrue("The real VF3 fixture must fill the camera area", colours.toSet().size >= 12)
+            }
             val status = instrumentation.uiAutomation.executeShellCommand("screencap -p /sdcard/Pictures/za002-sync/$name")
             android.os.ParcelFileDescriptor.AutoCloseInputStream(status).use { it.read() }
         } finally {

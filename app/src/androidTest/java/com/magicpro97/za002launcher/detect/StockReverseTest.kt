@@ -11,10 +11,14 @@ import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
+import com.magicpro97.za002launcher.detect.gl.GlTargetId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class StockReverseTest {
@@ -32,7 +36,13 @@ class StockReverseTest {
                 prefs.setAutoOpen360OnReverse(true)
                 prefs.setAutoOpen360OnHazard(false)
                 prefs.setAdasEnabled(true)
+                prefs.setTurnSignalCamEnabled(true)
+                prefs.setAdasCameraFeedMode(CameraFeedMode.QUAD_2X2)
             }
+            shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
+            shell("pm grant ${context.packageName} android.permission.CAMERA")
+            shell("pm grant ${context.packageName} android.permission.ACCESS_FINE_LOCATION")
+            shell("pm grant ${context.packageName} android.permission.ACCESS_COARSE_LOCATION")
             LiveCanBus.gear = "P"
             sendReverse(true) // R already present before launcher Activity starts.
             activity = instrumentation.startActivitySync(
@@ -44,16 +54,51 @@ class StockReverseTest {
             waitFor("Initial R exit closes 360 and starts Camera2") {
                 !CameraPreviewBridge.fullScreen360Open && cameraLive()
             }
+            assertCameraCadenceDuringDetectorStall()
             val heldCamera0 = DetectGate.launcherHoldingCamera0
             LiveCanBus.gear = "R" // USB alone must also open the launcher REAR view.
             assertRear360()
-            assertTrue("USB R keeps the running Camera2 pipeline", cameraLive())
+            assertTrue("USB R keeps the running Camera2 pipeline", DetectGate.source == AdasSource.CAMERA)
             assertEquals("USB R preserves Camera0 ownership", heldCamera0, DetectGate.launcherHoldingCamera0)
 
             LiveCanBus.gear = "D"
             waitFor("D closes auto-opened 360 and keeps Camera2 live") {
                 !CameraPreviewBridge.fullScreen360Open && cameraLive()
             }
+            val clock = "com.google.android.deskclock"
+            shell("am start -W -a android.intent.action.SHOW_ALARMS")
+            waitFor("Clock is foreground") { foregroundIs(clock) }
+            waitFor("Camera closes when another app first covers Home") { Stock360Handover.cameraIdle() }
+            val gl = CameraGlEngine.shared
+            val beforeTurn = gl.presentedFrames(GlTargetId.SIDE_CAM)
+            val beforeOverlay = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+            try {
+                setLeftSignal(activity, true)
+                waitFor("Clock stays foreground with live turn signal preview") {
+                    foregroundIs(clock) && CameraPreviewBridge.requestedSideOverlay == SideCamOverlay.LEFT &&
+                        gl.presentedFrames(GlTargetId.SIDE_CAM) > beforeTurn && !DetectGate.live
+                }
+                val screenshot = "/sdcard/Pictures/za002-sync/external-clock-left.png"
+                shell("mkdir -p /sdcard/Pictures/za002-sync")
+                waitFor("The external app screenshot contains the new overlay") {
+                    checkNotNull(instrumentation.uiAutomation.takeScreenshot()).let { overlay ->
+                        try {
+                            (80..500 step 20).sumOf { x ->
+                                (120..600 step 20).count { y -> overlay.getPixel(x, y) != beforeOverlay.getPixel(x, y) }
+                            } >= 100
+                        } finally {
+                            overlay.recycle()
+                        }
+                    }
+                }
+                shell("screencap -p $screenshot")
+                assertTrue("External overlay screenshot was saved",
+                    (shell("stat -c %s $screenshot").trim().toLongOrNull() ?: 0L) > 0L)
+            } finally {
+                beforeOverlay.recycle()
+                setLeftSignal(activity, false)
+            }
+
             val settings = "com.android.settings"
             shell("am start -W -a android.settings.SETTINGS")
             waitFor("Settings is foreground") { foregroundIs(settings) }
@@ -66,10 +111,13 @@ class StockReverseTest {
             BootHomeGuard.onUserOpenedApp() // End the synthetic boot window before resuming.
 
             sendReverse(false)
-            waitFor("MCU R exit closes 360 and leaves Camera2 live") {
-                !CameraPreviewBridge.fullScreen360Open && cameraLive()
+            waitFor("MCU R exit closes 360 and releases Camera2") {
+                !CameraPreviewBridge.fullScreen360Open && Stock360Handover.cameraIdle() &&
+                    DetectGate.source == AdasSource.CAMERA_YIELDED
             }
             assertTrue("Camera recovery does not take foreground", foregroundIs(settings))
+            shell("am start -W -n ${context.packageName}/.MainActivity")
+            waitFor("Home restores full ADAS") { foregroundIs(context.packageName) && cameraLive() }
             assertTrue(runBlocking { prefs.preferences.first().replaceStock360Enabled })
         } finally {
             instrumentation.runOnMainSync { activity?.finish() }
@@ -79,6 +127,8 @@ class StockReverseTest {
             context.stopService(Intent(context, ScreenCaptureService::class.java))
             runBlocking {
                 prefs.setAdasEnabled(before.adasEnabled)
+                prefs.setTurnSignalCamEnabled(before.turnSignalCamEnabled)
+                prefs.setAdasCameraFeedMode(before.adasCameraFeedMode)
                 prefs.setReplaceStock360Enabled(before.replaceStock360Enabled)
                 prefs.setAutoOpen360OnReverse(before.autoOpen360OnReverse)
                 prefs.setAutoOpen360OnHazard(before.autoOpen360OnHazard)
@@ -86,10 +136,56 @@ class StockReverseTest {
         }
     }
 
+    private fun setLeftSignal(activity: MainActivity, on: Boolean) {
+        val method = MainActivity::class.java.getDeclaredMethod(
+            "evaluateTurnSignalOverlay", Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+        val latestSignal = MainActivity::class.java.getDeclaredField("lastTelemetryTurnLeft").apply { isAccessible = true }
+        instrumentation.runOnMainSync {
+            latestSignal.setBoolean(activity, on)
+            method.invoke(activity, on, false, false)
+        }
+    }
+
+    private fun assertCameraCadenceDuringDetectorStall() {
+        val done = CountDownLatch(1)
+        val gl = CameraGlEngine.shared
+        ScreenCaptureService.beforeCameraInferenceForTest = {
+            ScreenCaptureService.beforeCameraInferenceForTest = null
+            val start = SystemClock.elapsedRealtimeNanos()
+            val capture = ScreenCaptureService.cameraCapturesForTest
+            val drain = ScreenCaptureService.cameraDrainsForTest
+            val latch = gl.latchedFrames
+            val present = gl.presentedFrames
+            SystemClock.sleep(540)
+            val captureDelta = ScreenCaptureService.cameraCapturesForTest - capture
+            val drainDelta = ScreenCaptureService.cameraDrainsForTest - drain
+            val latchDelta = gl.latchedFrames - latch
+            val presentDelta = gl.presentedFrames - present
+            android.util.Log.i("CameraCadenceTest", "stallNs=${SystemClock.elapsedRealtimeNanos() - start} " +
+                "capture=$captureDelta drain=$drainDelta latch=$latchDelta present=$presentDelta")
+            cadenceDeltas = listOf(captureDelta, drainDelta, latchDelta, presentDelta)
+            done.countDown()
+        }
+        try {
+            assertTrue("Detector reached the 540 ms stall hook", done.await(12, TimeUnit.SECONDS))
+            assertTrue("Producer, drain, latch and present continue during the stall: $cadenceDeltas",
+                cadenceDeltas.all { it >= 8L })
+        } finally {
+            ScreenCaptureService.beforeCameraInferenceForTest = null
+        }
+    }
+
+    private var cadenceDeltas = emptyList<Long>()
+
     private fun assertRear360() {
         waitFor("Launcher opens fullscreen REAR 360") {
             CameraPreviewBridge.fullScreen360Open && CameraPreviewBridge.fullScreen360Angle == CameraViewAngle.REAR
         }
+        val gl = CameraGlEngine.shared
+        val before = gl.presentedFrames(GlTargetId.FULL360)
+        waitFor("Rear preview presents a fresh frame") { gl.presentedFrames(GlTargetId.FULL360) > before }
         assertTrue(LiveCanBus.reversing)
         assertEquals(SideCamOverlay.NONE, CameraPreviewBridge.requestedSideOverlay)
     }

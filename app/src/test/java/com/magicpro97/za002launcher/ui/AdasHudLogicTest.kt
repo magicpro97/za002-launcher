@@ -2,6 +2,8 @@ package com.magicpro97.za002launcher.ui
 
 import com.magicpro97.za002launcher.detect.Frame
 import com.magicpro97.za002launcher.detect.LaneFit
+import com.magicpro97.za002launcher.detect.LaneDeparture
+import com.magicpro97.za002launcher.detect.LaneDepartureSide
 import com.magicpro97.za002launcher.detect.ObjectClass
 import com.magicpro97.za002launcher.detect.SideRiskSummary
 import com.magicpro97.za002launcher.detect.SurroundSide
@@ -55,7 +57,7 @@ class AdasHudLogicTest {
     )
 
     @Test
-    fun emergencyAlertPrioritizesCollisionThenBlindSpotThenLaneDepartureThenOverspeed() {
+    fun emergencyAlertPrioritizesCollisionThenBlindSpotThenOverspeedThenLaneDeparture() {
         assertNull(selectEmergencyAlert(null))
 
         val safeFrame = Frame(
@@ -67,44 +69,22 @@ class AdasHudLogicTest {
         )
         assertNull(selectEmergencyAlert(safeFrame, currentSpeedKmh = 45, speedLimitKmh = 50))
 
-        // Lane departure triggers at >= 30 km/h without turn signal in drift direction.
         val laneOnly = safeFrame.copy(lane = laneWithOffset(0.55f))
-        assertNull("below 30 km/h suppresses LDW", selectEmergencyAlert(laneOnly, currentSpeedKmh = 25))
-        assertNull("unknown speed suppresses LDW", selectEmergencyAlert(laneOnly, currentSpeedKmh = null))
+        assertNull(selectEmergencyAlert(laneOnly, currentSpeedKmh = 45))
+        val departure = LaneDeparture(LaneDepartureSide.LEFT, episodeAtMs = 1_000L)
         assertEquals(
             AdasAlertKind.LANE_DEPARTURE,
-            selectEmergencyAlert(laneOnly, currentSpeedKmh = 45)?.kind,
-        )
-        // Drifting LEFT (offset > 0) with left signal ON suppresses LDW (intentional lane change).
-        val laneLeftSignaling = laneOnly.copy(
-            surround = buildSurroundSnapshot(
-                front = SideRiskSummary(SurroundSide.FRONT),
-                left = SideRiskSummary(SurroundSide.LEFT),
-                right = SideRiskSummary(SurroundSide.RIGHT),
-                rear = SideRiskSummary(SurroundSide.REAR),
-                leftSignalActive = true,
-            ),
-        )
-        assertNull(selectEmergencyAlert(laneLeftSignaling, currentSpeedKmh = 60))
-        // Drifting LEFT (offset > 0) with RIGHT signal ON still fires LDW.
-        val laneWrongSignal = laneOnly.copy(
-            surround = buildSurroundSnapshot(
-                front = SideRiskSummary(SurroundSide.FRONT),
-                left = SideRiskSummary(SurroundSide.LEFT),
-                right = SideRiskSummary(SurroundSide.RIGHT),
-                rear = SideRiskSummary(SurroundSide.REAR),
-                rightSignalActive = true,
-            ),
+            selectEmergencyAlert(laneOnly, laneDeparture = departure)?.kind,
         )
         assertEquals(
-            AdasAlertKind.LANE_DEPARTURE,
-            selectEmergencyAlert(laneWrongSignal, currentSpeedKmh = 60)?.kind,
+            AdasAlertKind.OVERSPEED,
+            selectEmergencyAlert(laneOnly, 55, 50, laneDeparture = departure)?.kind,
         )
 
         val blindAndLane = laneOnly.copy(
             tracks = listOf(track(2, WarnLevel.ORANGE, 4.2f, blind = true)),
         )
-        val blindAlert = selectEmergencyAlert(blindAndLane, currentSpeedKmh = 55, speedLimitKmh = 50)
+        val blindAlert = selectEmergencyAlert(blindAndLane, currentSpeedKmh = 55, speedLimitKmh = 50, laneDeparture = departure)
         assertEquals(AdasAlertKind.BLIND_SPOT, blindAlert?.kind)
         assertEquals(4, blindAlert?.distanceM)
 
@@ -115,7 +95,7 @@ class AdasHudLogicTest {
                 track(3, WarnLevel.RED, 3.1f, blind = false, ttcS = 1.0f),
             ),
         )
-        val collisionAlert = selectEmergencyAlert(collisionAndBlind, currentSpeedKmh = 65, speedLimitKmh = 50)
+        val collisionAlert = selectEmergencyAlert(collisionAndBlind, currentSpeedKmh = 65, speedLimitKmh = 50, laneDeparture = departure)
         assertEquals(AdasAlertKind.COLLISION, collisionAlert?.kind)
         assertEquals(3, collisionAlert?.distanceM)
     }

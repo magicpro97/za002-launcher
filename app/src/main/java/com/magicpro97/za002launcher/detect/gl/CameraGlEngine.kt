@@ -261,13 +261,21 @@ internal class CameraGlEngine {
         return name[0]
     }
 
-    fun prepareCameraInput(width: Int, height: Int): Surface? = sync {
+    fun prepareCameraInput(width: Int, height: Int): Surface? = sync { configureInput(width, height) }
+
+    fun prepareCameraInput(width: Int, height: Int, ready: (Surface?) -> Unit) {
+        post {
+            ready(runCatching { configureInput(width, height) }.getOrNull())
+        }
+    }
+
+    private fun configureInput(width: Int, height: Int): Surface? {
         initialize()
         if (inputWidth != width || inputHeight != height) invalidatePasses()
         inputWidth = width
         inputHeight = height
         inputTexture?.setDefaultBufferSize(width, height)
-        inputSurface
+        return inputSurface
     }
 
     fun attachTarget(id: GlTargetId, window: SurfaceTexture, width: Int, height: Int, spec: GlRenderSpec, visible: Boolean = true) {
@@ -358,6 +366,18 @@ internal class CameraGlEngine {
         true
     } ?: false
 
+    @Volatile var latchedFrames = 0L
+        private set
+    @Volatile var presentedFrames = 0L
+        private set
+    private val targetPresents = java.util.concurrent.atomic.AtomicLongArray(GlTargetId.entries.size)
+    fun presentedFrames(id: GlTargetId): Long = targetPresents.get(id.ordinal)
+
+    private var lastLatchNs = 0L
+    private var maxLatchGapNs = 0L
+    private var lastSensorNs = 0L
+    private var maxSwapNs = 0L
+
     private fun latchFrame() {
         guarded {
             val texture = inputTexture ?: return@guarded
@@ -374,6 +394,19 @@ internal class CameraGlEngine {
             if (!cameraStreaming) return@guarded
             if (!hasOesFrame) invalidatePasses()
             hasOesFrame = true
+            val now = android.os.SystemClock.elapsedRealtimeNanos()
+            if (texture.timestamp != lastSensorNs) {
+                lastSensorNs = texture.timestamp
+                latchedFrames++
+                if (lastLatchNs != 0L) maxLatchGapNs = maxOf(maxLatchGapNs, now - lastLatchNs)
+                lastLatchNs = now
+                if (latchedFrames % 300L == 0L) {
+                    Log.i(TAG, "cam-gl cadence latch=$latchedFrames present=$presentedFrames " +
+                        "atNs=$now sensorNs=$lastSensorNs maxLatchGapNs=$maxLatchGapNs maxSwapNs=$maxSwapNs")
+                    maxLatchGapNs = 0L
+                    maxSwapNs = 0L
+                }
+            }
             redraw()
         }
     }
@@ -410,10 +443,15 @@ internal class CameraGlEngine {
                 continue
             }
             draw(target)
+            val swapAt = android.os.SystemClock.elapsedRealtimeNanos()
             if (!eglSwapBuffers(display, target.egl)) {
                 surfaceError(id, "swap")
                 destroyTarget(target)
                 iterator.remove()
+            } else if ((hasOesFrame && cameraStreaming) || hasFallbackFrame) {
+                presentedFrames++
+                targetPresents.incrementAndGet(id.ordinal)
+                maxSwapNs = maxOf(maxSwapNs, android.os.SystemClock.elapsedRealtimeNanos() - swapAt)
             }
         }
         recomputeOcclusion()

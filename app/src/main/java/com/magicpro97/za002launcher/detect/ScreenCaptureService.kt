@@ -60,7 +60,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlin.math.abs
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /** Mirror is the screen at 1/5 scale; the detector stretches it to the model's own 320x320. */
@@ -159,11 +159,19 @@ data class Frame(
 object DetectionBus {
     private val _frames = MutableStateFlow<Frame?>(null)
     val frames: StateFlow<Frame?> = _frames.asStateFlow()
+    private val _laneDeparture = MutableStateFlow<LaneDeparture?>(null)
+    internal val laneDeparture = _laneDeparture.asStateFlow()
     private var generation = 0L
+
+    @Synchronized
+    internal fun publishLane(session: Long, departure: LaneDeparture?) {
+        if (session == generation) _laneDeparture.value = departure
+    }
 
     @Synchronized
     internal fun beginSession(): Long {
         _frames.value = null
+        _laneDeparture.value = null
         return ++generation
     }
 
@@ -205,6 +213,13 @@ class ScreenCaptureService : Service() {
         const val EXTRA_WHY = "why"
 
         /** Who asked for the session (test, proof, resume), echoed into `cap start trigger=`. */
+        @Volatile internal var beforeCameraInferenceForTest: (() -> Unit)? = null
+        @Volatile internal var cameraDrainsForTest = 0L
+            private set
+        @Volatile internal var cameraCapturesForTest = 0L
+            private set
+        const val ACTION_RECONCILE_CAMERA = "camera-reconcile"
+        const val EXTRA_STOCK_TOKEN = "stock-token"
         const val EXTRA_TRIGGER = "trigger"
         private const val CHANNEL = "detect_quiet"
         private const val NOTIF_ID = 42
@@ -241,13 +256,25 @@ class ScreenCaptureService : Service() {
     @Volatile private var sourceGeneration = 0L
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+    private var cameraReader: ImageReader? = null
+    private lateinit var cameraThread: HandlerThread
+    private lateinit var cameraHandler: Handler
+    private var closingCamera: CameraDevice? = null
+    private var cameraLease = false
+    private var reopenOnClose = false
+    @Volatile private var cameraFrameEpoch = 0L
+    private val cameraFrames = CameraFrameMailbox(::CopiedCameraFrame)
+    private var cameraSampleAtNs = 0L
+    private var cameraLastDrainNs = 0L
+    private var cameraMaxGapNs = 0L
+    private var cameraDrainCount = 0L
     private val glEngine by lazy { CameraGlEngine.shared }
     @Volatile private var cameraMode = false
     @Volatile private var previewOnlyMode = false
     @Volatile private var cameraOpening = false
     // @Volatile so the main-thread reverse fast-path can read and close them without data races.
     @Volatile private var cameraDevice: CameraDevice? = null
-    private var cameraOpenGeneration = 0
+    @Volatile private var cameraOpenGeneration = 0L
     @Volatile private var cameraSession: CameraCaptureSession? = null
     private var sessionGen: Long = 0L
     private var cameraRetryMs = CAMERA_RETRY_MIN_MS
@@ -320,22 +347,12 @@ class ScreenCaptureService : Service() {
                 Intent.ACTION_SCREEN_OFF -> {
                     screenOff = true
                     glEngine.setScreenOff(true)
-                    if (cameraMode && cameraDevice != null) {
-                        handler.post {
-                            log("cam yield reason=screen-off")
-                            closeCameraPipeline()
-                            DetectGate.source = AdasSource.CAMERA_YIELDED
-                            DetectionBus.publish(detectionGeneration, null)
-                        }
-                    }
+                    if (cameraMode) yieldCamera2Impl("screen-off")
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     screenOff = false
                     glEngine.setScreenOff(false)
-                    if (cameraMode && !cameraDestroying && cameraDevice == null) {
-                        handler.removeCallbacks(cameraRetryRunnable)
-                        handler.postDelayed(cameraRetryRunnable, 800L)
-                    }
+                    reconcileCameraDemand(CameraPreviewBridge.cameraDemand)
                 }
             }
         }
@@ -346,7 +363,7 @@ class ScreenCaptureService : Service() {
 
     /** Last warn level logged per track id, so a steady object logs once, not 3x a second. */
     private val warned = HashMap<Int, WarnLevel>()
-    private var lastLaneOffset = Float.NaN
+    private val laneDepartureTracker = LaneDepartureTracker()
 
     /** One-second average speed folded into a legal band; 55 m until the car reports a speed. */
     private val speedBand = SpeedBand()
@@ -408,16 +425,18 @@ class ScreenCaptureService : Service() {
         }
         ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         screenReceiverRegistered = true
-        // ponytail: single-entry-point for all Camera2 release callers (turn signal, 360, R, pause).
-        CameraPreviewBridge.yieldCamera2 = ::yieldCamera2Impl
-        glEngine.setScreenOff(false)
+        cameraThread = HandlerThread("camera2").also { it.start() }
+        cameraHandler = Handler(cameraThread.looper)
+        CameraPreviewBridge.reconcileCamera = ::reconcileCameraDemand
+        screenOff = getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
+        glEngine.setScreenOff(screenOff)
         serviceScope.launch {
-            LiveCanBus.reverseChanges.collect { reversing ->
-                if (!reversing) {
-                    // Reverse ended: resume camera pipeline if it was interrupted.
-                    handler.post { reconcileReverse() }
-                }
-                // No yield on reverse — camera stays alive so our fullscreen 360 (REAR) keeps frames.
+            LiveCanBus.laneDriving.collect { refreshLaneDeparture() }
+        }
+        serviceScope.launch {
+            while (true) {
+                delay(100L)
+                refreshLaneDeparture()
             }
         }
     }
@@ -450,7 +469,7 @@ class ScreenCaptureService : Service() {
                     this@ScreenCaptureService,
                     Manifest.permission.CAMERA,
                 ) == PackageManager.PERMISSION_GRANTED
-                if (enabled && hasCam && !cameraDestroying) {
+                if (enabled && hasCam && !cameraDestroying && CameraPreviewBridge.cameraDemand == CameraDemand.FullAdas) {
                     log("cam sticky-restart restoring enabled=true")
                     if (!startCamera("sticky-restart")) {
                         DetectGate.live = false
@@ -475,48 +494,25 @@ class ScreenCaptureService : Service() {
             return START_NOT_STICKY
         }
         if (intent.action == ACTION_YIELD_FOR_STOCK_360) {
-            log("cam yield reason=stock-360 trigger=$trigger")
-            val hadCamera = cameraDevice != null || cameraSession != null
-            yieldCamera2Impl("stock-360")
-            if (!hadCamera) {
-                // Camera wasn't open: notify the 360 launcher immediately (no onClosed to wait for).
-                handler.post { CameraPreviewBridge.notifyCameraReleasedForStock360() }
-            }
+            val token = intent.getLongExtra(EXTRA_STOCK_TOKEN, 0L)
+            if (Stock360Handover.isPending(token)) yieldCamera2Impl("stock-360")
             return START_NOT_STICKY
         }
-        if (intent.action == ACTION_RELEASE_PREVIEW_ONLY) {
-            if (!DetectGate.enabled && previewOnlyMode) {
-                log("cam release preview-only trigger=$trigger")
-                stopLogged = true
-                previewOnlyMode = false
-                DetectGate.live = false
-                stopSelf()
-            }
-            return START_NOT_STICKY
-        }
-        if (intent.action == ACTION_START_CAMERA_PREVIEW_ONLY) {
-            startCameraForeground()
-            log("cap action=${intent.action} trigger=$trigger")
-            if (!startCamera(trigger, forceRetry = false, previewOnly = true)) {
-                previewOnlyMode = false
-                if (!DetectGate.enabled) {
-                    DetectGate.live = false
-                    stopSelf()
+        when (intent.action) {
+            ACTION_RECONCILE_CAMERA, ACTION_START_CAMERA, ACTION_START_CAMERA_PREVIEW_ONLY, ACTION_RETRY_CAMERA -> {
+                startCameraForeground()
+                val demand = CameraPreviewBridge.cameraDemand
+                if (intent.action == ACTION_RETRY_CAMERA && demand == CameraDemand.FullAdas) {
+                    startCamera(trigger, forceRetry = true)
+                } else {
+                    reconcileCameraDemand(demand)
                 }
+                return if (demand == CameraDemand.FullAdas) START_STICKY else START_NOT_STICKY
+            }
+            ACTION_RELEASE_PREVIEW_ONLY -> {
+                reconcileCameraDemand(CameraPreviewBridge.cameraDemand)
                 return START_NOT_STICKY
             }
-            return START_NOT_STICKY
-        }
-        if (intent.action == ACTION_START_CAMERA || intent.action == ACTION_RETRY_CAMERA) {
-            startCameraForeground()
-            log("cap action=${intent.action} trigger=$trigger")
-            val forceRetry = intent.action == ACTION_RETRY_CAMERA
-            if (!startCamera(trigger, forceRetry = forceRetry, previewOnly = false)) {
-                DetectGate.live = false
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            return START_STICKY
         }
         startForeground(
             NOTIF_ID,
@@ -540,59 +536,47 @@ class ScreenCaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    private val cameraRetryRunnable = Runnable {
-        if (!cameraDestroying && cameraMode && cameraDevice == null) {
-            openCameraOnDetectThread("retry")
-        }
-    }
+    private fun cameraWanted() = !cameraDestroying && cameraMode && !screenOff &&
+        !Stock360Handover.blocked() && CameraPreviewBridge.cameraDemand != CameraDemand.Idle
 
-    private fun reconcileReverse() {
+    private val cameraRetryRunnable = Runnable { openCameraOnOwner("retry") }
+
+    private fun reconcileCameraDemand(demand: CameraDemand) {
         if (cameraDestroying) return
-        // Yield side: yieldCamera2Impl("reverse") already ran on the main thread before this post.
-        // Restore side: re-open camera when reverse clears and camera was yielded.
-        if (!LiveCanBus.reversing && cameraMode && !screenOff && cameraDevice == null && !cameraOpening &&
-            DetectGate.source == AdasSource.CAMERA_YIELDED
-        ) {
-            handler.removeCallbacks(cameraRetryRunnable)
-            handler.postDelayed(cameraRetryRunnable, 2_000L)
+        when {
+            demand == CameraDemand.Idle || screenOff || Stock360Handover.blocked() -> {
+                if (cameraMode) yieldCamera2Impl("demand-idle")
+            }
+            else -> {
+                if (projectionRequested) {
+                    try {
+                        startCameraForeground()
+                    } catch (failure: RuntimeException) {
+                        log("cam foreground failed: ${failure.javaClass.simpleName}")
+                        DetectGate.reportCameraError("foreground-start")
+                        return
+                    }
+                }
+                startCamera("demand", previewOnly = demand == CameraDemand.PreviewOnly)
+            }
         }
     }
 
-    /**
-     * Closes Camera2 session and device atomically on the calling thread.
-     * Thread-safe: [CameraDevice.close] and [CameraCaptureSession.close] are thread-safe per Camera2 API.
-     * Posts [completeCameraYield] to the HandlerThread for the full reference-nulling cleanup.
-     * Called by: launcher pause (turn signal / 360 / audio EQ / any OEM app taking foreground),
-     * reverse gear via [LiveCanBus.reverseChanges], and [ACTION_YIELD_FOR_STOCK_360].
-     */
-    // ponytail: unified yield path — one function for all callers instead of inline duplicates.
     private fun yieldCamera2Impl(reason: String) {
+        cameraMode = false
+        DetectGate.live = false
+        ++sourceGeneration
+        cameraFrameEpoch++
+        handler.removeCallbacks(heartbeat)
         glEngine.setCameraYielded(true)
-        yieldCamera2(
-            closeSession = cameraSession?.let { sess ->
-                {
-                    try { sess.abortCaptures() } catch (_: Throwable) {}
-                    try { sess.close() } catch (_: Throwable) {}
-                }
-            },
-            closeDevice = cameraDevice?.let { dev ->
-                {
-                    DetectGate.launcherHoldingCamera0 = false
-                    log("cam yield reason=$reason")
-                    try { dev.close() } catch (_: Throwable) {}
-                }
-            },
-            onClosed = { handler.post { completeCameraYield() } },
-        )
-    }
-
-    /** HandlerThread cleanup after [yieldCamera2Impl]: nulls refs, resets surround, marks CAMERA_YIELDED. */
-    private fun completeCameraYield() {
-        if (cameraDestroying || !cameraMode) return
-        handler.removeCallbacks(cameraRetryRunnable)
-        DetectionBus.publish(detectionGeneration, null)
-        if (cameraDevice != null || cameraOpening) closeCameraPipeline()
         DetectGate.source = AdasSource.CAMERA_YIELDED
+        cameraHandler.post {
+            log("cam yield reason=$reason atNs=${SystemClock.elapsedRealtimeNanos()}")
+            cameraHandler.removeCallbacks(cameraRetryRunnable)
+            reopenOnClose = false
+            closeCameraPipeline()
+        }
+        handler.post { resetSurroundState(); DetectionBus.publish(detectionGeneration, null) }
     }
 
     private fun startCamera(
@@ -600,65 +584,43 @@ class ScreenCaptureService : Service() {
         forceRetry: Boolean = false,
         previewOnly: Boolean = false,
     ): Boolean {
-        if (!forceRetry && cameraMode && (cameraDevice != null || cameraOpening)) {
-            if (!previewOnly && previewOnlyMode) {
-                // Upgrade an active preview-only camera session straight into full ADAS without reopening HAL.
-                previewOnlyMode = false
-                DetectGate.live = true
-                handler.post {
-                    if (!cameraDestroying && detector == null) {
-                        detector = FrameDetector(applicationContext)
-                    }
-                    handler.removeCallbacks(heartbeat)
-                    handler.postDelayed(heartbeat, DETECT_HEARTBEAT_MS)
-                }
-                log("cam upgraded preview-only->adas trigger=$trigger")
-                return true
-            }
-            log("cam start ignored trigger=$trigger already live/opening")
-            return true
-        }
+        if (Stock360Handover.blocked() || screenOff || CameraPreviewBridge.cameraDemand == CameraDemand.Idle) return true
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             log("cam start fail trigger=$trigger reason=no-permission")
             DetectGate.reportCameraError("no-permission")
             return false
         }
+        if (cameraMode && previewOnlyMode == previewOnly && !forceRetry) return true
         val generation = ++sourceGeneration
+        val alreadyCamera = cameraMode
         projectionRequested = false
         removeProjectionOverlay("switch-camera")
-        val alreadyLive = cameraMode && cameraDevice != null && DetectGate.source == AdasSource.CAMERA && !forceRetry
         cameraMode = true
         previewOnlyMode = previewOnly
-        cameraRetryMs = CAMERA_RETRY_MIN_MS
-        if (!previewOnly) {
-            DetectGate.live = true
-        }
-        if (!alreadyLive) {
-            DetectGate.source = AdasSource.CAMERA_OPENING
-        }
+        cameraFrameEpoch++
+        DetectGate.setAnalysisLive(!previewOnly)
+        if (!alreadyCamera) DetectGate.source = AdasSource.CAMERA_OPENING
         serviceScope.launch(Dispatchers.IO) { loadIviCameraMapOnce(appLog) }
         handler.post {
             if (cameraDestroying || generation != sourceGeneration) return@post
             stopProjectionPipeline()
-            if (!forceRetry && (cameraDevice != null || cameraOpening)) return@post
-            if (forceRetry) {
-                closeCameraPipeline()
-            }
-            if (!previewOnlyMode && detector == null) {
-                detector = FrameDetector(applicationContext)
-            }
-            handler.removeCallbacks(cameraRetryRunnable)
-            openCameraOnDetectThread(trigger)
-            if (!previewOnlyMode) {
-                handler.removeCallbacks(heartbeat)
-                handler.postDelayed(heartbeat, DETECT_HEARTBEAT_MS)
-            }
+            resetSurroundState()
+            DetectionBus.publish(detectionGeneration, null)
+            handler.removeCallbacks(heartbeat)
+            if (!previewOnlyMode) handler.postDelayed(heartbeat, DETECT_HEARTBEAT_MS)
+        }
+        cameraHandler.post {
+            if (generation != sourceGeneration || !cameraWanted()) return@post
+            cameraHandler.removeCallbacks(cameraRetryRunnable)
+            cameraRetryMs = CAMERA_RETRY_MIN_MS
+            if (forceRetry) closeCameraPipeline()
+            openCameraOnOwner(trigger)
         }
         return true
     }
 
     private fun stopProjectionPipeline() {
-        if (projection == null && virtualDisplay == null) return
+        if (projection == null && virtualDisplay == null && imageReader == null) return
         val vd = virtualDisplay
         val proj = projection
         val projCb = projectionCallback
@@ -684,8 +646,13 @@ class ScreenCaptureService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun openCameraOnDetectThread(trigger: String) {
-        if (cameraDestroying || !cameraMode || screenOff) return
+    private fun openCameraOnOwner(trigger: String) {
+        if (!cameraWanted()) return
+        if (cameraOpening || closingCamera != null) {
+            reopenOnClose = true
+            return
+        }
+        if (cameraDevice != null) return
         val manager = getSystemService(CameraManager::class.java)
         if (manager == null) {
             log("cam fail trigger=$trigger reason=no-camera-manager")
@@ -733,72 +700,67 @@ class ScreenCaptureService : Service() {
         val csH = chosenSize?.second ?: first.height
         log("cam size=${csW}x${csH} tile=${tileW}x${tileH} mode=$modeTag")
 
-        closeCameraPipeline()
+        if (!Stock360Handover.acquireCamera()) {
+            scheduleCameraRetry()
+            return
+        }
+        cameraLease = true
         DetectGate.source = AdasSource.CAMERA_OPENING
-        DetectGate.launcherHoldingCamera0 = (targetId == "0")
+        DetectGate.launcherHoldingCamera0 = targetId == "0"
         cameraOpening = true
-        val generation = cameraOpenGeneration
+        val generation = ++cameraOpenGeneration
 
         try {
             manager.openCamera(
                 targetId,
                 object : CameraDevice.StateCallback() {
                     override fun onOpened(device: CameraDevice) {
-                        if (generation != cameraOpenGeneration) {
-                            device.close()
-                            return
-                        }
                         cameraOpening = false
-                        if (cameraDestroying || !cameraMode) {
-                            try { device.close() } catch (_: Throwable) {}
+                        cameraDevice = device
+                        if (generation != cameraOpenGeneration || !cameraWanted()) {
+                            closeCameraPipeline()
                             return
                         }
-                        cameraDevice = device
+                        reopenOnClose = false
                         cameraRetryMs = CAMERA_RETRY_MIN_MS
                         tryCameraSessionPlan(device, initialPlan, attemptIdx = 0, fps = fps)
                     }
 
                     override fun onClosed(camera: CameraDevice) {
-                        CameraPreviewBridge.notifyCameraReleasedForStock360()
+                        if (closingCamera !== camera) return
+                        closingCamera = null
+                        releaseCameraLease()
+                        log("cam closed id=${camera.id} gen=$generation atNs=${SystemClock.elapsedRealtimeNanos()}")
+                        if (cameraDestroying) cameraThread.quitSafely()
+                        else if (reopenOnClose) openCameraOnOwner("after-close")
                     }
 
                     override fun onDisconnected(device: CameraDevice) {
-                        if (generation != cameraOpenGeneration) {
-                            device.close()
-                            return
-                        }
-                        cameraOpening = false
-                        log("cam disconnected id=$targetId nextState=CAMERA_YIELDED reason=evicted-by-other-app")
-                        try { device.close() } catch (_: Throwable) {}
-                        if (cameraDevice === device) cameraDevice = null
-                        closeCameraPipeline()
-                        DetectGate.source = AdasSource.CAMERA_YIELDED
-                        scheduleCameraRetry()
+                        fail(device, AdasSource.CAMERA_YIELDED, "evicted-by-other-app")
                     }
 
                     override fun onError(device: CameraDevice, error: Int) {
-                        if (generation != cameraOpenGeneration) {
-                            device.close()
-                            return
-                        }
+                        val (state, reason) = classifyCameraDeviceError(error)
+                        fail(device, state, reason)
+                    }
+
+                    private fun fail(device: CameraDevice, state: AdasSource, reason: String) {
+                        if (closingCamera === device) return
                         cameraOpening = false
-                        val (nextState, reason) = classifyCameraDeviceError(error)
-                        log("cam error id=$targetId errorCode=$error reason=$reason nextState=$nextState")
-                        try { device.close() } catch (_: Throwable) {}
-                        if (cameraDevice === device) cameraDevice = null
+                        cameraDevice = device
                         closeCameraPipeline()
-                        if (nextState == AdasSource.CAMERA_YIELDED) {
-                            DetectGate.source = AdasSource.CAMERA_YIELDED
-                        } else {
-                            DetectGate.reportCameraError(reason)
-                        }
+                        if (!cameraWanted()) return
+                        log("cam failure id=$targetId reason=$reason nextState=$state")
+                        if (state == AdasSource.CAMERA_YIELDED) DetectGate.source = state
+                        else DetectGate.reportCameraError(reason)
                         scheduleCameraRetry()
                     }
                 },
-                handler,
+                cameraHandler,
             )
         } catch (e: CameraAccessException) {
             cameraOpening = false
+            releaseCameraLease()
             val (nextState, reason) = classifyCameraAccessError(e.reason)
             log("cam open CameraAccessException errorCode=${e.reason} reason=$reason nextState=$nextState msg=${e.message}")
             closeCameraPipeline()
@@ -810,6 +772,7 @@ class ScreenCaptureService : Service() {
             scheduleCameraRetry()
         } catch (e: Throwable) {
             cameraOpening = false
+            releaseCameraLease()
             log("cam open exception ${e.javaClass.simpleName}: ${e.message} nextState=CAMERA_ERROR")
             closeCameraPipeline()
             DetectGate.reportCameraError(e.javaClass.simpleName)
@@ -824,7 +787,7 @@ class ScreenCaptureService : Service() {
         attemptIdx: Int,
         fps: Range<Int>?,
     ) {
-        if (cameraDestroying || !cameraMode || cameraDevice !== device) return
+        if (cameraDestroying || !cameraWanted() || cameraDevice !== device) return
         if (attemptIdx >= plan.size) {
             log("cam configure exhausted id=${device.id} attempts=${plan.size} nextState=CAMERA_ERROR")
             closeCameraPipeline()
@@ -833,13 +796,29 @@ class ScreenCaptureService : Service() {
             return
         }
         val attempt = plan[attemptIdx]
-        val preview = if (attempt.dualSurface) glEngine.prepareCameraInput(attempt.width, attempt.height)?.takeIf { it.isValid } else null
-        if (attempt.dualSurface && preview == null) {
-            // Surface became invalid before this attempt; skip straight to next attempt.
-            tryCameraSessionPlan(device, plan, attemptIdx + 1, fps)
-            return
+        if (attempt.dualSurface) {
+            val generation = cameraOpenGeneration
+            glEngine.prepareCameraInput(attempt.width, attempt.height) { surface ->
+                cameraHandler.post {
+                    if (!cameraWanted() || generation != cameraOpenGeneration || cameraDevice !== device) return@post
+                    if (surface?.isValid == true) configureCameraSession(device, plan, attemptIdx, fps, surface)
+                    else tryCameraSessionPlan(device, plan, attemptIdx + 1, fps)
+                }
+            }
+        } else {
+            configureCameraSession(device, plan, attemptIdx, fps, null)
         }
+    }
 
+    @Suppress("DEPRECATION")
+    private fun configureCameraSession(
+        device: CameraDevice,
+        plan: List<CameraSessionAttempt>,
+        attemptIdx: Int,
+        fps: Range<Int>?,
+        preview: android.view.Surface?,
+    ) {
+        val attempt = plan[attemptIdx]
         val gen = ++sessionGen
         val oldSession = cameraSession
         cameraSession = null
@@ -847,15 +826,15 @@ class ScreenCaptureService : Service() {
         glEngine.setCameraStreaming(false)
         try { oldSession?.close() } catch (_: Throwable) {}
 
-        val existingReader = imageReader
+        val existingReader = cameraReader
         val reader = if (existingReader != null && existingReader.width == attempt.width && existingReader.height == attempt.height) {
             existingReader
         } else {
             existingReader?.setOnImageAvailableListener(null, null)
             try { existingReader?.close() } catch (_: Throwable) {}
             ImageReader.newInstance(attempt.width, attempt.height, ImageFormat.YUV_420_888, 3).also {
-                imageReader = it
-                it.setOnImageAvailableListener({ r -> onCameraFrame(r) }, handler)
+                cameraReader = it
+                it.setOnImageAvailableListener({ r -> drainCamera(r) }, cameraHandler)
             }
         }
         CameraPreviewBridge.updateCameraSize(attempt.width, attempt.height)
@@ -874,13 +853,30 @@ class ScreenCaptureService : Service() {
                 targets,
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: CameraCaptureSession) {
-                        if (cameraDestroying || cameraDevice !== device || gen != sessionGen) {
+                        if (!cameraWanted() || cameraDevice !== device || gen != sessionGen) {
                             try { session.close() } catch (_: Throwable) {}
                             return
                         }
                         cameraSession = session
                         try {
-                            session.setRepeatingRequest(reqBuilder.build(), null, handler)
+                            session.setRepeatingRequest(
+                                reqBuilder.build(),
+                                object : CameraCaptureSession.CaptureCallback() {
+                                    override fun onCaptureStarted(
+                                        session: CameraCaptureSession,
+                                        request: CaptureRequest,
+                                        timestamp: Long,
+                                        frameNumber: Long,
+                                    ) {
+                                        if (session !== cameraSession) return
+                                        cameraCapturesForTest++
+                                        if (frameNumber % 300L == 0L) {
+                                            log("cam sensor frame=$frameNumber sensorNs=$timestamp atNs=${SystemClock.elapsedRealtimeNanos()}")
+                                        }
+                                    }
+                                },
+                                cameraHandler,
+                            )
                             DetectGate.source = AdasSource.CAMERA
                             DetectGate.previewActive = preview != null
                             glEngine.setCameraYielded(false)
@@ -909,7 +905,7 @@ class ScreenCaptureService : Service() {
                     }
 
                     override fun onConfigureFailed(session: CameraCaptureSession) {
-                        if (cameraDestroying || cameraDevice !== device || gen != sessionGen) return
+                        if (!cameraWanted() || cameraDevice !== device || gen != sessionGen) return
                         log(
                             "cam configure-failed id=${device.id} step=${attemptIdx + 1}/${plan.size} " +
                                 "size=${attempt.width}x${attempt.height} surfaces=$surfaceLabel",
@@ -922,7 +918,7 @@ class ScreenCaptureService : Service() {
                         )
                     }
                 },
-                handler,
+                cameraHandler,
             )
         } catch (e: Throwable) {
             log(
@@ -942,33 +938,41 @@ class ScreenCaptureService : Service() {
     }
 
     private fun scheduleCameraRetry() {
-        if (cameraDestroying || !cameraMode) return
-        handler.removeCallbacks(cameraRetryRunnable)
-        handler.postDelayed(cameraRetryRunnable, cameraRetryMs)
+        if (!cameraWanted()) return
+        cameraHandler.removeCallbacks(cameraRetryRunnable)
+        cameraHandler.postDelayed(cameraRetryRunnable, cameraRetryMs)
         cameraRetryMs = (cameraRetryMs * 2).coerceAtMost(CAMERA_RETRY_MAX_MS)
+    }
+
+    private fun releaseCameraLease() {
+        if (!cameraLease) return
+        cameraLease = false
+        if (DetectionBus.ownsSession(detectionGeneration)) DetectGate.launcherHoldingCamera0 = false
+        Stock360Handover.releaseCamera()
     }
 
     private fun closeCameraPipeline() {
         cameraOpenGeneration++
-        cameraOpening = false
-        val ownsPreview = DetectionBus.ownsSession(detectionGeneration)
-        if (ownsPreview) DetectGate.launcherHoldingCamera0 = false
+        sessionGen++
         val sess = cameraSession
         val dev = cameraDevice
-        val reader = imageReader
+        val reader = cameraReader
         cameraSession = null
         cameraDevice = null
-        imageReader = null
-        if (ownsPreview) {
+        cameraReader = null
+        cameraFrames.clear()
+        if (DetectionBus.ownsSession(detectionGeneration)) {
             DetectGate.previewActive = false
             glEngine.setCameraStreaming(false)
         }
         runCatching { reader?.setOnImageAvailableListener(null, null) }
-        try { sess?.abortCaptures() } catch (_: Throwable) {}
-        try { sess?.close() } catch (_: Throwable) {}
-        try { dev?.close() } catch (_: Throwable) {}
-        try { reader?.close() } catch (_: Throwable) {}
-        resetSurroundState()
+        runCatching { sess?.abortCaptures() }
+        runCatching { sess?.close() }
+        if (dev != null) {
+            closingCamera = dev
+            runCatching { dev.close() }.onFailure { log("cam close failed: ${it.message}") }
+        }
+        runCatching { reader?.close() }
     }
 
     private fun resetSurroundState() {
@@ -977,6 +981,10 @@ class ScreenCaptureService : Service() {
         rightTracker.reset()
         rearTracker.reset()
         lanes.reset()
+        synchronized(laneDepartureTracker) {
+            laneDepartureTracker.reset()
+            DetectionBus.publishLane(detectionGeneration, null)
+        }
         surroundScheduler.reset()
         sideSignatures.fill(0L)
         sideUpdatedMs.fill(0L)
@@ -1004,12 +1012,89 @@ class ScreenCaptureService : Service() {
         lastRearTracks = emptyList()
     }
 
-    private fun onCameraFrame(reader: ImageReader) {
-        val image = reader.acquireLatestImage() ?: return
+    private class CopiedPlane {
+        var buffer: java.nio.ByteBuffer = java.nio.ByteBuffer.allocateDirect(0)
+        var rowStride = 0
+        var pixelStride = 0
+
+        fun copy(plane: Image.Plane) {
+            val source = plane.buffer
+            if (buffer.capacity() < source.remaining()) {
+                buffer = java.nio.ByteBuffer.allocateDirect(source.remaining())
+            }
+            buffer.clear()
+            buffer.put(source).flip()
+            rowStride = plane.rowStride
+            pixelStride = plane.pixelStride
+        }
+    }
+
+    private class CopiedCameraFrame {
+        val planes = Array(3) { CopiedPlane() }
+        var width = 0
+        var height = 0
+        var receivedAtMs = 0L
+        var epoch = 0L
+        var generation = 0L
+        var config: QuadCameraConfig? = null
+    }
+
+    private val consumeCameraFrames = object : Runnable {
+        override fun run() {
+            if (cameraFrames.take(::onCameraFrame)) handler.post(this)
+        }
+    }
+
+    private fun drainCamera(reader: ImageReader) {
+        if (reader !== cameraReader) return
+        val image = runCatching { reader.acquireLatestImage() }.getOrNull() ?: return
+        val now = SystemClock.elapsedRealtimeNanos()
+        val previous = cameraLastDrainNs
+        cameraLastDrainNs = now
+        if (previous != 0L) cameraMaxGapNs = maxOf(cameraMaxGapNs, now - previous)
+        cameraDrainCount++
+        cameraDrainsForTest++
+        if (cameraDrainCount % 300L == 0L) {
+            log("cam cadence drain=$cameraDrainCount atNs=$now maxGapNs=$cameraMaxGapNs drops=${cameraFrames.drops}")
+            cameraMaxGapNs = 0L
+        }
+        if (!cameraWanted() || (DetectGate.previewActive && previewOnlyMode) ||
+            image.planes.size < 3 ||
+            now - cameraSampleAtNs < (if (previewOnlyMode) 66_000_000L else 30_000_000L)
+        ) {
+            image.close()
+            return
+        }
+        cameraSampleAtNs = now
+        val schedule = try {
+            cameraFrames.offer { frame ->
+                try {
+                    frame.width = image.width
+                    frame.height = image.height
+                    frame.receivedAtMs = now / 1_000_000L
+                    frame.epoch = cameraFrameEpoch
+                    frame.generation = cameraOpenGeneration
+                    frame.config = CameraPreviewBridge.quadConfig
+                    val planes = image.planes
+                    frame.planes.forEachIndexed { index, plane -> plane.copy(planes[index]) }
+                } finally {
+                    image.close()
+                }
+            }
+        } catch (failure: RuntimeException) {
+            log("cam copy dropped: ${failure.javaClass.simpleName}")
+            false
+        }
+        if (schedule) handler.post(consumeCameraFrames)
+    }
+
+    private fun onCameraFrame(image: CopiedCameraFrame) {
+        if (!cameraWanted() || image.epoch != cameraFrameEpoch || image.generation != cameraOpenGeneration ||
+            image.config != CameraPreviewBridge.quadConfig) return
         try {
             val gear = LiveCanBus.gear
             val now = SystemClock.elapsedRealtime()
-            val quadConfig = CameraPreviewBridge.quadConfig
+            val quadConfig = image.config ?: return
 
             if (!DetectGate.previewActive && glEngine.hasVisibleTargets && now - lastFallbackMosaicMs >= 66L) {
                 if (uploadFallbackMosaic(image)) lastFallbackMosaicMs = now
@@ -1029,8 +1114,8 @@ class ScreenCaptureService : Service() {
                 pacer.intervalMs
             }
             if (now - lastDetectMs < minGapMs) return
+            if (detector == null) detector = FrameDetector(applicationContext)
             val planes = image.planes
-            if (planes.size < 3) return
 
             val dstW = CAMERA_DETECT_W
             val dstH = CAMERA_DETECT_H
@@ -1167,15 +1252,16 @@ class ScreenCaptureService : Service() {
                 farTileFrame = nativeFarBitmap,
                 farTileRoi = nativeFarRoi,
                 bypassStaticSkip = signalChanged,
+                epoch = image.epoch,
+                config = quadConfig,
+                frameAtMs = image.receivedAtMs,
             )
         } catch (e: IllegalStateException) {
             Log.w(TAG, "camera frame dropped: ${e.message}")
-        } finally {
-            image.close()
         }
     }
 
-    private fun uploadFallbackMosaic(image: Image): Boolean {
+    private fun uploadFallbackMosaic(image: CopiedCameraFrame): Boolean {
         val planes = image.planes
         if (planes.size < 3) return false
         val width = minOf(image.width, 640)
@@ -1218,10 +1304,14 @@ class ScreenCaptureService : Service() {
         farTileFrame: Bitmap?,
         farTileRoi: Roi?,
         bypassStaticSkip: Boolean,
+        epoch: Long,
+        config: QuadCameraConfig,
+        frameAtMs: Long,
     ) {
         val sideIdx = side.ordinal
         val sig = signature(luma, bitmap.width, bitmap.height)
-        if (!bypassStaticSkip && sig == sideSignatures[sideIdx]) {
+        val previousSignature = sideSignatures[sideIdx]
+        if (!bypassStaticSkip && sig == previousSignature) {
             skipped++
             if (skipWhy != WHY_STATIC) {
                 skipWhy = WHY_STATIC
@@ -1234,6 +1324,7 @@ class ScreenCaptureService : Service() {
         skipWhy = null
 
         val started = SystemClock.elapsedRealtime()
+        if (com.magicpro97.za002launcher.BuildConfig.DEBUG) beforeCameraInferenceForTest?.invoke()
         val warnings = detector?.detect(
             frame = bitmap,
             crop = crop,
@@ -1243,15 +1334,18 @@ class ScreenCaptureService : Service() {
             farTileRoi = farTileRoi,
         ).orEmpty()
 
+        if (epoch != cameraFrameEpoch || config != CameraPreviewBridge.quadConfig || !cameraWanted()) return
         val fw = bitmap.width.toFloat()
         when (side) {
             SurroundSide.FRONT -> {
                 lastFrontScene = tracker.update(warnings, now, fw)
-                lastFrontLane = lanes.update(findLane(luma, bitmap.width, bitmap.height))
+                val rawLane = findLane(luma, bitmap.width, bitmap.height)
+                lastFrontLane = lanes.update(rawLane)
+                if (sig != previousSignature) updateLaneDeparture(rawLane, lastFrontLane, frameAtMs, epoch)
                 lastFrontRangeM = crop.distanceM
                 frontFrames++
                 logRange(speedKmh, crop)
-                logWarnings(lastFrontScene, lastFrontLane)
+                logWarnings(lastFrontScene)
             }
             SurroundSide.LEFT -> {
                 lastLeftTracks = leftTracker.update(warnings, now, fw).tracks
@@ -1319,6 +1413,7 @@ class ScreenCaptureService : Service() {
             rightSignalActive = rightSig,
         )
 
+        if (epoch != cameraFrameEpoch) return
         publishFrame(Frame(
             bitmap = null,
             tracks = lastFrontScene.tracks,
@@ -1339,7 +1434,9 @@ class ScreenCaptureService : Service() {
     }
 
     private fun publishFrame(frame: Frame) {
-        if (!cameraDestroying) DetectionBus.publish(detectionGeneration, frame)
+        if (!cameraDestroying && (!cameraMode || (cameraWanted() && !previewOnlyMode))) {
+            DetectionBus.publish(detectionGeneration, frame)
+        }
     }
 
     private fun start(resultCode: Int, data: Intent, trigger: String): Boolean {
@@ -1351,6 +1448,7 @@ class ScreenCaptureService : Service() {
         val generation = ++sourceGeneration
         projectionRequested = true
         cameraMode = false
+        cameraFrameEpoch++
         DetectGate.live = true
         DetectGate.source = AdasSource.SCREEN
         overlay = OverlayWindow.add(this, ::log, trigger = trigger)
@@ -1360,9 +1458,12 @@ class ScreenCaptureService : Service() {
         val heightPx = metrics.heightPixels
         handler.post {
             if (cameraDestroying || generation != sourceGeneration) return@post
-            handler.removeCallbacks(cameraRetryRunnable)
+            cameraHandler.post {
+                cameraHandler.removeCallbacks(cameraRetryRunnable)
+                closeCameraPipeline()
+            }
             handler.removeCallbacks(heartbeat)
-            closeCameraPipeline()
+            resetSurroundState()
             try {
                 val capture = checkNotNull(manager.getMediaProjection(resultCode, data))
                 projection = capture
@@ -1399,7 +1500,7 @@ class ScreenCaptureService : Service() {
         return true
     }
 
-    private fun logWarnings(scene: Scene, lane: LaneFit?) {
+    private fun logWarnings(scene: Scene) {
         for (t in scene.tracks) {
             val w = t.warning
             if (warned[t.id] == w.level) continue
@@ -1420,11 +1521,27 @@ class ScreenCaptureService : Service() {
             }
             if (warned.size > MAX_WARNED_IDS) warned.clear()
         }
-        lane?.let { fit ->
-            val off = "%.2f".format(fit.offset)
-            if (lastLaneOffset.isNaN() || abs(fit.offset - lastLaneOffset) > 0.05f) {
-                lastLaneOffset = fit.offset
-                log("warn lane off=$off")
+    }
+
+    private fun laneDepartureEnabled(): Boolean =
+        !cameraDestroying && !screenOff && !LiveCanBus.reversing &&
+            (projectionRequested || (cameraWanted() && !previewOnlyMode))
+
+    private fun refreshLaneDeparture() = synchronized(laneDepartureTracker) {
+        laneDepartureTracker.refresh(SystemClock.elapsedRealtime(), LiveCanBus.laneDriving.value, laneDepartureEnabled())
+        DetectionBus.publishLane(detectionGeneration, laneDepartureTracker.active)
+    }
+
+    private fun updateLaneDeparture(raw: LaneFit?, stable: LaneFit?, frameAt: Long, epoch: Long) {
+        synchronized(laneDepartureTracker) {
+            if (epoch != cameraFrameEpoch) return
+            val now = SystemClock.elapsedRealtime()
+            val driving = LiveCanBus.laneDriving.value
+            val offset = raw?.offset?.takeIf { stable != null && it * stable.offset > 0f }
+            val event = laneDepartureTracker.sample(now, frameAt, offset, driving, laneDepartureEnabled())
+            DetectionBus.publishLane(detectionGeneration, laneDepartureTracker.active)
+            if (event != null) {
+                log("warn lane side=${event.side} off=$offset driving=$driving frameAtMs=$frameAt")
             }
         }
     }
@@ -1492,7 +1609,9 @@ class ScreenCaptureService : Service() {
             }
             return
         }
+        val newPixels = signature != lastSignature
         lastSignature = signature
+        val epoch = cameraFrameEpoch
         lastDetectMs = now
         skipWhy = null
 
@@ -1511,7 +1630,9 @@ class ScreenCaptureService : Service() {
             includeFar = pacer.includeFar(frames.toLong()),
         ).orEmpty()
         val scene = tracker.update(warnings, now, bitmap.width.toFloat())
-        val lane = lanes.update(findLane(luma, bitmap.width, bitmap.height))
+        val rawLane = findLane(luma, bitmap.width, bitmap.height)
+        val lane = lanes.update(rawLane)
+        if (newPixels) updateLaneDeparture(rawLane, lane, now, epoch)
         val detectMs = SystemClock.elapsedRealtime() - started
         pacer.onFrame(detectMs)
         // Aggregate latency into the 10 s heartbeat instead of logging & mirroring to MediaStore every frame.
@@ -1552,7 +1673,7 @@ class ScreenCaptureService : Service() {
                 rear = SideRiskSummary(SurroundSide.REAR),
             ),
         ))
-        logWarnings(scene, lane)
+        logWarnings(scene)
         frames++
         lastObjs = scene.tracks.size
         laneShown = lane != null
@@ -1687,13 +1808,17 @@ class ScreenCaptureService : Service() {
         ++sourceGeneration
         cameraMode = false
         serviceScope.cancel()
-        CameraPreviewBridge.yieldCamera2 = null
+        CameraPreviewBridge.reconcileCamera = null
         if (screenReceiverRegistered) {
             runCatching { unregisterReceiver(screenReceiver) }
             screenReceiverRegistered = false
         }
         handler.removeCallbacks(heartbeat)
-        handler.removeCallbacks(cameraRetryRunnable)
+        cameraHandler.post {
+            cameraHandler.removeCallbacks(cameraRetryRunnable)
+            closeCameraPipeline()
+            if (!cameraLease) cameraThread.quitSafely()
+        }
         removeProjectionOverlay("stop")
         if (!stopLogged) log("cap stopped why=projection ended")
         stopLogged = true
@@ -1704,7 +1829,6 @@ class ScreenCaptureService : Service() {
             try {
                 warned.clear()
                 stopProjectionPipeline()
-                closeCameraPipeline()
                 runCatching { detector?.close() }
                 detector = null
                 camBitmaps?.forEach { it.recycle() }
@@ -1713,11 +1837,9 @@ class ScreenCaptureService : Service() {
                 fallbackMosaicBitmap = null
                 farTileBitmap?.recycle()
                 farTileBitmap = null
-                if (DetectionBus.ownsSession(detectionGeneration)) {
-                    CameraPreviewBridge.notifyCameraReleasedForStock360()
-                }
             } finally {
                 DetectionBus.publish(detectionGeneration, null)
+                DetectionBus.publishLane(detectionGeneration, null)
                 detectThread?.quitSafely()
             }
         }

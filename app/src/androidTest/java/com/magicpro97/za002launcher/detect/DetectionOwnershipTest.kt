@@ -23,18 +23,23 @@ class DetectionOwnershipTest {
             check(released.await(5, TimeUnit.SECONDS))
             DetectionBus.publish(old, frame)
             DetectionBus.publish(old, null)
+            DetectionBus.publishLane(old, null)
         }
         val next = DetectionBus.beginSession()
         try {
             DetectionBus.publish(next, frame)
+            val warning = LaneDeparture(LaneDepartureSide.LEFT, 123L)
+            DetectionBus.publishLane(next, warning)
             released.countDown()
             worker.join(5_000)
             assertFalse(worker.isAlive)
             assertSame(frame, DetectionBus.latest)
+            assertSame(warning, DetectionBus.laneDeparture.value)
         } finally {
             released.countDown()
             worker.join(5_000)
             DetectionBus.publish(next, null)
+            DetectionBus.publishLane(next, null)
             bitmap.recycle()
         }
     }
