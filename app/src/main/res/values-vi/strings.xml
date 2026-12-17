@@ -2,4 +2,6 @@
     <string name="camera_signal_lost">Mất tín hiệu camera</string>
     <string name="driving_settings_locked">Đã khóa khi lái xe</string>
     <string name="driving_settings_park">Chuyển về P để chỉnh</string>
+    <string name="thermal_reduced">ADAS giảm nhịp do nhiệt</string>
+    <string name="thermal_suspended">ADAS tạm dừng do nhiệt</string>
 </resources>

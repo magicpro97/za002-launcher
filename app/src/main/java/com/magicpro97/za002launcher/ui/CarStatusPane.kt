@@ -317,6 +317,7 @@ internal fun CarStatusPane(
             textAlign = TextAlign.Center,
             modifier = Modifier.at(8, 676, Home.CAR - 16, 30),
         )
+        ThermalStatusPill(state.thermalTier, Modifier.align(androidx.compose.ui.Alignment.TopEnd))
     }
 }
 
@@ -2722,4 +2723,26 @@ internal fun vf3ClimateTempLabel(level: Int?): String = when (level) {
     6 -> "Nóng 2"
     7 -> "Nóng 3"
     else -> ""
+}
+
+@Composable
+private fun ThermalStatusPill(
+    tier: com.magicpro97.za002launcher.thermal.ThermalTier,
+    modifier: Modifier,
+) {
+    val label = when (tier) {
+        com.magicpro97.za002launcher.thermal.ThermalTier.NORMAL -> return
+        com.magicpro97.za002launcher.thermal.ThermalTier.REDUCED -> R.string.thermal_reduced
+        com.magicpro97.za002launcher.thermal.ThermalTier.SUSPENDED -> R.string.thermal_suspended
+    }
+    androidx.compose.material3.Surface(
+        modifier = modifier.width(184.dp).height(36.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+        color = androidx.compose.ui.graphics.Color(0xff513414),
+        contentColor = androidx.compose.ui.graphics.Color.White,
+    ) {
+        Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
+            Text(stringResource(label), maxLines = 1)
+        }
+    }
 }

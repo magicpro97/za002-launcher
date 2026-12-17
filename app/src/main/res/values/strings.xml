@@ -267,4 +267,6 @@
     <string name="camera_signal_lost">Camera signal lost</string>
     <string name="driving_settings_locked">Settings locked while driving</string>
     <string name="driving_settings_park">Shift to P to edit</string>
+    <string name="thermal_reduced">ADAS reduced: heat</string>
+    <string name="thermal_suspended">ADAS paused: heat</string>
 </resources>

@@ -348,6 +348,8 @@ class HomeViewModel @Inject constructor(
     }.combine(com.magicpro97.za002launcher.LiveCanBus.driving) { state, _ -> state }
         .combine(com.magicpro97.za002launcher.LiveCanBus.reverseChanges) { state, _ ->
             state.copy(drivingState = drivingStateNow())
+        }.combine(com.magicpro97.za002launcher.detect.DetectGate.thermalTier) { state, tier ->
+            state.copy(thermalTier = tier)
         }.stateIn(
         scope = viewModelScope,
         // Persistent automotive HOME launcher: keep UI state hot while backgrounded (e.g. during

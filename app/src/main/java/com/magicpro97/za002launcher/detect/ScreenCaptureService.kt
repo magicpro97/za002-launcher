@@ -52,6 +52,9 @@ import com.magicpro97.za002launcher.data.readPersistedAdasEnabled
 import com.magicpro97.za002launcher.data.readPersistedQuadCameraPrefs
 import com.magicpro97.za002launcher.readSettingsInt
 import com.magicpro97.za002launcher.resolveCanSpeed
+import com.magicpro97.za002launcher.thermal.AndroidThermalMonitor
+import com.magicpro97.za002launcher.thermal.ThermalTier
+import com.magicpro97.za002launcher.thermal.inferenceGapMs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -444,11 +447,24 @@ class ScreenCaptureService : Service() {
     /** Last `detect mask ...` line, so a steady pane logs its shape once, not 3x a second. */
     private var lastMaskLine: String? = null
 
+    private var thermalMonitor: AndroidThermalMonitor? = null
+
     override fun onCreate() {
         super.onCreate()
         detectionGeneration = DetectionBus.beginSession()
         thread = HandlerThread("detect").also { it.start() }
         handler = Handler(thread!!.looper)
+        thermalMonitor = AndroidThermalMonitor(getSystemService(android.os.PowerManager::class.java), { tier ->
+            DetectGate.thermalTier.value = tier
+            if (tier == ThermalTier.SUSPENDED) {
+                DetectionBus.publish(detectionGeneration, null)
+                handler.post {
+                    resetSurroundState()
+                    tracker.reset()
+                    laneDepartureTracker.reset()
+                }
+            }
+        }, ::log).also { it.start(serviceScope) }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -1145,7 +1161,7 @@ class ScreenCaptureService : Service() {
                 zeroSpeedSinceMs = 0L
                 pacer.intervalMs
             }
-            if (now - lastDetectMs < minGapMs) return
+            if (now - lastDetectMs < DetectGate.thermalTier.value.inferenceGapMs(minGapMs)) return
             if (detector == null) detector = FrameDetector(applicationContext)
             val planes = image.planes
 
@@ -1490,7 +1506,7 @@ class ScreenCaptureService : Service() {
 
     private fun publishFrame(frame: Frame) {
         if (!cameraDestroying && (!cameraMode || (cameraWanted() && !previewOnlyMode))) {
-            DetectionBus.publish(detectionGeneration, frame)
+            if (DetectGate.thermalTier.value != ThermalTier.SUSPENDED) DetectionBus.publish(detectionGeneration, frame)
         }
     }
 
@@ -1593,7 +1609,8 @@ class ScreenCaptureService : Service() {
             val now = SystemClock.elapsedRealtime()
             val driving = LiveCanBus.laneDriving.value
             val offset = raw?.offset?.takeIf { stable != null && it * stable.offset > 0f }
-            val event = laneDepartureTracker.sample(now, frameAt, offset, driving, laneDepartureEnabled())
+            val event = laneDepartureTracker.sample(now, frameAt, offset, driving,
+                laneDepartureEnabled() && DetectGate.thermalTier.value != ThermalTier.SUSPENDED)
             DetectionBus.publishLane(detectionGeneration, laneDepartureTracker.active)
             if (event != null) {
                 log("warn lane side=${event.side} off=$offset driving=$driving frameAtMs=$frameAt")
@@ -1608,7 +1625,7 @@ class ScreenCaptureService : Service() {
             if (LiveCanBus.reversing) return  // skip ADAS inference; image closed in finally below
             val now = SystemClock.elapsedRealtime()
             // Frame gap from the last frame's cost: the reader itself fires at screen rate.
-            if (now - lastDetectMs < pacer.intervalMs) return
+            if (now - lastDetectMs < DetectGate.thermalTier.value.inferenceGapMs(pacer.intervalMs)) return
             // A real app window on screen is the only frame worth reading; the launcher alone is not.
             val pane = LauncherWindow.appPane
             if (LauncherWindow.visible && pane == null) {
@@ -1862,6 +1879,8 @@ class ScreenCaptureService : Service() {
         cameraDestroying = true
         ++sourceGeneration
         cameraMode = false
+        thermalMonitor?.close()
+        DetectGate.thermalTier.value = ThermalTier.NORMAL
         serviceScope.cancel()
         CameraPreviewBridge.reconcileCamera = null
         if (screenReceiverRegistered) {

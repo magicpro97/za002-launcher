@@ -254,6 +254,8 @@ internal object DetectGate {
     private val _source = MutableStateFlow(AdasSource.NONE)
     val sourceFlow: StateFlow<AdasSource> = _source.asStateFlow()
 
+    internal val thermalTier = MutableStateFlow(com.magicpro97.za002launcher.thermal.ThermalTier.NORMAL)
+
     private val _previewActive = MutableStateFlow(false)
     val previewActiveFlow: StateFlow<Boolean> = _previewActive.asStateFlow()
 
