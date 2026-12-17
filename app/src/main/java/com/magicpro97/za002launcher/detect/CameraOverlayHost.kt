@@ -18,6 +18,16 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.magicpro97.za002launcher.camera.CameraFreshness
+import com.magicpro97.za002launcher.detect.gl.CameraSignalMask
 import com.magicpro97.za002launcher.detect.gl.CameraGlMath
 import com.magicpro97.za002launcher.detect.gl.CameraTargetTextureView
 import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
@@ -305,12 +315,30 @@ internal abstract class CameraHudLayout(
 ) : FrameLayout(context) {
     val cameraTexture = CameraTargetTextureView(context, id, onSoftwareRendering = onSoftwareRendering)
     private var currentSpec: GlRenderSpec? = null
+    protected var cameraFreshness by mutableStateOf(CameraFreshness.WAITING)
+        private set
+
+    private val signalMask = (context as? ComponentActivity)?.let { owner ->
+        ComposeView(context).apply {
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setContent {
+                cameraTexture.WatchFreshness {
+                    cameraFreshness = it
+                    this@CameraHudLayout.invalidate()
+                }
+                CameraSignalMask(cameraFreshness)
+            }
+        }
+    }
     private val hud = object : View(context) {
         override fun onDraw(canvas: Canvas) = drawHud(canvas)
     }
 
     init {
         addView(cameraTexture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        signalMask?.let { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }
         addView(hud, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
@@ -322,8 +350,10 @@ internal abstract class CameraHudLayout(
 
     override fun invalidate() {
         super.invalidate()
-        if (childCount == 2) getChildAt(1).invalidate()
+        if (childCount > 0) getChildAt(childCount - 1).invalidate()
     }
+
+    protected fun signalMaskActive(): Boolean = signalMask != null && cameraFreshness != CameraFreshness.LIVE
 
     protected abstract fun drawHud(canvas: Canvas)
 }
@@ -866,6 +896,7 @@ internal class FullScreen360OverlayView(
         centerTextPaint.textSize = 17f * density
         canvas.drawText("× Đóng", closeRect.centerX(), closeRect.centerY() + 6f * density, centerTextPaint)
 
+        if (signalMaskActive()) return
         drawQuad(canvas, pad, contentTop, leftColW, contentH)
         if (!all) {
             tmpRect.set(singleRect.left, singleRect.top, singleRect.right, singleRect.bottom)

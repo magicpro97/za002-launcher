@@ -264,4 +264,5 @@
     <string name="ac_notif_grant_desc">Cấp quyền để gom thông báo vào đây và tự động giữ gọn thanh trạng thái.</string>
     <string name="ac_notif_empty">Chưa có thông báo mới</string>
     <string name="cd_dismiss_notification">Xóa thông báo này</string>
+    <string name="camera_signal_lost">Camera signal lost</string>
 </resources>

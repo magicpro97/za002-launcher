@@ -1,5 +1,8 @@
 package com.magicpro97.za002launcher.detect.gl
 
+import com.magicpro97.za002launcher.camera.CameraPresentation
+import android.os.SystemClock
+import java.util.concurrent.ConcurrentHashMap
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.SurfaceTexture
@@ -156,6 +159,15 @@ internal class CameraGlEngine {
     private var fallbackHeight = 720
     private var hasOesFrame = false
     private var hasFallbackFrame = false
+    @Volatile var previewEpoch = 0L
+        private set
+    private var frameSerial = 0L
+    private var oesSerial = 0L
+    private var fallbackSerial = 0L
+    private val presentations = ConcurrentHashMap<SurfaceTexture, CameraPresentation>()
+
+    fun presentation(window: SurfaceTexture?): CameraPresentation? = window?.let(presentations::get)
+
     private var cameraStreaming = false
     private var screenOff = false
     private var yielded = false
@@ -287,7 +299,7 @@ internal class CameraGlEngine {
     fun attachTarget(id: GlTargetId, window: SurfaceTexture, width: Int, height: Int, spec: GlRenderSpec, visible: Boolean = true) {
         post {
             initialize()
-            targets.remove(id)?.let(::destroyTarget)
+            targets.remove(id)?.let { presentations.remove(it.window); destroyTarget(it) }
             val surface = eglCreateWindowSurface(display, config, window, intArrayOf(EGL_NONE), 0)
             if (surface == EGL_NO_SURFACE) {
                 surfaceError(id, "attach")
@@ -317,6 +329,7 @@ internal class CameraGlEngine {
     }
 
     fun detachTargetSync(id: GlTargetId, window: SurfaceTexture, timeoutMs: Long = 250): Boolean {
+        presentations.remove(window)
         val detach = TextureDetach(window)
         // Keep this in FIFO order with attach so immediate teardown cannot leave a stale attach queued.
         val work = Runnable {
@@ -324,6 +337,7 @@ internal class CameraGlEngine {
                 val target = targets[id]
                 if (target?.window === window) {
                     targets.remove(id)
+                    presentations.remove(window)
                     if (id == GlTargetId.FULL360) _rearFit.value = null
                     destroyTarget(target)
                     recomputeOcclusion()
@@ -341,6 +355,12 @@ internal class CameraGlEngine {
     }
 
     fun setCameraStreaming(streaming: Boolean) = post {
+        if (cameraStreaming != streaming || !streaming) {
+            previewEpoch++
+            oesSerial = 0
+            fallbackSerial = 0
+            lastSensorNs = 0
+        }
         cameraStreaming = streaming
         invalidatePasses()
         if (!streaming) {
@@ -368,6 +388,7 @@ internal class CameraGlEngine {
             fallbackHeight = bitmap.height
             invalidatePasses()
         }
+        fallbackSerial = ++frameSerial
         hasFallbackFrame = true
         requestRedraw()
         true
@@ -404,6 +425,7 @@ internal class CameraGlEngine {
             val now = android.os.SystemClock.elapsedRealtimeNanos()
             if (texture.timestamp != lastSensorNs) {
                 lastSensorNs = texture.timestamp
+                oesSerial = ++frameSerial
                 latchedFrames++
                 if (lastLatchNs != 0L) maxLatchGapNs = maxOf(maxLatchGapNs, now - lastLatchNs)
                 lastLatchNs = now
@@ -456,6 +478,10 @@ internal class CameraGlEngine {
                 destroyTarget(target)
                 iterator.remove()
             } else if ((hasOesFrame && cameraStreaming) || hasFallbackFrame) {
+                val serial = if (hasOesFrame && cameraStreaming) oesSerial else fallbackSerial
+                if (serial > 0 && presentations[target.window]?.sequence != serial) {
+                    presentations[target.window] = CameraPresentation(previewEpoch, serial, SystemClock.elapsedRealtime())
+                }
                 presentedFrames++
                 targetPresents.incrementAndGet(id.ordinal)
                 maxSwapNs = maxOf(maxSwapNs, android.os.SystemClock.elapsedRealtimeNanos() - swapAt)
