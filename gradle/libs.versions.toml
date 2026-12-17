@@ -17,6 +17,7 @@ profileinstaller = "1.4.1"
 tensorflowLite = "2.17.0"
 ktor = "3.6.2"
 usbSerial = "3.8.1"
+leakCanary = "2.14"
 
 junit = "4.13.2"
 json = "20240303"
@@ -54,6 +55,8 @@ tensorflow-lite = { group = "org.tensorflow", name = "tensorflow-lite", version.
 ktor-client-core = { group = "io.ktor", name = "ktor-client-core", version.ref = "ktor" }
 ktor-client-okhttp = { group = "io.ktor", name = "ktor-client-okhttp", version.ref = "ktor" }
 usb-serial-android = { group = "com.github.mik3y", name = "usb-serial-for-android", version.ref = "usbSerial" }
+leakcanary-android = { group = "com.squareup.leakcanary", name = "leakcanary-android", version.ref = "leakCanary" }
+leakcanary-instrumentation = { group = "com.squareup.leakcanary", name = "leakcanary-android-instrumentation", version.ref = "leakCanary" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 org-json = { group = "org.json", name = "json", version.ref = "json" }

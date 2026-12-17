@@ -1,0 +1,437 @@
+package com.magicpro97.za002launcher.detect
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.media.ImageReader
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import android.os.Looper
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inspector.WindowInspector
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.magicpro97.za002launcher.Vf3UsbCan
+import com.magicpro97.za002launcher.LiveCanBus
+import com.magicpro97.za002launcher.MainActivity
+import com.magicpro97.za002launcher.R
+import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
+import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
+import com.magicpro97.za002launcher.detect.gl.CameraTargetTextureView
+import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
+import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
+import com.magicpro97.za002launcher.ui.Rail
+import com.magicpro97.za002launcher.ui.HomeViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.lang.ref.Reference
+import java.lang.ref.ReferenceQueue
+import java.lang.ref.WeakReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+@RunWith(AndroidJUnit4::class)
+class MemoryLeakInstrumentationTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val engine = CameraGlEngine.shared
+
+    @Test
+    fun overlayTargetsAndBitmapsReleaseAcrossFiftyCycles() {
+        val requested = InstrumentationRegistry.getArguments().getString("leakCycles")
+        val cycles = if (requested == null) 50 else requireNotNull(requested.toIntOrNull())
+        require(cycles == 50 || cycles == 100)
+        val grant = instrumentation.uiAutomation.executeShellCommand(
+            "appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow",
+        )
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(grant).use { it.readBytes() }
+        val watch = WatchedReferences()
+        val input = checkNotNull(engine.prepareCameraInput(640, 360))
+        engine.setCameraYielded(false)
+        engine.setScreenOff(false)
+        engine.setCameraStreaming(true)
+        engine.drain()
+        val baselineTargets = engine.targetCount()
+        try {
+            MemoryTestProbe(context).use { probe ->
+                repeat(10) { cycle -> exerciseOverlays(cycle, watch, if (cycle == 0) input else null) }
+                watch.assertCleared()
+                val baseline = probe.sample(SystemClock::elapsedRealtime)
+                repeat(cycles - 10) { cycle -> exerciseOverlays(cycle + 10, watch) }
+                watch.assertCleared()
+                val endpoint = probe.sample(SystemClock::elapsedRealtime)
+                assertEquals(baselineTargets, engine.targetCount())
+                assertEquals(0, engine.badSurfaceErrors)
+                assertDelta(baseline, endpoint, MemoryMetric.NATIVE_PSS, 4096)
+                assertDelta(baseline, endpoint, MemoryMetric.TOTAL_PSS, 8192)
+                if (baseline[MemoryMetric.GRAPHICS] == 0L && endpoint[MemoryMetric.GRAPHICS] == 0L) {
+                    log("emulator driver trả graphics=0, thiếu tín hiệu graphics driver")
+                } else {
+                    assertDelta(baseline, endpoint, MemoryMetric.GRAPHICS, 4096)
+                }
+            }
+        } finally {
+            engine.setCameraStreaming(false)
+            engine.drain()
+        }
+    }
+
+    private fun exerciseOverlays(cycle: Int, watch: WatchedReferences, input: android.view.Surface? = null) {
+        val windows = checkNotNull(context.getSystemService(WindowManager::class.java))
+        val side = SideCamOverlayView(context, SideCamOverlay.LEFT, true, {}, {})
+        val full = FullScreen360OverlayView(context, CameraViewAngle.ALL_4, true, {}, { _, _ -> },
+            onClose = {}, onOpenStock360 = {})
+        val views = listOf(full, side)
+        val bitmap = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888)
+        try {
+            watch.add("full-$cycle", full)
+            watch.add("side-$cycle", side)
+            views.forEachIndexed { index, view -> watch.add("target-$cycle-$index", view.cameraTexture) }
+            watch.add("first-upload-$cycle", bitmap)
+            instrumentation.runOnMainSync {
+                windows.addView(full, overlayParams(520, 292, 10))
+                windows.addView(side, overlayParams(320, 220, 560))
+                side.updateDetection(
+                    Frame(null, emptyList(), emptyList(), null, 0L, surround = SurroundSnapshot(
+                        left = SideRiskSummary(SurroundSide.LEFT, WarnLevel.RED, 2f),
+                    )),
+                )
+            }
+            if (input != null) {
+                val canvas = input.lockCanvas(null)
+                try { canvas.drawColor(Color.GREEN) } finally { input.unlockCanvasAndPost(canvas) }
+                verifyPixel(full.cameraTexture, watch, "oes-$cycle", Color.GREEN)
+            }
+            // Prefer the fallback texture for this cycle after flushing the one OES frame.
+            engine.setCameraStreaming(false)
+            engine.setCameraStreaming(true)
+            val spec = GlRenderSpec(GlLayoutMode.SINGLE, CameraFeedMode.QUAD_2X2, CameraMap.DEFAULT)
+            bitmap.eraseColor(Color.GREEN)
+            assertTrue(engine.uploadFallbackMosaic(bitmap))
+            instrumentation.runOnMainSync { full.cameraTexture.setRenderSpec(spec) }
+            verifyPixel(full.cameraTexture, watch, "single-$cycle", Color.GREEN)
+            val resized = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+            try {
+                watch.add("resized-upload-$cycle", resized)
+                resized.eraseColor(Color.BLUE)
+                assertTrue(engine.uploadFallbackMosaic(resized))
+                instrumentation.runOnMainSync {
+                    full.cameraTexture.setRenderSpec(spec.copy(layoutMode = GlLayoutMode.QUAD_TWO_PIECE_VIEW))
+                }
+                verifyPixel(full.cameraTexture, watch, "quad-$cycle", Color.BLUE)
+                resized.eraseColor(Color.GREEN)
+                assertTrue(engine.uploadFallbackMosaic(resized))
+                instrumentation.runOnMainSync {
+                    full.cameraTexture.setRenderSpec(spec.copy(layoutMode = GlLayoutMode.QUAD_TWO_PIECE_CALIB))
+                }
+                verifyPixel(full.cameraTexture, watch, "calib-$cycle", Color.GREEN)
+                instrumentation.runOnMainSync {
+                    full.cameraTexture.setRenderSpec(spec.copy(layoutMode = GlLayoutMode.FULL360_SPLIT))
+                }
+                verifyPixel(full.cameraTexture, watch, "split-$cycle", Color.GREEN)
+            } finally {
+                resized.recycle()
+            }
+        } finally {
+            instrumentation.runOnMainSync {
+                side.clearBuffers()
+                full.clearBuffers()
+                views.filter { it.isAttachedToWindow }.forEach(windows::removeViewImmediate)
+            }
+            engine.drain()
+            instrumentation.waitForIdleSync()
+            bitmap.recycle()
+        }
+    }
+
+    private fun verifyPixel(view: CameraTargetTextureView, watch: WatchedReferences, label: String, color: Int) {
+        await(label, 3_000) {
+            var output: Bitmap? = null
+            instrumentation.runOnMainSync { if (view.isAvailable) output = view.bitmap }
+            val bitmap = output ?: return@await false
+            try {
+                val pixel = bitmap.getPixel(bitmap.width / 3, bitmap.height / 3)
+                val matches = kotlin.math.abs(Color.green(pixel) - Color.green(color)) < 12 &&
+                    kotlin.math.abs(Color.blue(pixel) - Color.blue(color)) < 12
+                if (matches) watch.add(label, bitmap)
+                matches
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    private fun overlayParams(width: Int, height: Int, left: Int) = WindowManager.LayoutParams(
+        width, height, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        TURN_CAM_OVERLAY_WINDOW_FLAGS, PixelFormat.TRANSLUCENT,
+    ).apply { gravity = Gravity.TOP or Gravity.START; x = left; y = 36 }
+
+    @Test
+    fun recreatedActivitiesAndDialogWindowsAreCollectable() {
+        val prefs = DefaultCarPrefsRepository(context)
+        val original = runBlocking { prefs.preferences.first() }
+        val watch = WatchedReferences()
+        val hadPermission = context.checkSelfPermission(android.Manifest.permission.CAMERA) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val previousGear = LiveCanBus.gear
+        val parkedHandler = Handler(Looper.getMainLooper())
+        val parked = object : Runnable {
+            override fun run() {
+                LiveCanBus.updateParkedFrame("P", 0, SystemClock.elapsedRealtime())
+                parkedHandler.postDelayed(this, 150)
+            }
+        }
+        val grant = instrumentation.uiAutomation.executeShellCommand(
+            "pm grant ${context.packageName} android.permission.CAMERA",
+        )
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(grant).use { it.readBytes() }
+        parkedHandler.post(parked)
+        try {
+            runBlocking {
+                prefs.setAdasViewMode(AdasViewMode.AR)
+                prefs.setAdasCameraFeedMode(CameraFeedMode.QUAD_2X2)
+                prefs.setAdasCameraAngle(CameraViewAngle.ALL_4)
+            }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                repeat(20) { cycle ->
+                    scenario.onActivity {
+                        watch.add("activity-$cycle", it)
+                        it.window.decorView.preview()?.let { preview -> watch.add("home preview-$cycle", preview) }
+                        val model = ViewModelProvider(it)[HomeViewModel::class.java]
+                        val signals = model.javaClass.getDeclaredField("carSignals").apply { isAccessible = true }.get(model)
+                        val gear = signals.javaClass.getDeclaredField("_gear").apply { isAccessible = true }.get(signals)
+                        @Suppress("UNCHECKED_CAST")
+                        (gear as MutableStateFlow<String?>).value = "P"
+                    }
+                    click(Rail.LAUNCHER_SETTINGS.label)
+                    watchWindow("settings-$cycle", watch)
+                    click(context.getString(R.string.turn_cam_calibration))
+                    val side = if (cycle % 2 == 0) R.string.turn_cam_left else R.string.turn_cam_right
+                    click(context.getString(side))
+                    await("active calibration trial", 5_000) { CameraPreviewBridge.turnCameraTrial.value != null }
+                    watchWindow("calibration-$cycle", watch, expectPreview = true)
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    instrumentation.waitForIdleSync()
+                    assertNull(CameraPreviewBridge.turnCameraTrial.value)
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    runBlocking {
+                        prefs.setAdasViewMode(AdasViewMode.SIMULATION)
+                        prefs.setAdasCameraFeedMode(CameraFeedMode.SINGLE_FULL)
+                        withTimeout(5_000) {
+                            CameraPreviewBridge.quadConfigFlow.first { it.feedMode == CameraFeedMode.SINGLE_FULL }
+                        }
+                        prefs.setAdasViewMode(AdasViewMode.AR)
+                        prefs.setAdasCameraFeedMode(CameraFeedMode.QUAD_2X2)
+                        withTimeout(5_000) {
+                            CameraPreviewBridge.quadConfigFlow.first { it.feedMode == CameraFeedMode.QUAD_2X2 }
+                        }
+                    }
+                    scenario.recreate()
+                }
+                scenario.onActivity { watch.add("last activity", it) }
+            }
+            instrumentation.waitForIdleSync()
+            engine.drain()
+            assertNull(CameraPreviewBridge.turnCameraTrial.value)
+            assertFalse(CameraPreviewBridge.arModeActive)
+            watch.assertCleared()
+        } finally {
+            instrumentation.runOnMainSync {
+                parkedHandler.removeCallbacks(parked)
+                LiveCanBus.gear = previousGear
+                LiveCanBus.updateParkedFrame(null, 0, 0)
+            }
+            if (!hadPermission) log("Camera runtime grant retained for subsequent emulator camera tests")
+            runBlocking {
+                prefs.setAdasViewMode(original.adasViewMode)
+                prefs.setAdasCameraFeedMode(original.adasCameraFeedMode)
+                prefs.setAdasCameraAngle(original.adasCameraAngle)
+            }
+        }
+    }
+
+    private fun watchWindow(label: String, watch: WatchedReferences, expectPreview: Boolean = false) {
+        instrumentation.waitForIdleSync()
+        instrumentation.runOnMainSync {
+            val windows = WindowInspector.getGlobalWindowViews()
+            assertTrue("$label no dialog attached", windows.size >= 2)
+            val decor = windows.last()
+            watch.add(label, decor)
+            val preview = decor.preview()
+            if (expectPreview) assertNotNull("$label preview is not attached", preview)
+            preview?.let { watch.add("$label preview", it) }
+        }
+    }
+
+    private fun View.preview(): CameraTargetTextureView? = when (this) {
+        is CameraTargetTextureView -> this
+        is ViewGroup -> (0 until childCount).firstNotNullOfOrNull { getChildAt(it).preview() }
+        else -> null
+    }
+
+    private fun click(label: String) {
+        await("click $label", 5_000) {
+            val window = instrumentation.uiAutomation.rootInActiveWindow ?: return@await false
+            window.findAccessibilityNodeInfosByText(label).any {
+                var candidate: android.view.accessibility.AccessibilityNodeInfo? = it
+                if (!it.text.toString().equals(label, ignoreCase = true) &&
+                    !it.contentDescription.toString().equals(label, ignoreCase = true)) return@any false
+                while (candidate != null) {
+                    if (candidate.isClickable && candidate.performAction(
+                            android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK,
+                        )) return@any true
+                    candidate = candidate.parent
+                }
+                false
+            }
+        }
+        instrumentation.waitForIdleSync()
+    }
+
+    @Test
+    fun detectorBuffersAndImageReaderWorkerRelease() {
+        val watch = WatchedReferences()
+        val ownersBefore = ownedThreadIds()
+        repeat(20) { exerciseDetector(watch) }
+        exerciseImageReader(watch)
+        watch.assertCleared()
+        assertEquals(ownersBefore, ownedThreadIds())
+    }
+
+    private fun exerciseDetector(watch: WatchedReferences) {
+        val bitmap = Bitmap.createBitmap(CAPTURE_W, CAPTURE_H, Bitmap.Config.ARGB_8888)
+        try {
+            FrameDetector(context).use {
+                watch.add("detector", it)
+                watch.add("detector input", bitmap)
+                it.detect(bitmap)
+                assertTrue(it.lastTiles > 0)
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun exerciseImageReader(watch: WatchedReferences) {
+        val owner = HandlerThread("detect-test-reader").apply { start() }
+        try {
+            ImageReader.newInstance(64, 64, PixelFormat.RGBA_8888, 2).use { reader ->
+                watch.add("ImageReader", reader)
+                val consumed = CountDownLatch(2)
+                reader.setOnImageAvailableListener({ source ->
+                    source.acquireNextImage()?.use { image ->
+                        if (image.width == 64 && image.height == 64) consumed.countDown()
+                    }
+                }, Handler(owner.looper))
+                repeat(2) {
+                    val surface = reader.surface
+                    val canvas = surface.lockCanvas(null)
+                    try { canvas.drawColor(Color.BLACK) } finally { surface.unlockCanvasAndPost(canvas) }
+                }
+                assertTrue(consumed.await(5, TimeUnit.SECONDS))
+                reader.setOnImageAvailableListener(null, null)
+            }
+        } finally {
+            owner.quitSafely()
+            owner.join(5_000)
+            assertFalse(owner.isAlive)
+        }
+    }
+
+    @Test
+    fun rapidUsbRestartKeepsTheOldWorkerUntilItsSessionExits() {
+        val usb = Vf3UsbCan(context)
+        val workerField = Vf3UsbCan::class.java.getDeclaredField("worker").apply { isAccessible = true }
+        val receiverField = Vf3UsbCan::class.java.getDeclaredField("receiverRegistered").apply { isAccessible = true }
+        var owner: Thread? = null
+        try {
+            usb.start()
+            owner = workerField.get(usb) as Thread
+            await("USB worker backoff", 5_000) { owner.state == Thread.State.TIMED_WAITING }
+            synchronized(usb) {
+                usb.stop()
+                usb.start()
+                assertSame("start must not replace a live worker", owner, workerField.get(usb))
+                assertEquals(true, receiverField.get(usb))
+            }
+            await("restarted USB worker backoff", 5_000) { owner.state == Thread.State.TIMED_WAITING }
+        } finally {
+            usb.stop()
+            owner?.join(5_000)
+        }
+        assertFalse(owner?.isAlive ?: true)
+        assertNull(workerField.get(usb))
+        assertEquals(false, receiverField.get(usb))
+    }
+
+    private fun ownedThreadIds() = Thread.getAllStackTraces().keys
+        .filter { it.name == "detect" || it.name == "vf3-usb-can" || it.name.startsWith("detect-test") }
+        .map { it.id }.toSet()
+
+    @Test
+    fun weakReferenceGateRejectsRetainedBitmap() {
+        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        val watch = WatchedReferences()
+        watch.add("deliberately retained bitmap", bitmap)
+        try {
+            val error = assertThrows(AssertionError::class.java) { watch.assertCleared(timeoutMs = 300) }
+            assertTrue(error.message.orEmpty().contains("deliberately retained bitmap"))
+            log("Negative sensitivity gate threw: ${error.message}")
+        } finally {
+            bitmap.recycle()
+            Reference.reachabilityFence(bitmap)
+        }
+    }
+
+    private fun await(label: String, timeoutMs: Long, ready: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        do {
+            if (ready()) return
+            SystemClock.sleep(20)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        throw AssertionError("Timed out awaiting $label")
+    }
+
+    private fun assertDelta(start: MemoryCheckpoint, end: MemoryCheckpoint, metric: MemoryMetric, limit: Long) {
+        val delta = end[metric] - start[metric]
+        log("$metric warm=${start[metric]} KiB final=${end[metric]} KiB delta=$delta KiB")
+        assertTrue("$metric grew by $delta KiB (limit $limit)", delta <= limit)
+    }
+}
+
+internal fun log(message: String) {
+    android.util.Log.i("MemoryLeakTest", message)
+}
+
+private class WatchedReferences {
+    private val queue = ReferenceQueue<Any>()
+    private val pending = mutableMapOf<WeakReference<Any>, String>()
+
+    fun add(label: String, value: Any) {
+        pending[WeakReference(value, queue)] = label
+    }
+
+    fun assertCleared(timeoutMs: Long = 10_000) {
+        val count = pending.size
+        val until = SystemClock.elapsedRealtime() + timeoutMs
+        while (pending.isNotEmpty() && SystemClock.elapsedRealtime() < until) {
+            Runtime.getRuntime().gc()
+            queue.remove(50)?.let { pending.remove(it) }
+            while (true) pending.remove(queue.poll() ?: break)
+        }
+        if (pending.isNotEmpty()) throw AssertionError("Retained ${pending.size}/$count: ${pending.values}")
+        log("ReferenceQueue cleared $count/$count")
+    }
+}

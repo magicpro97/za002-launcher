@@ -159,6 +159,7 @@ dependencies {
     ksp(libs.hilt.compiler)
     ksp(libs.kotlin.metadata.jvm)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.leakcanary.android)
     // Object detection: plain TFLite interpreter (no Play Services on the car unit).
     implementation(libs.tensorflow.lite)
     // One pooled client for the five HTTP calls (weather, address, speed limits, probe): Ktor with
@@ -175,6 +176,7 @@ dependencies {
 
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.leakcanary.instrumentation)
 
     baselineProfile(project(":baselineprofile"))
 }
