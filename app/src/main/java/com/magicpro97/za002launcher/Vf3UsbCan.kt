@@ -838,7 +838,7 @@ class Vf3UsbCan(
         lastRawGear = raw.gear
         if (raw.gear == "R") LiveCanBus.gear = "R"
         val parsed = filtered ?: return
-        LiveCanBus.updateParkedFrame(parsed.gear, parsed.speedKmh, now)
+        LiveCanBus.updateParkedFrame(parsed.gear.takeIf { raw.gear == it }, maxOf(raw.speedKmh, parsed.speedKmh), now)
         LiveCanBus.updateLaneDriving(parsed, now)
         LiveCanBus.speedKmh = parsed.speedKmh
         if (raw.gear != "R" && (LiveCanBus.gear != "R" || previousRawGear == raw.gear)) {

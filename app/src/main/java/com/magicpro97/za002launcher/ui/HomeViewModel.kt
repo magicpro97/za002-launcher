@@ -275,7 +275,7 @@ class HomeViewModel @Inject constructor(
         )
     }
 
-    private fun drivingStateNow() = if (BuildConfig.FAKE_SIGNALS) DrivingState.PARKED
+    internal fun drivingStateNow() = if (BuildConfig.FAKE_SIGNALS) DrivingState.PARKED
         else carSignals.drivingState(SystemClock.elapsedRealtime())
 
     private inline fun editWhileParked(crossinline update: suspend () -> Unit) {
@@ -345,10 +345,10 @@ class HomeViewModel @Inject constructor(
             columnTaken = chrome.columnTaken,
             hasFineLocation = loc.hasFineLocation,
         )
-    }.combine(com.magicpro97.za002launcher.LiveCanBus.driving) { state, _ -> state }
-        .combine(carSignals.canSpeed) { state, _ -> state }
-        .combine(com.magicpro97.za002launcher.LiveCanBus.reverseChanges) { state, _ ->
-            state.copy(drivingState = drivingStateNow())
+    }.combine(combine(com.magicpro97.za002launcher.LiveCanBus.driving, carSignals.canSpeed,
+        com.magicpro97.za002launcher.LiveCanBus.reverseChanges) { _, _, _ -> drivingStateNow() }
+        .distinctUntilChanged()) { state, driving ->
+            state.copy(drivingState = driving)
         }.combine(com.magicpro97.za002launcher.detect.DetectGate.thermalTier) { state, tier ->
             state.copy(thermalTier = tier)
         }.stateIn(

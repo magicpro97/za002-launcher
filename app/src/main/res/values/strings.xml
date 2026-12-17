@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="vi">
     <string name="app_name">ZA002 Launcher</string>
     <string name="unit_kmh">Km/h</string>
     <string name="label_ac">AC</string>
@@ -264,9 +264,9 @@
     <string name="ac_notif_grant_desc">Cấp quyền để gom thông báo vào đây và tự động giữ gọn thanh trạng thái.</string>
     <string name="ac_notif_empty">Chưa có thông báo mới</string>
     <string name="cd_dismiss_notification">Xóa thông báo này</string>
-    <string name="camera_signal_lost">Camera signal lost</string>
-    <string name="driving_settings_locked">Settings locked while driving</string>
-    <string name="driving_settings_park">Shift to P to edit</string>
-    <string name="thermal_reduced">ADAS reduced: heat</string>
-    <string name="thermal_suspended">ADAS paused: heat</string>
+    <string name="camera_signal_lost">Mất tín hiệu camera</string>
+    <string name="driving_settings_locked">Đã khóa khi lái xe</string>
+    <string name="driving_settings_park">Chuyển về P để chỉnh</string>
+    <string name="thermal_reduced">ADAS giảm nhịp do nhiệt</string>
+    <string name="thermal_suspended">ADAS tạm dừng do nhiệt</string>
 </resources>

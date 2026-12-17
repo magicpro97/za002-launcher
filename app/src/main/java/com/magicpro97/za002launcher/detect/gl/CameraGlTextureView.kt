@@ -112,12 +112,17 @@ internal class CameraTargetTextureView(
 }
 
 @Composable
-internal fun CameraGlTextureView(id: GlTargetId, spec: GlRenderSpec, modifier: Modifier = Modifier) {
+internal fun CameraGlTextureView(
+    id: GlTargetId,
+    spec: GlRenderSpec,
+    modifier: Modifier = Modifier,
+    engine: CameraGlEngine = CameraGlEngine.shared,
+) {
     var view by remember { mutableStateOf<CameraTargetTextureView?>(null) }
     var freshness by remember { mutableStateOf(CameraFreshness.WAITING) }
     Box(modifier) {
         AndroidView(
-            factory = { CameraTargetTextureView(it, id).also { target -> view = target } },
+            factory = { CameraTargetTextureView(it, id, engine).also { target -> view = target } },
             modifier = Modifier.matchParentSize(),
             update = { it.setRenderSpec(spec) },
         )

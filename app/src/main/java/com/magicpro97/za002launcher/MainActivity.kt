@@ -1108,7 +1108,8 @@ class MainActivity : AppCompatActivity() {
         if (trial == null && CameraPreviewBridge.turnCameraTrial.value == null) return
         if (trial != null) {
             val t = viewModel.telemetry.value
-            if (LiveCanBus.reversing || pausedByExternalApp || !isParkedForTurnCamera() || t.gear != "P" ||
+            if (viewModel.drivingStateNow() != DrivingState.PARKED || LiveCanBus.reversing ||
+                pausedByExternalApp || !isParkedForTurnCamera() || t.gear != "P" ||
                 t.turnLeft || t.turnRight || t.hazard || fullScreen360Open ||
                 currentSideOverlay != SideCamOverlay.NONE || CameraPreviewBridge.quadConfig.feedMode != CameraFeedMode.QUAD_2X2
             ) return

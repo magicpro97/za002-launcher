@@ -20,6 +20,14 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.magicpro97.za002launcher.R
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
@@ -320,17 +328,33 @@ internal abstract class CameraHudLayout(
     protected var cameraFreshness by mutableStateOf(CameraFreshness.WAITING)
         private set
 
+    protected var drivingLocked by mutableStateOf(false)
+
     private val signalMask = (context as? ComponentActivity)?.let { owner ->
+        setViewTreeLifecycleOwner(owner)
+        setViewTreeSavedStateRegistryOwner(owner)
         ComposeView(context).apply {
-            setViewTreeLifecycleOwner(owner)
-            setViewTreeSavedStateRegistryOwner(owner)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
                 cameraTexture.WatchFreshness {
                     cameraFreshness = it
                     this@CameraHudLayout.invalidate()
                 }
-                CameraSignalMask(cameraFreshness)
+                Box(Modifier.fillMaxSize()) {
+                    CameraSignalMask(cameraFreshness)
+                    if (drivingLocked) {
+                        androidx.compose.material3.Surface(
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                            color = androidx.compose.ui.graphics.Color(0xff211b15),
+                            contentColor = androidx.compose.ui.graphics.Color.White,
+                        ) {
+                            androidx.compose.material3.Text(
+                                stringResource(R.string.driving_settings_locked),
+                                Modifier.padding(10.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -727,6 +751,7 @@ internal class FullScreen360OverlayView(
 
     fun updateDrivingState(state: com.magicpro97.za002launcher.DrivingState) {
         val allowed = state == com.magicpro97.za002launcher.DrivingState.PARKED
+        drivingLocked = !allowed
         if (allowed == editsAllowed) return
         editsAllowed = allowed
         if (!allowed) {

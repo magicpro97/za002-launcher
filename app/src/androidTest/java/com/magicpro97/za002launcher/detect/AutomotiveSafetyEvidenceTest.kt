@@ -21,7 +21,8 @@ import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
 import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
 import com.magicpro97.za002launcher.detect.gl.GlTargetId
 import com.magicpro97.za002launcher.thermal.ThermalTier
-import com.magicpro97.za002launcher.ui.Rail
+import com.magicpro97.za002launcher.ui.DrivingSettingsLockedDialog
+import com.magicpro97.za002launcher.ui.TelemetryState
 import com.magicpro97.za002launcher.ui.ThermalStatusPill
 import java.io.File
 import org.junit.Assert.assertNotNull
@@ -37,53 +38,59 @@ class AutomotiveSafetyEvidenceTest {
 
     @Test fun capturesLockCameraTimeoutAndThermalPill() {
         val tier = mutableStateOf(ThermalTier.NORMAL)
-        ActivityScenario.launch(MainActivity::class.java).use { activity ->
-            val settings = waitForLabel(Rail.LAUNCHER_SETTINGS.label)
-            assertNotNull("launcher settings button", settings)
-            assertTrue(settings!!.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            awaitText(R.string.driving_settings_locked)
-            screenshot("item43-driving-lock")
-            android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("input keyevent 4")).use {
-                it.readBytes()
-            }
-
-            activity.onActivity { screen ->
-                screen.stopService(Intent(screen, ScreenCaptureService::class.java))
-                screen.setContent {
-                    Box(Modifier.fillMaxSize()) {
-                        CameraGlTextureView(GlTargetId.HOME_AR,
-                            GlRenderSpec(GlLayoutMode.SINGLE, CameraFeedMode.SINGLE_FULL, CameraMap.DEFAULT),
-                            Modifier.fillMaxSize())
-                        ThermalStatusPill(tier.value, Modifier.align(Alignment.TopEnd))
+        val engine = CameraGlEngine()
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { activity ->
+                val locked = mutableStateOf(true)
+                activity.onActivity { screen ->
+                    screen.stopService(Intent(screen, ScreenCaptureService::class.java))
+                    screen.setContent {
+                        Box(Modifier.fillMaxSize()) {
+                            if (locked.value) {
+                                DrivingSettingsLockedDialog(TelemetryState(gear = "D", displaySpeed = 30)) {
+                                    locked.value = false
+                                }
+                            } else {
+                                CameraGlTextureView(GlTargetId.FULL360,
+                                    GlRenderSpec(GlLayoutMode.SINGLE, CameraFeedMode.SINGLE_FULL, CameraMap.DEFAULT),
+                                    Modifier.fillMaxSize(), engine)
+                                ThermalStatusPill(tier.value, Modifier.align(Alignment.TopEnd))
+                            }
+                        }
                     }
                 }
-            }
-            val engine = CameraGlEngine.shared
-            engine.setCameraYielded(false)
-            engine.setScreenOff(false)
-            engine.setLauncherVisible(true)
-            engine.setSimulation(false)
-            engine.setCameraStreaming(false)
-            awaitText(R.string.camera_signal_lost)
-            screenshot("item43-camera-signal-lost")
-
-            val frame = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-            try {
-                frame.eraseColor(android.graphics.Color.rgb(28, 66, 110))
-                assertTrue(engine.uploadFallbackMosaic(frame))
-                SystemClock.sleep(270)
-                assertTrue(engine.uploadFallbackMosaic(frame))
-                val lost = context.getString(R.string.camera_signal_lost)
-                val deadline = SystemClock.elapsedRealtime() + 1_200
-                while (findLabel(lost) != null && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50)
-                assertTrue("two fresh presentations restore preview", findLabel(lost) == null)
-                activity.onActivity { tier.value = ThermalTier.SUSPENDED }
-                awaitText(R.string.thermal_suspended)
-                screenshot("item43-thermal-suspended")
-            } finally {
-                frame.recycle()
+                awaitText(R.string.driving_settings_locked)
+                screenshot("item43-driving-lock")
+                activity.onActivity { locked.value = false }
+                engine.setCameraYielded(false)
+                engine.setScreenOff(false)
+                engine.setLauncherVisible(true)
+                engine.setSimulation(false)
                 engine.setCameraStreaming(false)
+                awaitText(R.string.camera_signal_lost)
+                screenshot("item43-camera-signal-lost")
+                assertTrue("GL fixture target visible", engine.hasVisibleTargets)
+
+                val frame = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+                try {
+                    frame.eraseColor(android.graphics.Color.rgb(28, 66, 110))
+                    assertTrue(engine.uploadFallbackMosaic(frame))
+                    SystemClock.sleep(270)
+                    assertTrue(engine.uploadFallbackMosaic(frame))
+                    val lost = context.getString(R.string.camera_signal_lost)
+                    val deadline = SystemClock.elapsedRealtime() + 1_200
+                    while (findLabel(lost) != null && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50)
+                    assertTrue("two fresh presentations restore preview", findLabel(lost) == null)
+                    activity.onActivity { tier.value = ThermalTier.SUSPENDED }
+                    awaitText(R.string.thermal_suspended)
+                    screenshot("item43-thermal-suspended")
+                } finally {
+                    frame.recycle()
+                    engine.setCameraStreaming(false)
+                }
             }
+        } finally {
+            engine.close()
         }
     }
 

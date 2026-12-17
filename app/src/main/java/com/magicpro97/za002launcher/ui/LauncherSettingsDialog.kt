@@ -115,17 +115,7 @@ internal fun LauncherSettingsDialog(
     val borderColor = palette.ink.copy(alpha = 0.14f)
     val parked = state.drivingState == com.magicpro97.za002launcher.DrivingState.PARKED
     if (!parked) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text(stringResource(R.string.driving_settings_locked)) },
-            text = {
-                Column {
-                    Text(stringResource(R.string.driving_settings_park))
-                    Text(telemetry.gear ?: "—")
-                }
-            },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("OK") } },
-        )
+        DrivingSettingsLockedDialog(telemetry, onDismiss)
         return
     }
     var pickingSlot by remember { mutableStateOf<QuickLaunchSlot?>(null) }
@@ -921,6 +911,23 @@ internal fun LauncherSettingsDialog(
  * Compact live ADAS diagnostic line (isolated subscription to [DetectionBus.frames] so frame ticks
  * never recompose the rest of the Settings dialog).
  */
+@Composable
+internal fun DrivingSettingsLockedDialog(telemetry: TelemetryState, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.driving_settings_locked)) },
+        text = {
+            Column {
+                Text(stringResource(R.string.driving_settings_park))
+                Text("${telemetry.gear ?: "\u2014"}  \u00b7  ${telemetry.displaySpeed ?: "\u2014"} ${stringResource(R.string.unit_kmh)}")
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
+        },
+    )
+}
+
 @Composable
 private fun AdasDiagnosticStatusLine(speedLimit: Int?) {
     val palette = LocalLauncherPalette.current

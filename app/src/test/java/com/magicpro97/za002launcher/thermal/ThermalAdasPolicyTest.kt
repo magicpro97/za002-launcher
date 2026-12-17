@@ -22,4 +22,22 @@ class ThermalAdasPolicyTest {
         assertEquals(ThermalTier.SUSPENDED, thermalZoneTier("cpu0", 81000, 70000, 85000, ThermalTier.SUSPENDED))
         assertEquals(ThermalTier.REDUCED, thermalZoneTier("cpu0", 81000, 70000, 85000, ThermalTier.NORMAL))
     }
+
+    @Test fun sysfsFallbackReadsTripPointsAndRejectsMalformedZones() {
+        val root = java.nio.file.Files.createTempDirectory("thermal-policy").toFile()
+        try {
+            val zone = root.resolve("thermal_zone0").apply { mkdir() }
+            zone.resolve("type").writeText("soc")
+            zone.resolve("temp").writeText("88000")
+            zone.resolve("trip_point_0_type").writeText("passive")
+            zone.resolve("trip_point_0_temp").writeText("70000")
+            zone.resolve("trip_point_1_type").writeText("hot")
+            zone.resolve("trip_point_1_temp").writeText("85000")
+            assertEquals(ThermalTier.SUSPENDED, root.readThermalZones(ThermalTier.NORMAL))
+            zone.resolve("temp").writeText("unavailable")
+            assertNull(root.readThermalZones(ThermalTier.NORMAL))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
