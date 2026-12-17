@@ -57,11 +57,11 @@ class AppLogTest {
             AppLog(dir).write("WARN", "goong", "401", 12, 16.049887, 108.200123, "401 unauthorized")
             val written = dir.listFiles()!!.first { it.name != old.name && it.length() > 0 }
             val line = written.readLines().single()
-            // One line, the fields in order, coordinates at 3 decimals, no URL and no key.
+            // One line, the fields in order, no location, URL or key on failure.
             assertTrue(
                 line,
                 line.contains(
-                    " WARN provider=goong status=401 latencyMs=12 lat=16.050 lon=108.200" +
+                    " WARN provider=goong status=401 latencyMs=12" +
                         " result=401 unauthorized",
                 ),
             )

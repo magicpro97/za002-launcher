@@ -213,7 +213,7 @@ internal fun logAttempt(
             else -> "WARN"
         },
         provider = if (limit?.source == TOMTOM_RECOMMENDED) limit.source else provider,
-        status = reply.failure ?: if (ok) "ok" else reply.status.toString(),
+        status = if (reply.failure != null) "transport" else if (ok) "ok" else reply.status.toString(),
         latencyMs = SystemClock.elapsedRealtime() - started,
         lat = lat,
         lon = lon,

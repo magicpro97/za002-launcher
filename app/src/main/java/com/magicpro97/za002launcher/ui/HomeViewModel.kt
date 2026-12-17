@@ -995,24 +995,29 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    private var weatherBootstrapped = false
+
     private fun restartWeatherLoop() {
-        weatherJob?.cancel()
+        if (weatherJob?.isActive == true) return
         weatherJob = viewModelScope.launch {
+            var next = 0L
+            var failures = 0
             while (isActive) {
-                val out = weatherRepo.fetchWeather(appLog::writeProbe)
-                _weather.value = out.weather ?: when {
-                    out.restart -> RESTART_CARD
-                    out.offline -> OFFLINE_CARD
-                    else -> _weather.value
+                val now = SystemClock.elapsedRealtime()
+                val moving = address.recentlyMoving(now) || drivingStateNow() == DrivingState.MOVING
+                if (now >= next && ((!weatherBootstrapped && _weather.value == null) || moving)) {
+                    weatherBootstrapped = true
+                    val out = weatherRepo.fetchWeather(appLog::writeProbe)
+                    _weather.value = out.weather ?: when {
+                        out.restart -> RESTART_CARD
+                        out.offline -> OFFLINE_CARD
+                        else -> _weather.value
+                    }
+                    failures = if (out.weather != null) 0 else (failures + 1).coerceAtMost(6)
+                    val interval = if (failures == 0) 30_000L else (20_000L shl (failures - 1)).coerceAtMost(300_000L)
+                    next = SystemClock.elapsedRealtime() + interval
                 }
-                delay(
-                    when {
-                        out.restart -> REFRESH_MS
-                        out.offline -> REFRESH_MS
-                        out.weather == null -> RETRY_MS
-                        else -> REFRESH_MS
-                    },
-                )
+                delay(5_000L)
             }
         }
     }
@@ -1077,8 +1082,6 @@ class HomeViewModel @Inject constructor(
     }
 
     private companion object {
-        const val REFRESH_MS = 15 * 60 * 1000L
-        const val RETRY_MS = 20 * 1000L
         const val PANE_RESTORE_DELAY_MS = 500L
         const val PANE_RESTORE_CONFIRM_MS = 3_000L
     }

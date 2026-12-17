@@ -13,6 +13,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.contentType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.Cache
 import java.io.File
@@ -108,9 +109,13 @@ internal object Http {
             val text = response.bodyAsText()
             log(httpLogLine(response.status.value, text.toByteArray().size, host))
             HttpReply(response.status.value, text, null)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            log("http fail ${e.javaClass.simpleName}: ${e.message} url=$host")
-            HttpReply(0, null, "${e.javaClass.simpleName}: ${e.message}")
+            val reason = e.javaClass.simpleName +
+                if (weatherError(e) == WeatherError.EPERM) ": EPERM" else ""
+            log("http fail $reason host=$host")
+            HttpReply(0, null, reason)
         }
     }
 

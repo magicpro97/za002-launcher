@@ -44,6 +44,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.util.Locale
 import java.util.TimeZone
@@ -115,15 +118,26 @@ internal class DefaultWeatherRepository(
         }.getOrNull()
     }
 
-    override suspend fun fetchWeather(probe: (String) -> Unit): WeatherFetch = withContext(ioDispatcher) {
-        var url = ""
+    private val fetchLock = Mutex()
+
+    override suspend fun fetchWeather(probe: (String) -> Unit): WeatherFetch = fetchLock.withLock {
+        withContext(ioDispatcher) { fetchOnIo(probe) }
+    }
+
+    private suspend fun fetchOnIo(probe: (String) -> Unit): WeatherFetch {
         val started = SystemClock.elapsedRealtime()
-        try {
+        return try {
             val city = zoneCity()
             val (fix, source) = weatherFix(probe)
             val lat = fix?.latitude ?: DANANG.first
             val lon = fix?.longitude ?: DANANG.second
-            url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+            val cell = "${kotlin.math.floor(lat / 0.027).toInt()}:${kotlin.math.floor(lon / 0.028).toInt()}"
+            val saved = dataStore.data.first()
+            val age = System.currentTimeMillis() - (saved[KEY_AT] ?: 0L)
+            if (saved[KEY_CELL] == cell && age in 0 until 1_800_000L) {
+                cachedWeather()?.let { return WeatherFetch(it) }
+            }
+            val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
                 "&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code"
             appContext.wantedNetwork(probe)
             val reply = Http.call(url, log = probe)
@@ -144,13 +158,16 @@ internal class DefaultWeatherRepository(
             dataStore.edit {
                 it[KEY_LAST] = encoded
                 it[KEY_AT] = System.currentTimeMillis()
+                it[KEY_CELL] = cell
             }
             Log.i(WEATHER_LOG, "weather from $source $lat,$lon: ${weather.temp} ${weather.sky}")
             probe(weatherOkLine(city, weather.temp, source, SystemClock.elapsedRealtime() - started))
             WeatherFetch(weather)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.w(WEATHER_LOG, "fetch failed: ${e.javaClass.name}: ${e.message}")
-            probe(weatherFailLine(e, url))
+            Log.w(WEATHER_LOG, "fetch failed: ${e.javaClass.simpleName}")
+            probe("weather failed type=${e.javaClass.simpleName} category=${weatherError(e)}")
             when (weatherError(e)) {
                 WeatherError.EPERM -> {
                     val noGid = !aidInet()
@@ -166,7 +183,7 @@ internal class DefaultWeatherRepository(
                     WeatherFetch(null, offline = !noGid, restart = noGid)
                 }
                 WeatherError.NETWORK, WeatherError.OTHER -> {
-                    probe(weatherViaFailLine("direct", e))
+                    probe("weather via=direct failed category=${weatherError(e)}")
                     probe(appContext.netInfo())
                     WeatherFetch(null, offline = false)
                 }
@@ -255,6 +272,7 @@ internal class DefaultWeatherRepository(
         const val WEATHER_LOG = "Za002Weather"
         val DANANG = 16.05 to 108.20
         val KEY_LAST = stringPreferencesKey("last")
+        val KEY_CELL = stringPreferencesKey("last_cell")
         val KEY_AT = longPreferencesKey("last_at")
     }
 }

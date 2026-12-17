@@ -1,6 +1,8 @@
 package com.magicpro97.za002launcher
 
 import android.util.AtomicFile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import com.magicpro97.za002launcher.work.StorageQuota
 import com.magicpro97.za002launcher.work.pruneFiles
 
@@ -169,9 +171,11 @@ internal const val ADDRESS_CACHE_MAX_FILES = 1_000
  * miss, not a crash.
  */
 internal class AddressCache(private val dir: File) {
-    private val memory = object : LinkedHashMap<String, String>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 64
+    private data class Cached(val address: String, val writtenAt: Long)
+    private val memory = object : LinkedHashMap<String, Cached>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Cached>?): Boolean = size > 64
     }
+    private val ttlMs = 24L * 60 * 60 * 1000
 
     @Synchronized
     fun clearMemory() {
@@ -180,27 +184,32 @@ internal class AddressCache(private val dir: File) {
 
     @Synchronized
     fun getMemory(key: String): String? = memory[key]
+        ?.takeIf { System.currentTimeMillis() - it.writtenAt in 0 until ttlMs }?.address
 
     fun get(key: String): String? {
         getMemory(key)?.let { return it }
         val hit = runCatching {
-            File(dir, "$key.txt").takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null }
-        }.getOrNull()
-        if (hit != null) {
-            synchronized(this) { memory[key] = hit }
-        }
-        return hit
+            synchronized(StorageQuota.ADDRESS) {
+                val file = File(dir, "$key.txt")
+                val writtenAt = file.lastModified()
+                if (System.currentTimeMillis() - writtenAt !in 0 until ttlMs) return@synchronized null
+                file.readText().trim().takeIf(String::isNotEmpty)?.let { Cached(it, writtenAt) }
+            }
+        }.getOrNull() ?: return null
+        synchronized(this) { memory[key] = hit }
+        return hit.address
     }
 
     @Synchronized
     fun put(key: String, address: String) {
-        memory[key] = address
+        memory[key] = Cached(address, System.currentTimeMillis())
         runCatching {
             synchronized(StorageQuota.ADDRESS) {
                 dir.mkdirs()
                 val file = File(dir, "$key.txt")
                 val bytes = address.toByteArray()
-                if (file.exists() && file.readText() == address) return
+                if (file.exists() && file.readText() == address &&
+                    System.currentTimeMillis() - file.lastModified() in 0 until ttlMs) return
                 if (!StorageQuota.ADDRESS.pruneFiles(dir, reserve = bytes.size.toLong(),
                         protected = file, maxEntries = ADDRESS_CACHE_MAX_FILES - 1).allowed
                 ) return
@@ -332,14 +341,20 @@ internal data class AddressOutcome(val hit: AddressHit?, val failures: Map<Strin
  * throws or answers empty falls through to the next, so a dead VietMap key still shows a Nominatim
  * address and a null hit only means "nothing replied in time". Pure for the fallback tests.
  */
-internal fun resolveAddress(
+internal inline fun resolveAddress(
     apiKey: String,
     useAndroidGeocoder: Boolean = false,
     fetch: (String) -> Pair<Int, String?>?,
 ): AddressOutcome {
     val failures = LinkedHashMap<String, Int>()
     for (provider in providerOrder(apiKey, useAndroidGeocoder)) {
-        val reply = runCatching { fetch(provider) }.getOrNull()
+        val reply = try {
+            fetch(provider)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
         if (reply == null) {
             failures[provider] = 0
             continue
@@ -451,7 +466,13 @@ class AddressProvider(
     @Volatile private var displayedFix: LatLng? = null
     @Volatile private var latestFix: LatLng? = null
     @Volatile private var speedLimitFix: LatLng? = null
-    private var lastSpeedRequestFix: LatLng? = null
+    private val addressRequests = LocationRequestGate(20_000, 50.0)
+    private val speedRequests = LocationRequestGate(10_000, 45.0)
+    private val speedCache = SpeedLimitCache()
+    @Volatile private var speedLimitAt = 0L
+    @Volatile private var latestSpeedCell: String? = null
+    @Volatile private var lastMotionAt = Long.MIN_VALUE
+    internal fun recentlyMoving(now: Long) = lastMotionAt != Long.MIN_VALUE && now - lastMotionAt in 0..15_000
     private var previousFix: LatLng? = null
 
     private val _speedLimit = MutableStateFlow<Int?>(null)
@@ -575,33 +596,37 @@ class AddressProvider(
         val lat = location.latitude
         val lon = location.longitude
         val currentLatLng = LatLng(lat, lon)
+        val prior = previousFix
+        val trace = prior?.takeIf { metersBetween(it, currentLatLng) in 5.0..300.0 }?.let { listOf(it) }
+            .orEmpty()
         val bearing = location.bearing.toDouble().takeIf { location.hasBearing() }
-        val trace = previousFix?.takeIf { metersBetween(it, currentLatLng) in 5.0..300.0 }?.let { listOf(it) }
-            ?: emptyList()
+        val now = SystemClock.elapsedRealtime()
+        val usb = LiveCanBus.driving.value?.takeIf { now - it.atMs in 0 until USB_CAN_STALE_TIMEOUT_MS }
+        val moving = if (usb != null) usb.speedKmh > 0 else
+            fix.accuracyM in 1f..30f && (location.hasSpeed() && location.speed > 1f ||
+                prior != null && metersBetween(prior, currentLatLng) > maxOf(18.0, fix.accuracyM * 2.0))
+        if (moving) lastMotionAt = now
+        previousFix = currentLatLng
         latestFix = currentLatLng
-
-        // Evict stale speed limit only if the vehicle travelled >800 m without a fresh limit answer.
+        val speedCell = currentLatLng.speedLimitCell(bearing)
+        val oldCell = latestSpeedCell
+        latestSpeedCell = speedCell
         val prevLimitFix = speedLimitFix
-        if (prevLimitFix != null && metersBetween(prevLimitFix, currentLatLng) > 800.0) {
-            _speedLimit.value = null
+        if (prevLimitFix != null && (metersBetween(prevLimitFix, currentLatLng) > 120 ||
+                now - speedLimitAt >= 300_000L || oldCell != speedCell)
+        ) {
             speedLimitFix = null
+            _speedLimit.value = null
         }
-
-        // Fetch speed limit on its own coroutine so fast driving across 55 m cells NEVER cancels
-        // an in-flight speed-limit lookup or stalls behind Nominatim's 1 s reverse-geocode gate.
-        val speedInFlight = speedLimitJob?.isActive == true
-        val lastSpeedReq = lastSpeedRequestFix
-        if (!speedInFlight && (lastSpeedReq == null || metersBetween(lastSpeedReq, currentLatLng) >= 45.0)) {
-            lastSpeedRequestFix = currentLatLng
+        if (speedLimitJob?.isActive != true && speedRequests.admit(currentLatLng, now, moving)) {
             speedLimitJob = scope.launch {
-                fetchSpeedLimit(lat, lon, currentLatLng, bearing, trace)
+                fetchSpeedLimit(lat, lon, currentLatLng, bearing, trace, speedCell)
             }
         }
 
         val cell = gridCell(lat, lon)
-        if (cell == lastCell) return
+        if (cell == lastCell && (!moving || lookupJob?.isActive == true)) return
         lastCell = cell
-        previousFix = currentLatLng
 
         // Fast zero-I/O memory hit on Main Thread; if we moved >250 m past the old address and have
         // no immediate cache hit for the new cell, evict the stale street name instead of lying.
@@ -617,17 +642,20 @@ class AddressProvider(
         }
 
         // Cancel superseded in-flight street lookup so fast driving never queues stale street names.
-        lookupJob?.cancel()
+        if (lookupJob?.isActive == true) return
         lookupJob = scope.launch {
-            if (lastCell == cell && memHit == null) {
+            if (memHit != null) return@launch
+            if (lastCell == cell) {
                 val diskHit = cache.get(cacheKey(ANDROID_GEOCODER, cell))
                     ?: cache.get(cacheKey(VIETMAP, cell))
                     ?: cache.get(cacheKey(NOMINATIM, cell))
                 if (diskHit != null && lastCell == cell) {
                     _address.value = diskHit
                     displayedFix = currentLatLng
+                    return@launch
                 }
             }
+            if (!addressRequests.admit(currentLatLng, now, moving) || lastCell != cell) return@launch
             val outcome = reverseGeocode(lat, lon)
             outcome.hit?.let { hit ->
                 cache.put(cacheKey(hit.provider, cell), hit.address)
@@ -682,7 +710,9 @@ class AddressProvider(
                 result = if (formatted != null) "address ok" else "empty geocoder",
             )
             if (formatted != null) 200 to formatted else 204 to null
-        } catch (e: Throwable) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             appLog.write(
                 level = "WARN",
                 provider = ANDROID_GEOCODER,
@@ -712,12 +742,23 @@ class AddressProvider(
         requestedFix: LatLng,
         bearing: Double?,
         trace: List<LatLng>,
+        speedCell: String,
     ) {
         var answered = false
         var limit: SpeedLimit? = null
         var goongToast: String? = null
         for (source in speedSources) {
+            val key = "${source.id}:$speedCell"
+            val now = SystemClock.elapsedRealtime()
+            val (known, cached) = speedCache.read(key, now)
+            if (known) {
+                answered = true
+                if (cached == null) continue
+                limit = cached
+                break
+            }
             val found = source.speedLimit(lat, lon, bearing, trace)
+            speedCache.record(key, now, found, source.lastStatus)
             if (source.lastStatus in 200..299) answered = true
             if (source.id == GOONG) {
                 goongErrorText(source.lastStatus)?.let { goongToast = it }
@@ -728,9 +769,11 @@ class AddressProvider(
             }
         }
         val distFromLatest = latestFix?.let { metersBetween(requestedFix, it) } ?: 0.0
-        if (limit != null && distFromLatest <= 350.0) {
+        if (latestSpeedCell != speedCell) return
+        if (limit != null && distFromLatest <= 120.0) {
             _speedLimit.value = limit.maxSpeed
             speedLimitFix = requestedFix
+            speedLimitAt = SystemClock.elapsedRealtime()
         } else if (limit == null && answered && distFromLatest <= 150.0) {
             _speedLimit.value = null
             speedLimitFix = null
@@ -750,9 +793,9 @@ class AddressProvider(
     }
 
     /** Non-2xx, timeout and failures all come back as code 0/null so the caller falls through. */
-    private fun request(provider: String, lat: Double, lon: Double, deadline: Long): Pair<Int, String?> {
+    private suspend fun request(provider: String, lat: Double, lon: Double, deadline: Long): Pair<Int, String?> {
         val wait = 1_000L - (SystemClock.elapsedRealtime() - lastRequestAt)
-        if (wait > 0) Thread.sleep(wait)
+        if (wait > 0) delay(wait)
         lastRequestAt = SystemClock.elapsedRealtime()
         val timeout = minOf(ADDRESS_TIMEOUT_MS, deadline - SystemClock.elapsedRealtime())
         if (timeout <= 0) return 0 to null
@@ -761,7 +804,7 @@ class AddressProvider(
             else -> "$NOMINATIM_ENDPOINT/reverse?format=jsonv2&lat=$lat&lon=$lon&zoom=18&addressdetails=1&accept-language=vi"
         }
         val started = SystemClock.elapsedRealtime()
-        val reply = Http.callBlocking(
+        val reply = Http.call(
             url,
             headers = if (provider != VIETMAP) mapOf("User-Agent" to NOMINATIM_USER_AGENT) else emptyMap(),
             timeoutMs = timeout,

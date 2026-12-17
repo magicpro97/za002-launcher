@@ -80,7 +80,7 @@ class AppLog private constructor(
     ) {
         enqueue(
             "$level provider=$provider status=$status latencyMs=$latencyMs " +
-                "lat=${"%.3f".format(lat)} lon=${"%.3f".format(lon)} " +
+                (if (level == "INFO") "lat=${"%.3f".format(lat)} lon=${"%.3f".format(lon)} " else "") +
                 "result=${result.take(LOG_RESULT_MAX)}",
         )
     }
