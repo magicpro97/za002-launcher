@@ -254,6 +254,7 @@ internal class CameraOverlayHost(
         view.updateCalibration(uiState.value.quadTileCalibrations, uiState.value.quadTileInsets)
         view.updateCameraMap(CameraPreviewBridge.quadConfig.cameraMap)
         view.updateCarColor(uiState.value.carColor)
+        view.updateDrivingState(uiState.value.drivingState)
         view.updateRearTrim(uiState.value.rearTrim)
         full360View = view
         full360CollectorJob?.cancel()
@@ -263,6 +264,7 @@ internal class CameraOverlayHost(
                     view.updateCalibration(it.quadTileCalibrations, it.quadTileInsets)
                     view.updateCameraMap(it.cameraMap)
                     view.updateCarColor(it.carColor)
+                    view.updateDrivingState(it.drivingState)
                     view.updateRearTrim(it.rearTrim)
                 }
             }
@@ -721,6 +723,20 @@ internal class FullScreen360OverlayView(
     private var insets = emptyMap<CameraQuadrant, QuadTileInset>()
     private val pending = mutableMapOf<CameraViewAngle, QuadTileCalibration>()
     private var calibrating = false
+    private var editsAllowed = false
+
+    fun updateDrivingState(state: com.magicpro97.za002launcher.DrivingState) {
+        val allowed = state == com.magicpro97.za002launcher.DrivingState.PARKED
+        if (allowed == editsAllowed) return
+        editsAllowed = allowed
+        if (!allowed) {
+            calibrating = false
+            pending.clear()
+            rearPending = null
+            clearGesture()
+        }
+        invalidate()
+    }
     private var selectedTile: CameraViewAngle? = null
     private var gesture: MotionEvent? = null
     private var draft: QuadTileCalibration? = null
@@ -864,7 +880,7 @@ internal class FullScreen360OverlayView(
         closeRect.set(w - pad - closeW, ctrlTop, w - pad, ctrlTop + ctrlH)
         stock360Rect.set(closeRect.left - gap - stockW, ctrlTop, closeRect.left - gap, ctrlTop + ctrlH)
         calibrateRect.set(stock360Rect.left - gap - calibrateW, ctrlTop, stock360Rect.left - gap, ctrlTop + ctrlH)
-        drawControl(canvas, calibrateRect, "Căn chỉnh", if (calibrating) accentArgb else panelArgb)
+        if (editsAllowed) drawControl(canvas, calibrateRect, "Căn chỉnh", if (calibrating) accentArgb else panelArgb)
         val tabsEnd = calibrateRect.left - gap
         val tabsStart = if (tabsEnd > 670f * density) {
             textPaint.color = inkArgb
@@ -1489,7 +1505,7 @@ internal class FullScreen360OverlayView(
                     calibrating && flipYRect.contains(x, y) -> onToggleFlipY(target)
                     editingRear && resetRect.contains(x, y) -> commitRearTrim(RearCameraTrim.ZERO)
                     calibrating && resetRect.contains(x, y) -> commitWarp(target, QuadTileCalibration.IDENTITY)
-                    calibrateRect.contains(x, y) -> {
+                    editsAllowed && calibrateRect.contains(x, y) -> {
                         calibrating = !calibrating
                         selectedTile = if (calibrating) {
                             if (activeAngle == CameraViewAngle.ALL_4) CameraViewAngle.FRONT else activeAngle

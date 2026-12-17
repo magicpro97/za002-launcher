@@ -1,3 +1,5 @@
 <resources>
     <string name="camera_signal_lost">Mất tín hiệu camera</string>
+    <string name="driving_settings_locked">Đã khóa khi lái xe</string>
+    <string name="driving_settings_park">Chuyển về P để chỉnh</string>
 </resources>

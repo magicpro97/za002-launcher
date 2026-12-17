@@ -12,9 +12,11 @@ class Vf3UsbCanTest {
 
     private fun frame(vararg payload: Pair<Int, Int>, totalLen: Int = 20): ByteArray {
         val raw = ByteArray(totalLen)
+        byteArrayOf(0x2e, 3, 0x10).copyInto(raw)
         for ((idx, value) in payload) {
             raw[VF3_USB_HEADER_BYTES + idx] = value.toByte()
         }
+        raw[19] = (0xec - (3..18).sumOf { raw[it].toInt() and 0xff }).toByte()
         return raw
     }
 
@@ -122,36 +124,36 @@ class Vf3UsbCanTest {
     }
 
     @Test
-    fun frameAssemblerHandlesSplitChunksAndInterFrameSilenceWithoutOffsetDrift() {
-        val assembler = Vf3FrameAssembler()
-        val emitted = mutableListOf<Vf3CanFrame>()
-
-        // 24-byte VF3 frame (speed=49, gear=D, battery=79) split into 12 + 8 + 4 USB chunks 5 ms apart.
-        val pkt1 = frame(0 to (3 shl 4), 2 to 49, 6 to 0x80, 11 to 79, totalLen = 24)
-        // Second 24-byte frame (speed=52, gear=D, battery=78) arriving 35 ms later (inter-frame gap >= 25 ms).
-        val pkt2 = frame(0 to (3 shl 4), 2 to 52, 6 to 0x80, 11 to 78, totalLen = 24)
-
-        val emit: (ByteArray, Int) -> Unit = { buf, len ->
-            parseVf3CanFrame(buf, len)?.let { emitted += it }
+    fun rejectsNoiseAndReassemblesRealFramesAcrossEverySplit() {
+        val sample = "2E03103300178000008000A1030221006C026409"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val corrupt = sample.clone().apply { this[8] = 1 }
+        val burst = sample.copyOfRange(4, 20) + corrupt + sample + sample
+        for (split in 0..burst.size) {
+            val assembler = Vf3FrameAssembler()
+            val frames = mutableListOf<Vf3CanFrame>()
+            val emit: (ByteArray, Int) -> Unit = { bytes, length ->
+                frames += checkNotNull(parseVf3CanFrame(bytes, length))
+            }
+            assembler.onBytes(burst.copyOfRange(0, split), split, 100, emit)
+            assembler.onBytes(burst.copyOfRange(split, burst.size), burst.size - split, 121, emit)
+            assertEquals(listOf(23, 23), frames.map { it.speedKmh })
+            assertTrue(frames.none { it.parkingBrake || it.doorOpen })
+            assertEquals(1L, assembler.checksumRejects)
         }
+    }
 
-        assembler.onBytes(pkt1.copyOfRange(0, 12), 12, nowMs = 100L, onFrame = emit)
-        assembler.onBytes(pkt1.copyOfRange(12, 20), 8, nowMs = 105L, onFrame = emit)
-        // Must NOT flush early at 20 bytes and leak the trailing 4 bytes into pkt2!
-        assertEquals(0, emitted.size)
-        assembler.onBytes(pkt1.copyOfRange(20, 24), 4, nowMs = 110L, onFrame = emit)
-
-        // Next frame arrives 35 ms later -> flushes pkt1 cleanly, begins pkt2 at offset 0.
-        assembler.onBytes(pkt2, 24, nowMs = 145L, onFrame = emit)
-        assertEquals(1, emitted.size)
-        assertEquals(49, emitted[0].speedKmh)
-        assertEquals(79, emitted[0].batteryPercent)
-
-        // Read timeout flushes pkt2 cleanly.
-        assembler.onReadTimeout(emit)
-        assertEquals(2, emitted.size)
-        assertEquals(52, emitted[1].speedKmh)
-        assertEquals(78, emitted[1].batteryPercent)
+    @Test
+    fun glitchDoesNotCommitGearBrakeDoorOrSpeed() {
+        val d = checkNotNull(parseVf3CanFrame(frame(0 to 0x30, 2 to 30, 6 to 0x80)))
+        val glitch = d.copy(gear = "P", speedKmh = 0, parkingBrake = true, doorMask = 2)
+        val filter = Vf3Plausibility()
+        assertNull(filter.accept(d, 0))
+        assertEquals(d, filter.accept(d, 50))
+        assertEquals(d, filter.accept(glitch, 100))
+        assertEquals(d, filter.accept(d, 150))
+        filter.accept(glitch, 200)
+        assertEquals(glitch, filter.accept(glitch, 250))
     }
 
     @Test

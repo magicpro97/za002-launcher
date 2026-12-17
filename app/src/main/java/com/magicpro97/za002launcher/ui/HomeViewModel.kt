@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.net.Uri
 import android.os.SystemClock
+import com.magicpro97.za002launcher.DrivingState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -274,6 +275,13 @@ class HomeViewModel @Inject constructor(
         )
     }
 
+    private fun drivingStateNow() = if (BuildConfig.FAKE_SIGNALS) DrivingState.PARKED
+        else carSignals.drivingState(SystemClock.elapsedRealtime())
+
+    private inline fun editWhileParked(crossinline update: suspend () -> Unit) {
+        viewModelScope.launch { if (drivingStateNow() == DrivingState.PARKED) update() }
+    }
+
     val uiState: StateFlow<HomeUiState> = combine(
         prefsFlow,
         locationFlow,
@@ -337,7 +345,10 @@ class HomeViewModel @Inject constructor(
             columnTaken = chrome.columnTaken,
             hasFineLocation = loc.hasFineLocation,
         )
-    }.stateIn(
+    }.combine(com.magicpro97.za002launcher.LiveCanBus.driving) { state, _ -> state }
+        .combine(com.magicpro97.za002launcher.LiveCanBus.reverseChanges) { state, _ ->
+            state.copy(drivingState = drivingStateNow())
+        }.stateIn(
         scope = viewModelScope,
         // Persistent automotive HOME launcher: keep UI state hot while backgrounded (e.g. during
         // >5 s Cam 360 turns or Settings) so returning to Home NEVER flashes blank HomeUiState().
@@ -689,15 +700,15 @@ class HomeViewModel @Inject constructor(
     }
 
     fun selectModel(id: String) {
-        viewModelScope.launch { carPrefs.setCarModel(id) }
+        editWhileParked { carPrefs.setCarModel(id) }
     }
 
     fun selectColor(id: String) {
-        viewModelScope.launch { carPrefs.setCarColor(id) }
+        editWhileParked { carPrefs.setCarColor(id) }
     }
 
     fun savePlate(text: String) {
-        viewModelScope.launch { carPrefs.setPlate(text) }
+        editWhileParked { carPrefs.setPlate(text) }
     }
 
     fun toggleBubble() {
@@ -720,19 +731,19 @@ class HomeViewModel @Inject constructor(
     }
 
     fun setAdasCameraFeedMode(mode: CameraFeedMode) {
-        viewModelScope.launch { carPrefs.setAdasCameraFeedMode(mode) }
+        editWhileParked { carPrefs.setAdasCameraFeedMode(mode) }
     }
 
     fun setQuadTileInset(quadrant: CameraQuadrant, inset: QuadTileInset) {
-        viewModelScope.launch { carPrefs.setQuadTileInset(quadrant, inset) }
+        editWhileParked { carPrefs.setQuadTileInset(quadrant, inset) }
     }
 
     fun updateQuadTileCalibration(angle: CameraViewAngle, update: (QuadTileCalibration) -> QuadTileCalibration) {
-        viewModelScope.launch { carPrefs.updateQuadTileCalibration(angle, update) }
+        editWhileParked { carPrefs.updateQuadTileCalibration(angle, update) }
     }
 
     fun resetQuadTileCalibrations() {
-        viewModelScope.launch { carPrefs.resetQuadTileCalibrations() }
+        editWhileParked { carPrefs.resetQuadTileCalibrations() }
     }
 
     fun setCameraSlot(
@@ -742,11 +753,11 @@ class HomeViewModel @Inject constructor(
         flipX: Boolean? = null,
         flipY: Boolean? = null,
     ) {
-        viewModelScope.launch { carPrefs.setCameraSlot(angle, quadrant, rotationDeg, flipX, flipY) }
+        editWhileParked { carPrefs.setCameraSlot(angle, quadrant, rotationDeg, flipX, flipY) }
     }
 
     fun swapCameraSlots(a: CameraViewAngle, b: CameraViewAngle) {
-        viewModelScope.launch { carPrefs.swapCameraSlots(a, b) }
+        editWhileParked { carPrefs.swapCameraSlots(a, b) }
     }
 
     fun setQuadAngleQuadrant(angle: CameraViewAngle, position: CameraQuadrant) {
@@ -761,29 +772,29 @@ class HomeViewModel @Inject constructor(
 
     fun rotateCamera(angle: CameraViewAngle, deltaDeg: Int) {
         if (angle == CameraViewAngle.ALL_4) return
-        viewModelScope.launch { carPrefs.rotateCamera(angle, deltaDeg) }
+        editWhileParked { carPrefs.rotateCamera(angle, deltaDeg) }
     }
 
     fun setRearCameraTrim(trim: com.magicpro97.za002launcher.detect.RearCameraTrim) {
-        viewModelScope.launch { carPrefs.setRearCameraTrim(trim) }
+        editWhileParked { carPrefs.setRearCameraTrim(trim) }
     }
 
     fun toggleCameraFlipX(angle: CameraViewAngle) {
         if (angle == CameraViewAngle.ALL_4) return
-        viewModelScope.launch { carPrefs.toggleCameraFlipX(angle) }
+        editWhileParked { carPrefs.toggleCameraFlipX(angle) }
     }
 
     fun toggleCameraFlipY(angle: CameraViewAngle) {
         if (angle == CameraViewAngle.ALL_4) return
-        viewModelScope.launch { carPrefs.toggleCameraFlipY(angle) }
+        editWhileParked { carPrefs.toggleCameraFlipY(angle) }
     }
 
     fun resetQuadCameraOrder() {
-        viewModelScope.launch { carPrefs.resetCameraMap() }
+        editWhileParked { carPrefs.resetCameraMap() }
     }
 
     fun resetTurnCameraSlots() {
-        viewModelScope.launch { carPrefs.resetCameraMap(sidesOnly = true) }
+        editWhileParked { carPrefs.resetCameraMap(sidesOnly = true) }
     }
 
     fun setAdasCameraAngle(angle: CameraViewAngle) {

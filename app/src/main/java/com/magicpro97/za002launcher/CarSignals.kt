@@ -389,6 +389,9 @@ class CarSignals(
      * [RANK_POLL]). A name that is not a climate key, or a value that cannot be read, changes
      * nothing. Called from the probe thread, so the state flow is updated atomically.
      */
+    internal fun drivingState(now: Long): DrivingState =
+        LiveCanBus.driving.value.drivingState(now, LiveCanBus.reversing, _canSpeed.value)
+
     fun absorbCan(name: String, value: String, rank: Int) {
         val field = canField(name) ?: return
         var updated = false

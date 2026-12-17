@@ -125,7 +125,8 @@ internal fun HomeScreen(
     activityActions: ActivityCenterActions,
 ) {
     val palette = LocalLauncherPalette.current
-    var editingPlate by rememberSaveable { mutableStateOf(false) }
+    val parked = state.drivingState == com.magicpro97.za002launcher.DrivingState.PARKED
+    var editingPlate by rememberSaveable(parked) { mutableStateOf(false) }
     var showLauncherSettings by rememberSaveable { mutableStateOf(false) }
     var quickPickSlot by remember { mutableStateOf<QuickLaunchSlot?>(null) }
     val activityCenter by activityCenterFlow.collectAsStateWithLifecycle()
@@ -197,7 +198,7 @@ internal fun HomeScreen(
                 state = state,
                 telemetryFlow = telemetryFlow,
                 actions = actions,
-                onEditPlate = { editingPlate = true },
+                onEditPlate = { if (parked) editingPlate = true },
                 modifier = Modifier.width(Home.CAR.dp).fillMaxHeight().pane("car-status"),
             )
             // Always keep RightPaneHeaderStrip (y=0..60 dp) + WidgetColumn (y=60..720 dp) rendered
@@ -276,11 +277,11 @@ internal fun HomeScreen(
                 state = state,
                 telemetryFlow = telemetryFlow,
                 actions = actions,
-                onEditPlate = { editingPlate = true },
+                onEditPlate = { if (parked) editingPlate = true },
                 onDismiss = { showLauncherSettings = false },
             )
         }
-        if (editingPlate) {
+        if (parked && editingPlate) {
             PlateDialog(
                 initial = state.plate,
                 onDismiss = { editingPlate = false },
@@ -1123,6 +1124,7 @@ private fun FullScreen360ComposeFallback(
             view.applyTheme(isNight)
             view.setActiveAngle(state.fallbackFull360Angle)
             view.updateCameraMap(quadConfig.cameraMap)
+            view.updateDrivingState(state.drivingState)
             view.updateRearTrim(state.rearTrim)
             view.updateCarColor(state.carColor)
             view.updateCalibration(state.quadTileCalibrations, state.quadTileInsets)

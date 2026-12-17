@@ -265,4 +265,6 @@
     <string name="ac_notif_empty">Chưa có thông báo mới</string>
     <string name="cd_dismiss_notification">Xóa thông báo này</string>
     <string name="camera_signal_lost">Camera signal lost</string>
+    <string name="driving_settings_locked">Settings locked while driving</string>
+    <string name="driving_settings_park">Shift to P to edit</string>
 </resources>

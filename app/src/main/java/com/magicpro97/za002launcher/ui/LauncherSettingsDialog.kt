@@ -113,6 +113,21 @@ internal fun LauncherSettingsDialog(
     val surfaceBg = palette.background
     val cardBg = palette.panel.copy(alpha = 0.72f)
     val borderColor = palette.ink.copy(alpha = 0.14f)
+    val parked = state.drivingState == com.magicpro97.za002launcher.DrivingState.PARKED
+    if (!parked) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(stringResource(R.string.driving_settings_locked)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.driving_settings_park))
+                    Text(telemetry.gear ?: "—")
+                }
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("OK") } },
+        )
+        return
+    }
     var pickingSlot by remember { mutableStateOf<QuickLaunchSlot?>(null) }
     var calibratingTurnCamera by remember { mutableStateOf(false) }
     val tilesByPkg = remember(state.tiles) { state.tiles.associateBy { it.packageName } }

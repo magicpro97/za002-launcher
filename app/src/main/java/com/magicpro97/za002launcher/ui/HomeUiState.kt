@@ -113,6 +113,7 @@ internal enum class Rail(val label: String) {
  */
 @Immutable
 data class HomeUiState(
+    val drivingState: com.magicpro97.za002launcher.DrivingState = com.magicpro97.za002launcher.DrivingState.IDLING,
     val rearTrim: com.magicpro97.za002launcher.detect.RearCameraTrim = com.magicpro97.za002launcher.detect.RearCameraTrim.ZERO,
     val nightMode: NightMode = NightMode.AUTO,
     val weather: Weather? = null,

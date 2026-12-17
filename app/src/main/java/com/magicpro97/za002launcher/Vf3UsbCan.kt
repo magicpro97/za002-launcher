@@ -100,6 +100,19 @@ internal object LiveCanBus {
         parkedFrameAtMs = if (gear == "P" && speedKmh == 0) nowMs else 0L
     }
 
+    private val _driving = MutableStateFlow<DrivingSample?>(null)
+    val driving = _driving.asStateFlow()
+
+    fun updateDriving(raw: Vf3CanFrame, confirmed: Vf3CanFrame?, now: Long) {
+        _driving.value = DrivingSample(
+            gear = raw.gear.takeIf { it == confirmed?.gear },
+            speedKmh = maxOf(raw.speedKmh, confirmed?.speedKmh ?: 0),
+            parkedConfirmed = raw.gear == "P" && confirmed?.gear == "P" &&
+                raw.speedKmh == 0 && confirmed.speedKmh == 0,
+            atMs = now,
+        )
+    }
+
     @Volatile var speedKmh: Int? = null
     private val reverseInputs = MutableStateFlow(ReverseInputs())
     val reversing: Boolean get() = reverseInputs.value.active
@@ -123,6 +136,7 @@ internal object LiveCanBus {
 
     fun clear() {
         _laneDriving.value = null
+        _driving.value = null
         parkedFrameAtMs = 0L
         speedKmh = null
         gear = null
@@ -153,8 +167,6 @@ private const val CUSTOM_FTDI_PID = 43981 // 0xABCD
 /** Silence window (ms) after which USB CAN is considered stale so Settings/GPS fallbacks resume. */
 internal const val USB_CAN_STALE_TIMEOUT_MS = 5_000L
 
-/** Inter-frame silence gap (ms) separating consecutive 19200-baud VF3 packets (~10-13 ms on wire). */
-internal const val VF3_FRAME_GAP_MS = 25L
 
 /** Returns true when no USB CAN frame has arrived within [staleMs] of [nowMs]. */
 internal fun isUsbCanFrameStale(
@@ -163,59 +175,96 @@ internal fun isUsbCanFrameStale(
     staleMs: Long = USB_CAN_STALE_TIMEOUT_MS,
 ): Boolean = lastFrameAtMs > 0L && nowMs - lastFrameAtMs >= staleMs
 
-/**
- * Pure, zero-allocation byte-stream packetizer for the 19200-baud VF3 USB-Serial adapter.
- *
- * Uses inter-packet silence ([VF3_FRAME_GAP_MS]) rather than flushing as soon as `accLen >= 20`,
- * preventing >20-byte frames split across two USB bulk transfers (e.g. 16 + 8 bytes) from leaking
- * trailing bytes into the next frame's header and shifting every byte offset.
- */
-internal class Vf3FrameAssembler(
-    capacity: Int = 128,
-    private val frameGapMs: Long = VF3_FRAME_GAP_MS,
-) {
-    private val accBuf = ByteArray(capacity)
-    private var accLen = 0
-    private var lastByteAtMs = 0L
+private val vf3Sync = byteArrayOf(0x2e, 0x03, 0x10)
 
-    val hasBufferedBytes: Boolean get() = accLen > 0
+private fun ByteArray.hasVf3Checksum(): Boolean =
+    (VF3_USB_HEADER_BYTES until VF3_USB_MIN_FRAME).sumOf { this[it].toInt() and 0xff } and 0xff == 0xec
+
+/** One bounded candidate. A bad checksum can contain the beginning of the next frame. */
+internal class Vf3FrameAssembler {
+    private val packet = ByteArray(VF3_USB_MIN_FRAME)
+    private var size = 0
+    private var lastByteAt = 0L
+    var checksumRejects = 0L
+        private set
+    var syncRejects = 0L
+        private set
+    var resets = 0L
+        private set
+    val hasBufferedBytes get() = size != 0
 
     fun reset() {
-        accLen = 0
-        lastByteAtMs = 0L
+        if (size != 0) resets++
+        size = 0
     }
 
-    /** Called when a read times out (`n <= 0`), signalling inter-frame silence on the serial wire. */
-    fun onReadTimeout(onFrame: (ByteArray, Int) -> Unit) {
-        if (accLen >= VF3_USB_MIN_FRAME) {
-            onFrame(accBuf, accLen)
-        }
-        accLen = 0
+    fun expire(nowMs: Long) {
+        if (nowMs - lastByteAt > 250L) reset()
     }
 
-    /** Feeds `data[0 until length]` received at monotonic [nowMs]; emits complete frames via [onFrame]. */
     fun onBytes(data: ByteArray, length: Int, nowMs: Long, onFrame: (ByteArray, Int) -> Unit) {
+        expire(nowMs)
         if (length <= 0) return
-        if (accLen > 0 && nowMs - lastByteAtMs >= frameGapMs) {
-            if (accLen >= VF3_USB_MIN_FRAME) {
-                onFrame(accBuf, accLen)
+        lastByteAt = nowMs
+        for (i in 0 until minOf(data.size, length)) {
+            val byte = data[i]
+            if (size < vf3Sync.size && byte != vf3Sync[size]) {
+                syncRejects++
+                size = 0
+                if (byte != vf3Sync[0]) continue
             }
-            accLen = 0
-        }
-        lastByteAtMs = nowMs
-        if (accLen + length > accBuf.size) {
-            if (accLen >= VF3_USB_MIN_FRAME) {
-                onFrame(accBuf, accLen)
+            packet[size++] = byte
+            if (size != packet.size) continue
+            if (packet.hasVf3Checksum()) {
+                onFrame(packet, size)
+                size = 0
+            } else {
+                checksumRejects++
+                val start = (1 until size).firstOrNull { offset ->
+                    (0 until minOf(size - offset, vf3Sync.size)).all { packet[offset + it] == vf3Sync[it] }
+                }
+                if (start == null) size = 0
+                else {
+                    packet.copyInto(packet, endIndex = size, startIndex = start)
+                    size -= start
+                }
             }
-            accLen = 0
         }
-        val toCopy = length.coerceAtMost(accBuf.size - accLen)
-        System.arraycopy(data, 0, accBuf, accLen, toCopy)
-        accLen += toCopy
-        if (accLen >= accBuf.size) {
-            onFrame(accBuf, accLen)
-            accLen = 0
-        }
+    }
+}
+
+internal class Vf3Plausibility {
+    private var previous: Vf3CanFrame? = null
+    private var stable: Vf3CanFrame? = null
+    private var lastAt = 0L
+
+    fun reset() {
+        previous = null
+        stable = null
+        lastAt = 0
+    }
+
+    fun accept(raw: Vf3CanFrame, now: Long): Vf3CanFrame? {
+        val delta = now - lastAt
+        val prior = previous?.takeIf { delta in 0..250 }
+        val old = stable
+        previous = raw
+        lastAt = now
+        if (old == null && prior == null) return null
+        val base = old ?: checkNotNull(prior)
+        fun <T> confirmed(value: T, before: T, candidate: T?): T =
+            if (value == candidate) value else before
+        val speed = raw.speedKmh.takeIf {
+            kotlin.math.abs(it - base.speedKmh) <= maxOf(8.0, 0.025 * delta.coerceIn(0, 250)) ||
+                (prior != null && kotlin.math.abs(it - prior.speedKmh) <= 3)
+        } ?: base.speedKmh
+        return raw.copy(
+            speedKmh = speed,
+            gear = confirmed(raw.gear, base.gear.takeUnless { old == null }, prior?.gear),
+            parkingBrake = confirmed(raw.parkingBrake, base.parkingBrake, prior?.parkingBrake),
+            doorMask = confirmed(raw.doorMask, base.doorMask, prior?.doorMask),
+            trunkOpen = confirmed(raw.trunkOpen, base.trunkOpen, prior?.trunkOpen),
+        ).also { stable = it }
     }
 }
 
@@ -247,7 +296,9 @@ internal class ReverseCanLogBudget {
 }
 
 internal fun parseVf3CanFrame(raw: ByteArray, length: Int = raw.size): Vf3CanFrame? {
-    if (length < VF3_USB_MIN_FRAME || raw.size < length) return null
+    if (length != VF3_USB_MIN_FRAME || raw.size < length ||
+        vf3Sync.indices.any { raw[it] != vf3Sync[it] } || !raw.hasVf3Checksum()
+    ) return null
     val off = VF3_USB_HEADER_BYTES
     val b0 = raw[off + 0].toInt() and 0xFF
     val b1 = raw[off + 1].toInt() and 0xFF
@@ -573,7 +624,7 @@ class Vf3UsbCan(
         var backoffMs = RETRY_MIN_MS
         var lastScanSummary: String? = null
         val readBuf = ByteArray(128)
-        val assembler = Vf3FrameAssembler(capacity = 128)
+        val assembler = Vf3FrameAssembler()
 
         while (isCurrent(session)) {
             val usbManager = appContext.getSystemService(UsbManager::class.java)
@@ -691,6 +742,7 @@ class Vf3UsbCan(
                     withCurrentSession(session) { portActive = true }
                     backoffMs = RETRY_MIN_MS
                     assembler.reset()
+                    plausibility.reset()
                     reportStatus {
                         it.copy(
                             detectedDevices = summary,
@@ -744,18 +796,19 @@ class Vf3UsbCan(
             withCurrentSession(session) {
                 val now = SystemClock.elapsedRealtime()
                 if (n <= 0) {
-                    assembler.onReadTimeout(::emitDecoded)
-                    if (_frame.value != null && isUsbCanFrameStale(lastFrameAtMs, now)) {
-                        probe("usb can stale timeout ageMs=${now - lastFrameAtMs} frames=$totalFramesReceived")
-                        clearLiveTelemetry()
-                    }
+                    assembler.expire(now)
                 } else {
                     assembler.onBytes(readBuf, n, now, ::emitDecoded)
+                }
+                if (LiveCanBus.driving.value != null && isUsbCanFrameStale(lastFrameAtMs, now)) {
+                    probe("usb can stale timeout ageMs=${now - lastFrameAtMs} frames=$totalFramesReceived")
+                    plausibility.reset()
+                    clearLiveTelemetry()
                 }
                 if (now - lastHeartbeatAtMs >= HEARTBEAT_LOG_MS) {
                     lastHeartbeatAtMs = now
                     val age = if (lastFrameAtMs > 0L) now - lastFrameAtMs else -1L
-                    probe("usb can hb vid=$vidPid perm=true conn=true frames=$totalFramesReceived ageMs=$age")
+                    probe("usb can hb vid=$vidPid perm=true conn=true frames=$totalFramesReceived ageMs=$age syncRejects=${assembler.syncRejects} checksumRejects=${assembler.checksumRejects} resets=${assembler.resets}")
                     updateStatus {
                         it.copy(
                             framesReceived = totalFramesReceived,
@@ -769,15 +822,21 @@ class Vf3UsbCan(
 
     private val reverseCanLogBudget = ReverseCanLogBudget()
 
+    private val plausibility = Vf3Plausibility()
+
     private fun emitDecoded(buf: ByteArray, len: Int) {
-        val parsed = parseVf3CanFrame(buf, len) ?: return
+        val raw = parseVf3CanFrame(buf, len) ?: return
         val now = SystemClock.elapsedRealtime()
         totalFramesReceived++
         lastFrameAtMs = now
+        val filtered = plausibility.accept(raw, now)
+        LiveCanBus.updateDriving(raw, filtered, now)
+        if (raw.gear == "R") LiveCanBus.gear = "R"
+        val parsed = filtered ?: return
         LiveCanBus.updateParkedFrame(parsed.gear, parsed.speedKmh, now)
         LiveCanBus.updateLaneDriving(parsed, now)
         LiveCanBus.speedKmh = parsed.speedKmh
-        LiveCanBus.gear = parsed.gear
+        if (raw.gear != "R") LiveCanBus.gear = parsed.gear
         reverseCanLogBudget.transition(if (LiveCanBus.reversing) "R" else parsed.gear, buf, len)?.let(probe)
         LiveCanBus.leftSignal = parsed.turnLeft && !parsed.hazard
         LiveCanBus.rightSignal = parsed.turnRight && !parsed.hazard
