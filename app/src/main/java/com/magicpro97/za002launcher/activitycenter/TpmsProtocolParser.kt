@@ -45,6 +45,7 @@ enum class WheelPosition(val code: String, val labelVi: String) {
 
 enum class TpmsPressureUnit(val label: String) {
     BAR("Bar"),
+    KPA("kPa"),
     PSI("PSI"),
 }
 
@@ -59,6 +60,7 @@ enum class TpmsSensorStatus(val code: Int, val labelVi: String, val isAlert: Boo
     TEMP_ERROR(6, "Quá nhiệt lốp", true),
     BATTERY_ERROR(7, "Pin cảm biến yếu", true),
     UNKNOWN(8, "Không rõ", false),
+    SLEEP(9, "Đang ngủ", false),
 }
 
 enum class TpmsPacketVariant {
@@ -69,6 +71,14 @@ enum class TpmsPacketVariant {
     ELINK_TEA_AD01,
     TPMSII_0100,
     GENERIC_00AC,
+    WODHMIEY,
+    DJTPMS,
+    BR_KY,
+    BEKUBEE,
+    MICHELIN,
+    TESLA,
+    FOBO,
+    BTHOME,
 }
 
 /** Parsed BLE advertisement AD record (`ParseBluetoothAdData` equivalent with strict bounds checks). */
@@ -97,6 +107,9 @@ data class TpmsPacket(
     val batteryVolts: Float? = null,
     val batteryPercent: Int? = null,
     val status: TpmsSensorStatus = TpmsSensorStatus.NORMAL,
+    val nativeFullId: String? = null,
+    val rawPressure: Double? = null,
+    val pressureReference: PressureReference = PressureReference.GAUGE,
 )
 
 /** Derives the canonical 6-hex sensor ID from a BLE MAC address (uppercase, colons stripped, last 6 chars). */
@@ -122,6 +135,7 @@ internal fun Int.toTpmsStatus(): TpmsSensorStatus =
 
 /** Formats pressure in the user's selected unit (`2.35` Bar or `34.1` PSI). */
 internal fun Float.formatPressure(unit: TpmsPressureUnit): String = when (unit) {
+    TpmsPressureUnit.KPA -> String.format(Locale.US, "%.1f", this * 100f)
     TpmsPressureUnit.BAR -> String.format(Locale.US, "%.2f", this)
     TpmsPressureUnit.PSI -> String.format(Locale.US, "%.1f", this / PSI_TO_BAR)
 }
@@ -290,6 +304,7 @@ internal fun parseElinkThingsPayload(
                 rssi = rssi,
                 variant = TpmsPacketVariant.ELINK_AC00_SUM,
                 pressureKpa = kPa,
+                rawPressure = b3,
                 batteryV = b2 * 0.01f + 1.22f,
                 tempC = b4 - 55,
                 statusCode = manufacturerData[3].toInt(),
@@ -303,6 +318,7 @@ internal fun parseElinkThingsPayload(
                 rssi = rssi,
                 variant = TpmsPacketVariant.ELINK_AC00_XOR,
                 pressureKpa = kPa,
+                rawPressure = b3,
                 batteryV = b2 * 0.01f + 1.22f,
                 tempC = b4 - 55,
                 statusCode = manufacturerData[3].toInt(),
@@ -346,6 +362,7 @@ internal fun parseElinkThingsPayload(
             rssi = rssi,
             variant = TpmsPacketVariant.ELINK_TEA_AC15,
             pressureKpa = d3 * 5.5f,
+            rawPressure = d3,
             batteryV = d2 * 0.01f + 1.22f,
             tempC = d4 - 55,
             statusCode = d5.toByte().toInt(),
@@ -356,6 +373,7 @@ internal fun parseElinkThingsPayload(
             rssi = rssi,
             variant = TpmsPacketVariant.ELINK_TEA_AC00,
             pressureKpa = ((d3 * 1.69f) * 2f + 69.7f - 100f).coerceAtLeast(0f),
+            rawPressure = d3,
             batteryV = d2 * 0.01f + 1.22f,
             tempC = d4 - 55,
             statusCode = d5.toByte().toInt(),
@@ -369,6 +387,7 @@ internal fun parseElinkThingsPayload(
                 rssi = rssi,
                 variant = TpmsPacketVariant.ELINK_TEA_AD01,
                 pressureKpa = kPa,
+                rawPressure = rawP,
                 batteryV = d2 * 0.1f,
                 tempC = d5 - 55,
                 statusCode = d6.toByte().toInt(),
@@ -384,6 +403,7 @@ private fun buildElinkPacket(
     rssi: Int,
     variant: TpmsPacketVariant,
     pressureKpa: Float,
+    rawPressure: Int,
     batteryV: Float,
     tempC: Int,
     statusCode: Int,
@@ -402,6 +422,7 @@ private fun buildElinkPacket(
         temperatureC = tempC,
         batteryVolts = batteryV,
         status = statusCode.toTpmsStatus(),
+        rawPressure = rawPressure.toDouble(),
     )
 }
 

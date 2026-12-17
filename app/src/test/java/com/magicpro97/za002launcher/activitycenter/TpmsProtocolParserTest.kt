@@ -123,6 +123,32 @@ class TpmsProtocolParserTest {
     }
 
     @Test
+    fun registryChecksElinkTeAEnrollmentAndAllThreeHeaders() {
+        val mac = "80:EA:CA:11:22:33"
+        val profiles = TpmsEnrollments(elinkIds = setOf("80EACA112233"))
+        for ((header, variant) in listOf(
+            listOf(0xAC, 0x15) to TpmsPacketVariant.ELINK_TEA_AC15,
+            listOf(0xAC, 0x00) to TpmsPacketVariant.ELINK_TEA_AC00,
+            listOf(0xAD, 0x01) to TpmsPacketVariant.ELINK_TEA_AD01,
+        )) {
+            val values = if (header[0] == 0xAD) listOf(30, 9, 192, 88, 1) else listOf(178, 45, 87, 0, 11)
+            val plain = (header + values + values.fold(0, Int::xor) + listOf(0x8A, 14, 20))
+                .map { it.toByte() }.toByteArray()
+            fun snapshot(data: ByteArray, uuid: Boolean): RawBleAdvertisement {
+                val uuidField = if (uuid) byteArrayOf(3, 3, 0xB0.toByte(), 0xFB.toByte()) else byteArrayOf()
+                val raw = uuidField + byteArrayOf(12, 0xFF.toByte()) + encryptTeaFirst8Bytes(data)
+                return RawBleAdvertisement(mac, -60, null, emptyList(), emptyList(), emptyList(), raw)
+            }
+            val verified = classifyTpmsAdvertisement(snapshot(plain, true)) as TpmsClassification.VerifiedReading
+            assertEquals(variant, verified.packet.variant)
+            assertTrue(classifyTpmsAdvertisement(snapshot(plain, false), profiles) is TpmsClassification.VerifiedReading)
+            assertFalse(classifyTpmsAdvertisement(snapshot(plain, false)) is TpmsClassification.VerifiedReading)
+            plain[7] = (plain[7].toInt() xor 1).toByte()
+            assertFalse(classifyTpmsAdvertisement(snapshot(plain, true)) is TpmsClassification.VerifiedReading)
+        }
+    }
+
+    @Test
     fun parsesTpmsIi0100SixteenBytePacket() {
         // 235_000 Pa = 235.0 kPa = 2.35 Bar = 34.08 PSI; temp = 3150 -> 31.50 C -> 32 C; batt = 85%; alarm = 1 (LEAK)
         val pa = 235_000

@@ -7,10 +7,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.magicpro97.za002launcher.MainActivity
+import com.magicpro97.za002launcher.data.NightMode
 import com.magicpro97.za002launcher.ui.HomeViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -27,7 +27,6 @@ class TpmsScreenshotTest {
 
     @Test
     fun captureTpmsActivityCenterScreenshots() {
-        assumeTrue(InstrumentationRegistry.getArguments().getString("captureTpms") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val ui = instrumentation.uiAutomation
@@ -131,6 +130,46 @@ class TpmsScreenshotTest {
             assertEquals(720, shot2.height)
             savePng(context, shot2, "tpms-2-scanning-discovered.png")
             shot2.recycle()
+
+            val diagnostic = TpmsDiagnosticDevice(
+                mac = "13:05:43:15:B6:AB", sid = null, name = null, classification = "iBeacon",
+                reason = "Apple 004C:0215", count = 12, firstSeenMs = nowMs - 30_000, lastSeenMs = nowMs,
+                rssiMin = -74, rssiMedian = -65, rssiMax = -62,
+                changes = listOf("FF/004C#0 [20] D9 → D5 → D9 (raw 27/27/27)"),
+            )
+            val base = TpmsUiState(wheels = wheels, discovered = discovered, diagnosticDevices = listOf(diagnostic))
+            for (mode in listOf(NightMode.DAY, NightMode.NIGHT)) {
+                instrumentation.runOnMainSync { vm.setNightMode(mode) }
+                val deadline = SystemClock.elapsedRealtime() + 10_000L
+                while (vm.launcherNight.value != (mode == NightMode.NIGHT) && SystemClock.elapsedRealtime() < deadline) {
+                    SystemClock.sleep(50)
+                }
+                assertEquals(mode == NightMode.NIGHT, vm.launcherNight.value)
+                instrumentation.waitForIdleSync()
+                for ((suffix, state) in listOf(
+                    "decoded" to base.copy(diagnosticDevices = emptyList()),
+                    "diagnostic" to base.copy(scanning = true, diagnosticsEnabled = true, tireTestPhase = TireTestPhase.DEFLATE),
+                    "interrupted" to base.copy(
+                        availability = TpmsAvailability.BLUETOOTH_OFF, diagnosticsEnabled = true,
+                        lastScanError = "Quét bị ngắt (BT đã tắt sau 20 giây)",
+                        capturePath = File(context.cacheDir, "tpms_raw_v2-fixture.jsonl").absolutePath,
+                    ),
+                )) {
+                    TpmsDebugOverride.state = state
+                    instrumentation.runOnMainSync { vm.onForegroundStart() }
+                    instrumentation.waitForIdleSync()
+                    SystemClock.sleep(600)
+                    val shot = checkNotNull(ui.takeScreenshot())
+                    try {
+                        assertEquals(1600, shot.width)
+                        assertEquals(720, shot.height)
+                        savePng(context, shot, "tpms-${mode.name.lowercase()}-$suffix.png")
+                    } finally {
+                        shot.recycle()
+                    }
+                }
+            }
+            instrumentation.runOnMainSync { vm.setNightMode(NightMode.AUTO) }
         } finally {
             TpmsDebugOverride.state = null
             instrumentation.runOnMainSync { activity.finish() }

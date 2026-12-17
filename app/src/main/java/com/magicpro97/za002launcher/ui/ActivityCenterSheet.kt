@@ -27,9 +27,15 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
+import android.content.ContentValues
+import android.content.Context
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -78,7 +86,13 @@ import com.magicpro97.za002launcher.activitycenter.WheelReading
 import com.magicpro97.za002launcher.activitycenter.formatPressure
 import com.magicpro97.za002launcher.activitycenter.formatRelativeTimeVi
 import com.magicpro97.za002launcher.activitycenter.isValidTpmsSensorId
+import com.magicpro97.za002launcher.activitycenter.TireTestPhase
+import com.magicpro97.za002launcher.activitycenter.PressureReference
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @Immutable
 internal data class ActivityCenterUiState(
@@ -112,6 +126,10 @@ internal data class ActivityCenterActions(
     val onUnbindTpmsWheel: (WheelPosition) -> Unit,
     val onSwapTpmsWheels: (WheelPosition, WheelPosition) -> Unit,
     val loadAppIcon: suspend (String) -> ImageBitmap?,
+    val onToggleTpmsDiagnostics: () -> Unit = {},
+    val onTpmsPhase: (TireTestPhase) -> Unit = {},
+    val onEnrollBthomeTire: (String, PressureReference) -> Unit = { _, _ -> },
+    val onEnrollPassiveTire: (String, String) -> Unit = { _, _ -> },
 )
 
 /**
@@ -210,6 +228,7 @@ internal fun ActivityCenterSheet(
                             borderColor = borderColor,
                             palette = palette,
                             onToggleScan = actions.onToggleTpmsScan,
+                            onToggleDiagnostics = actions.onToggleTpmsDiagnostics,
                             onToggleMonitoring = actions.onToggleTpmsMonitoring,
                             onRequestPermission = actions.onRequestTpmsPermission,
                             onSelectUnit = actions.onSelectTpmsUnit,
@@ -220,7 +239,10 @@ internal fun ActivityCenterSheet(
                     }
 
                     // Right column (~54%): Notification inbox
-                    NotificationColumn(
+                    if (ui.tpms.diagnosticsEnabled || ui.tpms.diagnosticDevices.isNotEmpty() || ui.tpms.capturePath != null) {
+                        TpmsDiagnosticsColumn(ui.tpms, palette, actions.onTpmsPhase, actions.onEnrollBthomeTire, actions.onEnrollPassiveTire,
+                            Modifier.weight(0.54f).fillMaxHeight())
+                    } else NotificationColumn(
                         notifications = ui.notifications,
                         autoClear = ui.autoClearStatusBar,
                         hasAccess = ui.hasNotificationAccess,
@@ -525,6 +547,7 @@ private fun TpmsCard(
     borderColor: Color,
     palette: LauncherPalette,
     onToggleScan: () -> Unit,
+    onToggleDiagnostics: () -> Unit,
     onToggleMonitoring: () -> Unit,
     onRequestPermission: () -> Unit,
     onSelectUnit: (TpmsPressureUnit) -> Unit,
@@ -588,7 +611,8 @@ private fun TpmsCard(
                     else -> palette.onAccent
                 }
                 val primaryLabel = when {
-                    tpms.scanning -> stringResource(R.string.ac_tpms_scanning, tpms.scanRemainingSec)
+                    tpms.scanning -> "Dừng"
+                    tpms.diagnosticsEnabled && tpms.availability == TpmsAvailability.READY -> "Bắt đầu dò"
                     tpms.availability == TpmsAvailability.NO_PERMISSION ->
                         stringResource(R.string.ac_tpms_grant_perm)
                     tpms.availability == TpmsAvailability.LOCATION_OFF ->
@@ -599,7 +623,7 @@ private fun TpmsCard(
                         stringResource(R.string.ac_tpms_bt_enabling)
                     tpms.availability == TpmsAvailability.SCANNER_UNAVAILABLE ->
                         stringResource(R.string.ac_tpms_retry_scan)
-                    else -> stringResource(R.string.ac_tpms_scan_bind)
+                    else -> "Quét van (30s)"
                 }
                 Box(
                     Modifier
@@ -630,80 +654,40 @@ private fun TpmsCard(
             }
         }
 
-        // Top-down car graphic flanked by 4 corner wheel readouts
-        Row(
-            Modifier.weight(1f).fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(
-                Modifier.weight(1f).fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                WheelReadoutTile(
-                    reading = fl,
-                    unit = tpms.unit,
-                    palette = palette,
-                    onClick = { onTapWheel(WheelPosition.FL) },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
-                WheelReadoutTile(
-                    reading = rl,
-                    unit = tpms.unit,
-                    palette = palette,
-                    onClick = { onTapWheel(WheelPosition.RL) },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Quét dò van lạ (Chẩn đoán)", color = palette.ink, modifier = Modifier.weight(1f))
+            Switch(checked = tpms.diagnosticsEnabled, onCheckedChange = { onToggleDiagnostics() },
+                enabled = !tpms.scanning, modifier = Modifier.heightIn(min = 48.dp))
+        }
 
-            // Center top-down car silhouette with live wheel status dots
-            Box(
-                Modifier
-                    .width(84.dp)
-                    .fillMaxHeight()
-                    .heightIn(max = 156.dp)
-                    .drawBehind {
-                        fun wheelColor(r: WheelReading): Color = when {
-                            r.isAlert -> palette.danger
-                            r.hasReading -> palette.green
-                            else -> palette.inkDim.copy(alpha = 0.45f)
-                        }
-                        tpmsCarGlyph(
-                            bodyColor = palette.panel,
-                            glassColor = palette.background,
-                            flColor = wheelColor(fl),
-                            frColor = wheelColor(fr),
-                            rlColor = wheelColor(rl),
-                            rrColor = wheelColor(rr),
-                        )
-                    },
-            )
-
-            Column(
-                Modifier.weight(1f).fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                WheelReadoutTile(
-                    reading = fr,
-                    unit = tpms.unit,
-                    palette = palette,
-                    onClick = { onTapWheel(WheelPosition.FR) },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
-                WheelReadoutTile(
-                    reading = rr,
-                    unit = tpms.unit,
-                    palette = palette,
-                    onClick = { onTapWheel(WheelPosition.RR) },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(fl, fr, rl, rr).forEach { reading ->
+                val shape = RoundedCornerShape(10.dp)
+                val tint = if (reading.isAlert) palette.danger else palette.ink
+                Column(
+                    Modifier.weight(1f).heightIn(min = 48.dp)
+                        .clip(shape).background(palette.background)
+                        .border(1.dp, borderColor, shape)
+                        .clickable(role = Role.Button) { onTapWheel(reading.position) }
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(reading.position.code, fontSize = 12.sp, lineHeight = 15.sp, color = tint, fontWeight = FontWeight.Bold)
+                    Text(
+                        reading.pressureBar?.let { "${it.formatPressure(tpms.unit)} ${tpms.unit.label}" }
+                            ?: reading.sensorId ?: "Gắn bánh",
+                        color = tint, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
 
         // Quick-assign chips for newly discovered TPMS sensors (all >= 48dp touch targets)
+        Text("Van đã giải mã", color = palette.ink, fontWeight = FontWeight.SemiBold)
         if (tpms.discovered.isNotEmpty()) {
             LazyRow(
-                Modifier.fillMaxWidth().height(48.dp),
+                Modifier.fillMaxWidth().height(72.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -712,19 +696,20 @@ private fun TpmsCard(
                     key = { it.sensorId },
                 ) { sensor ->
                     val chipShape = RoundedCornerShape(12.dp)
-                    Row(
+                    Column(
                         Modifier
-                            .height(48.dp)
+                            .fillParentMaxWidth(0.49f)
+                            .height(72.dp)
                             .clip(chipShape)
                             .background(palette.background, chipShape)
                             .border(1.dp, palette.green.copy(alpha = 0.65f), chipShape)
                             .clickable(role = Role.Button) { onTapDiscovered(sensor) }
                             .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.Center,
                     ) {
+                        val wheel = tpms.wheels.entries.firstOrNull { it.value.sensorId == sensor.sensorId }?.key
                         Text(
-                            text = sensor.sensorId,
+                            text = "${sensor.protocol} · ${wheel?.code ?: "Gắn bánh"}",
                             color = palette.ink,
                             fontSize = 13.sp,
                             lineHeight = 17.sp,
@@ -732,12 +717,25 @@ private fun TpmsCard(
                             maxLines = 1,
                         )
                         Text(
-                            text = "${sensor.pressureBar.formatPressure(tpms.unit)} ${tpms.unit.label} · ${sensor.temperatureC}°C",
+                            text = "${sensor.pressureBar.formatPressure(tpms.unit)} ${tpms.unit.label} · ${sensor.temperatureC}°C · " +
+                                (sensor.batteryPercent?.let { "$it%" } ?: sensor.batteryVolts?.let { "%.2f V".format(it) } ?: "–"),
                             color = palette.green,
                             fontSize = 12.sp,
                             lineHeight = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
+                        )
+                        Text(
+                            text = sensor.nativeFullId ?: sensor.macAddress,
+                            color = palette.green,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = sensor.lastHeardAtMs.formatRelativeTimeVi(System.currentTimeMillis()),
+                            color = palette.inkDim, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1,
                         )
                     }
                 }
@@ -770,9 +768,7 @@ private fun TpmsCard(
                 statusColor = palette.amber
             }
             tpms.availability == TpmsAvailability.BLUETOOTH_OFF -> {
-                statusText = tpms.lastScanError?.let {
-                    "$it — ${stringResource(R.string.ac_tpms_bt_off)}"
-                } ?: stringResource(R.string.ac_tpms_bt_off)
+                statusText = tpms.lastScanError ?: stringResource(R.string.ac_tpms_bt_off)
                 statusSecondary = null
                 statusColor = if (tpms.lastScanError != null) palette.danger else palette.amber
             }
@@ -780,6 +776,11 @@ private fun TpmsCard(
                 statusText = stringResource(R.string.ac_tpms_scanner_unavailable)
                 statusSecondary = null
                 statusColor = palette.amber
+            }
+            tpms.scanning && tpms.diagnosticsEnabled -> {
+                statusText = "Đang dò · ${tpms.rawBleDeviceCount} thiết bị"
+                statusSecondary = null
+                statusColor = palette.ink
             }
             tpms.scanning -> {
                 statusText = stringResource(
@@ -796,14 +797,16 @@ private fun TpmsCard(
                 statusSecondary = null
                 statusColor = palette.danger
             }
-            tpms.lastScanCompletedEmpty && tpms.discovered.isEmpty() -> {
-                statusText = if (tpms.rawBleDeviceCount > 0) {
-                    stringResource(R.string.ac_tpms_empty_raw_seen, tpms.rawBleDeviceCount)
-                } else {
-                    stringResource(R.string.ac_tpms_empty_no_ble)
-                }
-                statusSecondary = null
+            tpms.lastScanCompletedEmpty -> {
+                statusText = if (tpms.rawBleDeviceCount > 0) "Có quảng bá nhưng chưa rõ chuẩn TPMS"
+                    else "Không có callback BLE nào"
+                statusSecondary = "Hoàn tất 30 giây"
                 statusColor = palette.amber
+            }
+            tpms.scanCompleted -> {
+                statusText = "Hoàn tất 30 giây"
+                statusSecondary = null
+                statusColor = palette.green
             }
             tpms.monitoringPausedReason != null -> {
                 statusText = tpms.monitoringPausedReason
@@ -811,7 +814,7 @@ private fun TpmsCard(
                 statusColor = palette.inkDim
             }
             tpms.discovered.isNotEmpty() && tpms.boundCount < 4 -> {
-                statusText = stringResource(R.string.ac_tpms_discovered_hint, tpms.discovered.size)
+                statusText = "${tpms.discovered.size} van đã giải mã"
                 statusSecondary = null
                 statusColor = palette.green
             }
@@ -891,6 +894,125 @@ private fun TpmsCard(
 }
 
 @Composable
+private fun TpmsDiagnosticsColumn(
+    tpms: TpmsUiState,
+    palette: LauncherPalette,
+    onPhase: (TireTestPhase) -> Unit,
+    onEnrollBthome: (String, PressureReference) -> Unit,
+    onEnrollPassive: (String, String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var exportStatus by remember(tpms.capturePath) { mutableStateOf<String?>(null) }
+    var exporting by remember { mutableStateOf(false) }
+    var profileMac by remember { mutableStateOf<String?>(null) }
+    var passiveProfile by remember { mutableStateOf<Pair<String, String>?>(null) }
+    passiveProfile?.let { (mac, protocol) ->
+        AlertDialog(
+            onDismissRequest = { passiveProfile = null },
+            title = { Text("Xác nhận van $protocol") },
+            text = { Text("Chỉ xác nhận khi bạn đã đối chiếu địa chỉ $mac với van trên xe.") },
+            confirmButton = {
+                TextButton(onClick = { onEnrollPassive(mac, protocol); passiveProfile = null }) { Text("Xác nhận") }
+            },
+            dismissButton = { TextButton(onClick = { passiveProfile = null }) { Text("Hủy") } },
+        )
+    }
+    profileMac?.let { mac ->
+        AlertDialog(
+            onDismissRequest = { profileMac = null },
+            title = { Text("Đăng ký van BTHome") },
+            text = { Text("Xác nhận $mac là cảm biến lốp của bạn và chọn loại áp suất theo tài liệu van.") },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = { onEnrollBthome(mac, PressureReference.GAUGE); profileMac = null }) {
+                        Text("Áp suất dư")
+                    }
+                    TextButton(onClick = { onEnrollBthome(mac, PressureReference.ABSOLUTE_CONVERTED); profileMac = null }) {
+                        Text("Tuyệt đối")
+                    }
+                }
+            },
+            dismissButton = { TextButton(onClick = { profileMac = null }) { Text("Hủy") } },
+        )
+    }
+    Column(modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Thiết bị khả nghi / Chẩn đoán", color = palette.ink, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TireTestPhase.entries.forEach { phase ->
+                TextButton(
+                    onClick = { onPhase(phase) },
+                    enabled = tpms.scanning && tpms.diagnosticsEnabled,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                        .background(if (phase == tpms.tireTestPhase) palette.actionFill else Color.Transparent,
+                            RoundedCornerShape(12.dp))
+                        .semantics { selected = phase == tpms.tireTestPhase },
+                ) {
+                    Text(phase.label, color = if (phase == tpms.tireTestPhase) palette.onAccent else palette.ink)
+                }
+            }
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(tpms.diagnosticDevices, key = { "${it.mac}/${it.sid}" }) { device ->
+                Column(Modifier.fillMaxWidth().background(palette.panel, RoundedCornerShape(8.dp)).padding(8.dp)) {
+                    Text("${device.classification} · ${device.mac} · ${device.count} gói", color = palette.ink)
+                    Text(listOfNotNull(device.name, device.reason).joinToString(" · "), color = palette.inkDim)
+                    if (device.classification == "BTHome v2") {
+                        TextButton(onClick = { profileMac = device.mac }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Đăng ký van BTHome")
+                        }
+                    }
+                    if (device.classification in setOf("Tesla/Autel", "FOBO")) {
+                        TextButton(onClick = { passiveProfile = device.mac to device.classification },
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Xác nhận van") }
+                    }
+                    device.changes.take(6).forEach { Text(it, fontSize = 12.sp, color = palette.ink) }
+                }
+            }
+        }
+        TextButton(
+            modifier = Modifier.heightIn(min = 48.dp),
+            enabled = tpms.capturePath != null && !exporting,
+            onClick = {
+                val path = tpms.capturePath ?: return@TextButton
+                exporting = true
+                scope.launch {
+                    exportStatus = withContext(Dispatchers.IO) {
+                        runCatching { exportTpmsCapture(context, File(path)) }.getOrElse { "Xuất capture thất bại" }
+                    }
+                    exporting = false
+                }
+            },
+        ) { Text("Xuất capture (tpms_raw_v2)", color = palette.ink) }
+        exportStatus?.let { Text(it, color = palette.ink, fontSize = 12.sp) }
+    }
+}
+
+private fun exportTpmsCapture(context: Context, source: File): String {
+    val resolver = context.contentResolver
+    val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, source.name)
+        put(MediaStore.Downloads.MIME_TYPE, "application/x-ndjson")
+        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ZA002")
+        put(MediaStore.Downloads.IS_PENDING, 1)
+    }
+    val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+    try {
+        checkNotNull(resolver.openOutputStream(uri)).use { target ->
+            source.inputStream().use { it.copyTo(target) }
+        }
+        values.clear()
+        values.put(MediaStore.Downloads.IS_PENDING, 0)
+        check(resolver.update(uri, values, null, null) == 1)
+    } catch (e: Exception) {
+        resolver.delete(uri, null, null)
+        throw e
+    }
+    return "Download/ZA002/${source.name}"
+}
+
+@Composable
 private fun TpmsUnitToggle(
     selected: TpmsPressureUnit,
     palette: LauncherPalette,
@@ -925,85 +1047,6 @@ private fun TpmsUnitToggle(
                     fontWeight = FontWeight.Bold,
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun WheelReadoutTile(
-    reading: WheelReading,
-    unit: TpmsPressureUnit,
-    palette: LauncherPalette,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val shape = RoundedCornerShape(12.dp)
-    val tileBorder = when {
-        reading.isAlert -> palette.danger
-        reading.hasReading -> palette.green.copy(alpha = 0.55f)
-        else -> palette.ink.copy(alpha = 0.14f)
-    }
-    val tileBg = if (reading.isAlert) {
-        palette.danger.copy(alpha = 0.14f)
-    } else {
-        palette.background.copy(alpha = 0.72f)
-    }
-    Column(
-        modifier
-            .heightIn(min = 56.dp)
-            .clip(shape)
-            .background(tileBg, shape)
-            .border(if (reading.isAlert) 1.5.dp else 1.dp, tileBorder, shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = reading.position.code,
-                color = if (reading.isAlert) palette.danger else palette.inkDim,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = reading.sensorId ?: "Gán ID",
-                color = palette.inkDim,
-                fontSize = 11.sp,
-                maxLines = 1,
-            )
-        }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            Text(
-                text = reading.pressureBar?.let { "${it.formatPressure(unit)} ${unit.label}" } ?: "-- ${unit.label}",
-                color = if (reading.isAlert) palette.danger else palette.ink,
-                fontSize = 15.sp,
-                lineHeight = 19.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-            )
-            Text(
-                text = reading.temperatureC?.let { "${it}°C" } ?: "--°C",
-                color = palette.inkDim,
-                fontSize = 12.sp,
-                maxLines = 1,
-            )
-        }
-        reading.alertReasonVi?.let { reason ->
-            Text(
-                text = reason,
-                color = palette.danger,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-            )
         }
     }
 }

@@ -312,7 +312,7 @@ class TpmsRepositoryTest {
     }
 
     @Test
-    fun discoveryCountsRawBleDevicesRateLimitsLogsRestartsEvery20sAndDetectsEmptyScan() = runTest {
+    fun discoveryCountsRawDevicesAndCompletesOneContinuousThirtySecondScan() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val logDir = tempFolder.newFolder("logs-discovery")
         val hw = FakeTpmsHardwareBridge(sdkInt = 29, bluetoothEnabled = true, leScannerAvailable = true)
@@ -362,21 +362,24 @@ class TpmsRepositoryTest {
             assertEquals(35, repo.state.value.rawBleDeviceCount)
             assertTrue(repo.state.value.discovered.isEmpty())
 
-            // Advance 60 seconds -> should restart at 20s and 40s (total 3 starts) and finish empty
-            nowElapsed = 70_000L
-            advanceTimeBy(60_500L)
+            nowElapsed = 39_999L
+            advanceTimeBy(29_999L)
+            runCurrent()
+            assertTrue(repo.state.value.scanning)
+            nowElapsed = 40_000L
+            advanceTimeBy(1_001L)
             runCurrent()
 
             assertFalse(repo.state.value.scanning)
-            assertEquals(3, hw.scanStarts.size)
+            assertEquals(1, hw.scanStarts.size)
             assertTrue(repo.state.value.lastScanCompletedEmpty)
             assertEquals(35, repo.state.value.rawBleDeviceCount)
             assertNull(repo.state.value.lastScanError)
 
             val lines = readAllLogs(logDir).lines()
             val rawLines = lines.filter { it.contains("tpms raw mac=") }
-            assertEquals(TPMS_RAW_LOG_MAX_MACS, rawLines.size)
-            assertTrue(lines.any { it.contains("tpms scan summary durSec=60 rawDevices=35 rawPackets=36 tpmsSensors=0") })
+            assertTrue(rawLines.isEmpty())
+            assertTrue(lines.any { it.contains("tpms scan summary durSec=30 rawDevices=35 rawPackets=36 tpmsSensors=0") })
         } finally {
             repo.close()
         }
@@ -435,10 +438,10 @@ class TpmsRepositoryTest {
             // Background duty-cycle should start LOW_POWER with BoundMacs("80:EA:CA:A1:B2:C3")
             val bgStart = hw.scanStarts.last()
             assertEquals(ScanSettings.SCAN_MODE_LOW_POWER, bgStart.scanMode)
-            assertEquals(TpmsFilterPlan.BoundMacs(listOf("80:EA:CA:A1:B2:C3")), bgStart.filterPlan)
+            val background = bgStart.filterPlan as TpmsFilterPlan.VerifiedProtocols
+            assertEquals("80EACAA1B2C3", background.bindings.single().nativeFullId)
 
-            val logText = readAllLogs(logDir)
-            assertTrue(logText.contains("parsed=TPMSII_0100"))
+            assertEquals("80EACAA1B2C3", repo.state.value.discovered.single().nativeFullId)
         } finally {
             repo.close()
         }
@@ -526,6 +529,41 @@ class TpmsRepositoryTest {
         val scanMode: Int,
         val filterPlan: TpmsFilterPlan,
     )
+
+    @Test
+    fun bluetoothInterruptionReportsElapsedAndRejectsLateCallbacks() = runTest {
+        for (seconds in listOf(0L, 20L, 30L)) {
+            for (state in listOf(BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF)) {
+                var elapsed = 1_000L
+                val hardware = FakeTpmsHardwareBridge(sdkInt = 29)
+                val repo = DefaultTpmsRepository(
+                    hardware, InMemoryTpmsPersistence(), AppLog(tempFolder.newFolder()),
+                    StandardTestDispatcher(testScheduler), elapsedMs = { elapsed },
+                )
+                try {
+                    runCurrent()
+                    repo.setMonitoringEnabled(true)
+                    assertTrue(repo.startBoundedScan())
+                    val stoppedListener = checkNotNull(hardware.lastListener)
+                    elapsed += seconds * 1_000L
+                    hardware.bluetoothEnabled = false
+                    hardware.emitSystemBluetoothState(state)
+                    stoppedListener.onAdvertisement(RawBleAdvertisement(
+                        "00:00:00:00:00:01", -40, null, emptyList(), emptyList(), emptyList(), null,
+                    ))
+                    assertFalse(repo.state.value.scanning)
+                    assertTrue(repo.state.value.monitoringEnabled)
+                    assertEquals(0, repo.state.value.rawBleDeviceCount)
+                    assertEquals("Quét bị ngắt (BT đã tắt sau $seconds giây)", repo.state.value.lastScanError)
+                    assertFalse(repo.state.value.lastScanCompletedEmpty)
+                    assertFalse(repo.state.value.scanCompleted)
+                    assertEquals(1, hardware.scanStops)
+                } finally {
+                    repo.close()
+                }
+            }
+        }
+    }
 
     private class FakeTpmsHardwareBridge(
         override var sdkInt: Int = 29,

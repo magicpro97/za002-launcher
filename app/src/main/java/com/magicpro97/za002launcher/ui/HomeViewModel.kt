@@ -516,6 +516,22 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun toggleTpmsDiagnostics() {
+        tpmsRepo.setDiagnosticsEnabled(!tpmsRepo.state.value.diagnosticsEnabled)
+    }
+
+    fun markTpmsPhase(phase: com.magicpro97.za002launcher.activitycenter.TireTestPhase) {
+        tpmsRepo.markTireTestPhase(phase)
+    }
+
+    fun enrollBthomeTire(mac: String, profile: com.magicpro97.za002launcher.activitycenter.PressureReference) {
+        tpmsRepo.enrollBthomeTire(mac, profile)
+    }
+
+    fun enrollPassiveTire(mac: String, protocol: String) {
+        tpmsRepo.enrollPassiveTire(mac, protocol)
+    }
+
     fun toggleTpmsMonitoring() {
         tpmsRepo.setMonitoringEnabled(!tpmsRepo.state.value.monitoringEnabled)
     }

@@ -55,8 +55,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
-internal const val TPMS_DISCOVERY_SCAN_SECONDS = 60
-internal const val TPMS_DISCOVERY_RESTART_INTERVAL_SEC = 20
+internal const val TPMS_DISCOVERY_SCAN_SECONDS = 30
 internal const val TPMS_BT_ENABLE_TIMEOUT_MS = 6_000L
 internal const val TPMS_SCANNER_SETTLE_MAX_WAIT_MS = 500L
 internal const val TPMS_SCANNER_SETTLE_STEP_MS = 100L
@@ -93,11 +92,17 @@ data class WheelReading(
     val batteryPercent: Int? = null,
     val status: TpmsSensorStatus = TpmsSensorStatus.UNKNOWN,
     val updatedAtMs: Long = 0L,
+    val nativeFullId: String? = null,
+    val verifiedThisRun: Boolean = false,
 ) {
     val hasReading: Boolean get() = pressureBar != null
 
+    private val canAlert: Boolean get() = verifiedThisRun && !sensorId.isNullOrBlank() &&
+        System.currentTimeMillis() - updatedAtMs in 0..120_000L
+
     val isAlert: Boolean
         get() {
+            if (!canAlert) return false
             if (status.isAlert) return true
             val bar = pressureBar
             if (bar != null && (bar < TPMS_LOW_PRESSURE_BAR || bar > TPMS_HIGH_PRESSURE_BAR)) return true
@@ -112,6 +117,7 @@ data class WheelReading(
 
     val alertReasonVi: String?
         get() = when {
+            !canAlert -> null
             status == TpmsSensorStatus.LEAK -> "Xì hơi!"
             status == TpmsSensorStatus.TEMP_ERROR -> "Quá nhiệt!"
             status == TpmsSensorStatus.BATTERY_ERROR -> "Pin yếu"
@@ -135,6 +141,8 @@ data class DiscoveredTpmsSensor(
     val batteryPercent: Int? = null,
     val rssi: Int,
     val seenAtMs: Long,
+    val nativeFullId: String? = null,
+    val lastHeardAtMs: Long = seenAtMs,
 )
 
 @Immutable
@@ -150,6 +158,11 @@ data class TpmsUiState(
     val lastScanCompletedEmpty: Boolean = false,
     val wheels: Map<WheelPosition, WheelReading> = defaultWheelMap(),
     val discovered: List<DiscoveredTpmsSensor> = emptyList(),
+    val diagnosticsEnabled: Boolean = false,
+    val diagnosticDevices: List<TpmsDiagnosticDevice> = emptyList(),
+    val tireTestPhase: TireTestPhase = TireTestPhase.BASELINE,
+    val capturePath: String? = null,
+    val scanCompleted: Boolean = false,
 ) {
     val boundCount: Int get() = wheels.values.count { !it.sensorId.isNullOrBlank() }
     val hasAnyReading: Boolean get() = wheels.values.any { it.hasReading }
@@ -211,6 +224,7 @@ internal sealed interface TpmsFilterPlan {
 
     /** Background duty-cycle fallback: strictly 2 Service UUIDs (`FBB0`, `FBC0`), zero empty manufacturerData filters. */
     data class ServiceUuids(val uuids: List<UUID>) : TpmsFilterPlan
+    data class VerifiedProtocols(val bindings: List<WheelReading>) : TpmsFilterPlan
 }
 
 internal fun resolveTpmsFilterPlan(
@@ -437,6 +451,8 @@ internal class TpmsStateStore {
                 batteryPercent = known.batteryPercent,
                 status = TpmsSensorStatus.NORMAL,
                 updatedAtMs = known.seenAtMs,
+                nativeFullId = known.nativeFullId,
+                verifiedThisRun = true,
             )
         } else {
             val prev = wheels[position]
@@ -459,6 +475,14 @@ internal class TpmsStateStore {
         wheels[b] = first.copy(position = b)
     }
 
+    @Synchronized
+    fun markKnownSensorHeard(nativeFullId: String, protocol: String, nowMs: Long): Boolean {
+        val entry = discovered.entries.firstOrNull { it.value.nativeFullId == nativeFullId && it.value.protocol == protocol }
+            ?: return false
+        entry.setValue(entry.value.copy(lastHeardAtMs = nowMs))
+        return true
+    }
+
     /** Routes a decoded BLE packet into discovered sensors and any matching bound wheel. */
     @Synchronized
     fun onPacket(packet: TpmsPacket, nowMs: Long): Boolean {
@@ -472,10 +496,15 @@ internal class TpmsStateStore {
             batteryPercent = packet.batteryPercent,
             rssi = packet.rssi,
             seenAtMs = nowMs,
+            nativeFullId = packet.nativeFullId,
         )
         var matchedWheel = false
         WheelPosition.entries.forEach { pos ->
-            if (wheels[pos]?.sensorId == packet.sensorId) {
+            val binding = wheels[pos]
+            if (binding?.sensorId == packet.sensorId &&
+                (binding.nativeFullId == null || binding.nativeFullId == packet.nativeFullId) &&
+                (binding.protocol == null || binding.protocol == packet.protocol)
+            ) {
                 wheels[pos] = WheelReading(
                     position = pos,
                     sensorId = packet.sensorId,
@@ -487,6 +516,8 @@ internal class TpmsStateStore {
                     batteryPercent = packet.batteryPercent,
                     status = packet.status,
                     updatedAtMs = nowMs,
+                    nativeFullId = packet.nativeFullId,
+                    verifiedThisRun = true,
                 )
                 matchedWheel = true
             }
@@ -512,6 +543,7 @@ internal fun Map<WheelPosition, WheelReading>.encodeTpmsCache(): String {
                     if (reading.batteryPercent != null) put("bpct", reading.batteryPercent)
                     put("st", reading.status.code)
                     put("ts", reading.updatedAtMs)
+                    reading.nativeFullId?.let { put("native", it) }
                 },
             )
         }
@@ -549,6 +581,7 @@ internal fun String?.decodeTpmsCache(): Map<WheelPosition, WheelReading> {
                         batteryPercent = bpct,
                         status = status,
                         updatedAtMs = ts,
+                        nativeFullId = obj.optString("native").takeIf { it.isNotBlank() },
                     ),
                 )
             }
@@ -565,16 +598,6 @@ internal fun requiredTpmsPermissions(sdkInt: Int = Build.VERSION.SDK_INT): Array
     }
 
 /** Raw BLE advertisement payload abstracted from Android `ScanResult` for JVM unit testing. */
-internal data class RawBleAdvertisement(
-    val macAddress: String,
-    val rssi: Int,
-    val deviceName: String?,
-    val serviceUuids: List<UUID>,
-    val manufacturerData: List<Pair<Int, ByteArray>>,
-    val serviceData: List<Pair<UUID, ByteArray>>,
-    val rawBytes: ByteArray?,
-)
-
 internal interface TpmsScanListener {
     fun onAdvertisement(ad: RawBleAdvertisement)
     fun onScanFailed(errorCode: Int)
@@ -615,12 +638,16 @@ internal data class PersistedTpmsData(
     val monitoringEnabled: Boolean = false,
     val bindings: Map<WheelPosition, String?> = emptyMap(),
     val cachedReadings: Map<WheelPosition, WheelReading> = emptyMap(),
+    val bthomeProfiles: Map<String, PressureReference> = emptyMap(),
+    val passiveProfiles: Map<String, String> = emptyMap(),
 )
 
 internal interface TpmsPersistence {
     suspend fun load(): PersistedTpmsData
     suspend fun saveMonitoringEnabled(enabled: Boolean)
     suspend fun saveUnit(unit: TpmsPressureUnit)
+    suspend fun saveBthomeProfiles(profiles: Map<String, PressureReference>) {}
+    suspend fun savePassiveProfiles(profiles: Map<String, String>) {}
     suspend fun saveCache(encodedJson: String)
     suspend fun saveBindingsAndCache(bindings: Map<WheelPosition, String?>, encodedJson: String)
 }
@@ -633,6 +660,10 @@ interface TpmsRepository {
     fun enableBluetoothAndScan(): Boolean
     fun startBoundedScan(): Boolean
     fun stopScan()
+    fun setDiagnosticsEnabled(enabled: Boolean) {}
+    fun markTireTestPhase(phase: TireTestPhase) {}
+    fun enrollBthomeTire(mac: String, profile: PressureReference) {}
+    fun enrollPassiveTire(mac: String, protocol: String) {}
     fun setMonitoringEnabled(enabled: Boolean)
     fun setUnit(unit: TpmsPressureUnit)
     fun bindSensor(position: WheelPosition, sensorId: String): Boolean
@@ -649,6 +680,7 @@ internal class DefaultTpmsRepository internal constructor(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val elapsedMs: () -> Long = { SystemClock.elapsedRealtime() },
     private val gearProvider: () -> String? = { LiveCanBus.gear },
+    private val captureDirectory: java.io.File? = null,
 ) : TpmsRepository {
 
     constructor(
@@ -658,6 +690,7 @@ internal class DefaultTpmsRepository internal constructor(
     ) : this(
         hardware = AndroidTpmsHardwareBridge(context.applicationContext),
         persistence = DataStoreTpmsPersistence(context.applicationContext),
+        captureDirectory = java.io.File(context.cacheDir, "tpms-capture"),
         appLog = appLog,
         ioDispatcher = ioDispatcher,
     )
@@ -668,6 +701,61 @@ internal class DefaultTpmsRepository internal constructor(
     private var pendingSettingsWrite: Job? = null
     @Volatile private var closed = false
     private var scanGeneration = 0L
+    private var diagnosticsEnabled = false
+    private var enrollments = TpmsEnrollments()
+    private var passiveProfiles = emptyMap<String, String>()
+
+    @Synchronized
+    override fun enrollPassiveTire(mac: String, protocol: String) {
+        if (closed || !mac.isValidBleMac() || protocol !in setOf("Tesla/Autel", "FOBO")) return
+        if (diff.devices().none { it.mac == mac && it.classification == protocol }) return
+        val profiles = passiveProfiles + (mac.replace(":", "").uppercase(Locale.US) to protocol)
+        setPassiveProfiles(profiles)
+        saveSetting { savePassiveProfiles(profiles) }
+    }
+
+    private fun setPassiveProfiles(profiles: Map<String, String>) {
+        passiveProfiles = profiles
+        enrollments = enrollments.copy(
+            teslaIds = profiles.filterValues { it == "Tesla/Autel" }.keys,
+            foboIds = profiles.filterValues { it == "FOBO" }.keys,
+        )
+    }
+
+    @Synchronized
+    override fun enrollBthomeTire(mac: String, profile: PressureReference) {
+        if (closed || !mac.isValidBleMac()) return
+        if (diff.devices().none { it.mac == mac && it.classification == "BTHome v2" }) return
+        val profiles = enrollments.bthomeProfiles + (mac.replace(":", "").uppercase(Locale.US) to profile)
+        enrollments = enrollments.copy(bthomeProfiles = profiles)
+        saveSetting { saveBthomeProfiles(profiles) }
+    }
+    private var tireTestPhase = TireTestPhase.BASELINE
+    private var diff = TireDeflateDiff()
+    private var discoveryId = ""
+    private var scanStartedElapsedMs: Long? = null
+    private var scanCompleted = false
+    private var capture: TpmsCapture? = null
+    private var capturePath: String? = null
+
+    @Synchronized
+    override fun setDiagnosticsEnabled(enabled: Boolean) {
+        if (closed || manualDiscoveryActive) return
+        diagnosticsEnabled = enabled
+        emitState()
+    }
+
+    @Synchronized
+    override fun markTireTestPhase(phase: TireTestPhase) {
+        if (closed || !manualDiscoveryActive || !diagnosticsEnabled) return
+        tireTestPhase = phase
+        emitState()
+    }
+
+    private fun finishCapture(reason: String) {
+        capture?.finish(reason)
+        capture = null
+    }
     private val store = TpmsStateStore()
     private val dutyPolicy = TpmsDutyCyclePolicy()
 
@@ -698,6 +786,8 @@ internal class DefaultTpmsRepository internal constructor(
             val saved = runCatching { persistence.load() }.getOrDefault(PersistedTpmsData())
             synchronized(this@DefaultTpmsRepository) {
                 if (closed) return@launch
+                enrollments = enrollments.copy(bthomeProfiles = saved.bthomeProfiles + enrollments.bthomeProfiles)
+                setPassiveProfiles(saved.passiveProfiles + passiveProfiles)
                 store.seedFromPersisted(saved.unit, saved.monitoringEnabled, saved.bindings, saved.cachedReadings)
                 emitState()
                 syncDutyCycle()
@@ -708,7 +798,14 @@ internal class DefaultTpmsRepository internal constructor(
     @Synchronized
     override fun refreshAvailability() {
         if (closed) return
-        emitState()
+        val availability = computeAvailability()
+        if (manualDiscoveryActive && availability in setOf(TpmsAvailability.NO_PERMISSION, TpmsAvailability.LOCATION_OFF)) {
+            lastScanError = "Quét bị ngắt do quyền hoặc vị trí"
+            finishCapture("access_revoked")
+            stopScan()
+            return
+        }
+        emitState(availabilityOverride = availability)
         syncDutyCycle()
     }
 
@@ -833,8 +930,13 @@ internal class DefaultTpmsRepository internal constructor(
         discoveryTimerJob = null
         stopHardwareScan()
 
-        val tracker = TpmsDiscoverySessionTracker(startedAtMs = elapsedMs())
-        sessionTracker = tracker
+        capture?.finish("replaced")
+        capture = null
+        scanStartedElapsedMs = null
+        scanCompleted = false
+        discoveryId = UUID.randomUUID().toString()
+        tireTestPhase = TireTestPhase.BASELINE
+        diff = TireDeflateDiff()
         rawBleDeviceCount = 0
         lastScanError = null
         lastScanCompletedEmpty = false
@@ -842,51 +944,58 @@ internal class DefaultTpmsRepository internal constructor(
         registerReceiversIfNeeded()
 
         logUsbDevicesMetadata()
-
+        val sessionId = discoveryId
+        if (diagnosticsEnabled && captureDirectory != null) {
+            capturePath = null
+            capture = TpmsCapture(captureDirectory, clockMs(), { file, summary ->
+                appLog.writeProbe("tpms capture $summary")
+                synchronized(this) {
+                    if (!closed && discoveryId == sessionId) {
+                        capturePath = file?.absolutePath
+                        emitState()
+                    }
+                }
+            })
+        }
+        sessionTracker = TpmsDiscoverySessionTracker(startedAtMs = elapsedMs())
         if (!startHardwareScan(scanMode = ScanSettings.SCAN_MODE_LOW_LATENCY, isDiscovery = true, isRestart = false)) {
+            finishCapture("start_failed")
             manualDiscoveryActive = false
             sessionTracker = null
             emitState(scanning = false, remainingSec = 0)
+            syncDutyCycle()
             return false
         }
 
-        emitState(scanning = true, remainingSec = TPMS_DISCOVERY_SCAN_SECONDS)
-        discoveryTimerJob = scope.launch {
-            var elapsedSec = 0
-            for (sec in TPMS_DISCOVERY_SCAN_SECONDS - 1 downTo 0) {
-                delay(1_000L)
+        val started = elapsedMs()
+        scanStartedElapsedMs = started
+        val diagnostic = diagnosticsEnabled
+        emitState(scanning = true, remainingSec = if (diagnostic) 0 else TPMS_DISCOVERY_SCAN_SECONDS)
+        if (!diagnostic) discoveryTimerJob = scope.launch {
+            val deadline = started + TPMS_DISCOVERY_SCAN_SECONDS * 1_000L
+            while (isActive) {
+                delay((deadline - elapsedMs()).coerceIn(1L, 1_000L))
                 synchronized(this@DefaultTpmsRepository) {
-                    if (closed || !manualDiscoveryActive || sessionTracker !== tracker) return@launch
-                    elapsedSec++
-                    if (sec == 0) {
-                        val foundTpms = tracker.tpmsSensorCount
-                        rawBleDeviceCount = tracker.rawDeviceCount
-                        finishDiscoveryLogSummary(tracker)
+                    if (closed || !manualDiscoveryActive || discoveryId != sessionId) return@launch
+                    if (!hardware.hasScanPermission()) {
+                        refreshAvailability()
+                        return@launch
+                    }
+                    val remaining = deadline - elapsedMs()
+                    if (remaining <= 0) {
+                        val tracker = sessionTracker
+                        tracker?.let(::finishDiscoveryLogSummary)
+                        sessionTracker = null
                         manualDiscoveryActive = false
+                        scanCompleted = true
+                        finishCapture("completed")
                         stopHardwareScan()
-                        lastScanCompletedEmpty = foundTpms == 0
+                        lastScanCompletedEmpty = tracker?.tpmsSensorCount == 0
                         emitState(scanning = false, remainingSec = 0)
                         syncDutyCycle()
-                    } else {
-                        if (elapsedSec % TPMS_DISCOVERY_RESTART_INTERVAL_SEC == 0) {
-                            appLog.writeProbe(
-                                "tpms scan restart elapsed=${elapsedSec}s rawDevices=${tracker.rawDeviceCount} tpmsSensors=${tracker.tpmsSensorCount}",
-                            )
-                            val restarted = startHardwareScan(
-                                scanMode = ScanSettings.SCAN_MODE_LOW_LATENCY,
-                                isDiscovery = true,
-                                isRestart = true,
-                            )
-                            if (!restarted) {
-                                finishDiscoveryLogSummary(tracker)
-                                manualDiscoveryActive = false
-                                emitState(scanning = false, remainingSec = 0)
-                                syncDutyCycle()
-                                return@launch
-                            }
-                        }
-                        emitState(scanning = true, remainingSec = sec)
+                        return@launch
                     }
+                    emitState(scanning = true, remainingSec = ((remaining + 999) / 1000).toInt())
                 }
             }
         }
@@ -897,6 +1006,7 @@ internal class DefaultTpmsRepository internal constructor(
     override fun stopScan() {
         if (closed) return
         val wasDiscovery = manualDiscoveryActive
+        finishCapture("stopped")
         val tracker = sessionTracker
         manualDiscoveryActive = false
         discoveryTimerJob?.cancel()
@@ -914,6 +1024,7 @@ internal class DefaultTpmsRepository internal constructor(
             unregisterReceiversIfNeeded()
         }
         emitState(scanning = false, remainingSec = 0)
+        syncDutyCycle()
     }
 
     @Synchronized
@@ -975,6 +1086,7 @@ internal class DefaultTpmsRepository internal constructor(
     override fun close() {
         if (closed) return
         closed = true
+        finishCapture("closed")
         scope.cancel()
         manualDiscoveryActive = false
         bluetoothEnabling = false
@@ -998,15 +1110,16 @@ internal class DefaultTpmsRepository internal constructor(
     @Synchronized
     private fun syncDutyCycle() {
         if (closed) return
-        val shouldExist = store.isMonitoringEnabled() && store.boundCount() > 0 &&
-            computeAvailability() == TpmsAvailability.READY
+        val wantsMonitoring = store.isMonitoringEnabled() && store.boundCount() > 0
+        val shouldExist = wantsMonitoring && computeAvailability() == TpmsAvailability.READY
+        if (wantsMonitoring) registerReceiversIfNeeded()
         if (!shouldExist) {
             dutyCycleJob?.cancel()
             dutyCycleJob = null
             pausedReason = null
             if (!manualDiscoveryActive) {
                 stopHardwareScan()
-                unregisterReceiversIfNeeded()
+                if (!wantsMonitoring) unregisterReceiversIfNeeded()
             }
             emitState()
             return
@@ -1076,15 +1189,16 @@ internal class DefaultTpmsRepository internal constructor(
         if (closed) return false
         stopHardwareScan()
         val generation = scanGeneration
-        val filterPlan = resolveTpmsFilterPlan(
-            isDiscovery = isDiscovery,
-            boundCount = store.boundCount(),
-            boundMacAddresses = store.boundMacAddresses(),
-        )
+        val bound = store.wheelMap().values.filter { it.sensorId != null && it.protocol != null }
+        val filterPlan = if (isDiscovery) TpmsFilterPlan.Unfiltered else {
+            if (bound.isEmpty()) return false
+            TpmsFilterPlan.VerifiedProtocols(bound)
+        }
         val modeName = if (isDiscovery) "discovery" else "duty"
         val filterDesc = when (filterPlan) {
             TpmsFilterPlan.Unfiltered -> "none"
             is TpmsFilterPlan.BoundMacs -> "macs:${filterPlan.macAddresses.size}"
+            is TpmsFilterPlan.VerifiedProtocols -> "protocols:${filterPlan.bindings.mapNotNull { it.protocol }.distinct().joinToString()}"
             is TpmsFilterPlan.ServiceUuids ->
                 "uuids:${filterPlan.uuids.joinToString(",") { it.toShortBleUuidString() }}"
         }
@@ -1105,7 +1219,9 @@ internal class DefaultTpmsRepository internal constructor(
         val listener = object : TpmsScanListener {
             override fun onAdvertisement(ad: RawBleAdvertisement) {
                 synchronized(this@DefaultTpmsRepository) {
-                    if (!closed && scanGeneration == generation) handleAdvertisement(ad)
+                    if (!closed && scanGeneration == generation) {
+                        if (hardware.hasScanPermission()) handleAdvertisement(ad) else refreshAvailability()
+                    }
                 }
             }
 
@@ -1123,8 +1239,10 @@ internal class DefaultTpmsRepository internal constructor(
                     manualDiscoveryActive = false
                     discoveryTimerJob?.cancel()
                     discoveryTimerJob = null
+                    finishCapture("scan_failed")
                     lastScanError = "$errName ($errorCode)"
                     emitState(scanning = false, remainingSec = 0)
+                    syncDutyCycle()
                 }
             }
         }
@@ -1163,46 +1281,24 @@ internal class DefaultTpmsRepository internal constructor(
 
     private fun handleAdvertisement(ad: RawBleAdvertisement) {
         val mac = ad.macAddress
-        val hasFbb0 = ad.serviceUuids.any { it == TPMS_SERVICE_UUID_FBB0 }
-        val hasElink = hasFbb0 || ad.serviceUuids.any { it == TPMS_SERVICE_UUID_FBC0 }
-
-        var decoded: TpmsPacket? = null
-        for ((companyId, bytes) in ad.manufacturerData) {
-            decoded = parseTpmsAdvertisement(
-                companyId = companyId,
-                manufacturerData = bytes,
-                macAddress = mac,
-                rssi = ad.rssi,
-                hasFbb0Uuid = hasFbb0,
-                hasElinkUuid = hasElink,
-            )
-            if (decoded != null) break
-        }
-        if (decoded == null && ad.rawBytes != null) {
-            decoded = ad.rawBytes.decodeTpmsScanRecord(macAddress = mac, rssi = ad.rssi)
-        }
-
+        val structures = ad.adStructures()
+        val elinkBindings = store.wheelMap().values
+            .filter { it.sensorId != null && it.protocol == TPMS_PROTO_TMAS_AILINK }
+            .mapNotNull { it.nativeFullId ?: it.macAddress?.replace(":", "") }
+            .toSet()
+        val classification = classifyTpmsAdvertisement(ad, enrollments.copy(elinkIds = elinkBindings), structures)
+        val decoded = (classification as? TpmsClassification.VerifiedReading)?.packet
         val tracker = sessionTracker
         var countChanged = false
         if (manualDiscoveryActive && tracker != null) {
             val outcome = tracker.recordPacket(macAddress = mac, sensorId = decoded?.sensorId)
-            if (outcome.isNewMac) {
-                rawBleDeviceCount = outcome.rawDeviceCount
-                countChanged = true
+            rawBleDeviceCount = outcome.rawDeviceCount
+            val received = ad.receivedAtMs ?: clockMs()
+            if (diagnosticsEnabled || classification is TpmsClassification.DiagnosticCandidate) {
+                diff.record(discoveryId, tireTestPhase, ad, received, structures, classification)
             }
-            if (outcome.shouldLogRaw) {
-                val cleanName = ad.deviceName.orEmpty().trim()
-                    .replace(Regex("\\s+"), "_")
-                    .take(32)
-                    .ifEmpty { "none" }
-                val uuidsStr = formatServiceUuidsForLog(ad.serviceUuids)
-                val msdStr = formatManufacturerDataForLog(ad.manufacturerData)
-                val sdStr = formatServiceDataForLog(ad.serviceData)
-                val parsedStr = decoded?.variant?.name ?: "none"
-                appLog.writeProbe(
-                    "tpms raw mac=$mac rssi=${ad.rssi} name=$cleanName uuids=$uuidsStr msd=$msdStr sd=$sdStr parsed=$parsedStr",
-                )
-            }
+            capture?.record(TpmsRawFrame(ad, scanGeneration, 0L, received, structures, classification, tireTestPhase))
+            countChanged = outcome.isNewMac || diagnosticsEnabled
         }
 
         if (decoded != null) {
@@ -1211,7 +1307,11 @@ internal class DefaultTpmsRepository internal constructor(
             if (updatedWheel) {
                 scheduleCachePersist()
             }
-        } else if (countChanged) {
+        } else if (
+            (classification is TpmsClassification.DiagnosticCandidate &&
+                classification.knownSensorId?.let { store.markKnownSensorHeard(it, classification.family, clockMs()) } == true) ||
+            countChanged
+        ) {
             emitState()
         }
     }
@@ -1280,7 +1380,7 @@ internal class DefaultTpmsRepository internal constructor(
         val stateName = bluetoothStateName(btState)
         val duringScan = manualDiscoveryActive || hardwareScanActive
         appLog.writeProbe("tpms bt state=$stateName during_scan=$duringScan")
-        if (btState != BluetoothAdapter.STATE_ON) {
+        if (btState == BluetoothAdapter.STATE_OFF || btState == BluetoothAdapter.STATE_TURNING_OFF) {
             val wasManual = manualDiscoveryActive
             if (wasManual) {
                 sessionTracker?.let {
@@ -1293,11 +1393,12 @@ internal class DefaultTpmsRepository internal constructor(
             manualDiscoveryActive = false
             discoveryTimerJob?.cancel()
             discoveryTimerJob = null
-            if (wasManual && (btState == BluetoothAdapter.STATE_OFF || btState == BluetoothAdapter.STATE_TURNING_OFF)) {
-                lastScanError = "Bluetooth đã bị tắt trong lúc quét"
+            if (wasManual) {
+                val seconds = scanStartedElapsedMs?.let { (elapsedMs() - it).coerceAtLeast(0) / 1000 } ?: 0
+                finishCapture("bluetooth_off")
+                appLog.writeProbe("tpms scan interrupted bluetooth=$stateName elapsedSec=$seconds generation=$scanGeneration")
+                lastScanError = "Quét bị ngắt (BT đã tắt sau $seconds giây)"
             }
-        } else {
-            syncDutyCycle()
         }
         refreshAvailability()
     }
@@ -1345,6 +1446,11 @@ internal class DefaultTpmsRepository internal constructor(
             lastScanCompletedEmpty = lastScanCompletedEmpty,
             wheels = store.wheelMap(),
             discovered = store.discoveredList(),
+            diagnosticsEnabled = diagnosticsEnabled,
+            diagnosticDevices = diff.devices(),
+            tireTestPhase = tireTestPhase,
+            capturePath = capturePath,
+            scanCompleted = scanCompleted,
         )
     }
 }
@@ -1488,11 +1594,11 @@ private class AndroidTpmsHardwareBridge(
 
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
-                result.toRawAdvertisement()?.let(listener::onAdvertisement)
+                result.toRawAdvertisement("single:$callbackType")?.let(listener::onAdvertisement)
             }
 
             override fun onBatchScanResults(results: MutableList<ScanResult>) {
-                results.forEach { it.toRawAdvertisement()?.let(listener::onAdvertisement) }
+                results.forEach { it.toRawAdvertisement("batch")?.let(listener::onAdvertisement) }
             }
 
             override fun onScanFailed(errorCode: Int) {
@@ -1508,7 +1614,9 @@ private class AndroidTpmsHardwareBridge(
             is TpmsFilterPlan.ServiceUuids -> filterPlan.uuids.map { uuid ->
                 ScanFilter.Builder().setServiceUuid(ParcelUuid(uuid)).build()
             }
+            is TpmsFilterPlan.VerifiedProtocols -> filterPlan.bindings.flatMap(::scanFiltersFor)
         }
+        if (filters != null && filters.isEmpty()) return TpmsScanStartResult.ScannerUnavailable
         val settings = ScanSettings.Builder()
             .setScanMode(scanMode)
             .build()
@@ -1520,6 +1628,38 @@ private class AndroidTpmsHardwareBridge(
             TpmsScanStartResult.Started
         } catch (t: Throwable) {
             TpmsScanStartResult.Exception(t.javaClass.simpleName, t.message)
+        }
+    }
+
+    private fun scanFiltersFor(binding: WheelReading): List<ScanFilter> {
+        fun manufacturer(id: Int, vararg prefix: Int): ScanFilter.Builder =
+            ScanFilter.Builder().setManufacturerData(id, prefix.map { it.toByte() }.toByteArray())
+        fun uuid(id: String) = ParcelUuid(UUID.fromString("0000$id-0000-1000-8000-00805F9B34FB"))
+        fun service(id: String) = ScanFilter.Builder().setServiceUuid(uuid(id)).build()
+        fun withMac(builder: ScanFilter.Builder): List<ScanFilter> {
+            val mac = binding.macAddress?.takeIf { it.isValidBleMac() } ?: return emptyList()
+            return listOf(builder.setDeviceAddress(mac).build())
+        }
+        return when (binding.protocol) {
+            TPMS_PROTO_TPMSII -> {
+                val id = binding.nativeFullId ?: return emptyList()
+                if (id.length != 12) return emptyList()
+                val prefix = id.chunked(2).map { it.toIntOrNull(16) ?: return emptyList() }.toIntArray()
+                listOf(manufacturer(0x0100, *prefix).build())
+            }
+            TPMS_PROTO_TMAS_AILINK -> listOf(service("FBB0"), service("FBC0"))
+            "WODHMIEY" -> listOf(service("FBB0"))
+            "BR", "KY" -> listOf(service("27A5"))
+            "Bekubee" -> listOf(service("A827"))
+            "DJTPMS" -> listOf(service("FFE0"))
+            "Michelin" -> withMac(manufacturer(0x0828, 1))
+            "Tesla/Autel" -> withMac(manufacturer(0x022B, 1))
+            "BTHome v2" -> withMac(ScanFilter.Builder().setServiceData(uuid("FCD2"),
+                byteArrayOf(0x40), byteArrayOf(0xFB.toByte())))
+            "FOBO" -> withMac(manufacturer(0x0127)) + listOf("012A", "0126").flatMap {
+                withMac(ScanFilter.Builder().setServiceData(uuid(it), byteArrayOf()))
+            }
+            else -> emptyList()
         }
     }
 
@@ -1556,7 +1696,7 @@ private class AndroidTpmsHardwareBridge(
     }
 
     @SuppressLint("MissingPermission")
-    private fun ScanResult.toRawAdvertisement(): RawBleAdvertisement? {
+    private fun ScanResult.toRawAdvertisement(source: String): RawBleAdvertisement? {
         val mac = device?.address ?: return null
         val record = scanRecord
         val uuids = record?.serviceUuids?.map { it.uuid }.orEmpty()
@@ -1574,15 +1714,24 @@ private class AndroidTpmsHardwareBridge(
             val payload = bytes ?: return@mapNotNull null
             uuid to payload
         }.orEmpty()
-        val name = record?.deviceName ?: runCatching { device?.name }.getOrNull()
         return RawBleAdvertisement(
             macAddress = mac,
             rssi = rssi,
-            deviceName = name,
+            deviceName = record?.deviceName,
             serviceUuids = uuids,
             manufacturerData = msdEntries,
             serviceData = sdEntries,
             rawBytes = record?.bytes,
+            cachedName = runCatching { device?.name }.getOrNull(),
+            timestampNanos = timestampNanos,
+            receivedAtMs = System.currentTimeMillis(),
+            callbackSource = source,
+            primaryPhy = primaryPhy.takeIf { it != 0 },
+            secondaryPhy = secondaryPhy.takeIf { it != 0 },
+            sid = advertisingSid.takeUnless { it == ScanResult.SID_NOT_PRESENT },
+            connectable = isConnectable,
+            dataStatus = dataStatus,
+            txPower = txPower.takeUnless { it == ScanResult.TX_POWER_NOT_PRESENT },
         )
     }
 }
@@ -1596,11 +1745,7 @@ private class DataStoreTpmsPersistence(
         val prefs = dataStore.data
             .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
             .first()
-        val savedUnit = if (prefs[KEY_UNIT] == TpmsPressureUnit.PSI.name) {
-            TpmsPressureUnit.PSI
-        } else {
-            TpmsPressureUnit.BAR
-        }
+        val savedUnit = TpmsPressureUnit.entries.firstOrNull { it.name == prefs[KEY_UNIT] } ?: TpmsPressureUnit.BAR
         val savedMonitoring = prefs[KEY_MONITORING_ENABLED] ?: false
         val bindings = mapOf(
             WheelPosition.FL to prefs[KEY_ID_FL],
@@ -1614,6 +1759,16 @@ private class DataStoreTpmsPersistence(
             monitoringEnabled = savedMonitoring,
             bindings = bindings,
             cachedReadings = cached,
+            bthomeProfiles = runCatching {
+                val profiles = JSONObject(prefs[KEY_BTHOME_PROFILES] ?: "{}")
+                profiles.keys().asSequence().mapNotNull { id ->
+                    PressureReference.entries.firstOrNull { it.name == profiles.optString(id) }?.let { id to it }
+                }.toMap()
+            }.getOrDefault(emptyMap()),
+            passiveProfiles = runCatching {
+                val profiles = JSONObject(prefs[KEY_PASSIVE_PROFILES] ?: "{}")
+                profiles.keys().asSequence().associateWith { profiles.getString(it) }
+            }.getOrDefault(emptyMap()),
         )
     }
 
@@ -1623,6 +1778,14 @@ private class DataStoreTpmsPersistence(
 
     override suspend fun saveUnit(unit: TpmsPressureUnit) {
         dataStore.edit { it[KEY_UNIT] = unit.name }
+    }
+
+    override suspend fun savePassiveProfiles(profiles: Map<String, String>) {
+        dataStore.edit { it[KEY_PASSIVE_PROFILES] = JSONObject(profiles).toString() }
+    }
+
+    override suspend fun saveBthomeProfiles(profiles: Map<String, PressureReference>) {
+        dataStore.edit { it[KEY_BTHOME_PROFILES] = JSONObject(profiles.mapValues { entry -> entry.value.name }).toString() }
     }
 
     override suspend fun saveCache(encodedJson: String) {
@@ -1655,5 +1818,7 @@ private class DataStoreTpmsPersistence(
         val KEY_ID_RL = stringPreferencesKey("tpms_id_rl")
         val KEY_ID_RR = stringPreferencesKey("tpms_id_rr")
         val KEY_CACHE_JSON = stringPreferencesKey("tpms_cache_json")
+        val KEY_BTHOME_PROFILES = stringPreferencesKey("tpms_bthome_profiles")
+        val KEY_PASSIVE_PROFILES = stringPreferencesKey("tpms_passive_profiles")
     }
 }
