@@ -506,7 +506,7 @@ internal class SideCamOverlayView(
                 // Draw live ADAS tracks for this side if present.
                 val det = latestDetect
                 val risk = activeRiskSummary()
-                if (det != null && risk != null && risk.topTracks.isNotEmpty() && det.frameWidth > 0 && det.frameHeight > 0) {
+                if (!signalMaskActive() && det != null && risk != null && risk.topTracks.isNotEmpty() && det.frameWidth > 0 && det.frameHeight > 0) {
                     val scaleX = (source.widthPx * tx.scale) / det.frameWidth.toFloat()
                     val scaleY = (source.heightPx * tx.scale) / det.frameHeight.toFloat()
                     strokePaint.strokeWidth = 2.5f * density
@@ -1335,6 +1335,7 @@ internal class FullScreen360OverlayView(
     }
 
     private fun commitWarp(angle: CameraViewAngle, warp: QuadTileCalibration) {
+        if (!editsAllowed) return
         if (warp == currentWarp(angle)) return
         pending[angle] = warp
         onCalibrateTile(angle, warp)
@@ -1366,6 +1367,7 @@ internal class FullScreen360OverlayView(
     }
 
     private fun commitRearTrim(trim: RearCameraTrim) {
+        if (!editsAllowed) return
         if (trim != (rearPending ?: rearTrim)) {
             rearPending = trim
             onRearTrim(trim)

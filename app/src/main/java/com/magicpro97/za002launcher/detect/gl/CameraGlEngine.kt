@@ -63,6 +63,8 @@ internal class CameraGlEngine {
         var spec: GlRenderSpec,
         var visible: Boolean,
         var passes: List<Pass>? = null,
+        var lastPresentedSource: Long = 0,
+        var presentedSequence: Long = 0,
     )
 
     private class Pass(
@@ -423,7 +425,7 @@ internal class CameraGlEngine {
             if (!hasOesFrame) invalidatePasses()
             hasOesFrame = true
             val now = android.os.SystemClock.elapsedRealtimeNanos()
-            if (texture.timestamp != lastSensorNs) {
+            if (texture.timestamp > lastSensorNs) {
                 lastSensorNs = texture.timestamp
                 oesSerial = ++frameSerial
                 latchedFrames++
@@ -479,8 +481,9 @@ internal class CameraGlEngine {
                 iterator.remove()
             } else if ((hasOesFrame && cameraStreaming) || hasFallbackFrame) {
                 val serial = if (hasOesFrame && cameraStreaming) oesSerial else fallbackSerial
-                if (serial > 0 && presentations[target.window]?.sequence != serial) {
-                    presentations[target.window] = CameraPresentation(previewEpoch, serial, SystemClock.elapsedRealtime())
+                if (serial > 0 && target.lastPresentedSource != serial) {
+                    target.lastPresentedSource = serial
+                    presentations[target.window] = CameraPresentation(previewEpoch, ++target.presentedSequence, SystemClock.elapsedRealtime())
                 }
                 presentedFrames++
                 targetPresents.incrementAndGet(id.ordinal)
@@ -620,6 +623,7 @@ internal class CameraGlEngine {
     private fun makeCurrent(surface: EGLSurface): Boolean = eglMakeCurrent(display, surface, surface, context)
 
     private fun destroyTarget(target: Target) {
+        presentations.remove(target.window)
         makeCurrent(pbuffer)
         eglDestroySurface(display, target.egl)
     }

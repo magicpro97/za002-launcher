@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher
 
-import android.util.AtomicFile
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import com.magicpro97.za002launcher.work.StorageQuota
@@ -213,14 +214,13 @@ internal class AddressCache(private val dir: File) {
                 if (!StorageQuota.ADDRESS.pruneFiles(dir, reserve = bytes.size.toLong(),
                         protected = file, maxEntries = ADDRESS_CACHE_MAX_FILES - 1).allowed
                 ) return
-                val atomic = AtomicFile(file)
-                val stream = atomic.startWrite()
+                val temp = File.createTempFile("address-", ".tmp", dir)
                 try {
-                    stream.write(bytes)
-                    atomic.finishWrite(stream)
-                } catch (error: Exception) {
-                    atomic.failWrite(stream)
-                    throw error
+                    temp.writeBytes(bytes)
+                    Files.move(temp.toPath(), file.toPath(),
+                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } finally {
+                    temp.delete()
                 }
             }
         }.onFailure { Log.w(ADDRESS_LOG, "cache write failed: ${it.javaClass.simpleName}") }

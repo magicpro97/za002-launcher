@@ -385,16 +385,14 @@ class ScreenToolsService : Service() {
         activeRecording = false
         workerHandler.removeCallbacks(recordTickRunnable)
         screenToolsRepo.markSaving()
-        var stopOk = false
-        try {
+        val stopOk = try {
             mediaRecorder?.stop()
-            stopOk = true
-        } catch (err: Throwable) {
-            appLog.writeProbe("tools record stop-err=${err.javaClass.simpleName}: ${err.message}")
-        } finally {
-            releaseRecorderAndProjection(finalizePending = stopOk)
+            true
+        } catch (err: Exception) {
+            appLog.writeProbe("tools record stop-err=${err.javaClass.simpleName}")
+            false
         }
-        if (stopOk) {
+        if (releaseRecorderAndProjection(finalizePending = stopOk)) {
             appLog.writeProbe("tools record saved ok")
             screenToolsRepo.markCompleted(toastMessage)
         } else {
@@ -435,7 +433,7 @@ class ScreenToolsService : Service() {
         return mp
     }
 
-    private fun releaseRecorderAndProjection(finalizePending: Boolean) {
+    private fun releaseRecorderAndProjection(finalizePending: Boolean): Boolean {
         val recorder = mediaRecorder
         val pfd = outputPfd
         val uri = recordingUri
@@ -445,18 +443,19 @@ class ScreenToolsService : Service() {
         try { recorder?.reset() } catch (_: Throwable) {}
         try { recorder?.release() } catch (_: Throwable) {}
         try { pfd?.close() } catch (_: Throwable) {}
+        var published = false
         if (uri != null) {
             val fitsReservation = runCatching {
                 contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }?.let { it in 1..MAX_RECORD_BYTES }
             }.getOrNull() == true
             if (finalizePending && fitsReservation) {
                 val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
-                try { contentResolver.update(uri, done, null, null) } catch (_: Throwable) {}
-            } else {
-                try { contentResolver.delete(uri, null, null) } catch (_: Throwable) {}
+                published = runCatching { contentResolver.update(uri, done, null, null) == 1 }.getOrDefault(false)
             }
+            if (!published) runCatching { contentResolver.delete(uri, null, null) }
         }
         releaseProjectionResources()
+        return published
     }
 
     private fun releaseProjectionResources() {

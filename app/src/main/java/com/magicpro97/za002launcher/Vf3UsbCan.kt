@@ -743,6 +743,7 @@ class Vf3UsbCan(
                     backoffMs = RETRY_MIN_MS
                     assembler.reset()
                     plausibility.reset()
+                    lastRawGear = null
                     reportStatus {
                         it.copy(
                             detectedDevices = summary,
@@ -803,6 +804,7 @@ class Vf3UsbCan(
                 if (LiveCanBus.driving.value != null && isUsbCanFrameStale(lastFrameAtMs, now)) {
                     probe("usb can stale timeout ageMs=${now - lastFrameAtMs} frames=$totalFramesReceived")
                     plausibility.reset()
+                    lastRawGear = null
                     clearLiveTelemetry()
                 }
                 if (now - lastHeartbeatAtMs >= HEARTBEAT_LOG_MS) {
@@ -823,6 +825,7 @@ class Vf3UsbCan(
     private val reverseCanLogBudget = ReverseCanLogBudget()
 
     private val plausibility = Vf3Plausibility()
+    private var lastRawGear: String? = null
 
     private fun emitDecoded(buf: ByteArray, len: Int) {
         val raw = parseVf3CanFrame(buf, len) ?: return
@@ -831,12 +834,16 @@ class Vf3UsbCan(
         lastFrameAtMs = now
         val filtered = plausibility.accept(raw, now)
         LiveCanBus.updateDriving(raw, filtered, now)
+        val previousRawGear = lastRawGear
+        lastRawGear = raw.gear
         if (raw.gear == "R") LiveCanBus.gear = "R"
         val parsed = filtered ?: return
         LiveCanBus.updateParkedFrame(parsed.gear, parsed.speedKmh, now)
         LiveCanBus.updateLaneDriving(parsed, now)
         LiveCanBus.speedKmh = parsed.speedKmh
-        if (raw.gear != "R") LiveCanBus.gear = parsed.gear
+        if (raw.gear != "R" && (LiveCanBus.gear != "R" || previousRawGear == raw.gear)) {
+            LiveCanBus.gear = parsed.gear
+        }
         reverseCanLogBudget.transition(if (LiveCanBus.reversing) "R" else parsed.gear, buf, len)?.let(probe)
         LiveCanBus.leftSignal = parsed.turnLeft && !parsed.hazard
         LiveCanBus.rightSignal = parsed.turnRight && !parsed.hazard

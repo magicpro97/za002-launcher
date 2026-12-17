@@ -28,12 +28,10 @@ import com.magicpro97.za002launcher.logChunkName
 import com.magicpro97.za002launcher.netInfo
 import com.magicpro97.za002launcher.wantedNetwork
 import com.magicpro97.za002launcher.weatherError
-import com.magicpro97.za002launcher.weatherFailLine
 import com.magicpro97.za002launcher.weatherOfflineLine
 import com.magicpro97.za002launcher.weatherOkLine
 import com.magicpro97.za002launcher.weatherPermLine
 import com.magicpro97.za002launcher.weatherTransports
-import com.magicpro97.za002launcher.weatherViaFailLine
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch

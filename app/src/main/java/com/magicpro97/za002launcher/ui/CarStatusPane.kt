@@ -2726,7 +2726,7 @@ internal fun vf3ClimateTempLabel(level: Int?): String = when (level) {
 }
 
 @Composable
-private fun ThermalStatusPill(
+internal fun ThermalStatusPill(
     tier: com.magicpro97.za002launcher.thermal.ThermalTier,
     modifier: Modifier,
 ) {

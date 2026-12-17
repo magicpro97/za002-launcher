@@ -346,6 +346,7 @@ class HomeViewModel @Inject constructor(
             hasFineLocation = loc.hasFineLocation,
         )
     }.combine(com.magicpro97.za002launcher.LiveCanBus.driving) { state, _ -> state }
+        .combine(carSignals.canSpeed) { state, _ -> state }
         .combine(com.magicpro97.za002launcher.LiveCanBus.reverseChanges) { state, _ ->
             state.copy(drivingState = drivingStateNow())
         }.combine(com.magicpro97.za002launcher.detect.DetectGate.thermalTier) { state, tier ->
@@ -814,6 +815,7 @@ class HomeViewModel @Inject constructor(
     }
 
     internal fun confirmTurnCameraLayout(trial: TurnCameraTrial) {
+        if (drivingStateNow() != DrivingState.PARKED) return
         if (!isParkedForTurnCamera()) return
         viewModelScope.launch {
             carPrefs.confirmTurnCameraLayout(trial.dvrLayout) {

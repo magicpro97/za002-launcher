@@ -226,7 +226,16 @@ class MemoryLeakInstrumentationTest {
         val parkedHandler = Handler(Looper.getMainLooper())
         val parked = object : Runnable {
             override fun run() {
-                LiveCanBus.updateParkedFrame("P", 0, SystemClock.elapsedRealtime())
+                val now = SystemClock.elapsedRealtime()
+                val bytes = ByteArray(20).apply {
+                    this[0] = 0x2e
+                    this[1] = 0x03
+                    this[2] = 0x10
+                    this[19] = 0xec.toByte()
+                }
+                val frame = checkNotNull(com.magicpro97.za002launcher.parseVf3CanFrame(bytes))
+                LiveCanBus.updateDriving(frame, frame, now)
+                LiveCanBus.updateParkedFrame("P", 0, now)
                 parkedHandler.postDelayed(this, 150)
             }
         }
