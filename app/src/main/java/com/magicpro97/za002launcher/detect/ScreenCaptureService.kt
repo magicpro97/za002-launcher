@@ -159,6 +159,21 @@ data class Frame(
 object DetectionBus {
     private val _frames = MutableStateFlow<Frame?>(null)
     val frames: StateFlow<Frame?> = _frames.asStateFlow()
+    private var generation = 0L
+
+    @Synchronized
+    internal fun beginSession(): Long {
+        _frames.value = null
+        return ++generation
+    }
+
+    @Synchronized
+    internal fun publish(session: Long, frame: Frame?) {
+        if (session == generation) _frames.value = frame
+    }
+
+    @Synchronized
+    internal fun ownsSession(session: Long): Boolean = session == generation
 
     var latest: Frame?
         get() = _frames.value
@@ -222,10 +237,12 @@ class ScreenCaptureService : Service() {
 
     private var projection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
+    private var projectionRequested = false
+    @Volatile private var sourceGeneration = 0L
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private val glEngine by lazy { CameraGlEngine.shared }
-    private var cameraMode = false
+    @Volatile private var cameraMode = false
     @Volatile private var previewOnlyMode = false
     @Volatile private var cameraOpening = false
     // @Volatile so the main-thread reverse fast-path can read and close them without data races.
@@ -234,7 +251,8 @@ class ScreenCaptureService : Service() {
     @Volatile private var cameraSession: CameraCaptureSession? = null
     private var sessionGen: Long = 0L
     private var cameraRetryMs = CAMERA_RETRY_MIN_MS
-    private var cameraDestroying = false
+    @Volatile private var cameraDestroying = false
+    private var detectionGeneration = 0L
     private var camBitmaps: Array<Bitmap>? = null
     private var camBitmapToggle = 0
     private var camArgb = IntArray(0)
@@ -307,7 +325,7 @@ class ScreenCaptureService : Service() {
                             log("cam yield reason=screen-off")
                             closeCameraPipeline()
                             DetectGate.source = AdasSource.CAMERA_YIELDED
-                            DetectionBus.latest = null
+                            DetectionBus.publish(detectionGeneration, null)
                         }
                     }
                 }
@@ -381,6 +399,7 @@ class ScreenCaptureService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        detectionGeneration = DetectionBus.beginSession()
         thread = HandlerThread("detect").also { it.start() }
         handler = Handler(thread!!.looper)
         val filter = IntentFilter().apply {
@@ -513,7 +532,7 @@ class ScreenCaptureService : Service() {
         val code = intent.getIntExtra(EXTRA_CODE, Activity.RESULT_CANCELED)
         log("cap action=${intent.action ?: "none"} trigger=$trigger data=${data != null} code=$code")
         if (data == null || !start(code, data, trigger)) {
-            if (virtualDisplay == null && projection == null) {
+            if (!projectionRequested) {
                 DetectGate.live = false
                 stopSelf()
             }
@@ -569,8 +588,9 @@ class ScreenCaptureService : Service() {
 
     /** HandlerThread cleanup after [yieldCamera2Impl]: nulls refs, resets surround, marks CAMERA_YIELDED. */
     private fun completeCameraYield() {
+        if (cameraDestroying || !cameraMode) return
         handler.removeCallbacks(cameraRetryRunnable)
-        DetectionBus.latest = null
+        DetectionBus.publish(detectionGeneration, null)
         if (cameraDevice != null || cameraOpening) closeCameraPipeline()
         DetectGate.source = AdasSource.CAMERA_YIELDED
     }
@@ -603,12 +623,12 @@ class ScreenCaptureService : Service() {
             DetectGate.reportCameraError("no-permission")
             return false
         }
-        // Tear down any lingering MediaProjection / overlay window before entering direct Camera2 mode.
-        stopProjectionPipeline()
+        val generation = ++sourceGeneration
+        projectionRequested = false
+        removeProjectionOverlay("switch-camera")
         val alreadyLive = cameraMode && cameraDevice != null && DetectGate.source == AdasSource.CAMERA && !forceRetry
         cameraMode = true
         previewOnlyMode = previewOnly
-        cameraDestroying = false
         cameraRetryMs = CAMERA_RETRY_MIN_MS
         if (!previewOnly) {
             DetectGate.live = true
@@ -618,7 +638,8 @@ class ScreenCaptureService : Service() {
         }
         serviceScope.launch(Dispatchers.IO) { loadIviCameraMapOnce(appLog) }
         handler.post {
-            if (cameraDestroying) return@post
+            if (cameraDestroying || generation != sourceGeneration) return@post
+            stopProjectionPipeline()
             if (!forceRetry && (cameraDevice != null || cameraOpening)) return@post
             if (forceRetry) {
                 closeCameraPipeline()
@@ -637,22 +658,29 @@ class ScreenCaptureService : Service() {
     }
 
     private fun stopProjectionPipeline() {
+        if (projection == null && virtualDisplay == null) return
         val vd = virtualDisplay
         val proj = projection
         val projCb = projectionCallback
-        val ovl = overlay
         virtualDisplay = null
         projection = null
         projectionCallback = null
-        overlay = null
+        val reader = imageReader
+        imageReader = null
+        runCatching { reader?.setOnImageAvailableListener(null, null) }
+        runCatching { reader?.close() }
         try { vd?.release() } catch (_: Throwable) {}
         if (proj != null && projCb != null) {
             try { proj.unregisterCallback(projCb) } catch (_: Throwable) {}
         }
         try { proj?.stop() } catch (_: Throwable) {}
-        if (ovl != null) {
-            try { OverlayWindow.remove(applicationContext, ovl, ::log, "switch-camera") } catch (_: Throwable) {}
-        }
+        DetectionBus.publish(detectionGeneration, null)
+    }
+
+    private fun removeProjectionOverlay(reason: String) {
+        val view = overlay ?: return
+        overlay = null
+        OverlayWindow.remove(applicationContext, view, ::log, reason)
     }
 
     @SuppressLint("MissingPermission")
@@ -923,16 +951,19 @@ class ScreenCaptureService : Service() {
     private fun closeCameraPipeline() {
         cameraOpenGeneration++
         cameraOpening = false
-        DetectGate.launcherHoldingCamera0 = false
+        val ownsPreview = DetectionBus.ownsSession(detectionGeneration)
+        if (ownsPreview) DetectGate.launcherHoldingCamera0 = false
         val sess = cameraSession
         val dev = cameraDevice
         val reader = imageReader
         cameraSession = null
         cameraDevice = null
         imageReader = null
-        DetectGate.previewActive = false
-        glEngine.setCameraStreaming(false)
-        reader?.setOnImageAvailableListener(null, null)
+        if (ownsPreview) {
+            DetectGate.previewActive = false
+            glEngine.setCameraStreaming(false)
+        }
+        runCatching { reader?.setOnImageAvailableListener(null, null) }
         try { sess?.abortCaptures() } catch (_: Throwable) {}
         try { sess?.close() } catch (_: Throwable) {}
         try { dev?.close() } catch (_: Throwable) {}
@@ -1288,7 +1319,7 @@ class ScreenCaptureService : Service() {
             rightSignalActive = rightSig,
         )
 
-        DetectionBus.latest = Frame(
+        publishFrame(Frame(
             bitmap = null,
             tracks = lastFrontScene.tracks,
             ghosts = lastFrontScene.ghosts,
@@ -1301,72 +1332,69 @@ class ScreenCaptureService : Service() {
             frameHeight = bitmap.height,
             arTracks = frontSummary.topTracks,
             surround = surroundSnapshot,
-        )
+        ))
         frames++
         lastObjs = lastFrontScene.tracks.size + lastLeftTracks.size + lastRightTracks.size + lastRearTracks.size
         laneShown = lastFrontLane != null
     }
 
+    private fun publishFrame(frame: Frame) {
+        if (!cameraDestroying) DetectionBus.publish(detectionGeneration, frame)
+    }
+
     private fun start(resultCode: Int, data: Intent, trigger: String): Boolean {
-        if (projection != null || virtualDisplay != null) {
+        if (projectionRequested) {
             log("cap start ignored trigger=$trigger already live")
             return true
         }
-        if (cameraMode) {
-            cameraMode = false
-            handler.removeCallbacks(cameraRetryRunnable)
-            closeCameraPipeline()
-        }
         val manager = getSystemService(MediaProjectionManager::class.java) ?: return false
-        val mediaProjection = runCatching { manager.getMediaProjection(resultCode, data) }
-            .onFailure { log("cap projection err=${it.javaClass.name}: ${it.message}") }
-            .getOrNull() ?: return false
-        projection = mediaProjection
-        val cb = object : MediaProjection.Callback() {
-            override fun onStop() = stopSelf()
-        }
-        projectionCallback = cb
-        mediaProjection.registerCallback(cb, handler)
-
-        val reader = ImageReader.newInstance(CAPTURE_W, CAPTURE_H, PixelFormat.RGBA_8888, 3)
-        imageReader = reader
-        // CRITICAL: register the listener BEFORE createVirtualDisplay() and build FrameDetector
-        // off the main thread before attaching the surface. Creating VirtualDisplay while the main
-        // thread blocks ~180 ms loading TFLite fills ImageReader's buffer queue before any listener
-        // is attached, permanently deadlocking onImageAvailable (frames=0 skipped=0 forever).
-        reader.setOnImageAvailableListener({ r -> onFrame(r) }, handler)
-        val densityDpi = resources.displayMetrics.densityDpi
-        val widthPx = resources.displayMetrics.widthPixels
-        val heightPx = resources.displayMetrics.heightPixels
+        val generation = ++sourceGeneration
+        projectionRequested = true
+        cameraMode = false
         DetectGate.live = true
         DetectGate.source = AdasSource.SCREEN
         overlay = OverlayWindow.add(this, ::log, trigger = trigger)
+        val metrics = resources.displayMetrics
+        val densityDpi = metrics.densityDpi
+        val widthPx = metrics.widthPixels
+        val heightPx = metrics.heightPixels
         handler.post {
-            if (projection !== mediaProjection) return@post
-            detector = FrameDetector(applicationContext)
-            val vd = runCatching {
-                mediaProjection.createVirtualDisplay(
-                    "za002-detect",
-                    CAPTURE_W,
-                    CAPTURE_H,
-                    densityDpi,
-                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                    reader.surface,
-                    null,
-                    handler,
+            if (cameraDestroying || generation != sourceGeneration) return@post
+            handler.removeCallbacks(cameraRetryRunnable)
+            handler.removeCallbacks(heartbeat)
+            closeCameraPipeline()
+            try {
+                val capture = checkNotNull(manager.getMediaProjection(resultCode, data))
+                projection = capture
+                val cb = object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        if (generation == sourceGeneration && projection === capture) stopSelf()
+                    }
+                }
+                projectionCallback = cb
+                capture.registerCallback(cb, handler)
+                val reader = ImageReader.newInstance(CAPTURE_W, CAPTURE_H, PixelFormat.RGBA_8888, 3)
+                imageReader = reader
+                reader.setOnImageAvailableListener({ onFrame(it) }, handler)
+                if (detector == null) detector = FrameDetector(applicationContext)
+                if (cameraDestroying || generation != sourceGeneration) {
+                    stopProjectionPipeline()
+                    return@post
+                }
+                virtualDisplay = checkNotNull(
+                    capture.createVirtualDisplay(
+                        "za002-detect", CAPTURE_W, CAPTURE_H, densityDpi,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, handler,
+                    ),
                 )
-            }.onFailure {
-                log("cap virtualDisplay err=${it.javaClass.name}: ${it.message}")
-            }.getOrNull()
-            if (vd == null) {
-                stopSelf()
-                return@post
+                log("cap started display=${widthPx}x${heightPx} detect max=50m model=ssd300 trigger=$trigger")
+                handler.postDelayed({ onFrame(reader) }, 120L)
+                handler.postDelayed(heartbeat, DETECT_HEARTBEAT_MS)
+            } catch (failure: RuntimeException) {
+                log("cap projection err=${failure.javaClass.name}: ${failure.message}")
+                stopProjectionPipeline()
+                if (!cameraDestroying && generation == sourceGeneration) stopSelf()
             }
-            virtualDisplay = vd
-            log("cap started display=${widthPx}x${heightPx} detect max=50m model=ssd300 trigger=$trigger")
-            // Drain any frame queued immediately on surface attach.
-            handler.postDelayed({ imageReader?.let(::onFrame) }, 120L)
-            handler.postDelayed(heartbeat, DETECT_HEARTBEAT_MS)
         }
         return true
     }
@@ -1402,6 +1430,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun onFrame(reader: ImageReader) {
+        if (cameraDestroying || cameraMode || reader !== imageReader) return
         val image = reader.acquireLatestImage() ?: return
         try {
             if (LiveCanBus.reversing) return  // skip ADAS inference; image closed in finally below
@@ -1419,7 +1448,7 @@ class ScreenCaptureService : Service() {
                 // Let recent detections expire naturally instead of flash-wiping on launcher focus.
                 val prev = DetectionBus.latest
                 if (prev != null && prev.capturedAtMs > 0L && now - prev.capturedAtMs > STALE_HOLD_MS) {
-                    DetectionBus.latest = null
+                    DetectionBus.publish(detectionGeneration, null)
                     overlay?.post { overlay?.invalidate() }
                 }
                 return
@@ -1500,7 +1529,7 @@ class ScreenCaptureService : Service() {
             publishedBitmapOverride ?: bitmap
         }
         val frontSummary = evaluateSideRisk(SurroundSide.FRONT, scene.tracks, now)
-        DetectionBus.latest = Frame(
+        publishFrame(Frame(
             bitmap = publishedBitmap,
             tracks = scene.tracks,
             ghosts = scene.ghosts,
@@ -1522,7 +1551,7 @@ class ScreenCaptureService : Service() {
                 right = SideRiskSummary(SurroundSide.RIGHT),
                 rear = SideRiskSummary(SurroundSide.REAR),
             ),
-        )
+        ))
         logWarnings(scene, lane)
         frames++
         lastObjs = scene.tracks.size
@@ -1655,65 +1684,42 @@ class ScreenCaptureService : Service() {
 
     override fun onDestroy() {
         cameraDestroying = true
+        ++sourceGeneration
         cameraMode = false
         serviceScope.cancel()
         CameraPreviewBridge.yieldCamera2 = null
-        // Clear detections before releasing the camera pipeline.
-        DetectionBus.latest = null
         if (screenReceiverRegistered) {
-            try { unregisterReceiver(screenReceiver) } catch (_: Throwable) {}
+            runCatching { unregisterReceiver(screenReceiver) }
             screenReceiverRegistered = false
         }
         handler.removeCallbacks(heartbeat)
         handler.removeCallbacks(cameraRetryRunnable)
-        overlay?.let { view ->
-            OverlayWindow.remove(applicationContext, view, ::log, "stop")
-            overlay = null
-        }
-        // A session the system ended (consent revoked, projection stopped) still gets its line.
+        removeProjectionOverlay("stop")
         if (!stopLogged) log("cap stopped why=projection ended")
         stopLogged = true
         DetectGate.live = false
-        val reader = imageReader
-        val vd = virtualDisplay
-        val proj = projection
-        val projCb = projectionCallback
-        val det = detector
-        val bitmaps = camBitmaps
-        val mosaic = fallbackMosaicBitmap
-        val farBmp = farTileBitmap
         val detectThread = thread
-        imageReader = null
-        virtualDisplay = null
-        projection = null
-        projectionCallback = null
-        detector = null
-        camBitmaps = null
-        fallbackMosaicBitmap = null
-        farTileBitmap = null
         thread = null
-        reader?.setOnImageAvailableListener(null, null)
-        // Release camera/reader/virtualDisplay/TFLite asynchronously on the detect HandlerThread
-        // (never block Main Thread with CountDownLatch.await — eliminates lifecycle ANR risk).
-        val cleanup = Runnable {
-            warned.clear()
-            closeCameraPipeline()
-            try { reader?.close() } catch (_: Throwable) {}
-            try { vd?.release() } catch (_: Throwable) {}
-            if (proj != null && projCb != null) {
-                try { proj.unregisterCallback(projCb) } catch (_: Throwable) {}
+        handler.post {
+            try {
+                warned.clear()
+                stopProjectionPipeline()
+                closeCameraPipeline()
+                runCatching { detector?.close() }
+                detector = null
+                camBitmaps?.forEach { it.recycle() }
+                camBitmaps = null
+                fallbackMosaicBitmap?.recycle()
+                fallbackMosaicBitmap = null
+                farTileBitmap?.recycle()
+                farTileBitmap = null
+                if (DetectionBus.ownsSession(detectionGeneration)) {
+                    CameraPreviewBridge.notifyCameraReleasedForStock360()
+                }
+            } finally {
+                DetectionBus.publish(detectionGeneration, null)
+                detectThread?.quitSafely()
             }
-            try { proj?.stop() } catch (_: Throwable) {}
-            try { det?.close() } catch (_: Throwable) {}
-            bitmaps?.forEach { try { it.recycle() } catch (_: Throwable) {} }
-            mosaic?.recycle()
-            try { farBmp?.recycle() } catch (_: Throwable) {}
-            CameraPreviewBridge.notifyCameraReleasedForStock360()
-            detectThread?.quitSafely()
-        }
-        val posted = handler.post(cleanup)
-        if (!posted) {
-            cleanup.run()
         }
         super.onDestroy()
     }

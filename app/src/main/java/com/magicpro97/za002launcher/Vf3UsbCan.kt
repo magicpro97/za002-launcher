@@ -25,7 +25,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Decoded frame from the VinFast VF3 internal USB-Serial CAN adapter (19200 8N1) used by the
@@ -295,6 +294,30 @@ internal fun selectVf3UsbDevice(devices: Collection<UsbDevice>): UsbDevice? =
         ?: devices.firstOrNull { it.vendorId == VID_PROLIFIC }
         ?: devices.firstOrNull { it.vendorId == CUSTOM_FTDI_VID && it.productId == CUSTOM_FTDI_PID }
 
+
+/** CommonUsbSerialPort owns its connection from open(), including failed open and close. */
+internal inline fun <Port> useVf3UsbPort(
+    acquirePort: () -> Port,
+    openPort: (Port) -> Unit,
+    closePort: (Port) -> Unit,
+    closeConnection: () -> Unit,
+    usePort: (Port) -> Unit,
+) {
+    val port = try {
+        acquirePort()
+    } catch (failure: Throwable) {
+        runCatching(closeConnection).exceptionOrNull()?.let(failure::addSuppressed)
+        throw failure
+    }
+    try {
+        openPort(port)
+        usePort(port)
+    } finally {
+        runCatching { closePort(port) }.onFailure { runCatching(closeConnection) }
+    }
+}
+
+
 /**
  * Lifecycle-managed USB-Serial CAN reader for the ZA002 head unit (8–10h/day continuous operation).
  *
@@ -308,7 +331,8 @@ class Vf3UsbCan(
     private val probe: (String) -> Unit = {},
 ) {
     private val appContext = context.applicationContext
-    private val running = AtomicBoolean(false)
+    @Volatile private var running = false
+    @Volatile private var generation = 0L
 
     private val _frame = MutableStateFlow<Vf3CanFrame?>(null)
     val frame: StateFlow<Vf3CanFrame?> = _frame.asStateFlow()
@@ -317,8 +341,7 @@ class Vf3UsbCan(
     val status: StateFlow<UsbCanStatus> = _status.asStateFlow()
 
     @Volatile private var worker: Thread? = null
-    @Volatile private var activePort: UsbSerialPort? = null
-    @Volatile private var activeConn: UsbDeviceConnection? = null
+    private var portActive = false
     @Volatile private var permissionRequestedFor: Int? = null
     @Volatile private var lastPermPromptAtMs = 0L
     @Volatile private var firstFrameLogged = false
@@ -337,7 +360,8 @@ class Vf3UsbCan(
     }
 
     private val usbReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
+        override fun onReceive(context: Context?, intent: Intent?) = synchronized(this@Vf3UsbCan) {
+            if (!running) return@synchronized
             when (intent?.action) {
                 ACTION_USB_PERMISSION -> {
                     val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
@@ -361,20 +385,46 @@ class Vf3UsbCan(
                     lastPermPromptAtMs = 0L
                     probe("usb can device detached")
                     clearLiveTelemetry()
-                    closeQuietly()
+                    ++generation
+                    portActive = false
                     updateStatus { it.copy(connected = false, lastError = "Đã ngắt USB CAN") }
                     wakeWorker()
                 }
             }
+            Unit
         }
     }
 
+    @Synchronized
     fun start() {
-        if (!running.compareAndSet(false, true)) return
+        if (running) return
+        running = true
+        ++generation
         registerUsbReceiver()
-        val t = Thread(::ioLoop, "vf3-usb-can").apply { isDaemon = true }
-        worker = t
-        t.start()
+        if (worker == null) {
+            worker = Thread(::runWorker, "vf3-usb-can").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        wakeWorker()
+    }
+
+    private fun runWorker() {
+        while (true) {
+            val session = synchronized(this) { generation }
+            try {
+                if (running) ioLoop(session)
+            } catch (failure: Exception) {
+                Log.w(CAR_LOG, "VF3 USB CAN worker failed", failure)
+            }
+            synchronized(this) {
+                if (!running || generation == session) {
+                    worker = null
+                    return
+                }
+            }
+        }
     }
 
     /**
@@ -382,8 +432,9 @@ class Vf3UsbCan(
      * When [forcePermissionPrompt] is true (owner tapped the 1-tap button in Settings), clears
      * the permission guard so `UsbManager.requestPermission` fires immediately.
      */
+    @Synchronized
     fun requestReconnect(forcePermissionPrompt: Boolean = false) {
-        if (!running.get()) {
+        if (!running) {
             start()
             return
         }
@@ -392,13 +443,16 @@ class Vf3UsbCan(
             permissionRequestedFor = null
             lastPermPromptAtMs = 0L
             probe("usb can manual reconnect requested")
-            closeQuietly()
+            ++generation
+            portActive = false
+            clearLiveTelemetry()
+            updateStatus { it.copy(connected = false) }
             wakeWorker()
             return
         }
         // On ON_RESUME: if not currently connected, wake worker (and allow a fresh permission
         // prompt if a previous cold-start prompt was missed/shadowed by location dialogs).
-        if (activePort == null) {
+        if (!portActive) {
             if (now - lastPermPromptAtMs >= AUTO_PERM_RETRY_COOLDOWN_MS) {
                 permissionRequestedFor = null
             }
@@ -406,15 +460,25 @@ class Vf3UsbCan(
         }
     }
 
+    @Synchronized
     fun stop() {
-        if (!running.compareAndSet(true, false)) return
+        if (!running) return
+        running = false
+        ++generation
         unregisterUsbReceiver()
         clearLiveTelemetry()
-        closeQuietly()
+        portActive = false
         updateStatus { it.copy(connected = false) }
         wakeWorker()
         worker?.interrupt()
-        worker = null
+    }
+
+    private fun isCurrent(session: Long): Boolean = running && generation == session
+
+    private inline fun withCurrentSession(session: Long, action: () -> Unit) {
+        synchronized(this) {
+            if (isCurrent(session)) action()
+        }
     }
 
     private inline fun updateStatus(transform: (UsbCanStatus) -> UsbCanStatus) {
@@ -460,9 +524,9 @@ class Vf3UsbCan(
         }
     }
 
-    private fun sleepBackoff(ms: Long) {
+    private fun sleepBackoff(session: Long, ms: Long) {
         synchronized(wakeLockMonitor) {
-            if (!running.get()) return
+            if (!isCurrent(session)) return
             try {
                 @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
                 (wakeLockMonitor as java.lang.Object).wait(ms)
@@ -471,17 +535,20 @@ class Vf3UsbCan(
         }
     }
 
-    private fun ioLoop() {
+    private fun ioLoop(session: Long) {
+        fun reportStatus(transform: (UsbCanStatus) -> UsbCanStatus) =
+            withCurrentSession(session) { updateStatus(transform) }
+
         var backoffMs = RETRY_MIN_MS
         var lastScanSummary: String? = null
         val readBuf = ByteArray(128)
         val assembler = Vf3FrameAssembler(capacity = 128)
 
-        while (running.get()) {
+        while (isCurrent(session)) {
             val usbManager = appContext.getSystemService(UsbManager::class.java)
             if (usbManager == null) {
                 probe("usb can no UsbManager")
-                updateStatus { it.copy(connected = false, lastError = "Không có UsbManager") }
+                reportStatus { it.copy(connected = false, lastError = "Không có UsbManager") }
                 return
             }
             val devices = runCatching { usbManager.deviceList.values }.getOrDefault(emptyList())
@@ -493,8 +560,8 @@ class Vf3UsbCan(
 
             val target = selectVf3UsbDevice(devices)
             if (target == null) {
-                clearLiveTelemetry()
-                updateStatus {
+                withCurrentSession(session) { clearLiveTelemetry() }
+                reportStatus {
                     it.copy(
                         detectedDevices = summary,
                         targetVidPid = null,
@@ -503,7 +570,7 @@ class Vf3UsbCan(
                         lastError = if (summary == "none") "Chưa thấy USB CAN" else "Không khớp VID FTDI/Prolific",
                     )
                 }
-                sleepBackoff(backoffMs)
+                sleepBackoff(session, backoffMs)
                 backoffMs = (backoffMs * 2).coerceAtMost(RETRY_MAX_MS)
                 continue
             }
@@ -511,8 +578,8 @@ class Vf3UsbCan(
             val vidPid = "${target.vendorId}:${target.productId}"
             val hasPerm = runCatching { usbManager.hasPermission(target) }.getOrDefault(false)
             if (!hasPerm) {
-                clearLiveTelemetry()
-                updateStatus {
+                withCurrentSession(session) { clearLiveTelemetry() }
+                reportStatus {
                     it.copy(
                         detectedDevices = summary,
                         targetVidPid = vidPid,
@@ -521,20 +588,22 @@ class Vf3UsbCan(
                         lastError = "Chưa có quyền USB ($vidPid)",
                     )
                 }
-                if (permissionRequestedFor != target.deviceId) {
-                    permissionRequestedFor = target.deviceId
-                    lastPermPromptAtMs = SystemClock.elapsedRealtime()
-                    requestPermission(usbManager, target)
+                withCurrentSession(session) {
+                    if (permissionRequestedFor != target.deviceId) {
+                        permissionRequestedFor = target.deviceId
+                        lastPermPromptAtMs = SystemClock.elapsedRealtime()
+                        requestPermission(usbManager, target)
+                    }
                 }
-                sleepBackoff(backoffMs)
+                sleepBackoff(session, backoffMs)
                 backoffMs = (backoffMs * 2).coerceAtMost(RETRY_MAX_MS)
                 continue
             }
 
             val driver = probeDriver(target)
-            if (driver == null || driver.ports.isEmpty()) {
+            if (driver == null) {
                 probe("usb can no driver vid=${target.vendorId} pid=${target.productId}")
-                updateStatus {
+                reportStatus {
                     it.copy(
                         detectedDevices = summary,
                         targetVidPid = vidPid,
@@ -543,14 +612,14 @@ class Vf3UsbCan(
                         lastError = "Không tìm thấy driver ($vidPid)",
                     )
                 }
-                sleepBackoff(RETRY_MAX_MS)
+                sleepBackoff(session, RETRY_MAX_MS)
                 continue
             }
 
             val conn = runCatching { usbManager.openDevice(target) }.getOrNull()
             if (conn == null) {
                 probe("usb can openDevice null vid=${target.vendorId} pid=${target.productId}")
-                updateStatus {
+                reportStatus {
                     it.copy(
                         detectedDevices = summary,
                         targetVidPid = vidPid,
@@ -559,94 +628,109 @@ class Vf3UsbCan(
                         lastError = "openDevice trả về null ($vidPid)",
                     )
                 }
-                sleepBackoff(backoffMs)
+                sleepBackoff(session, backoffMs)
                 backoffMs = (backoffMs * 2).coerceAtMost(RETRY_MAX_MS)
                 continue
             }
 
-            val port = driver.ports[0]
             try {
-                port.open(conn)
-                port.setParameters(
-                    VF3_USB_BAUD,
-                    UsbSerialPort.DATABITS_8,
-                    UsbSerialPort.STOPBITS_1,
-                    UsbSerialPort.PARITY_NONE,
-                )
-                try {
-                    port.dtr = true
-                    port.rts = true
-                } catch (_: UnsupportedOperationException) {
-                }
-                activeConn = conn
-                activePort = port
-                backoffMs = RETRY_MIN_MS
-                assembler.reset()
-                updateStatus {
-                    it.copy(
-                        detectedDevices = summary,
-                        targetVidPid = vidPid,
-                        hasPermission = true,
-                        connected = true,
-                        lastError = null,
+                useVf3UsbPort(
+                    acquirePort = { driver.ports.first() },
+                    openPort = { it.open(conn) },
+                    closePort = { port ->
+                        if (port.isOpen) {
+                            runCatching { port.dtr = false; port.rts = false }
+                            port.close()
+                        }
+                    },
+                    closeConnection = conn::close,
+                ) { port ->
+                    if (!isCurrent(session)) return@useVf3UsbPort
+                    port.setParameters(
+                        VF3_USB_BAUD,
+                        UsbSerialPort.DATABITS_8,
+                        UsbSerialPort.STOPBITS_1,
+                        UsbSerialPort.PARITY_NONE,
                     )
-                }
-                probe("usb can opened vid=${target.vendorId} pid=${target.productId} baud=$VF3_USB_BAUD")
+                    try {
+                        port.dtr = true
+                        port.rts = true
+                    } catch (_: UnsupportedOperationException) {
+                    }
+                    withCurrentSession(session) { portActive = true }
+                    backoffMs = RETRY_MIN_MS
+                    assembler.reset()
+                    reportStatus {
+                        it.copy(
+                            detectedDevices = summary,
+                            targetVidPid = vidPid,
+                            hasPermission = true,
+                            connected = true,
+                            lastError = null,
+                        )
+                    }
+                    probe("usb can opened vid=${target.vendorId} pid=${target.productId} baud=$VF3_USB_BAUD")
 
-                readStream(port, readBuf, assembler, vidPid)
+                    readStream(session, port, readBuf, assembler, vidPid)
+                }
             } catch (e: IOException) {
-                if (running.get()) {
+                if (isCurrent(session)) {
                     Log.w(CAR_LOG, "VF3 USB CAN I/O error: ${e.message}")
                     probe("usb can io err ${e.javaClass.simpleName}: ${e.message}")
-                    updateStatus { it.copy(connected = false, lastError = "I/O: ${e.message ?: e.javaClass.simpleName}") }
+                    reportStatus { it.copy(connected = false, lastError = "I/O: ${e.message ?: e.javaClass.simpleName}") }
                 }
             } catch (e: Throwable) {
-                if (running.get()) {
+                if (isCurrent(session)) {
                     Log.w(CAR_LOG, "VF3 USB CAN error: ${e.message}")
                     probe("usb can err ${e.javaClass.simpleName}: ${e.message}")
-                    updateStatus { it.copy(connected = false, lastError = "${e.javaClass.simpleName}: ${e.message}") }
+                    reportStatus { it.copy(connected = false, lastError = "${e.javaClass.simpleName}: ${e.message}") }
                 }
             } finally {
-                clearLiveTelemetry()
-                closeQuietly()
-                updateStatus { it.copy(connected = false) }
+                withCurrentSession(session) {
+                    portActive = false
+                    clearLiveTelemetry()
+                    updateStatus { it.copy(connected = false) }
+                }
             }
 
-            if (running.get()) {
-                sleepBackoff(backoffMs)
+            if (isCurrent(session)) {
+                sleepBackoff(session, backoffMs)
                 backoffMs = (backoffMs * 2).coerceAtMost(RETRY_MAX_MS)
             }
         }
     }
 
     private fun readStream(
+        session: Long,
         port: UsbSerialPort,
         readBuf: ByteArray,
         assembler: Vf3FrameAssembler,
         vidPid: String,
     ) {
-        while (running.get() && activePort === port) {
+        while (isCurrent(session)) {
             val timeoutMs = if (assembler.hasBufferedBytes) FRAME_END_TIMEOUT_MS else READ_TIMEOUT_MS
             val n = port.read(readBuf, timeoutMs)
-            val now = SystemClock.elapsedRealtime()
-            if (n <= 0) {
-                assembler.onReadTimeout(::emitDecoded)
-                if (_frame.value != null && isUsbCanFrameStale(lastFrameAtMs, now)) {
-                    probe("usb can stale timeout ageMs=${now - lastFrameAtMs} frames=$totalFramesReceived")
-                    clearLiveTelemetry()
+            withCurrentSession(session) {
+                val now = SystemClock.elapsedRealtime()
+                if (n <= 0) {
+                    assembler.onReadTimeout(::emitDecoded)
+                    if (_frame.value != null && isUsbCanFrameStale(lastFrameAtMs, now)) {
+                        probe("usb can stale timeout ageMs=${now - lastFrameAtMs} frames=$totalFramesReceived")
+                        clearLiveTelemetry()
+                    }
+                } else {
+                    assembler.onBytes(readBuf, n, now, ::emitDecoded)
                 }
-            } else {
-                assembler.onBytes(readBuf, n, now, ::emitDecoded)
-            }
-            if (now - lastHeartbeatAtMs >= HEARTBEAT_LOG_MS) {
-                lastHeartbeatAtMs = now
-                val age = if (lastFrameAtMs > 0L) now - lastFrameAtMs else -1L
-                probe("usb can hb vid=$vidPid perm=true conn=true frames=$totalFramesReceived ageMs=$age")
-                updateStatus {
-                    it.copy(
-                        framesReceived = totalFramesReceived,
-                        lastFrameAtMs = lastFrameAtMs,
-                    )
+                if (now - lastHeartbeatAtMs >= HEARTBEAT_LOG_MS) {
+                    lastHeartbeatAtMs = now
+                    val age = if (lastFrameAtMs > 0L) now - lastFrameAtMs else -1L
+                    probe("usb can hb vid=$vidPid perm=true conn=true frames=$totalFramesReceived ageMs=$age")
+                    updateStatus {
+                        it.copy(
+                            framesReceived = totalFramesReceived,
+                            lastFrameAtMs = lastFrameAtMs,
+                        )
+                    }
                 }
             }
         }
@@ -726,20 +810,6 @@ class Vf3UsbCan(
         }.onFailure {
             probe("usb can permission request fail ${it.javaClass.simpleName}: ${it.message}")
             updateStatus { s -> s.copy(lastError = "Lỗi xin quyền USB: ${it.message}") }
-        }
-    }
-
-    private fun closeQuietly() {
-        val port = activePort
-        val conn = activeConn
-        activePort = null
-        activeConn = null
-        if (port != null) {
-            try { port.dtr = false; port.rts = false } catch (_: Throwable) {}
-            try { port.close() } catch (_: Throwable) {}
-        }
-        if (conn != null) {
-            try { conn.close() } catch (_: Throwable) {}
         }
     }
 

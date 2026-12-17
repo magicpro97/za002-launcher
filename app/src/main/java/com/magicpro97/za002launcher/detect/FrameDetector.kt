@@ -155,61 +155,75 @@ private fun roi(
  * crops at native resolution (scale 1.0), the near tile is scaled 0.3, and all three result sets are
  * NMS'd together. Two inferences on a far frame, one otherwise; the far tile runs every FAR_STEP frames.
  */
-class FrameDetector(
+class FrameDetector internal constructor(
     context: Context,
-    // Measured on emulator-5554 (320x144): 4 threads beats 2 on the near tile (44 vs 50 ms) and
-    // near+far (86 vs 94 ms); under FAR_STEP=2 the weighted frame is ~65 vs 72 ms. DetectLatencyTest
-    // holds the whole table. 4 threads matches the 4 big A55 cores.
-    numThreads: Int = 4,
+    numThreads: Int,
+    afterInterpreterOpened: ((Interpreter) -> Unit)?,
 ) : AutoCloseable {
+    // 4 threads matches the 4 big A55 cores and gave the lowest weighted latency in DetectLatencyTest.
+    constructor(context: Context, numThreads: Int = 4) : this(context, numThreads, null)
 
-    private val interpreter = Interpreter(
-        loadModel(context),
-        Interpreter.Options().apply { setNumThreads(numThreads) },
-    )
-
-    private val inputTensor = interpreter.getInputTensor(0)
-    private val inputHeight = inputTensor.shape()[1]
-    private val inputWidth = inputTensor.shape()[2]
-    private val inputScale = inputTensor.quantizationParams().scale
-    private val inputZeroPoint = inputTensor.quantizationParams().zeroPoint
-    private val inputBuffer: ByteBuffer =
-        ByteBuffer.allocateDirect(inputWidth * inputHeight * 3).order(ByteOrder.nativeOrder())
-
-    /** Precomputed 256-entry quantization LUT: eliminates 270k–540k float divisions per frame. */
-    private val quantLut = ByteArray(256) { quantize(it) }
-
-    /** Reused staging byte array for single bulk copy into [inputBuffer] (vs 270k JNI puts). */
-    private val rgbBytes = ByteArray(inputWidth * inputHeight * 3)
-
-    /** The letterbox canvas and geometry rects are reused frame to frame (zero per-tile allocs). */
-    private val square = Bitmap.createBitmap(inputWidth, inputHeight, Bitmap.Config.ARGB_8888)
-    private val squareCanvas = Canvas(square).apply { drawColor(Color.BLACK) }
-    private val pixels = IntArray(inputWidth * inputHeight)
+    private val interpreter: Interpreter
+    private val inputHeight: Int
+    private val inputWidth: Int
+    private val inputScale: Float
+    private val inputZeroPoint: Int
+    private val inputBuffer: ByteBuffer
+    private val quantLut: ByteArray
+    private val rgbBytes: ByteArray
+    private val square: Bitmap
+    private val squareCanvas: Canvas
+    private val pixels: IntArray
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val srcRect = android.graphics.Rect()
     private val dstRect = RectF()
-    private val inputsArray = arrayOf<Any>(inputBuffer)
+    private val inputsArray: Array<Any>
     private val boxBuf = FloatArray(4)
+    private val maxDetections: Int
+    private val boxesOut: Array<Array<FloatArray>>
+    private val classesOut: Array<FloatArray>
+    private val scoresOut: Array<FloatArray>
+    private val countOut = FloatArray(1)
+    private val outputs: Map<Int, Any>
+
+    init {
+        interpreter = Interpreter(loadModel(context), Interpreter.Options().apply { setNumThreads(numThreads) })
+        var bitmap: Bitmap? = null
+        try {
+            afterInterpreterOpened?.invoke(interpreter)
+            val inputTensor = interpreter.getInputTensor(0)
+            inputHeight = inputTensor.shape()[1]
+            inputWidth = inputTensor.shape()[2]
+            inputScale = inputTensor.quantizationParams().scale
+            inputZeroPoint = inputTensor.quantizationParams().zeroPoint
+            val inputLength = inputWidth * inputHeight * 3
+            inputBuffer = ByteBuffer.allocateDirect(inputLength).order(ByteOrder.nativeOrder())
+            quantLut = ByteArray(256) { quantize(it) }
+            rgbBytes = ByteArray(inputLength)
+            square = Bitmap.createBitmap(inputWidth, inputHeight, Bitmap.Config.ARGB_8888)
+            bitmap = square
+            squareCanvas = Canvas(square).apply { drawColor(Color.BLACK) }
+            pixels = IntArray(inputWidth * inputHeight)
+            inputsArray = arrayOf(inputBuffer)
+
+            // Pinned SSD300 outputs are overwritten each inference.
+            maxDetections = runCatching {
+                interpreter.getOutputTensor(0).shape().let { if (it.size >= 2) it[1] else 10 }
+            }.getOrDefault(10)
+            boxesOut = Array(1) { Array(maxDetections) { FloatArray(4) } }
+            classesOut = Array(1) { FloatArray(maxDetections) }
+            scoresOut = Array(1) { FloatArray(maxDetections) }
+            outputs = mapOf(0 to boxesOut, 1 to classesOut, 2 to scoresOut, 3 to countOut)
+        } catch (failure: Throwable) {
+            runCatching { bitmap?.recycle() }.exceptionOrNull()?.let(failure::addSuppressed)
+            runCatching { interpreter.close() }.exceptionOrNull()?.let(failure::addSuppressed)
+            throw failure
+        }
+    }
 
     /** Tiles the last [detect] call actually ran: 1 near-only, 2 near+far. */
     var lastTiles = 0
         private set
-
-    /** SSD300's post-process caps at this many detections; read it off the model, else the TF default. */
-    private val maxDetections: Int = runCatching {
-        interpreter.getOutputTensor(0).shape().let { if (it.size >= 2) it[1] else 10 }
-    }.getOrDefault(10)
-
-    // Pinned post-process outputs: TFLite overwrites these arrays each run instead of reallocating.
-    // ponytail: static shapes (SSD300, max_detections=10). A dynamic-shape model would throw here —
-    // that is the one case to fall back to the empty-map runForMultipleInputsOutputs.
-    private val boxesOut = Array(1) { Array(maxDetections) { FloatArray(4) } }
-    private val classesOut = Array(1) { FloatArray(maxDetections) }
-    private val scoresOut = Array(1) { FloatArray(maxDetections) }
-    private val countOut = FloatArray(1)
-    private val outputs: Map<Int, Any> =
-        mapOf(0 to boxesOut, 1 to classesOut, 2 to scoresOut, 3 to countOut)
 
     /**
      * Raw detection count before [isValidBox] filter and NMS, from the last [detect] call.

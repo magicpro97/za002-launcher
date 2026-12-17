@@ -17,9 +17,10 @@ import android.view.Surface
 import com.magicpro97.za002launcher.detect.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.hypot
 
@@ -121,14 +122,10 @@ internal class CameraGlEngine {
         operator fun get(name: String): Int = uniforms.getValue(name)
     }
 
-    private val thread = HandlerThread("camera-gl", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
-    private val handler = Handler(thread.looper) { message ->
-        when (message.what) {
-            FRAME -> latchFrame()
-            REDRAW -> redraw()
-        }
-        true
-    }
+    private val queueLock = Any()
+    @Volatile private var closed = false
+    private var released = false
+    private val detachAfterQuit = mutableListOf<TextureDetach>()
     private var display = EGL_NO_DISPLAY
     private var config: EGLConfig? = null
     private var context = EGL_NO_CONTEXT
@@ -164,7 +161,60 @@ internal class CameraGlEngine {
     @Volatile var stMatrixOverrideForTest: FloatArray? = null
     @Volatile var badSurfaceErrors = 0
         private set
-    private val closed = AtomicBoolean()
+    private val thread = object : HandlerThread("camera-gl", Process.THREAD_PRIORITY_DISPLAY) {
+        override fun run() {
+            try {
+                super.run()
+            } finally {
+                try {
+                    releaseGl()
+                } finally {
+                    val pending = synchronized(queueLock) {
+                        closed = true
+                        released = true
+                        detachAfterQuit.toList().also { detachAfterQuit.clear() }
+                    }
+                    pending.forEach { guarded(it::finish) }
+                }
+            }
+        }
+    }.apply { start() }
+    private val handler = Handler(thread.looper) { message ->
+        if (!closed) {
+            when (message.what) {
+                FRAME -> latchFrame()
+                REDRAW -> redraw()
+            }
+        }
+        true
+    }
+
+    private class TextureDetach(private val window: SurfaceTexture) {
+        private val completed = java.util.concurrent.CountDownLatch(1)
+        private var finished = false
+        private var engineOwnsTexture = false
+
+        fun finish() {
+            val release = synchronized(this) {
+                finished = true
+                completed.countDown()
+                engineOwnsTexture
+            }
+            if (release) window.release()
+        }
+
+        fun await(timeoutMs: Long): Boolean {
+            try {
+                completed.await(timeoutMs, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            return synchronized(this) {
+                if (!finished) engineOwnsTexture = true
+                finished
+            }
+        }
+    }
 
     private fun initialize() {
         if (inputSurface != null) return
@@ -190,7 +240,7 @@ internal class CameraGlEngine {
             texture2d = createTexture(GL_TEXTURE_2D)
             inputTexture = SurfaceTexture(oes).apply {
                 setOnFrameAvailableListener({
-                    if (!handler.hasMessages(FRAME)) handler.sendEmptyMessage(FRAME)
+                    if (!closed && !handler.hasMessages(FRAME)) handler.sendEmptyMessage(FRAME)
                 }, handler)
             }
             inputSurface = Surface(inputTexture)
@@ -253,8 +303,7 @@ internal class CameraGlEngine {
     }
 
     fun detachTargetSync(id: GlTargetId, window: SurfaceTexture, timeoutMs: Long = 250): Boolean {
-        if (!thread.isAlive) return true
-        val done = CountDownLatch(1)
+        val detach = TextureDetach(window)
         // Keep this in FIFO order with attach so immediate teardown cannot leave a stale attach queued.
         val work = Runnable {
             try {
@@ -266,18 +315,14 @@ internal class CameraGlEngine {
                     requestRedraw()
                 }
             } finally {
-                done.countDown()
+                detach.finish()
             }
         }
-        if (!handler.post(work)) return !thread.isAlive
-        val finished = try {
-            done.await(timeoutMs, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
+        synchronized(queueLock) {
+            if (released) return true
+            if (closed || !handler.post(work)) detachAfterQuit.add(detach)
         }
-        if (!finished) handler.post { window.release() }
-        return finished
+        return detach.await(timeoutMs)
     }
 
     fun setCameraStreaming(streaming: Boolean) = post {
@@ -497,7 +542,9 @@ internal class CameraGlEngine {
     }
 
     private fun post(action: () -> Unit) {
-        if (!closed.get()) handler.post { guarded(action) }
+        synchronized(queueLock) {
+            if (!closed) handler.post { if (!closed) guarded(action) }
+        }
     }
 
     private fun guarded(action: () -> Unit) {
@@ -509,26 +556,53 @@ internal class CameraGlEngine {
     }
 
     private fun <T> sync(action: () -> T): T? {
-        if (closed.get()) return null
         val task = FutureTask(action)
-        if (!handler.post(task)) return null
+        val claimed = AtomicBoolean()
+        synchronized(queueLock) {
+            if (closed || !handler.post {
+                    if (claimed.compareAndSet(false, true)) {
+                        if (closed) task.cancel(false) else task.run()
+                    }
+                }) return null
+        }
+        var interrupted = false
         return try {
-            task.get()
-        } catch (failure: java.util.concurrent.ExecutionException) {
+            try {
+                task.get(5, TimeUnit.SECONDS)
+            } catch (_: TimeoutException) {
+                null
+            } catch (_: InterruptedException) {
+                interrupted = true
+                null
+            }
+        } catch (_: java.util.concurrent.CancellationException) {
+            null
+        } catch (failure: ExecutionException) {
             Log.e(TAG, "Camera GL operation failed", failure.cause)
             null
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            null
+        } finally {
+            // A running upload still borrows the caller's bitmap, even after its deadline.
+            if (claimed.compareAndSet(false, true)) task.cancel(false)
+            while (!task.isDone) {
+                try {
+                    task.get()
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                } catch (failure: ExecutionException) {
+                    Log.e(TAG, "Camera GL operation failed", failure.cause)
+                } catch (_: java.util.concurrent.CancellationException) {
+                    break
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt()
         }
     }
 
     fun close() {
-        if (closed.compareAndSet(false, true)) {
-            handler.post {
-                releaseGl()
-                thread.quitSafely()
-            }
+        synchronized(queueLock) {
+            if (closed) return
+            closed = true
+            thread.quitSafely()
         }
     }
 
@@ -540,6 +614,7 @@ internal class CameraGlEngine {
         if (display == EGL_NO_DISPLAY) return
         targets.values.forEach(::destroyTarget)
         targets.clear()
+        hasVisibleTargets = false
         if (pbuffer != EGL_NO_SURFACE) {
             if (makeCurrent(pbuffer)) {
                 oesProgram?.let { glDeleteProgram(it.id) }

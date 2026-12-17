@@ -3,7 +3,10 @@ package com.magicpro97.za002launcher.activitycenter
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.le.ScanSettings
 import com.magicpro97.za002launcher.AppLog
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -20,6 +23,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TpmsRepositoryTest {
@@ -438,6 +444,81 @@ class TpmsRepositoryTest {
         }
     }
 
+    @Test
+    fun closeFencesLatePersistenceAndPreservesConfirmedWrites() = runTest {
+        val hardware = FakeTpmsHardwareBridge()
+        val saved = InMemoryTpmsPersistence()
+        val allowLoad = CompletableDeferred<Unit>()
+        val persistence = object : TpmsPersistence by saved {
+            override suspend fun load(): PersistedTpmsData = withContext(NonCancellable) {
+                allowLoad.await()
+                PersistedTpmsData(monitoringEnabled = true, bindings = mapOf(WheelPosition.FL to "ABC123"))
+            }
+        }
+        val repository = DefaultTpmsRepository(
+            hardware, persistence, AppLog(tempFolder.newFolder()), StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        repository.setUnit(TpmsPressureUnit.PSI)
+        repository.close()
+        repository.close()
+        allowLoad.complete(Unit)
+        runCurrent()
+        assertFalse(repository.startBoundedScan())
+        assertTrue(hardware.scanStarts.isEmpty())
+        assertEquals(0, hardware.systemRegistrations)
+        assertEquals(TpmsPressureUnit.PSI, saved.data.unit)
+    }
+
+    @Test
+    fun closeWaitsForInFlightScanAndDiscardsOldCallbacks() = runTest {
+        val hardware = FakeTpmsHardwareBridge()
+        val starting = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        hardware.beforeScan = {
+            starting.countDown()
+            check(resume.await(5, TimeUnit.SECONDS))
+        }
+        val repository = DefaultTpmsRepository(
+            hardware, InMemoryTpmsPersistence(), AppLog(tempFolder.newFolder()), StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        val starter = thread { repository.startBoundedScan() }
+        var closer: Thread? = null
+        try {
+            assertTrue(starting.await(5, TimeUnit.SECONDS))
+            closer = thread { repository.close() }
+        } finally {
+            resume.countDown()
+            starter.join(5_000)
+            closer?.join(5_000)
+            repository.close()
+        }
+        assertFalse(starter.isAlive)
+        assertFalse(closer?.isAlive ?: true)
+        assertEquals(1, hardware.scanStops)
+        assertEquals(0, hardware.systemRegistrations)
+        val stopped = repository.state.value
+        hardware.lastListener!!.onScanFailed(2)
+        assertEquals(stopped, repository.state.value)
+    }
+
+    @Test
+    fun closeUnregistersPendingOneShotExactlyOnce() = runTest {
+        val hardware = FakeTpmsHardwareBridge(bluetoothEnabled = false)
+        val repository = DefaultTpmsRepository(
+            hardware, InMemoryTpmsPersistence(), AppLog(tempFolder.newFolder()), StandardTestDispatcher(testScheduler),
+        )
+        repository.enableBluetoothAndScan()
+        runCurrent()
+        assertEquals(1, hardware.activeOneShotReceivers)
+        repository.close()
+        runCurrent()
+        assertEquals(0, hardware.activeOneShotReceivers)
+        assertEquals(1, hardware.oneShotUnregistrations)
+        assertTrue(hardware.scanStarts.isEmpty())
+    }
+
     private fun readAllLogs(dir: File): String =
         dir.listFiles()?.joinToString("\n") { it.readText() }.orEmpty()
 
@@ -463,6 +544,11 @@ class TpmsRepositoryTest {
         val scanStarts = mutableListOf<RecordedScanStart>()
         var lastListener: TpmsScanListener? = null
         var activeOneShotReceivers = 0
+        var oneShotUnregistrations = 0
+        var systemRegistrations = 0
+        var beforeScan: () -> Unit = {}
+        var scanStops = 0
+        private var scanActive = false
         private var oneShotCallback: ((Int) -> Unit)? = null
         private var systemBtCallback: ((Int) -> Unit)? = null
 
@@ -480,6 +566,7 @@ class TpmsRepositoryTest {
             oneShotCallback = onStateChanged
             var unregistered = false
             return {
+                oneShotUnregistrations++
                 if (!unregistered) {
                     unregistered = true
                     activeOneShotReceivers--
@@ -502,11 +589,13 @@ class TpmsRepositoryTest {
             onScreenOff: () -> Unit,
             onScreenOn: () -> Unit,
         ): Boolean {
+            systemRegistrations++
             systemBtCallback = onBluetoothStateChanged
             return true
         }
 
         override fun unregisterSystemStateListeners() {
+            systemRegistrations--
             systemBtCallback = null
         }
 
@@ -515,13 +604,16 @@ class TpmsRepositoryTest {
             filterPlan: TpmsFilterPlan,
             listener: TpmsScanListener,
         ): TpmsScanStartResult {
+            beforeScan()
+            scanActive = startScanResult == TpmsScanStartResult.Started
             scanStarts.add(RecordedScanStart(scanMode, filterPlan))
             lastListener = listener
             return startScanResult
         }
 
         override fun stopBleScan() {
-            // no-op
+            if (scanActive) scanStops++
+            scanActive = false
         }
 
         override fun readUsbDevicesMetadata(): List<UsbDeviceMeta> = usbDevices
