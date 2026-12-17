@@ -285,6 +285,7 @@ object OverlayRenderer {
         paint.style = Paint.Style.FILL
         paint.color = colour
         for (edge in 0..1) {
+                if (edge == 0 && !lane.leftObserved || edge == 1 && !lane.rightObserved) continue
             for (i in 0 until steps) {
                 val y0 = top + (bottom - top) * i / steps
                 val y1 = top + (bottom - top) * (i + 1) / steps

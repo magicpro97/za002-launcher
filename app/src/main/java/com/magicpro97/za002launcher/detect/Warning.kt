@@ -156,10 +156,13 @@ data class Warning(
     val ttcS: Float? = null,
     /** Near object outside the lane centre: in the 360's blind corner. */
     val blind: Boolean = false,
+    val fisheyeEstimate: FisheyeEstimate? = null,
 ) {
+    val displayDistanceM: Float get() = fisheyeEstimate?.metres ?: distanceM
     val label: String
-        get() = if (distanceM.isFinite()) {
-            "${objectClass.displayName} ${distanceM.roundToInt()} m"
+        get() = if (displayDistanceM.isFinite()) {
+            val approximate = if (fisheyeEstimate != null) "≈" else ""
+            "${objectClass.displayName} $approximate${displayDistanceM.roundToInt()} m"
         } else {
             objectClass.displayName
         }

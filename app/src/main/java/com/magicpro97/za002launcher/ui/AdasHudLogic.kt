@@ -70,7 +70,7 @@ internal fun formatAdasDiagnosticLine(frame: Frame?, speedLimitKmh: Int?): Strin
     val l = frame.surround.left.objectCount
     val r = frame.surround.right.objectCount
     val s = frame.surround.rear.objectCount
-    val laneText = when (frame.lane?.level) {
+    val laneText = if (frame.lane?.hasPair == false) "1 mép" else when (frame.lane?.level) {
         LaneLevel.GREEN -> "OK"
         LaneLevel.YELLOW -> "Lệch nhẹ"
         LaneLevel.ORANGE -> "LỆCH"
@@ -115,7 +115,7 @@ internal fun selectEmergencyAlert(
             }
             .minByOrNull { it.warning.distanceM }
         if (redForward != null) {
-            val dist = redForward.warning.distanceM.takeIf { it.isFinite() && it > 0f }?.roundToInt()
+            val dist = redForward.warning.displayDistanceM.takeIf { it.isFinite() && it > 0f }?.roundToInt()
             return AdasEmergencyAlert(AdasAlertKind.COLLISION, dist)
         }
         val surround = frame.surround

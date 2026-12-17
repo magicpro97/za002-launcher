@@ -3,7 +3,7 @@ package com.magicpro97.za002launcher.detect
 import java.io.File
 import java.io.IOException
 
-internal data class FisheyeSample(val y: Float, val legacyM: Float, val lutM: Float?)
+internal data class FisheyeSample(val y: Float, val legacyM: Float, val reading: FisheyeReading)
 
 /** ponytail: empirical centreline ground-plane LUT; no lens model or extrapolation. */
 internal class FisheyeRange private constructor(

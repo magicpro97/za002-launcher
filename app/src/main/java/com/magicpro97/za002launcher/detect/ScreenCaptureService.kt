@@ -314,6 +314,8 @@ class ScreenCaptureService : Service() {
     private val surroundScheduler = SurroundAdasScheduler()
     private val lanes = LaneStabilizer()
     private val displayLanes = LaneStabilizer()
+    private val frontLens by lazy { Vf3Fisheye() }
+    private val bevLane by lazy { BevLaneTracker(frontLens) }
     private var primaryLaneFits = 0
     private var faintLaneFits = 0
     private var missedLaneFits = 0
@@ -324,7 +326,7 @@ class ScreenCaptureService : Service() {
         val file = getExternalFilesDir(null)?.let { java.io.File(it, FisheyeRange.FILE_NAME) }
         val calibration = try {
             file?.takeIf { it.isFile }?.let(FisheyeRange::load).also {
-                log("fisheye config=${if (it != null) "shadow" else if (file?.exists() == true) "invalid" else "missing"}")
+                log("fisheye config=${if (it != null) "csv-override" else if (file?.exists() == true) "invalid" else "missing"}")
             }
         } catch (_: java.io.IOException) {
             log("fisheye config=unreadable")
@@ -418,7 +420,12 @@ class ScreenCaptureService : Service() {
                     "src=$lastSrc surr=${if (surr) "4way" else "front"} " +
                     "laneFits=$primaryLaneFits/$faintLaneFits/$missedLaneFits dimRear=$dimRearFrames/$dimRearBoxes",
             )
-            fisheyeSample?.let { log("fisheye y=${it.y} pinholeM=${it.legacyM} lutM=${it.lutM ?: "out-of-range"}") }
+            fisheyeSample?.let {
+                val estimate = it.reading.estimate
+                val status = if (estimate == null) "fallback" else "estimate"
+                log("fisheye $status y=${it.y} pinholeM=${it.legacyM} valueM=${estimate?.metres} " +
+                    "sigmaM=${estimate?.sigmaM} source=${estimate?.source} validity=${it.reading.validity}")
+            }
             fisheyeSample = null
             primaryLaneFits = 0
             faintLaneFits = 0
@@ -1012,6 +1019,7 @@ class ScreenCaptureService : Service() {
         rearTracker.reset()
         lanes.reset()
         displayLanes.reset()
+        bevLane.reset()
         fisheyeSample = null
         synchronized(laneDepartureTracker) {
             laneDepartureTracker.reset()
@@ -1358,9 +1366,13 @@ class ScreenCaptureService : Service() {
         val started = SystemClock.elapsedRealtime()
         if (com.magicpro97.za002launcher.BuildConfig.DEBUG) beforeCameraInferenceForTest?.invoke()
         val dimRear = side == SurroundSide.REAR && isDimRearFrame(luma, bitmap.width, bitmap.height)
-        val frontRange = if (side == SurroundSide.FRONT && config.feedMode == CameraFeedMode.QUAD_2X2) {
-            fisheyeRange?.takeIf { it.slot == config.cameraMap.slot(CameraViewAngle.FRONT) }
-        } else null
+        val frontSlot = config.cameraMap.slot(CameraViewAngle.FRONT)
+        val quadFront = side == SurroundSide.FRONT && config.feedMode == CameraFeedMode.QUAD_2X2
+        val frontRange = if (quadFront) fisheyeRange?.takeIf { it.slot == frontSlot } else null
+        val factoryFront = CameraMap.DEFAULT.slot(CameraViewAngle.FRONT)
+        val studiedFront = CameraSlot(1, 270)
+        val useBev = quadFront && (frontSlot == factoryFront || frontSlot == studiedFront)
+        val rangeLens = if (useBev || frontRange != null) frontLens else null
         val warnings = detector?.detect(
             frame = bitmap,
             crop = crop,
@@ -1370,6 +1382,8 @@ class ScreenCaptureService : Service() {
             farTileRoi = farTileRoi,
             rearLowLight = dimRear,
             fisheyeRange = frontRange,
+            frontLens = rangeLens,
+            useDefaultFisheyePose = useBev,
         ).orEmpty()
 
         if (epoch != cameraFrameEpoch || config != CameraPreviewBridge.quadConfig || !cameraWanted()) return
@@ -1380,7 +1394,19 @@ class ScreenCaptureService : Service() {
                 lastFrontScene = tracker.update(warnings, now, fw)
                 val rawLane = findLane(luma, bitmap.width, bitmap.height)
                 val primary = lanes.update(rawLane)
-                if (config.feedMode == CameraFeedMode.QUAD_2X2) {
+                if (useBev) {
+                    val driving = LiveCanBus.laneDriving.value?.takeIf { now - it.atMs in 0L..5_000L }
+                    lastFrontLane = bevLane.update(
+                        luma, bitmap.width, bitmap.height, frameAtMs,
+                        parked = driving?.gear == "P",
+                        moving = driving?.let { it.speedKmh > 2 },
+                    )
+                    when {
+                        lastFrontLane?.hasPair == true -> primaryLaneFits++
+                        lastFrontLane != null -> faintLaneFits++
+                        else -> missedLaneFits++
+                    }
+                } else if (config.feedMode == CameraFeedMode.QUAD_2X2) {
                     val faint = if (rawLane == null) findFaintLane(luma, bitmap.width, bitmap.height) else null
                     val display = displayLanes.update(rawLane ?: faint)
                     lastFrontLane = primary ?: display
