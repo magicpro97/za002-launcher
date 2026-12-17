@@ -10,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
 import android.os.SystemClock
+import com.magicpro97.za002launcher.SteeringPacket
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -100,8 +101,8 @@ class CameraUnifiedSyncScreenshotTest {
 
             val synthetic = buildSyntheticQuad(1280, 720, targetMap)
             try {
-                fun feedOes() {
-                    val surface = checkNotNull(engine.prepareCameraInput(synthetic.width, synthetic.height))
+                fun feedOes(bitmap: Bitmap = synthetic) {
+                    val surface = checkNotNull(engine.prepareCameraInput(bitmap.width, bitmap.height))
                     engine.setCameraYielded(false)
                     engine.setScreenOff(false)
                     engine.setCameraStreaming(true)
@@ -110,7 +111,7 @@ class CameraUnifiedSyncScreenshotTest {
                     DetectionBus.latest = null
                     val canvas = surface.lockCanvas(null)
                     try {
-                        canvas.drawBitmap(synthetic, 0f, 0f, null)
+                        canvas.drawBitmap(bitmap, 0f, 0f, null)
                     } finally {
                         surface.unlockCanvasAndPost(canvas)
                     }
@@ -156,6 +157,30 @@ class CameraUnifiedSyncScreenshotTest {
                 }
                 feedOes()
                 capture(instrumentation, "sync-6-reverse-auto360.png")
+                instrumentation.runOnMainSync {
+                    val packet = checkNotNull(SteeringPacket.parse("""{"angle":320,"speed":0}"""))
+                    CameraPreviewBridge.verifiedReverseSteering.accept(packet, SystemClock.elapsedRealtime())
+                }
+                capture(instrumentation, "sync-6b-reverse-ackermann.png")
+
+                // The default rear orientation is portrait. Verify the full tile and both side bars.
+                instrumentation.runOnMainSync {
+                    CameraPreviewBridge.verifiedReverseSteering.accept(null, SystemClock.elapsedRealtime())
+                }
+                val portraitMap = targetMap.withRotationStep(CameraViewAngle.REAR, -90)
+                runBlocking {
+                    prefs.rotateCamera(CameraViewAngle.REAR, -90)
+                    withTimeout(5_000L) {
+                        CameraPreviewBridge.quadConfigFlow.first { it.cameraMap == portraitMap }
+                    }
+                }
+                val portrait = buildSyntheticQuad(1280, 720, portraitMap)
+                try {
+                    feedOes(portrait)
+                    capture(instrumentation, "sync-6c-reverse-portrait.png")
+                } finally {
+                    portrait.recycle()
+                }
             } finally {
                 synthetic.recycle()
             }

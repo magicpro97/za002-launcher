@@ -295,6 +295,7 @@ class HomeViewModel @Inject constructor(
             adasAudioAlert = prefs.adasAudioAlert,
             adasCameraFeedMode = prefs.adasCameraFeedMode,
             cameraMap = prefs.cameraMap,
+            rearTrim = prefs.rearTrim,
             adasCameraAngle = prefs.adasCameraAngle,
             quadTileInsets = prefs.quadTileInsets,
             quadTileCalibrations = prefs.quadTileCalibrations,
@@ -745,6 +746,10 @@ class HomeViewModel @Inject constructor(
     fun rotateCamera(angle: CameraViewAngle, deltaDeg: Int) {
         if (angle == CameraViewAngle.ALL_4) return
         viewModelScope.launch { carPrefs.rotateCamera(angle, deltaDeg) }
+    }
+
+    fun setRearCameraTrim(trim: com.magicpro97.za002launcher.detect.RearCameraTrim) {
+        viewModelScope.launch { carPrefs.setRearCameraTrim(trim) }
     }
 
     fun toggleCameraFlipX(angle: CameraViewAngle) {

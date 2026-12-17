@@ -5,13 +5,58 @@ import com.magicpro97.za002launcher.detect.TileImageTransform
 import com.magicpro97.za002launcher.detect.ViewportTransform
 import com.magicpro97.za002launcher.detect.defaultQuadSourceFocus
 import com.magicpro97.za002launcher.detect.focusedCropTransform
+import com.magicpro97.za002launcher.detect.RegionRect
+import com.magicpro97.za002launcher.detect.RearCameraTrim
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
 internal enum class GlTargetId { HOME_AR, FULL360, SIDE_CAM, SETTINGS_QUAD, TURN_CALIB }
 
+internal data class RearFit(
+    val renderedRearRect: RegionRect,
+    val imageRect: RegionRect,
+    val scale: Float,
+    val sourceWidth: Float,
+    val sourceHeight: Float,
+    val rollDeg: Float,
+)
+
 internal object CameraGlMath {
+    fun rearFit(dst: RegionRect, sourceWidth: Float, sourceHeight: Float, trim: RearCameraTrim): RearFit {
+        val radians = Math.toRadians(trim.rollDeg.toDouble())
+        val c = abs(cos(radians)).toFloat()
+        val s = abs(sin(radians)).toFloat()
+        val rotatedWidth = sourceWidth * c + sourceHeight * s
+        val rotatedHeight = sourceWidth * s + sourceHeight * c
+        val dx = dst.width * trim.panX
+        val dy = dst.height * trim.panY
+        // Reserve room to translate and rotate the entire tile without cropping its corners.
+        val scale = minOf((dst.width - 2f * abs(dx)) / rotatedWidth, (dst.height - 2f * abs(dy)) / rotatedHeight)
+        val x = dst.left + dst.width / 2f + dx
+        val y = dst.top + dst.height / 2f + dy
+        fun centered(w: Float, h: Float) = RegionRect(x - w / 2f, y - h / 2f, x + w / 2f, y + h / 2f)
+        return RearFit(
+            centered(rotatedWidth * scale, rotatedHeight * scale),
+            centered(sourceWidth * scale, sourceHeight * scale),
+            scale, sourceWidth, sourceHeight, trim.rollDeg,
+        )
+    }
+
+    fun rearFitPxToQuad(fit: RearFit, originX: Float, originY: Float, rotation: Int, flipX: Boolean, flipY: Boolean): FloatArray {
+        val image = fit.imageRect
+        val cx = originX - (image.left + image.width / 2f)
+        val cy = originY - (image.top + image.height / 2f)
+        val radians = Math.toRadians(fit.rollDeg.toDouble())
+        val c = cos(radians).toFloat()
+        val s = sin(radians).toFloat()
+        return orient(
+            c / image.width, s / image.width, 0.5f + (c * cx + s * cy) / image.width,
+            -s / image.height, c / image.height, 0.5f + (-s * cx + c * cy) / image.height,
+            rotation, flipX, flipY,
+        )
+    }
+
     fun identity() = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
 
     fun computeRawToOesMatrix(st: FloatArray): FloatArray {

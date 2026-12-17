@@ -66,6 +66,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import com.magicpro97.za002launcher.detect.RearCameraTrim
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -105,7 +106,20 @@ data class CarPreferences(
     val autoOpen360OnReverse: Boolean = true,
     val returnHomeAfterBootEnabled: Boolean = true,
     val quickApps: QuickAppsConfig = QuickAppsConfig(),
+    val rearTrim: RearCameraTrim = RearCameraTrim.ZERO,
 )
+
+private val rearPanX = floatPreferencesKey("rear_pan_x")
+private val rearPanY = floatPreferencesKey("rear_pan_y")
+private val rearRollDeg = floatPreferencesKey("rear_roll_deg")
+
+internal fun Preferences.readRearCameraTrim() = RearCameraTrim.of(this[rearPanX] ?: 0f, this[rearPanY] ?: 0f, this[rearRollDeg] ?: 0f)
+
+internal fun MutablePreferences.putRearCameraTrim(trim: RearCameraTrim) {
+    this[rearPanX] = trim.panX
+    this[rearPanY] = trim.panY
+    this[rearRollDeg] = trim.rollDeg
+}
 
 /** Snapshot of persisted quad-camera preferences used on service cold/sticky restart. */
 internal data class PersistedQuadCameraPrefs(
@@ -184,6 +198,7 @@ interface CarPrefsRepository {
         flipY: Boolean? = null,
     )
     suspend fun rotateCamera(angle: CameraViewAngle, deltaDeg: Int)
+    suspend fun setRearCameraTrim(trim: RearCameraTrim)
     suspend fun toggleCameraFlipX(angle: CameraViewAngle)
     suspend fun toggleCameraFlipY(angle: CameraViewAngle)
     suspend fun swapCameraSlots(a: CameraViewAngle, b: CameraViewAngle)
@@ -629,6 +644,7 @@ internal class DefaultCarPrefsRepository(
                 adasAudioAlert = p[KEY_ADAS_AUDIO_ALERT] ?: true,
                 adasCameraFeedMode = parseCameraFeedMode(p[KEY_ADAS_CAMERA_FEED_MODE_SHARED]),
                 cameraMap = p.readCameraMap(),
+                rearTrim = p.readRearCameraTrim(),
                 quadTileInsets = p.readQuadTileInsets(),
                 quadTileCalibrations = p.readQuadTileCalibrations(),
                 adasCameraAngle = parseCameraViewAngle(p[KEY_ADAS_CAMERA_ANGLE_SHARED]),
@@ -718,6 +734,10 @@ internal class DefaultCarPrefsRepository(
 
     override suspend fun rotateCamera(angle: CameraViewAngle, deltaDeg: Int) =
         dataStore.rotateCamera(angle, deltaDeg)
+
+    override suspend fun setRearCameraTrim(trim: RearCameraTrim) {
+        dataStore.edit { it.putRearCameraTrim(trim) }
+    }
 
     override suspend fun toggleCameraFlipX(angle: CameraViewAngle) =
         dataStore.toggleCameraFlipX(angle)

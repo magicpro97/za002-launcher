@@ -1,0 +1,141 @@
+package com.magicpro97.za002launcher.detect
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import com.magicpro97.za002launcher.ReverseCanLogBudget
+import com.magicpro97.za002launcher.ReverseSteeringSession
+import com.magicpro97.za002launcher.SteeringPacket
+import com.magicpro97.za002launcher.data.readRearCameraTrim
+import com.magicpro97.za002launcher.data.putRearCameraTrim
+import com.magicpro97.za002launcher.detect.gl.CameraGlMath
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import kotlin.math.abs
+
+class ReverseCameraTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val dst = RegionRect(618f, 68f, 1588f, 708f)
+
+    @Test fun landscapeAndPortraitFitKeepTheEntireTile() {
+        for ((w, h, rotation) in listOf(Triple(640f, 360f, 0), Triple(360f, 640f, 90), Triple(360f, 640f, 270))) {
+            val fit = CameraGlMath.rearFit(dst, w, h, RearCameraTrim.ZERO)
+            val rect = fit.renderedRearRect
+            assertEquals(minOf(dst.width / w, dst.height / h), fit.scale, 0.0001f)
+            assertEquals(w / h, rect.width / rect.height, 0.0001f)
+            assertEquals(dst.centerX, rect.centerX, 0.001f)
+            assertEquals(dst.centerY, rect.centerY, 0.001f)
+            if (rotation != 0) assertEquals(RegionRect(923f, 68f, 1283f, 708f), rect)
+            val matrix = CameraGlMath.rearFitPxToQuad(fit, dst.left, dst.top, rotation, false, false)
+            val corners = listOf(rect.left to rect.top, rect.left to rect.bottom, rect.right to rect.top, rect.right to rect.bottom)
+            val uv = corners.map { (x, y) ->
+                val u = matrix[0] * (x - dst.left) + matrix[3] * (y - dst.top) + matrix[6]
+                val v = matrix[1] * (x - dst.left) + matrix[4] * (y - dst.top) + matrix[7]
+                assertTrue(abs(u - u.toInt()) < 0.001f || abs(u - 1f) < 0.001f)
+                assertTrue(abs(v - v.toInt()) < 0.001f || abs(v - 1f) < 0.001f)
+                u.coerceIn(0f, 1f).let { if (it < 0.5f) 0 else 1 } to if (v < 0.5f) 0 else 1
+            }
+            assertEquals(setOf(0 to 0, 0 to 1, 1 to 0, 1 to 1), uv.toSet())
+        }
+    }
+
+    @Test fun rollAndPanLeaveAllCornersInBounds() {
+        val fit = CameraGlMath.rearFit(dst, 360f, 640f, RearCameraTrim.of(0.25f, -0.25f, 15f))
+        val b = fit.renderedRearRect
+        assertTrue(b.left >= dst.left - 0.001f && b.right <= dst.right + 0.001f)
+        assertTrue(b.top >= dst.top - 0.001f && b.bottom <= dst.bottom + 0.001f)
+        assertEquals(360f / 640f, fit.imageRect.width / fit.imageRect.height, 0.0001f)
+    }
+
+    @Test fun bumperAndCurvesStayInsidePortraitImageAndRespectSign() {
+        val image = CameraGlMath.rearFit(dst, 360f, 640f, RearCameraTrim.ZERO).imageRect
+        val static = ReverseGuidelineMath.staticBumper(image)
+        assertTrue(static.all { it.y > image.top + image.height * 0.8f })
+        val left = ReverseGuidelineMath.ackermann(image, -350)
+        val right = ReverseGuidelineMath.ackermann(image, 350)
+        val straight = ReverseGuidelineMath.ackermann(image, 0)
+        assertTrue(left[0].last().x < straight[0].last().x)
+        assertTrue(right[1].last().x > straight[1].last().x)
+        assertEquals(image.centerX * 2f, left[0].last().x + right[1].last().x, 0.001f)
+        assertTrue((static + left.flatten() + right.flatten()).all { image.containsPoint(it.x, it.y) })
+        assertEquals(ReverseGuidelineMath.ackermann(image, 540), ReverseGuidelineMath.ackermann(image, Int.MAX_VALUE))
+    }
+
+    @Test fun rejectsInvalidPacketsAndResetsReverseSessions() {
+        val packet = SteeringPacket.parse("""{"angle":-540,"speed":0}""")
+        assertEquals(SteeringPacket(-540, 0), packet)
+        for (bad in listOf(null, "broken", "{}", """{"angle":"1","speed":1}""",
+            """{"angle":1.0,"speed":1}""", """{"angle":541,"speed":0}""", """{"angle":0,"speed":-1}""")) {
+            assertNull(SteeringPacket.parse(bad))
+        }
+        val session = ReverseSteeringSession()
+        session.accept(packet, 1)
+        assertNull(session.sample.value)
+        session.updateReverse(true, 2)
+        session.accept(packet, 1)
+        assertNull(session.sample.value)
+        session.accept(packet, 3)
+        session.updateReverse(true, 40_000)
+        assertEquals(3L, session.sample.value?.receivedAtMs)
+        session.accept(null, 40_001)
+        assertNull(session.sample.value)
+        session.accept(packet, 40_002)
+        session.updateReverse(false, 40_003)
+        session.updateReverse(true, 40_004)
+        assertNull(session.sample.value)
+    }
+
+    @Test fun trimPersistsAndResetDoesNotTouchOtherPrefs() = runBlocking {
+        val file = temp.root.resolve("trim.preferences_pb")
+        val trim = RearCameraTrim.of(1f, Float.NaN, -20f)
+        val unrelated = intPreferencesKey("unrelated")
+        val writerJob = SupervisorJob()
+        try {
+            val writer = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + writerJob)) { file }
+            assertEquals(RearCameraTrim.ZERO, writer.data.first().readRearCameraTrim())
+            writer.edit {
+                it[unrelated] = 7
+                it.putRearCameraTrim(trim)
+            }
+        } finally {
+            writerJob.cancelAndJoin()
+        }
+        val readerJob = SupervisorJob()
+        try {
+            val reader = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + readerJob)) { file }
+            val saved = reader.data.first()
+            assertEquals(RearCameraTrim.of(0.25f, 0f, -15f), saved.readRearCameraTrim())
+            val reset = saved.toMutablePreferences()
+            reset.putRearCameraTrim(RearCameraTrim.ZERO)
+            assertEquals(RearCameraTrim.ZERO, reset.readRearCameraTrim())
+            assertEquals(7, reset[unrelated])
+        } finally {
+            readerJob.cancelAndJoin()
+        }
+    }
+
+    @Test fun canLogReportsTransitionsAndCapsEachReverseSession() {
+        val budget = ReverseCanLogBudget()
+        val frame = ByteArray(24)
+        assertNull(budget.transition("D", frame, frame.size))
+        val first = checkNotNull(budget.transition("R", frame, frame.size))
+        assertEquals(20, first.substringAfter("raw=").split(" ").size)
+        assertNull(budget.transition("R", frame, frame.size))
+        repeat(24) { i ->
+            frame[6] = (i + 1).toByte()
+            assertNotNull(budget.transition("R", frame, frame.size))
+        }
+        frame[6] = 100
+        assertNull(budget.transition("R", frame, frame.size))
+        assertNull(budget.transition("P", frame, frame.size))
+        assertNotNull(budget.transition("R", frame, frame.size))
+    }
+}

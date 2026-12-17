@@ -135,6 +135,9 @@ internal fun isParkedForTurnCamera(): Boolean =
  * Shares active Camera2 dimensions, canonical routing, and preview requests with the service and UI.
  */
 internal object CameraPreviewBridge {
+    // Only samples from a verified hardware path may feed the driver-facing guide.
+    val verifiedReverseSteering = com.magicpro97.za002launcher.ReverseSteeringSession()
+
     /** True while the launcher's `Cam AR` viewport is actively mounted on screen. */
     @Volatile var arModeActive: Boolean = false
 

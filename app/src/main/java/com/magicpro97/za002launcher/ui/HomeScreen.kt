@@ -1112,6 +1112,7 @@ private fun FullScreen360ComposeFallback(
                 },
                 onToggleFlipX = actions.onToggleCameraFlipX,
                 onToggleFlipY = actions.onToggleCameraFlipY,
+                onRearTrim = actions.onRearTrim,
                 isNight = isNight,
                 onSelectAngle = onSelectAngle,
                 onClose = onClose,
@@ -1122,6 +1123,7 @@ private fun FullScreen360ComposeFallback(
             view.applyTheme(isNight)
             view.setActiveAngle(state.fallbackFull360Angle)
             view.updateCameraMap(quadConfig.cameraMap)
+            view.updateRearTrim(state.rearTrim)
             view.updateCarColor(state.carColor)
             view.updateCalibration(state.quadTileCalibrations, state.quadTileInsets)
             view.updateDetection(detect)

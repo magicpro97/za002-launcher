@@ -23,6 +23,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.hypot
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 internal enum class GlLayoutMode { SINGLE, QUAD_TWO_PIECE_VIEW, QUAD_TWO_PIECE_CALIB, FULL360_SPLIT }
 
@@ -43,9 +45,13 @@ internal data class GlRenderSpec(
     val primaryRectPx: RegionRect? = null,
     val secondaryRectPx: RegionRect? = null,
     val cornerRadiusPx: Float = 0f,
+    val rearTrim: RearCameraTrim = RearCameraTrim.ZERO,
 )
 
 internal class CameraGlEngine {
+    private val _rearFit = MutableStateFlow<RearFit?>(null)
+    val rearFit = _rearFit.asStateFlow()
+
     private class Target(
         val window: SurfaceTexture,
         val egl: EGLSurface,
@@ -318,6 +324,7 @@ internal class CameraGlEngine {
                 val target = targets[id]
                 if (target?.window === window) {
                     targets.remove(id)
+                    if (id == GlTargetId.FULL360) _rearFit.value = null
                     destroyTarget(target)
                     recomputeOcclusion()
                     requestRedraw()
@@ -511,11 +518,27 @@ internal class CameraGlEngine {
                 GlLayoutMode.QUAD_TWO_PIECE_VIEW -> 1
                 GlLayoutMode.QUAD_TWO_PIECE_CALIB -> 2
             }
-            add(buildPass(spec, spec.primaryRectPx ?: full, mode, sourceW, sourceH))
+            val rect = spec.primaryRectPx ?: full
+            val rear = spec.layoutMode == GlLayoutMode.FULL360_SPLIT && spec.primaryAngle == CameraViewAngle.REAR
+            val fit = if (rear) {
+                val mapping = spec.cameraMap.mappingFor(spec.feedMode, CameraViewAngle.REAR)
+                val roi = mapping.roi
+                val qw = sourceW * (roi.right - roi.left)
+                val qh = sourceH * (roi.bottom - roi.top)
+                val rotated = mapping.rotation == 90 || mapping.rotation == 270
+                val pixels = RegionRect(
+                    rect.left.toInt().toFloat(), rect.top.toInt().toFloat(),
+                    maxOf(rect.left.toInt() + 2, rect.right.toInt()).toFloat(),
+                    maxOf(rect.top.toInt() + 2, rect.bottom.toInt()).toFloat(),
+                )
+                CameraGlMath.rearFit(pixels, if (rotated) qh else qw, if (rotated) qw else qh, spec.rearTrim)
+            } else null
+            if (target === targets[GlTargetId.FULL360]) _rearFit.value = fit
+            add(buildPass(spec, rect, mode, sourceW, sourceH, fit))
         }
     }
 
-    private fun buildPass(spec: GlRenderSpec, rect: RegionRect, mode: Int, frameW: Float, frameH: Float): Pass {
+    private fun buildPass(spec: GlRenderSpec, rect: RegionRect, mode: Int, frameW: Float, frameH: Float, fit: RearFit? = null): Pass {
         val width = (rect.right.toInt() - rect.left.toInt()).coerceAtLeast(2)
         val height = (rect.bottom.toInt() - rect.top.toInt()).coerceAtLeast(2)
         val w = width.toFloat()
@@ -537,7 +560,9 @@ internal class CameraGlEngine {
             halfU = 0.5f / qw
             halfV = 0.5f / qh
             floatArrayOf(roi.left, roi.top, roi.right - roi.left, roi.bottom - roi.top).copyInto(rois, index * 4)
-            val matrix = if (layout == null) {
+            val matrix = if (fit != null) {
+                CameraGlMath.rearFitPxToQuad(fit, rect.left.toInt().toFloat(), rect.top.toInt().toFloat(), mapping.rotation, mapping.flipX, mapping.flipY)
+            } else if (layout == null) {
                 val viewport = CameraGlMath.computeSingleCamViewportTransform(angle, sourceW, sourceH, w, h, spec.useRearBiasForSingle)
                 CameraGlMath.buildSinglePxToQuadMatrix(viewport, sourceW, sourceH, mapping.rotation, mapping.flipX, mapping.flipY)
             } else {
@@ -559,7 +584,7 @@ internal class CameraGlEngine {
         val cy = layout?.centerY ?: h * 0.5f
         val diagonalLength = hypot(cx, h - cy)
         return Pass(
-            rect.left.toInt(), rect.top.toInt(), width, height, mode,
+            rect.left.toInt(), rect.top.toInt(), width, height, if (fit == null) mode else 3,
             if (spec.layoutMode == GlLayoutMode.FULL360_SPLIT && mode != 0) 0f else spec.cornerRadiusPx, matrices, rois,
             floatArrayOf(w, h, layout?.frontSplitY ?: 0f, layout?.featherHalfPx ?: 0f),
             floatArrayOf(cx, cy, (h - cy) / diagonalLength, cx / diagonalLength), halfU, halfV,

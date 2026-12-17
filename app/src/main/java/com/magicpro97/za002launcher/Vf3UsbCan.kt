@@ -225,6 +225,27 @@ internal class Vf3FrameAssembler(
  * Matches `RendererActivity.receive()` + `MainFragment` byte offsets in `TMAS_T500_VF3_ODO_v1_5.apk`:
  * strips the 3-byte frame prefix (`raw[0..2]`) and requires `> 16` payload bytes (`length >= 20`).
  */
+internal class ReverseCanLogBudget {
+    private var previous: Int? = null
+    private var remaining = 25
+
+    fun transition(gear: String?, raw: ByteArray, length: Int): String? {
+        if (gear != "R") {
+            previous = null
+            remaining = 25
+            return null
+        }
+        if (length < 20 || raw.size < 20 || remaining == 0) return null
+        val next = raw[VF3_USB_HEADER_BYTES + 3].toInt() and 0xff
+        if (next == previous) return null
+        val from = previous?.toString(16)?.padStart(2, '0') ?: "--"
+        previous = next
+        remaining--
+        val hex = (0 until 20).joinToString(" ") { "%02X".format(raw[it].toInt() and 0xff) }
+        return "usb can R b3=$from->${next.toString(16).padStart(2, '0')} raw=$hex"
+    }
+}
+
 internal fun parseVf3CanFrame(raw: ByteArray, length: Int = raw.size): Vf3CanFrame? {
     if (length < VF3_USB_MIN_FRAME || raw.size < length) return null
     val off = VF3_USB_HEADER_BYTES
@@ -746,6 +767,8 @@ class Vf3UsbCan(
         }
     }
 
+    private val reverseCanLogBudget = ReverseCanLogBudget()
+
     private fun emitDecoded(buf: ByteArray, len: Int) {
         val parsed = parseVf3CanFrame(buf, len) ?: return
         val now = SystemClock.elapsedRealtime()
@@ -755,6 +778,7 @@ class Vf3UsbCan(
         LiveCanBus.updateLaneDriving(parsed, now)
         LiveCanBus.speedKmh = parsed.speedKmh
         LiveCanBus.gear = parsed.gear
+        reverseCanLogBudget.transition(if (LiveCanBus.reversing) "R" else parsed.gear, buf, len)?.let(probe)
         LiveCanBus.leftSignal = parsed.turnLeft && !parsed.hazard
         LiveCanBus.rightSignal = parsed.turnRight && !parsed.hazard
         val b6 = buf[VF3_USB_HEADER_BYTES + 6].toInt() and 0xFF

@@ -29,7 +29,7 @@ internal object CameraGlShaders {
     val fragment = """
         varying highp vec2 vPx;
 
-        uniform int uMode;                // 0 = Single-Cam, 1 = 2-Piece Feathered 4-Cam, 2 = 4-Cam Calib Sharp
+        uniform int uMode;                // 0 = Single-Cam, 1 = 2-Piece Feathered 4-Cam, 2 = 4-Cam Calib Sharp, 3 = Rear FIT
         uniform int uHasFrame;            // 0 = placeholder, 1 = sample texture
         uniform vec4 uPlaceholderColor;
         uniform vec4 uBgColor;
@@ -85,6 +85,16 @@ internal object CameraGlShaders {
         }
 
         void main() {
+            if (uMode == 3) {
+                highp vec2 uv = (uPxToQuad[0] * vec3(vPx, 1.0)).xy;
+                if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+                    gl_FragColor = vec4(0.0392157, 0.0666667, 0.12549, 1.0);
+                } else {
+                    gl_FragColor = uHasFrame == 0 ? uPlaceholderColor : sampleSlot(0, vPx);
+                }
+                return;
+            }
+
             if (uHasFrame == 0) {
                 gl_FragColor = applyRoundedCorner(uPlaceholderColor);
                 return;

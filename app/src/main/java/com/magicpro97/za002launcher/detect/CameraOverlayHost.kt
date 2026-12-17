@@ -26,7 +26,12 @@ import com.magicpro97.za002launcher.detect.gl.GlTargetId
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.withClip
 import androidx.core.graphics.withSave
+import com.magicpro97.za002launcher.AppLog
 import com.magicpro97.za002launcher.CarColor
+import com.magicpro97.za002launcher.LiveCanBus
+import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
+import com.magicpro97.za002launcher.detect.gl.RearFit
+import kotlinx.coroutines.Dispatchers
 import com.magicpro97.za002launcher.Home
 import com.magicpro97.za002launcher.launcherPalette
 import com.magicpro97.za002launcher.paneSlotBounds
@@ -61,6 +66,7 @@ internal class CameraOverlayHost(
     private val onToggleFlipX: (CameraViewAngle) -> Unit = {},
     private val onToggleFlipY: (CameraViewAngle) -> Unit = {},
     private val onDismissFull360: () -> Unit,
+    private val onRearTrim: (RearCameraTrim) -> Unit = {},
     private val onOpenStock360: () -> Unit,
     private val onHardwareFallback: () -> Unit = {},
 ) {
@@ -220,6 +226,7 @@ internal class CameraOverlayHost(
             isNight = isNight,
             onSelectAngle = onSelectFull360Angle,
             onClose = onDismissFull360,
+            onRearTrim = onRearTrim,
             onCalibrateTile = onCalibrateTile,
             onSwapTiles = onSwapTiles,
             onRotateCamera = onRotateCamera,
@@ -237,6 +244,7 @@ internal class CameraOverlayHost(
         view.updateCalibration(uiState.value.quadTileCalibrations, uiState.value.quadTileInsets)
         view.updateCameraMap(CameraPreviewBridge.quadConfig.cameraMap)
         view.updateCarColor(uiState.value.carColor)
+        view.updateRearTrim(uiState.value.rearTrim)
         full360View = view
         full360CollectorJob?.cancel()
         full360CollectorJob = scope.launch {
@@ -245,6 +253,7 @@ internal class CameraOverlayHost(
                     view.updateCalibration(it.quadTileCalibrations, it.quadTileInsets)
                     view.updateCameraMap(it.cameraMap)
                     view.updateCarColor(it.carColor)
+                    view.updateRearTrim(it.rearTrim)
                 }
             }
             launch {
@@ -603,11 +612,35 @@ internal class FullScreen360OverlayView(
     private val onToggleFlipY: (CameraViewAngle) -> Unit = {},
     private val onClose: () -> Unit,
     private val onOpenStock360: () -> Unit,
+    private val onRearTrim: (RearCameraTrim) -> Unit = {},
     onSoftwareRendering: (() -> Unit)? = null,
 ) : CameraHudLayout(context, GlTargetId.FULL360, onSoftwareRendering) {
 
     private val density = context.resources.displayMetrics.density
     private var activeAngle = initialAngle
+    private var rearTrim = RearCameraTrim.ZERO
+    private var rearDraft: RearCameraTrim? = null
+    private var rearPending: RearCameraTrim? = null
+    private var rearLogWritten = false
+    private var rearHudJob: Job? = null
+    private val rearFit get() = CameraGlEngine.shared.rearFit.value
+    private val editingRear get() = calibrating && activeAngle == CameraViewAngle.REAR
+
+    fun updateRearTrim(trim: RearCameraTrim) {
+        if (rearPending == trim) rearPending = null
+        if (trim == rearTrim) return
+        rearTrim = trim
+        invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        rearHudJob = CoroutineScope(Dispatchers.Main.immediate).launch {
+            launch { CameraGlEngine.shared.rearFit.collect { invalidate() } }
+            launch { CameraPreviewBridge.verifiedReverseSteering.sample.collect { invalidate() } }
+            launch { LiveCanBus.reverseChanges.collect { invalidate() } }
+        }
+    }
     private var latestDetect: Frame? = null
     private var cameraSource: AdasSource = AdasSource.NONE
 
@@ -696,6 +729,7 @@ internal class FullScreen360OverlayView(
     fun setActiveAngle(angle: CameraViewAngle) {
         if (activeAngle == angle) return
         activeAngle = angle
+        rearLogWritten = false
         calibrating = false
         selectedTile = null
         clearGesture()
@@ -742,6 +776,9 @@ internal class FullScreen360OverlayView(
     }
 
     override fun onDetachedFromWindow() {
+        rearHudJob?.cancel()
+        rearHudJob = null
+        clearGesture()
         super.onDetachedFromWindow()
     }
 
@@ -781,10 +818,11 @@ internal class FullScreen360OverlayView(
             },
             CameraPreviewBridge.quadConfig.feedMode, cameraMap, activeAngle,
             insets = insets, calibrations = activeCalibrations,
-            calibrateMiniQuad = calibrating, selectedCalibAngle = selected, swapSrcAngle = selectedTile?.takeIf { swapTarget != null },
+            calibrateMiniQuad = calibrating && !editingRear, selectedCalibAngle = selected, swapSrcAngle = selectedTile?.takeIf { swapTarget != null },
             swapDstAngle = swapTarget, placeholderArgb = panelArgb, bgArgb = bgArgb,
             primaryRectPx = if (all) quadRect else singleRect, secondaryRectPx = if (all) null else quadRect,
             cornerRadiusPx = if (all) 0f else 18f * density,
+            rearTrim = rearDraft ?: rearPending ?: rearTrim,
         ))
 
         val ctrlH = 50f * density
@@ -833,13 +871,26 @@ internal class FullScreen360OverlayView(
             tmpRect.set(singleRect.left, singleRect.top, singleRect.right, singleRect.bottom)
 
             guidePath.reset()
-            guidePath.addRoundRect(tmpRect, 18f * density, 18f * density, Path.Direction.CW)
+            val fit = rearFit?.takeIf { activeAngle == CameraViewAngle.REAR }
+            if (fit != null && !rearLogWritten) {
+                rearLogWritten = true
+                AppLog.shared(context).writeProbe("cam rear-fit view=${width}x${height} density=$density slot=${cameraMap.slot(CameraViewAngle.REAR)} " +
+                    "src=${fit.sourceWidth.toInt()}x${fit.sourceHeight.toInt()} renderedRect=${fit.renderedRearRect} scale=${fit.scale}")
+            }
+
+            if (activeAngle == CameraViewAngle.REAR) guidePath.addRect(tmpRect, Path.Direction.CW)
+            else guidePath.addRoundRect(tmpRect, 18f * density, 18f * density, Path.Direction.CW)
             canvas.withSave {
                 clipPath(guidePath)
 
                 if (cameraSource == AdasSource.CAMERA || cameraTexture.isAvailable && latestDetect != null) {
                     val source = CameraHudSource(activeAngle, tmpRect.width(), tmpRect.height())
                     val tx = source.crop
+                    val image = fit?.imageRect
+                    if (image != null) {
+                        rotate(fit.rollDeg, image.left + image.width / 2f, image.top + image.height / 2f)
+                        clipRect(image.left, image.top, image.right, image.bottom)
+                    }
                     // Draw AR boxes for the active camera angle when ADAS detections exist
                     val det = latestDetect
                     val activeSide = when (activeAngle) {
@@ -850,8 +901,8 @@ internal class FullScreen360OverlayView(
                     }
                     val sideTracks = det?.surround?.summaryFor(activeSide)?.topTracks.orEmpty()
                     if (det != null && sideTracks.isNotEmpty() && det.frameWidth > 0 && det.frameHeight > 0) {
-                        val sx = (source.widthPx * tx.scale) / det.frameWidth.toFloat()
-                        val sy = (source.heightPx * tx.scale) / det.frameHeight.toFloat()
+                        val sx = (image?.width ?: (source.widthPx * tx.scale)) / det.frameWidth.toFloat()
+                        val sy = (image?.height ?: (source.heightPx * tx.scale)) / det.frameHeight.toFloat()
                         strokePaint.strokeWidth = 3f * density
                         textPaint.textSize = 14f * density
                         for (track in sideTracks) {
@@ -861,10 +912,10 @@ internal class FullScreen360OverlayView(
                                 WarnLevel.ORANGE -> amberArgb
                                 else -> greenArgb
                             }
-                            val bl = tmpRect.left + tx.offsetX + tr.left * sx
-                            val bt = tmpRect.top + tx.offsetY + tr.top * sy
-                            val br = tmpRect.left + tx.offsetX + tr.right * sx
-                            val bb = tmpRect.top + tx.offsetY + tr.bottom * sy
+                            val bl = (image?.left ?: (tmpRect.left + tx.offsetX)) + tr.left * sx
+                            val bt = (image?.top ?: (tmpRect.top + tx.offsetY)) + tr.top * sy
+                            val br = (image?.left ?: (tmpRect.left + tx.offsetX)) + tr.right * sx
+                            val bb = (image?.top ?: (tmpRect.top + tx.offsetY)) + tr.bottom * sy
                             strokePaint.color = col
                             drawRoundRect(bl, bt, br, bb, 8f * density, 8f * density, strokePaint)
                             val tag = "${tr.objectClass.displayName} ${tr.distanceM.roundToInt()}m"
@@ -899,11 +950,8 @@ internal class FullScreen360OverlayView(
                     }
                 }
 
-                // Static parking guide lines whenever REAR camera is active
-                if (activeAngle == CameraViewAngle.REAR) {
-                    drawRearParkingGuides(this, tmpRect)
-                }
             }
+            if (fit != null && !editingRear && cameraSource == AdasSource.CAMERA) drawRearParkingGuides(canvas, fit)
 
             // Corner angle badge drawn outside clipPath so HWUI never culls text/pill over clipPath.
             val angleLabel = when (activeAngle) {
@@ -969,7 +1017,7 @@ internal class FullScreen360OverlayView(
         quadLayout = layout
 
         // Calibration dim / active border / swap highlights strictly along each 2-piece polygon.
-        if (calibrating) {
+        if (calibrating && !editingRear) {
             for (region in layout.regionsInPaintOrder) {
                 val angle = region.angle
                 val isSwapSrc = swap != null && angle == selectedTile
@@ -1016,7 +1064,7 @@ internal class FullScreen360OverlayView(
         )
 
         // Calibration readout pills drawn last at visibleAnchor so they are never obscured by the VF3 car.
-        if (calibrating) {
+        if (calibrating && !editingRear) {
             if (swap == null) {
                 val selRegion = layout.region(selected)
                 val slot = cameraMap.slot(selected)
@@ -1156,10 +1204,13 @@ internal class FullScreen360OverlayView(
             if (slot.flipX) append(" · Lật ngang")
             if (slot.flipY) append(" · Lật dọc")
         }
-        val subHint = if (activeAngle == CameraViewAngle.ALL_4 && values.isNotEmpty()) {
-            values
-        } else {
-            "Xoay 90° hoặc lật gương áp dụng đồng bộ mọi màn hình"
+        val subHint = when {
+            editingRear -> {
+                val trim = rearDraft ?: rearPending ?: rearTrim
+                String.format(Locale.US, "X %+.0f%% · Y %+.0f%% · %+.1f°", trim.panX * 100, trim.panY * 100, trim.rollDeg)
+            }
+            activeAngle == CameraViewAngle.ALL_4 && values.isNotEmpty() -> values
+            else -> "Xoay 90° hoặc lật gương áp dụng đồng bộ mọi màn hình"
         }
         textPaint.color = inkArgb
         textPaint.textSize = 15f * density
@@ -1197,6 +1248,7 @@ internal class FullScreen360OverlayView(
         gesture?.recycle()
         gesture = null
         draft = null
+        rearDraft = null
         swapTarget = null
     }
 
@@ -1243,56 +1295,74 @@ internal class FullScreen360OverlayView(
         invalidate()
     }
 
-    /** Crisp 3-zone static reverse parking guide lines (Red 0.5m, Amber 1.5m, Green 3m). */
-    private fun drawRearParkingGuides(canvas: Canvas, rect: RectF) {
-        val w = rect.width()
-        val h = rect.height()
-        // ponytail: steeringAngleDeg: Float = 0f — named place for future steering-angle-driven
-        // guide lines. Defaults to straight (0°) until CAN frame decoding for the VF3 steering
-        // angle signal is available (blocked: docs/vehicle-signals.md:92, different CAN frame type).
-        // When the angle is known: pass it here and skew xTopL/xTopR proportionally.
-        @Suppress("UNUSED_VARIABLE") val steeringAngleDeg = 0f
-        val xBotL = rect.left + w * 0.16f
-        val xBotR = rect.left + w * 0.84f
-        val xTopL = rect.left + w * 0.34f
-        val xTopR = rect.left + w * 0.66f
-        val yBot = rect.top + h * 0.88f
-        val yRed = rect.top + h * 0.74f
-        val yAmber = rect.top + h * 0.58f
-        val yTop = rect.top + h * 0.44f
+    private fun moveRear(event: MotionEvent) {
+        val prev = gesture
+        val fit = rearFit
+        val trim = rearDraft ?: return
+        if (prev != null && fit != null && event.pointerCount == prev.pointerCount) {
+            var dx = event.x - prev.x
+            var dy = event.y - prev.y
+            var roll = 0f
+            if (event.pointerCount > 1) {
+                val ax = prev.getX(1) - prev.x
+                val ay = prev.getY(1) - prev.y
+                val bx = event.getX(1) - event.x
+                val by = event.getY(1) - event.y
+                dx += (bx - ax) / 2f
+                dy += (by - ay) / 2f
+                roll = Math.toDegrees(atan2(ax * by - ay * bx, ax * bx + ay * by).toDouble()).toFloat()
+            }
+            rearDraft = RearCameraTrim.of(trim.panX + dx / tmpRect.width(), trim.panY + dy / tmpRect.height(), trim.rollDeg + roll)
+            invalidate()
+        }
+        rememberPointers(event)
+    }
 
-        fun lerpX(x0: Float, x1: Float, y: Float): Float {
-            val t = ((yBot - y) / (yBot - yTop)).coerceIn(0f, 1f)
-            return x0 + (x1 - x0) * t
+    private fun commitRearTrim(trim: RearCameraTrim) {
+        if (trim != (rearPending ?: rearTrim)) {
+            rearPending = trim
+            onRearTrim(trim)
+        }
+        invalidate()
+    }
+
+    private fun drawRearParkingGuides(canvas: Canvas, fit: RearFit) {
+        val image = fit.imageRect
+        val rawAngle = CameraPreviewBridge.verifiedReverseSteering.sample.value?.packet?.rawAngle
+            ?.takeIf { LiveCanBus.reversing }
+        val paths = if (rawAngle == null) listOf(ReverseGuidelineMath.staticBumper(image))
+            else ReverseGuidelineMath.ackermann(image, rawAngle)
+        val guideColor = if (rawAngle == null) 0xFFFFC24D.toInt() else 0xFF69F0AE.toInt()
+        canvas.withSave {
+            rotate(fit.rollDeg, image.centerX, image.centerY)
+            clipRect(image.left, image.top, image.right, image.bottom)
+            strokePaint.strokeCap = Paint.Cap.ROUND
+            for (points in paths) {
+                guidePath.reset()
+                guidePath.moveTo(points.first().x, points.first().y)
+                for (i in 1 until points.size) guidePath.lineTo(points[i].x, points[i].y)
+                strokePaint.strokeWidth = 7f * density
+                strokePaint.color = 0xFF09101E.toInt()
+                drawPath(guidePath, strokePaint)
+                strokePaint.strokeWidth = 4f * density
+                strokePaint.color = guideColor
+                drawPath(guidePath, strokePaint)
+            }
         }
 
-        strokePaint.strokeWidth = 4f * density
-        strokePaint.strokeCap = Paint.Cap.ROUND
-
-        // Red zone (closest ~0.5m)
-        val xRedL = lerpX(xBotL, xTopL, yRed)
-        val xRedR = lerpX(xBotR, xTopR, yRed)
-        strokePaint.color = dangerArgb
-        canvas.drawLine(xBotL, yBot, xRedL, yRed, strokePaint)
-        canvas.drawLine(xBotR, yBot, xRedR, yRed, strokePaint)
-        canvas.drawLine(xRedL, yRed, xRedL + 36f * density, yRed, strokePaint)
-        canvas.drawLine(xRedR - 36f * density, yRed, xRedR, yRed, strokePaint)
-
-        // Amber zone (~1.5m)
-        val xAmbL = lerpX(xBotL, xTopL, yAmber)
-        val xAmbR = lerpX(xBotR, xTopR, yAmber)
-        strokePaint.color = amberArgb
-        canvas.drawLine(xRedL, yRed, xAmbL, yAmber, strokePaint)
-        canvas.drawLine(xRedR, yRed, xAmbR, yAmber, strokePaint)
-        canvas.drawLine(xAmbL, yAmber, xAmbL + 30f * density, yAmber, strokePaint)
-        canvas.drawLine(xAmbR - 30f * density, yAmber, xAmbR, yAmber, strokePaint)
-
-        // Green zone (~3.0m)
-        strokePaint.color = greenArgb
-        canvas.drawLine(xAmbL, yAmber, xTopL, yTop, strokePaint)
-        canvas.drawLine(xAmbR, yAmber, xTopR, yTop, strokePaint)
-        canvas.drawLine(xTopL, yTop, xTopL + 26f * density, yTop, strokePaint)
-        canvas.drawLine(xTopR - 26f * density, yTop, xTopR, yTop, strokePaint)
+        centerTextPaint.textSize = 13f * density
+        centerTextPaint.color = Color.WHITE
+        fillPaint.color = 0xFF09101E.toInt()
+        val label = fitText(
+            if (rawAngle == null) "Vạch cố định" else "Góc lái OEM",
+            (image.width * 0.8f - 16f * density).coerceAtLeast(1f),
+            centerTextPaint,
+        )
+        val half = (centerTextPaint.measureText(label) + 16f * density) / 2f
+        val x = image.centerX
+        val y = image.top + image.height * 0.80f
+        canvas.drawRoundRect(x - half, y - 13f * density, x + half, y + 9f * density, 6f * density, 6f * density, fillPaint)
+        canvas.drawText(label, x, y + 2f * density, centerTextPaint)
     }
 
     override fun performClick(): Boolean {
@@ -1305,7 +1375,12 @@ internal class FullScreen360OverlayView(
         val y = event.y
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> if (calibrating && !railRect.contains(x, y)) {
-                val angle = hitQuadAngle(x, y)
+                val fit = rearFit
+                if (editingRear && fit != null && fit.renderedRearRect.containsPoint(x, y)) {
+                    rearDraft = rearPending ?: rearTrim
+                    rememberPointers(event)
+                }
+                val angle = if (editingRear) null else hitQuadAngle(x, y)
                 if (angle != null) {
                     selectedTile = angle
                     swapTarget = null
@@ -1318,9 +1393,17 @@ internal class FullScreen360OverlayView(
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
                 // Multi-touch means calibration (pinch/rotate), not drag-to-swap.
                 swapTarget = null
-                if (draft != null) rememberPointers(event)
+                if (rearDraft != null) {
+                    // Ignore the frame with a departing pointer and rebase on the next move.
+                    if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+                        gesture?.recycle()
+                        gesture = null
+                    } else rememberPointers(event)
+                } else if (draft != null) rememberPointers(event)
             }
-            MotionEvent.ACTION_MOVE -> if (draft != null) {
+            MotionEvent.ACTION_MOVE -> if (rearDraft != null) {
+                moveRear(event)
+            } else if (draft != null) {
                 val src = selectedTile
                 // Single-finger drag crossing into another 2-piece region triggers swap preview.
                 if (src != null && event.pointerCount == 1) {
@@ -1342,9 +1425,14 @@ internal class FullScreen360OverlayView(
             MotionEvent.ACTION_UP -> {
                 val angle = selectedTile
                 val warp = draft
+                val trim = rearDraft
                 val swap = swapTarget
                 swapTarget = null
                 clearGesture()
+                if (trim != null) {
+                    commitRearTrim(trim)
+                    return true
+                }
                 if (angle != null && swap != null) {
                     // Cross-tile drag: swap cameras, discard the in-progress warp.
                     onSwapTiles(angle, swap)
@@ -1368,6 +1456,7 @@ internal class FullScreen360OverlayView(
                     calibrating && rotCwRect.contains(x, y) -> onRotateCamera(target, +90)
                     calibrating && flipXRect.contains(x, y) -> onToggleFlipX(target)
                     calibrating && flipYRect.contains(x, y) -> onToggleFlipY(target)
+                    editingRear && resetRect.contains(x, y) -> commitRearTrim(RearCameraTrim.ZERO)
                     calibrating && resetRect.contains(x, y) -> commitWarp(target, QuadTileCalibration.IDENTITY)
                     calibrateRect.contains(x, y) -> {
                         calibrating = !calibrating

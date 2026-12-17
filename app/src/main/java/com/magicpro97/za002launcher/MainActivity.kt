@@ -291,8 +291,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private lateinit var oemSteeringReceiver: OemSteeringReceiver
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        oemSteeringReceiver = OemSteeringReceiver(this).also { it.start() }
         isNight = isNightConfig(resources.configuration)
         enableEdgeToEdge()
         applyStatusBar(statusBarOnly = false)
@@ -353,6 +356,7 @@ class MainActivity : AppCompatActivity() {
             onToggleFlipX = viewModel::toggleCameraFlipX,
             onToggleFlipY = viewModel::toggleCameraFlipY,
             onDismissFull360 = ::closeFullScreen360,
+            onRearTrim = viewModel::setRearCameraTrim,
             onOpenStock360 = ::launchStock360FromOverlay,
             onHardwareFallback = ::applyCameraOverlayVisibility,
         ).also { host ->
@@ -412,6 +416,8 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             var wasReversing = false
             LiveCanBus.reverseChanges.collect { reversing ->
+                oemSteeringReceiver.updateReverse(reversing)
+                CameraPreviewBridge.verifiedReverseSteering.updateReverse(reversing, android.os.SystemClock.elapsedRealtime())
                 if (reversing && !stockLaunched) clearStockHandover()
                 // Trigger the unified priority evaluation (handles full360 open/close via hold).
                 evaluateTurnSignalOverlay(lastTelemetryTurnLeft, lastTelemetryTurnRight, lastTelemetryHazard)
@@ -524,6 +530,7 @@ class MainActivity : AppCompatActivity() {
                     onDismissFallbackSideCam = ::dismissTurnSignalOverlay,
                     onSelectFull360Angle = ::selectFullScreen360Angle,
                     onCloseFull360 = ::closeFullScreen360,
+                    onRearTrim = viewModel::setRearCameraTrim,
                     onOpenStock360 = ::launchStock360FromOverlay,
                     onReconnectUsbCan = { viewModel.reconnectUsbCan(forcePermissionPrompt = true) },
                     onRetryCamera = ::retryCameraAdas,
@@ -641,6 +648,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        oemSteeringReceiver.close()
+        CameraPreviewBridge.verifiedReverseSteering.updateReverse(false, android.os.SystemClock.elapsedRealtime())
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView, null)
         @Suppress("DEPRECATION")
         window.decorView.setOnSystemUiVisibilityChangeListener(null)

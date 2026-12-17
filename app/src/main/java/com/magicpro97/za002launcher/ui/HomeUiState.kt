@@ -113,6 +113,7 @@ internal enum class Rail(val label: String) {
  */
 @Immutable
 data class HomeUiState(
+    val rearTrim: com.magicpro97.za002launcher.detect.RearCameraTrim = com.magicpro97.za002launcher.detect.RearCameraTrim.ZERO,
     val nightMode: NightMode = NightMode.AUTO,
     val weather: Weather? = null,
     val tiles: List<AppEntry> = emptyList(),
@@ -223,6 +224,7 @@ internal data class HomeActions(
     val onDismissFallbackSideCam: () -> Unit = {},
     val onSelectFull360Angle: (CameraViewAngle) -> Unit = {},
     val onCloseFull360: () -> Unit = {},
+    val onRearTrim: (com.magicpro97.za002launcher.detect.RearCameraTrim) -> Unit = {},
     val onOpenStock360: () -> Unit = {},
     val onReconnectUsbCan: () -> Unit,
     val onRetryCamera: () -> Unit,
