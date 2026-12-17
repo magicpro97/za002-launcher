@@ -72,7 +72,14 @@ class MemoryLeakInstrumentationTest {
                 repeat(10) { cycle -> exerciseOverlays(cycle, watch, if (cycle == 0) input else null) }
                 watch.assertCleared()
                 val baseline = probe.sample(SystemClock::elapsedRealtime)
-                repeat(cycles - 10) { cycle -> exerciseOverlays(cycle + 10, watch) }
+                repeat(cycles - 10) { index ->
+                    val cycle = index + 11
+                    exerciseOverlays(cycle - 1, watch)
+                    if (cycle % 10 == 0 && cycle < cycles) {
+                        val trend = probe.sample(SystemClock::elapsedRealtime)
+                        log("overlay cycle $cycle memory ${trend.kib} KiB")
+                    }
+                }
                 watch.assertCleared()
                 val endpoint = probe.sample(SystemClock::elapsedRealtime)
                 assertEquals(baselineTargets, engine.targetCount())
