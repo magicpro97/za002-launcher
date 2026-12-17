@@ -200,6 +200,21 @@ class PaneLaunchAndImeTest {
     }
 
     @Test
+    fun fullscreenHomeButtonIsTouchableWithoutTakingFocusAndLeavesWithTheExpandedApp() {
+        val flags = FULLSCREEN_HOME_WINDOW_FLAGS
+        assertEquals(
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            flags,
+        )
+        val youtube = "com.google.android.youtube"
+        assertTrue(keepFullscreenHomeButton(youtube, null, inLaunchGrace = true, homeHasFocus = true))
+        assertTrue(keepFullscreenHomeButton(youtube, youtube, inLaunchGrace = false, homeHasFocus = false))
+        assertFalse(keepFullscreenHomeButton(youtube, null, inLaunchGrace = false, homeHasFocus = false))
+        assertFalse(keepFullscreenHomeButton(youtube, "com.android.settings", inLaunchGrace = true, homeHasFocus = false))
+        assertFalse(keepFullscreenHomeButton(youtube, youtube, inLaunchGrace = false, homeHasFocus = true))
+    }
+
+    @Test
     fun adasOverlayFlagsAreStrictlyNonFocusableAndNonImeIntercepting() {
         assertTrue(
             "ADAS overlay must set FLAG_NOT_FOCUSABLE",

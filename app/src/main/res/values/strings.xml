@@ -80,6 +80,11 @@
     <string name="settings_turn_signal_cam">Tự hiện cam Trái/Phải khi bật xi-nhan</string>
     <string name="turn_cam_calibration">Hiệu chuẩn cam xi-nhan</string>
     <string name="turn_cam_permission_ready">Đã cấp quyền camera. Chọn lại bên cần xem.</string>
+    <string name="fullscreen_home_button">Về Home</string>
+    <string name="fullscreen_home_needs_overlay">Để có nút Về Home, bật quyền Hiển thị trên ứng dụng khác trong Cài đặt Android. Lần này dùng phím Home.</string>
+    <string name="fullscreen_home_needs_usage_access">Để có nút Về Home, bật quyền Truy cập dữ liệu sử dụng cho Launcher trong Cài đặt Android. Lần này dùng phím Home.</string>
+    <string name="fullscreen_home_failed">Chưa mở được Home. Thử lại hoặc dùng phím Home.</string>
+    <string name="fullscreen_expand_failed">Không phóng to được. Ứng dụng vẫn ở trong khung.</string>
     <string name="turn_cam_current">Cấu hình hiện tại</string>
     <string name="turn_cam_dvr">DVR (cấu hình cam chung)</string>
     <string name="turn_cam_saved">Đang dùng: %1$s</string>

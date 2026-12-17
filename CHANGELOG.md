@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Về Home after expanding a pane:** The fullscreen return button no longer requires the physical Home
+  key once overlay and Usage Access are granted. See [pane controls](docs/app-pane.md#going-home-after-expanding).
+
 - **Shared camera calibration:** ADAS, the four-camera pane, turn-signal and DVR side views, and full-screen
   360 use the same camera positions and rotations. A camera tile opens the selected view in 360 with one tap.
   See [emulator evidence](docs/camera-map/).

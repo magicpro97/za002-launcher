@@ -73,3 +73,16 @@ without freeform that has PiP opens the app in a pinned PiP window instead (`doc
 **long press** instead opens the app in one of the two windows right of the grid (launcher + 2 apps
 on one screen), remembered across a cold start: `docs/windows.md`.
 
+## Going Home after expanding
+
+**Phóng to** from the launcher rail or pane header opens the app fullscreen. Tap **Về Home** near
+the top center to return to the default Home without reopening the pane. This does not send Back
+to YouTube or change Android's system-bar or gesture settings. A fullscreen launch failure reported
+by Android leaves the existing pane open.
+
+In **Android Settings → Apps → Special app access**, allow **Display over other apps** and **Usage
+access** for the launcher. The launcher reads foreground transitions only during the expand session,
+does not store or send usage data, and hides the button if it cannot confirm the app is still active.
+Without these permissions, use the physical Home key. The button goes away on Home, changing apps,
+screen-off, or reverse/360; taps outside the button still go to the fullscreen app.
+

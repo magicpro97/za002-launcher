@@ -123,6 +123,11 @@ class MainActivity : AppCompatActivity() {
     private var pausedByExternalApp = false
     private var packageReceiverRegistered = false
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val fullscreenHome by lazy {
+        FullscreenHomeOverlay(this, lifecycleScope, ::hasWindowFocus, ::returnFromExpandedApp) {
+            appLog.writeProbe("pane fullscreen-home $it")
+        }
+    }
     private val turnSignalController = TurnSignalCameraController()
     private var cameraOverlayHost: CameraOverlayHost? = null
     private var currentSideOverlay: SideCamOverlay = SideCamOverlay.NONE
@@ -592,12 +597,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) fullscreenHome.dismiss("home-intent")
         setIntent(intent)
         syncHomeRole()
     }
 
     override fun onResume() {
         super.onResume()
+        fullscreenHome.dismiss("home-resume")
         if (!isImeVisible()) {
             applyStatusBar(statusBarOnly = viewModel.paneUp)
         }
@@ -652,6 +659,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        fullscreenHome.dismiss("destroy")
         oemSteeringReceiver.close()
         CameraPreviewBridge.verifiedReverseSteering.updateReverse(false, android.os.SystemClock.elapsedRealtime())
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView, null)
@@ -1123,6 +1131,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyCameraOverlayVisibility() {
+        if (LiveCanBus.reversing || fullScreen360Open || Stock360Handover.blocked()) {
+            fullscreenHome.dismiss("camera-priority")
+        }
         CameraPreviewBridge.requestedSideOverlay = if (fullScreen360Open) SideCamOverlay.NONE else currentSideOverlay
         CameraPreviewBridge.fullScreen360Open = fullScreen360Open
         CameraPreviewBridge.fullScreen360Angle = fullScreen360Angle
@@ -1268,9 +1279,29 @@ class MainActivity : AppCompatActivity() {
      */
     private fun expandActivePane() {
         val active = viewModel.activePaneComponent ?: return
-        if (!viewModel.paneUp) return
+        if (!viewModel.paneUp || LiveCanBus.reversing || fullScreen360Open || Stock360Handover.blocked()) return
+        val missingPermission = fullscreenHome.unavailableMessage()
+        missingPermission?.let { toast(getString(it)) }
+        val launchTimeMs = System.currentTimeMillis()
         appLog.writeProbe("pane expand-fullscreen ${active.packageName}")
-        openFullScreen(active, "rail", "expand-fullscreen", clearPersistedPane = true)
+        when (openFullScreen(active, "rail", "expand-fullscreen", clearPersistedPane = true)) {
+            "ok" -> if (missingPermission == null) fullscreenHome.show(active.packageName, launchTimeMs)
+            "reverse", "handover" -> Unit
+            else -> toast(getString(R.string.fullscreen_expand_failed))
+        }
+    }
+
+    private fun returnFromExpandedApp(): Boolean {
+        if (LiveCanBus.reversing || fullScreen360Open || Stock360Handover.blocked()) return false
+        return try {
+            startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            appLog.writeProbe("pane fullscreen-home return requested")
+            true
+        } catch (e: RuntimeException) {
+            appLog.writeProbe("pane fullscreen-home return failed ${e.javaClass.simpleName}")
+            toast(getString(R.string.fullscreen_home_failed))
+            false
+        }
     }
 
     private fun volume(direction: Int) {
@@ -1579,16 +1610,20 @@ class MainActivity : AppCompatActivity() {
         BootHomeGuard.onUserOpenedApp()
         mainHandler.removeCallbacks(restorePaneRunnable)
         mainHandler.removeCallbacks(rehideSystemBarsRunnable)
+        appLog.writeProbe(paneFallbackLine("$from $why"))
+        val outcome = startOpen(component, from, options = null, pane = false, stockCommit = stockCommit)
+        // A failed fullscreen start must not discard a usable floating pane.
+        if (outcome != "ok") return outcome
         pipActive = false
         viewModel.paneRect = null
         LauncherWindow.appPane = null
         viewModel.onColumnTakenChanged(false)
         viewModel.onActivePaneChanged(null, null, persist = clearPersistedPane)
-        appLog.writeProbe(paneFallbackLine("$from $why"))
-        return startOpen(component, from, options = null, pane = false, stockCommit = stockCommit)
+        return outcome
     }
 
     private fun startOpen(component: ComponentName, from: String, options: Bundle?, pane: Boolean, stockCommit: Boolean = false): String {
+        fullscreenHome.dismiss("another-launch")
         if (!stockCommit && component.packageName == DefaultAppGridRepository.CAM360_PACKAGE) {
             launchStock360AppFullScreen(component)
             return "handover"
