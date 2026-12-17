@@ -119,7 +119,7 @@ fun farRoi(frameW: Int, frameH: Int, cropW: Int): Roi {
 }
 
 /**
- * The near tile for [side]: empirically calibrated VF3 wide-angle road coverage (`NEAR_THRESHOLD = 0.32f`).
+ * The near tile for [side]: empirically calibrated VF3 wide-angle road coverage.
  */
 fun nearRoi(frameW: Int, frameH: Int, side: SurroundSide = SurroundSide.FRONT): Roi = when (side) {
     SurroundSide.FRONT -> roi(frameW, frameH, FRONT_NEAR_X0, FRONT_NEAR_X1, FRONT_NEAR_Y0, FRONT_NEAR_Y1, NEAR_THRESHOLD)
@@ -240,18 +240,22 @@ class FrameDetector internal constructor(
     /** Top raw score among all detections in the last [detect] call. */
     var lastTopScore: Float = 0f; private set
 
+    internal var lastFisheyeSample: FisheyeSample? = null; private set
+
     /**
      * One frame in, warning rows out. Coordinates are in [frame] pixels.
      * When [farTileFrame] is provided (extracted directly from a high-resolution `>= 640×360`
      * camera quadrant), the far inference reads crisp native pixels instead of upscaling [frame].
      */
-    fun detect(
+    internal fun detect(
         frame: Bitmap,
         crop: FarCrop? = null,
         includeFar: Boolean = true,
         side: SurroundSide = SurroundSide.FRONT,
         farTileFrame: Bitmap? = null,
         farTileRoi: Roi? = null,
+        rearLowLight: Boolean = false,
+        fisheyeRange: FisheyeRange? = null,
     ): List<Warning> {
         val rows = ArrayList<Warning>(8)
         var ranTiles = 0
@@ -273,7 +277,9 @@ class FrameDetector internal constructor(
             }
             ranTiles++
         }
-        rows += detectTile(frame, nearRoi(frame.width, frame.height, side))
+        val near = nearRoi(frame.width, frame.height, side)
+        val nearRows = detectTile(frame, near, side == SurroundSide.REAR && rearLowLight)
+        rows += nearRows
         ranTiles++
         lastTiles = ranTiles
         // Track raw stats before filter for diagnostics (FrameDetector.kt:267).
@@ -281,6 +287,17 @@ class FrameDetector internal constructor(
         lastRawCount = afterNms.size
         lastTopScore = afterNms.maxOfOrNull { it.confidence.toDouble() }?.toFloat() ?: 0f
         val fw = frame.width.toFloat(); val fh = frame.height.toFloat()
+        lastFisheyeSample = if (fisheyeRange != null && side == SurroundSide.FRONT) {
+            val target = nearRows.asSequence().filter { w ->
+                (w.objectClass == ObjectClass.CAR || w.objectClass == ObjectClass.TRUCK) &&
+                    w.bottom < near.y + near.h - 1f && w.isValidBox(fw, fh, side) &&
+                    (w.left + w.right) / (2f * fw) in 0.45f..0.55f
+            }.maxByOrNull { it.confidence }
+            target?.let { w ->
+                val y = w.bottom / fh
+                FisheyeSample(y, w.distanceM, fisheyeRange.estimate((w.left + w.right) / (2f * fw), y))
+            }
+        } else null
         lastMaxBoxAreaFrac = afterNms.maxOfOrNull { w ->
             (((w.right - w.left) * (w.bottom - w.top)) / (fw * fh)).toDouble()
         }?.toFloat() ?: 0f
@@ -291,7 +308,7 @@ class FrameDetector internal constructor(
     }
 
     /** Run one tile: crop, letterbox, infer, map every box back into frame pixels. */
-    private fun detectTile(frame: Bitmap, roi: Roi): List<Warning> =
+    private fun detectTile(frame: Bitmap, roi: Roi, rearLowLight: Boolean = false): List<Warning> =
         detectTileFromSource(
             source = frame,
             srcX = roi.x,
@@ -301,6 +318,7 @@ class FrameDetector internal constructor(
             mappingRoi = roi,
             frameW = frame.width,
             frameH = frame.height,
+            rearLowLight = rearLowLight,
         )
 
     private fun detectTileFromSource(
@@ -312,6 +330,7 @@ class FrameDetector internal constructor(
         mappingRoi: Roi,
         frameW: Int,
         frameH: Int,
+        rearLowLight: Boolean = false,
     ): List<Warning> {
         val s = inputWidth.toFloat() / max(srcW, srcH).coerceAtLeast(1)
         // One draw scales the crop straight into the square: no per-tile Bitmap allocation.
@@ -341,9 +360,10 @@ class FrameDetector internal constructor(
         val count = countOut[0].roundToInt().coerceIn(0, maxDetections)
 
         val out = ArrayList<Warning>(count)
+        val minScore = if (rearLowLight) REAR_LOW_LIGHT_SCORE else mappingRoi.threshold
         for (i in 0 until count) {
             val confidence = scoresOut[0][i]
-            if (confidence < mappingRoi.threshold) continue
+            if (!confidence.isFinite() || confidence < minScore) continue
             val objectClass = ObjectClass.COCO_INDEX[classesOut[0][i].roundToInt()] ?: continue
             val raw = boxesOut[0][i]
             boxBuf[0] = raw[0].coerceIn(0f, 1f)
@@ -351,6 +371,9 @@ class FrameDetector internal constructor(
             boxBuf[2] = raw[2].coerceIn(0f, 1f)
             boxBuf[3] = raw[3].coerceIn(0f, 1f)
             val rect = mappingRoi.toFrame(boxBuf, inputWidth, frameW, frameH)
+            if (confidence < mappingRoi.threshold &&
+                !allowsDimRearCar(confidence, objectClass, rect.left / frameW, rect.right / frameW)
+            ) continue
             // The distance wants the box height in FRAME pixels at the full frame width.
             val realHeight = mappingRoi.realHeightPx((boxBuf[2] - boxBuf[0]) * inputHeight, inputWidth)
             val distance = distanceMeters(realHeight, objectClass.realHeightM, frameW.toFloat())

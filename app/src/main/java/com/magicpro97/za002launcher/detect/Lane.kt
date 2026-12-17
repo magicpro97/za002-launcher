@@ -71,13 +71,21 @@ data class LaneFit(
  * the two edges do not enclose a lane-width gap - the pane then draws nothing instead of a made-up
  * lane. Needs a grayscale [IntArray] of [width] x [height]; caller converts once per frame.
  */
-fun findLane(gray: IntArray, width: Int, height: Int): LaneFit? {
-    if (width < 4 || height < 4 || gray.size < width * height) return null
-    val topY = (height * LANE_SCAN_TOP_FRACTION).toInt().coerceIn(0, height - 1)
+fun findLane(gray: IntArray, width: Int, height: Int): LaneFit? = scanLane(gray, width, height, fallback = false)
+
+/** Overlay only: lower contrast needs two well-supported, converging stripes outside the centre. */
+internal fun findFaintLane(gray: IntArray, width: Int, height: Int): LaneFit? =
+    scanLane(gray, width, height, fallback = true)
+
+private fun scanLane(gray: IntArray, width: Int, height: Int, fallback: Boolean): LaneFit? {
+    if (width < 4 || height < 4 || height > gray.size / width) return null
+    val topY = (height * (if (fallback) 0.52f else LANE_SCAN_TOP_FRACTION)).toInt().coerceIn(0, height - 1)
     val bottomY = (height * LANE_SCAN_BOTTOM_FRACTION).toInt().coerceIn(topY, height - 1)
     val left = Fit()
     val right = Fit()
     val half = width / 2
+    val centreGap = if (fallback) (width * 0.06f).toInt() else 0
+    val points = if (fallback) IntArray(2 * ((bottomY - topY) / LANE_SCAN_STEP + 1)) else null
     val xMin = (width * LANE_SCAN_X_MARGIN).toInt().coerceIn(0, half - 1)
     val xMax = (width - xMin).coerceIn(half + 1, width)
     val span = (xMax - xMin).coerceAtLeast(1)
@@ -85,18 +93,24 @@ fun findLane(gray: IntArray, width: Int, height: Int): LaneFit? {
         val base = y * width
         var sum = 0L
         for (x in xMin until xMax) sum += gray[base + x]
-        val need = sum.toFloat() / span + LANE_MIN_CONTRAST
+        val mean = sum.toFloat() / span
+        val need = mean + if (fallback) (mean * 0.30f).coerceIn(12f, LANE_MIN_CONTRAST.toFloat()) else LANE_MIN_CONTRAST.toFloat()
         // Nearest stripe to the centre on each side, not the globally brightest: the far kerb and
         // oncoming headlights are brighter and would steal the fit.
         var leftX = -1
-        for (x in half - 1 downTo xMin) if (gray[base + x] >= need) { leftX = x; break }
+        for (x in half - 1 - centreGap downTo xMin) if (gray[base + x] >= need) { leftX = x; break }
         var rightX = -1
-        for (x in half until xMax) if (gray[base + x] >= need) { rightX = x; break }
+        for (x in half + centreGap until xMax) if (gray[base + x] >= need) { rightX = x; break }
         if (leftX < 0 || rightX < 0) continue
+        if (points != null) {
+            val index = 2 * ((bottomY - y) / LANE_SCAN_STEP)
+            points[index] = leftX + 1
+            points[index + 1] = rightX + 1
+        }
         left.add(y.toFloat(), leftX.toFloat())
         right.add(y.toFloat(), rightX.toFloat())
     }
-    if (left.n < LANE_MIN_ROWS || right.n < LANE_MIN_ROWS) return null
+    if (left.n < (if (fallback) 8 else LANE_MIN_ROWS)) return null
     val (leftSlope, leftIntercept) = left.line() ?: return null
     val (rightSlope, rightIntercept) = right.line() ?: return null
     val bottom = bottomY.toFloat()
@@ -109,6 +123,19 @@ fun findLane(gray: IntArray, width: Int, height: Int): LaneFit? {
     val leftTop = leftSlope * top + leftIntercept
     val rightTop = rightSlope * top + rightIntercept
     if (leftTop >= rightTop - width * LANE_MIN_TOP_GAP) return null
+    if (points != null) {
+        if (leftSlope >= 0f || rightSlope <= 0f || laneWidth - (rightTop - leftTop) < width * 0.045f) return null
+        var supported = 0
+        val tolerance = width * 0.025f
+        for (i in points.indices step 2) {
+            if (points[i] == 0) continue
+            val y = bottomY - (i / 2) * LANE_SCAN_STEP
+            if (abs(points[i] - 1 - (leftSlope * y + leftIntercept)) <= tolerance &&
+                abs(points[i + 1] - 1 - (rightSlope * y + rightIntercept)) <= tolerance
+            ) supported++
+        }
+        if (supported * 10 < left.n * 7) return null
+    }
     val offset = ((leftBottom + rightBottom) / 2f - width / 2f) / (width / 2f)
     return LaneFit(
         leftSlope, leftIntercept, rightSlope, rightIntercept,

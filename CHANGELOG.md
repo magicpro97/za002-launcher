@@ -9,6 +9,11 @@
   360 use the same camera positions and rotations. A camera tile opens the selected view in 360 with one tap.
   See [emulator evidence](docs/camera-map/).
 
+- **Quad ADAS:** Recover some dim rear-car detections without lowering the daytime or far threshold;
+  add an overlay-only fallback for faint lane markings and counters for both. The front-camera
+  [fisheye calibration](docs/adas-fisheye-calibration.md) can compare measured range against the old
+  estimate in logs, without changing warnings or shipping guessed calibration values.
+
 - **4 Cam calibration:** Open **Căn chỉnh** in full-screen 4 Cam to drag, pinch or rotate a camera
   without clipping it at the seam. **Căn chỉnh tinh** in Launcher Settings keeps the live sliders.
   Both share the saved, exportable calibration; **Cắt mép cam** still adjusts the source crop independently.
