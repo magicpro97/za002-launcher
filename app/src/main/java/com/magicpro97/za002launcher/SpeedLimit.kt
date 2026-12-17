@@ -57,6 +57,9 @@ internal interface SpeedLimitSource {
 
     /** HTTP status of the last fetch: 0 when the request never got a reply. */
     val lastStatus: Int
+
+    /** Optional Retry-After seconds header returned on HTTP 429. */
+    val lastRetryAfterSec: Long? get() = null
 }
 
 /**
@@ -232,6 +235,8 @@ internal class TomTomSpeedLimit(
 
     override var lastStatus: Int = 0
         private set
+    override var lastRetryAfterSec: Long? = null
+        private set
 
     override suspend fun speedLimit(
         lat: Double,
@@ -243,6 +248,7 @@ internal class TomTomSpeedLimit(
         // guess, so TomTom is skipped until the car has moved or the GPS reports a bearing.
         if (bearing == null && headingTrace.isEmpty()) {
             lastStatus = 0
+            lastRetryAfterSec = null
             return null
         }
         val started = SystemClock.elapsedRealtime()
@@ -255,6 +261,7 @@ internal class TomTomSpeedLimit(
             "&vehicleType=PassengerCar&measurementSystem=metric&fields=$fields"
         val reply = httpCall(url)
         lastStatus = reply.status
+        lastRetryAfterSec = reply.retryAfterSec
         return logAttempt(log, TOMTOM, lat, lon, started, reply, ::parseTomTomSpeedLimit)
     }
 }
@@ -271,6 +278,8 @@ internal class ValhallaSpeedLimit(private val log: AppLog) : SpeedLimitSource {
 
     override var lastStatus: Int = 0
         private set
+    override var lastRetryAfterSec: Long? = null
+        private set
 
     override suspend fun speedLimit(
         lat: Double,
@@ -281,6 +290,7 @@ internal class ValhallaSpeedLimit(private val log: AppLog) : SpeedLimitSource {
         val started = SystemClock.elapsedRealtime()
         val reply = httpCall(VALHALLA_ENDPOINT, valhallaBody(traceShape(lat, lon, bearing, headingTrace)))
         lastStatus = reply.status
+        lastRetryAfterSec = reply.retryAfterSec
         return logAttempt(
             log, VALHALLA, lat, lon, started, reply, ::parseValhallaSpeedLimit,
             note = "edges=${valhallaEdgeCount(reply.body)}",
@@ -298,6 +308,8 @@ internal class GoongSpeedLimit(
 
     override var lastStatus: Int = 0
         private set
+    override var lastRetryAfterSec: Long? = null
+        private set
 
     override suspend fun speedLimit(
         lat: Double,
@@ -308,6 +320,7 @@ internal class GoongSpeedLimit(
         val started = SystemClock.elapsedRealtime()
         val reply = httpCall("$GOONG_ENDPOINT?lat=$lat&lon=$lon&api_key=$apiKey")
         lastStatus = reply.status
+        lastRetryAfterSec = reply.retryAfterSec
         return logAttempt(log, GOONG, lat, lon, started, reply, ::parseGoongSpeedLimit)
     }
 }

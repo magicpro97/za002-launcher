@@ -474,6 +474,7 @@ class AddressProvider(
     private val addressRequests = LocationRequestGate(20_000, 50.0)
     private val speedRequests = LocationRequestGate(10_000, 45.0)
     private val speedCache = SpeedLimitCache()
+    private val gpsMotion = GpsMotionFilter()
     @Volatile private var speedLimitAt = 0L
     @Volatile private var latestSpeedCell: String? = null
     @Volatile private var lastMotionAt = Long.MIN_VALUE
@@ -607,9 +608,16 @@ class AddressProvider(
         val bearing = location.bearing.toDouble().takeIf { location.hasBearing() }
         val now = SystemClock.elapsedRealtime()
         val usb = LiveCanBus.driving.value?.takeIf { now - it.atMs in 0 until USB_CAN_STALE_TIMEOUT_MS }
-        val moving = if (usb != null) usb.speedKmh > 0 else
-            fix.accuracyM in 1f..30f && (location.hasSpeed() && location.speed > 1f ||
-                prior != null && metersBetween(prior, currentLatLng) > maxOf(18.0, fix.accuracyM * 2.0))
+        val moving = if (usb != null) {
+            gpsMotion.reset()
+            usb.speedKmh > 0
+        } else {
+            gpsMotion.update(
+                currentLatLng,
+                fix.accuracyM,
+                location.speed.takeIf { location.hasSpeed() },
+            )
+        }
         if (moving) lastMotionAt = now
         previousFix = currentLatLng
         latestFix = currentLatLng
@@ -763,7 +771,7 @@ class AddressProvider(
                 break
             }
             val found = source.speedLimit(lat, lon, bearing, trace)
-            speedCache.record(key, now, found, source.lastStatus)
+            speedCache.record(key, now, found, source.lastStatus, source.lastRetryAfterSec)
             if (source.lastStatus in 200..299) answered = true
             if (source.id == GOONG) {
                 goongErrorText(source.lastStatus)?.let { goongToast = it }

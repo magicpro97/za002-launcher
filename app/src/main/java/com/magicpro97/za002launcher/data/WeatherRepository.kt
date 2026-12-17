@@ -158,7 +158,7 @@ internal class DefaultWeatherRepository(
                 it[KEY_AT] = System.currentTimeMillis()
                 it[KEY_CELL] = cell
             }
-            Log.i(WEATHER_LOG, "weather from $source $lat,$lon: ${weather.temp} ${weather.sky}")
+            Log.i(WEATHER_LOG, "weather from $source cell=$cell: ${weather.temp} ${weather.sky}")
             probe(weatherOkLine(city, weather.temp, source, SystemClock.elapsedRealtime() - started))
             WeatherFetch(weather)
         } catch (e: CancellationException) {

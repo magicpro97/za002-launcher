@@ -20,7 +20,12 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** One HTTP round trip's outcome. Never throws: a dead network is a status of 0 and a class name. */
-internal class HttpReply(val status: Int, val body: String?, val failure: String?)
+internal class HttpReply(
+    val status: Int,
+    val body: String?,
+    val failure: String?,
+    val retryAfterSec: Long? = null,
+)
 
 /** The host part of a URL, for logs that must not carry an API key. */
 internal fun urlHost(url: String): String =
@@ -107,8 +112,9 @@ internal object Http {
                 }
             }
             val text = response.bodyAsText()
+            val retryAfterSec = response.headers["Retry-After"]?.trim()?.toLongOrNull()
             log(httpLogLine(response.status.value, text.toByteArray().size, host))
-            HttpReply(response.status.value, text, null)
+            HttpReply(response.status.value, text, null, retryAfterSec)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
