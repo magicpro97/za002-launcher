@@ -5,8 +5,24 @@ import org.junit.Test
 
 class LaneDepartureTrackerTest {
     private val tracker = LaneDepartureTracker()
-    private fun sample(at: Long, offset: Float?, speed: Int = 30, gear: String = "D") =
-        tracker.sample(at, at, offset, LaneDrivingSnapshot(gear, speed, false, false, false, at), true)
+    private fun sample(
+        at: Long,
+        offset: Float?,
+        speed: Int = 30,
+        gear: String = "D",
+        frameAt: Long = at,
+        drivingAt: Long = at,
+        left: Boolean = false,
+        right: Boolean = false,
+        hazard: Boolean = false,
+        enabled: Boolean = true,
+    ) = tracker.sample(
+        now = at,
+        frameAtMs = frameAt,
+        offset = offset,
+        driving = LaneDrivingSnapshot(gear, speed, left, right, hazard, drivingAt),
+        enabled = enabled,
+    )
 
     @Test
     fun requiresThreeFreshSamplesAndUsesSpeedAndOffsetHysteresis() {
@@ -70,5 +86,66 @@ class LaneDepartureTrackerTest {
         assertNull(sample(5_600, .55f))
         assertEquals(LaneDepartureSide.LEFT, sample(5_700, .55f)?.side)
         assertNull(sample(5_800, .55f))
+    }
+
+    @Test
+    fun rejectsStaleInferenceFramesDuplicateTimestampsGapsAndSignFlippingNoise() {
+        // Stale inference frame (> 2500 ms old) never accumulates.
+        assertNull(sample(at = 3_000L, frameAt = 499L, offset = 0.60f, speed = 40))
+        assertNull(sample(at = 3_100L, frameAt = 599L, offset = 0.60f, speed = 40))
+        assertNull(sample(at = 3_200L, frameAt = 699L, offset = 0.60f, speed = 40))
+        assertNull(tracker.active)
+
+        // Duplicate frame timestamps do not double-count confirmation.
+        assertNull(sample(at = 4_000L, frameAt = 4_000L, offset = 0.55f, speed = 40))
+        assertNull(sample(at = 4_050L, frameAt = 4_000L, offset = 0.55f, speed = 40))
+        assertNull(sample(at = 4_100L, frameAt = 4_000L, offset = 0.55f, speed = 40))
+        assertNull(tracker.active)
+
+        // > 2500 ms gap resets partial confirmation before the 3rd sample.
+        assertNull(sample(at = 4_200L, offset = 0.55f, speed = 40))
+        assertNull(sample(at = 6_800L, offset = 0.55f, speed = 40))
+        assertNull(tracker.active)
+
+        // Sign-flipping noise across consecutive frames never triggers.
+        listOf(0.55f, -0.55f, 0.55f, -0.55f, 0.55f, -0.55f).forEachIndexed { idx, off ->
+            assertNull(sample(at = 7_000L + idx * 100L, offset = off, speed = 50))
+        }
+        assertNull(tracker.active)
+    }
+
+    @Test
+    fun nightLaneOcclusionReappearanceThermalSuspendAndSingleEpisodePerCrossing() {
+        // Build active crossing episode in D at 45 km/h.
+        assertNull(sample(1_000L, 0.52f, speed = 45))
+        assertNull(sample(1_100L, 0.54f, speed = 45))
+        val first = sample(1_200L, 0.56f, speed = 45)
+        assertEquals(LaneDepartureSide.LEFT, first?.side)
+        // Sustained crossing emits NO repeat episodes per frame.
+        repeat(5) { idx ->
+            assertNull(sample(1_300L + idx * 100L, 0.58f, speed = 45))
+            assertNotNull(tracker.active)
+        }
+
+        // Night lane occlusion (null offset) clears active episode; reappearance requires 3 fresh samples after cooldown.
+        assertNull(sample(2_000L, null, speed = 45))
+        assertNull(tracker.active)
+        assertNull(sample(6_300L, 0.55f, speed = 45))
+        assertNull(sample(6_400L, 0.55f, speed = 45))
+        val afterReappear = sample(6_500L, 0.55f, speed = 45)
+        assertEquals(LaneDepartureSide.LEFT, afterReappear?.side)
+
+        // Thermal suspension (enabled = false) immediately clears active episode and blocks alerts until re-enabled.
+        assertNull(sample(6_600L, 0.55f, speed = 45, enabled = false))
+        assertNull(tracker.active)
+        assertNull(sample(12_000L, 0.55f, speed = 45, enabled = false))
+        assertNull(sample(12_100L, 0.55f, speed = 45, enabled = false))
+        assertNull(sample(12_200L, 0.55f, speed = 45, enabled = false))
+        assertNull(tracker.active)
+
+        // Once thermal resumes (enabled = true), genuine crossing warns cleanly.
+        assertNull(sample(12_300L, -0.55f, speed = 45, enabled = true))
+        assertNull(sample(12_400L, -0.55f, speed = 45, enabled = true))
+        assertEquals(LaneDepartureSide.RIGHT, sample(12_500L, -0.55f, speed = 45, enabled = true)?.side)
     }
 }
