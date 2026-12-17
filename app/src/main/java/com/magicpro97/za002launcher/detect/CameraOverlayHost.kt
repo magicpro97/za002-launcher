@@ -18,7 +18,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
-import androidx.activity.ComponentActivity
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,7 +28,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.magicpro97.za002launcher.R
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -317,6 +322,35 @@ internal class CameraOverlayHost(
     private fun overlayWindowType(): Int = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
 }
 
+/** Dedicated lifecycle + saved-state owner for WindowManager overlay Compose layers. */
+private class OverlayLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner {
+    private val registry = LifecycleRegistry(this)
+    private val savedState = SavedStateRegistryController.create(this)
+    private var restored = false
+
+    override val lifecycle: Lifecycle get() = registry
+    override val savedStateRegistry: SavedStateRegistry get() = savedState.savedStateRegistry
+
+    fun attach() {
+        if (!restored) {
+            savedState.performAttach()
+            savedState.performRestore(null)
+            restored = true
+        }
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+    }
+
+    fun detach() {
+        if (registry.currentState != Lifecycle.State.INITIALIZED && registry.currentState != Lifecycle.State.DESTROYED) {
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        }
+    }
+}
+
 /** Keeps HUD drawing and input in the overlay window above the shared GLES output. */
 internal abstract class CameraHudLayout(
     context: Context,
@@ -325,34 +359,31 @@ internal abstract class CameraHudLayout(
 ) : FrameLayout(context) {
     val cameraTexture = CameraTargetTextureView(context, id, onSoftwareRendering = onSoftwareRendering)
     private var currentSpec: GlRenderSpec? = null
+    private var overlayLifecycle: OverlayLifecycleOwner? = null
     protected var cameraFreshness by mutableStateOf(CameraFreshness.WAITING)
         private set
 
     protected var drivingLocked by mutableStateOf(false)
 
-    private val signalMask = (context as? ComponentActivity)?.let { owner ->
-        setViewTreeLifecycleOwner(owner)
-        setViewTreeSavedStateRegistryOwner(owner)
-        ComposeView(context).apply {
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-            setContent {
-                cameraTexture.WatchFreshness {
-                    cameraFreshness = it
-                    this@CameraHudLayout.invalidate()
-                }
-                Box(Modifier.fillMaxSize()) {
-                    CameraSignalMask(cameraFreshness)
-                    if (drivingLocked) {
-                        androidx.compose.material3.Surface(
-                            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
-                            color = androidx.compose.ui.graphics.Color(0xff211b15),
-                            contentColor = androidx.compose.ui.graphics.Color.White,
-                        ) {
-                            androidx.compose.material3.Text(
-                                stringResource(R.string.driving_settings_locked),
-                                Modifier.padding(10.dp),
-                            )
-                        }
+    private val signalMask = ComposeView(context).apply {
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+        setContent {
+            cameraTexture.WatchFreshness {
+                cameraFreshness = it
+                this@CameraHudLayout.invalidate()
+            }
+            Box(Modifier.fillMaxSize()) {
+                CameraSignalMask(cameraFreshness)
+                if (drivingLocked) {
+                    androidx.compose.material3.Surface(
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                        color = androidx.compose.ui.graphics.Color(0xff211b15),
+                        contentColor = androidx.compose.ui.graphics.Color.White,
+                    ) {
+                        androidx.compose.material3.Text(
+                            stringResource(R.string.driving_settings_locked),
+                            Modifier.padding(10.dp),
+                        )
                     }
                 }
             }
@@ -364,8 +395,27 @@ internal abstract class CameraHudLayout(
 
     init {
         addView(cameraTexture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        signalMask?.let { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }
+        addView(signalMask, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(hud, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    override fun onAttachedToWindow() {
+        val owner = OverlayLifecycleOwner().also {
+            setViewTreeLifecycleOwner(it)
+            setViewTreeSavedStateRegistryOwner(it)
+            it.attach()
+        }
+        overlayLifecycle = owner
+        super.onAttachedToWindow()
+    }
+
+    override fun onDetachedFromWindow() {
+        signalMask.disposeComposition()
+        super.onDetachedFromWindow()
+        overlayLifecycle?.detach()
+        overlayLifecycle = null
+        setViewTreeLifecycleOwner(null)
+        setViewTreeSavedStateRegistryOwner(null)
     }
 
     protected fun renderSpec(spec: GlRenderSpec) {
@@ -379,7 +429,8 @@ internal abstract class CameraHudLayout(
         if (childCount > 0) getChildAt(childCount - 1).invalidate()
     }
 
-    protected fun signalMaskActive(): Boolean = signalMask != null && cameraFreshness != CameraFreshness.LIVE
+    protected fun signalMaskActive(): Boolean =
+        cameraFreshness == CameraFreshness.WAITING || cameraFreshness == CameraFreshness.LOST
 
     protected abstract fun drawHud(canvas: Canvas)
 }

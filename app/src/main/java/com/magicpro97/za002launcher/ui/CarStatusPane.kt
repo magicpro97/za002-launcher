@@ -952,6 +952,7 @@ private fun AdasArViewport(
 
     val textureVisible = source != AdasSource.CAMERA_YIELDED && source != AdasSource.CAMERA_ERROR
     val showCarCenteredQuad = textureVisible && feedMode == CameraFeedMode.QUAD_2X2 && cameraAngle == CameraViewAngle.ALL_4
+    var cameraFreshness by remember { mutableStateOf(com.magicpro97.za002launcher.camera.CameraFreshness.WAITING) }
 
     Box(
         (if (showCarCenteredQuad) modifier else modifier.padding(horizontal = 8.dp, vertical = 4.dp))
@@ -970,6 +971,7 @@ private fun AdasArViewport(
                     calibrations = quadTileCalibrations,
                 ),
                 Modifier.fillMaxSize().then(if (showCarCenteredQuad) Modifier.padding(bottom = QUAD_DOCK_H.dp) else Modifier),
+                onFreshnessChanged = { cameraFreshness = it },
             )
         }
         if (!textureVisible) {
@@ -1028,7 +1030,8 @@ private fun AdasArViewport(
             }
         }
 
-        if (showCarCenteredQuad) {
+        val showLiveOverlay = !textureVisible || cameraFreshness == com.magicpro97.za002launcher.camera.CameraFreshness.LIVE
+        if (showCarCenteredQuad && showLiveOverlay) {
             CarCenteredQuadViewport(
                 carColor = carColor,
                 speedFlow = speedFlow,
@@ -1041,7 +1044,7 @@ private fun AdasArViewport(
                 onOpenCamera360 = onOpenCamera360,
                 modifier = Modifier.fillMaxSize().padding(bottom = QUAD_DOCK_H.dp),
             )
-        } else {
+        } else if (!showCarCenteredQuad && showLiveOverlay) {
             // Dedicated live-frame child: fallback bitmap + AR HUD Canvas + peripheral 4-way alerts + banner/beep.
             AdasArLiveOverlay(
                 feedMode = feedMode,

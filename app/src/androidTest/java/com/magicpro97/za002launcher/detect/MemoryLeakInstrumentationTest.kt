@@ -97,6 +97,7 @@ class MemoryLeakInstrumentationTest {
             }
         } finally {
             engine.setCameraStreaming(false)
+            engine.resetCameraInput()
             engine.drain()
         }
     }
@@ -105,7 +106,9 @@ class MemoryLeakInstrumentationTest {
         val windows = checkNotNull(context.getSystemService(WindowManager::class.java))
         val side = SideCamOverlayView(context, SideCamOverlay.LEFT, true, {}, {})
         val full = FullScreen360OverlayView(context, CameraViewAngle.ALL_4, true, {}, { _, _ -> },
-            onClose = {}, onOpenStock360 = {})
+            onClose = {}, onOpenStock360 = {}).apply {
+            updateDrivingState(com.magicpro97.za002launcher.DrivingState.PARKED)
+        }
         val views = listOf(full, side)
         val bitmap = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888)
         try {

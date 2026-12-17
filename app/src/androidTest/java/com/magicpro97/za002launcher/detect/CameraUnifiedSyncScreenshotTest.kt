@@ -221,6 +221,7 @@ class CameraUnifiedSyncScreenshotTest {
             }
             SystemClock.sleep(400)
             engine.setCameraStreaming(false)
+            engine.resetCameraInput()
             DetectionBus.latest = null
             instrumentation.runOnMainSync {
                 activity.finish()

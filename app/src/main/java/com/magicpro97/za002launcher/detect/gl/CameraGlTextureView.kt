@@ -41,20 +41,30 @@ internal class CameraTargetTextureView(
             var watchdog = CameraFreshnessWatchdog()
             var previous: CameraFreshness? = null
             while (true) {
-                if (isShown && isAttachedToWindow) {
-                    val state = watchdog.update(
-                        SystemClock.elapsedRealtime(), connected ?: this@CameraTargetTextureView,
-                        engine.previewEpoch, engine.presentation(connected),
+                val now = SystemClock.elapsedRealtime()
+                val active = isShown && isAttachedToWindow
+                val demanded = active && engine.isDemanded
+                val presentation = engine.presentation(connected)
+                val state = watchdog.update(
+                    now = now,
+                    generation = connected ?: this@CameraTargetTextureView,
+                    cameraEpoch = engine.previewEpoch,
+                    frame = presentation,
+                    demanded = demanded,
+                )
+                if (previous != state) {
+                    Log.i(
+                        "CameraFreshness",
+                        "target=$id mode=${spec?.layoutMode} epoch=${engine.previewEpoch} " +
+                            "ageMs=${watchdog.ageMs(now)} branch=${presentation?.branch} state=$state",
                     )
-                    if (previous != state) {
-                        Log.i("CameraFreshness", "target=$id epoch=${engine.previewEpoch} state=$state")
-                        onFreshness(state)
-                        previous = state
-                    }
-                } else if (previous != null) {
+                    onFreshness(state)
+                    previous = state
+                }
+                if (!active && previous != CameraFreshness.IDLE) {
                     watchdog = CameraFreshnessWatchdog()
-                    previous = null
-                    onFreshness(CameraFreshness.WAITING)
+                    previous = CameraFreshness.IDLE
+                    onFreshness(CameraFreshness.IDLE)
                 }
                 delay(100)
             }
@@ -117,6 +127,7 @@ internal fun CameraGlTextureView(
     spec: GlRenderSpec,
     modifier: Modifier = Modifier,
     engine: CameraGlEngine = CameraGlEngine.shared,
+    onFreshnessChanged: (CameraFreshness) -> Unit = {},
 ) {
     var view by remember { mutableStateOf<CameraTargetTextureView?>(null) }
     var freshness by remember { mutableStateOf(CameraFreshness.WAITING) }
@@ -126,14 +137,17 @@ internal fun CameraGlTextureView(
             modifier = Modifier.matchParentSize(),
             update = { it.setRenderSpec(spec) },
         )
-        view?.WatchFreshness { freshness = it }
+        view?.WatchFreshness {
+            freshness = it
+            onFreshnessChanged(it)
+        }
         CameraSignalMask(freshness)
     }
 }
 
 @Composable
 internal fun CameraSignalMask(freshness: CameraFreshness) {
-    if (freshness == CameraFreshness.LIVE) return
+    if (freshness == CameraFreshness.LIVE || freshness == CameraFreshness.IDLE) return
     Box(Modifier.fillMaxSize().background(Color(0xff101317)), contentAlignment = Alignment.Center) {
         if (freshness == CameraFreshness.LOST) {
             Text(stringResource(R.string.camera_signal_lost), color = Color.White)

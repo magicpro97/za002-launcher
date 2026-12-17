@@ -266,6 +266,8 @@ class ScreenCaptureService : Service() {
     private var cameraLease = false
     private var reopenOnClose = false
     @Volatile private var cameraFrameEpoch = 0L
+    @Volatile private var cameraCaptureAtMs = 0L
+    private var cameraFallbackSeq = 0L
     private val cameraFrames = CameraFrameMailbox(::CopiedCameraFrame)
     private var cameraSampleAtNs = 0L
     private var cameraLastDrainNs = 0L
@@ -613,6 +615,8 @@ class ScreenCaptureService : Service() {
         DetectGate.live = false
         ++sourceGeneration
         cameraFrameEpoch++
+        cameraCaptureAtMs = 0L
+        cameraFallbackSeq = 0L
         handler.removeCallbacks(heartbeat)
         glEngine.setCameraYielded(true)
         DetectGate.source = AdasSource.CAMERA_YIELDED
@@ -644,6 +648,8 @@ class ScreenCaptureService : Service() {
         cameraMode = true
         previewOnlyMode = previewOnly
         cameraFrameEpoch++
+        cameraCaptureAtMs = 0L
+        cameraFallbackSeq = 0L
         DetectGate.setAnalysisLive(!previewOnly)
         if (!alreadyCamera) DetectGate.source = AdasSource.CAMERA_OPENING
         serviceScope.launch(Dispatchers.IO) { loadIviCameraMapOnce(appLog) }
@@ -915,6 +921,7 @@ class ScreenCaptureService : Service() {
                                         frameNumber: Long,
                                     ) {
                                         if (session !== cameraSession) return
+                                        cameraCaptureAtMs = SystemClock.elapsedRealtime()
                                         cameraCapturesForTest++
                                         if (frameNumber % 300L == 0L) {
                                             log("cam sensor frame=$frameNumber sensorNs=$timestamp atNs=${SystemClock.elapsedRealtimeNanos()}")
@@ -1083,6 +1090,7 @@ class ScreenCaptureService : Service() {
         var height = 0
         var receivedAtMs = 0L
         var epoch = 0L
+        var sequence = 0L
         var generation = 0L
         var config: QuadCameraConfig? = null
     }
@@ -1121,6 +1129,7 @@ class ScreenCaptureService : Service() {
                     frame.height = image.height
                     frame.receivedAtMs = now / 1_000_000L
                     frame.epoch = cameraFrameEpoch
+                    frame.sequence = ++cameraFallbackSeq
                     frame.generation = cameraOpenGeneration
                     frame.config = CameraPreviewBridge.quadConfig
                     val planes = image.planes
@@ -1336,7 +1345,7 @@ class ScreenCaptureService : Service() {
             outLuma = null,
         )
         bitmap.setPixels(fallbackMosaicArgb, 0, width, 0, 0, width, height)
-        return glEngine.uploadFallbackMosaic(bitmap)
+        return glEngine.uploadFallbackMosaic(bitmap, image.epoch, image.sequence)
     }
 
     private fun runSurroundCameraInference(
@@ -1520,6 +1529,8 @@ class ScreenCaptureService : Service() {
         projectionRequested = true
         cameraMode = false
         cameraFrameEpoch++
+        cameraCaptureAtMs = 0L
+        cameraFallbackSeq = 0L
         DetectGate.live = true
         DetectGate.source = AdasSource.SCREEN
         overlay = OverlayWindow.add(this, ::log, trigger = trigger)

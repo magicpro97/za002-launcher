@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher.detect.gl
 
 import com.magicpro97.za002launcher.camera.CameraPresentation
+import com.magicpro97.za002launcher.camera.CameraSourceBranch
 import android.os.SystemClock
 import java.util.concurrent.ConcurrentHashMap
 import android.graphics.Bitmap
@@ -166,6 +167,8 @@ internal class CameraGlEngine {
     private var frameSerial = 0L
     private var oesSerial = 0L
     private var fallbackSerial = 0L
+    private var lastFallbackEpoch = -1L
+    private var lastFallbackSourceSeq = -1L
     private val presentations = ConcurrentHashMap<SurfaceTexture, CameraPresentation>()
 
     fun presentation(window: SurfaceTexture?): CameraPresentation? = window?.let(presentations::get)
@@ -175,6 +178,8 @@ internal class CameraGlEngine {
     private var yielded = false
     private var launcherVisible = true
     private var simulation = false
+    @Volatile var isDemanded = true
+        private set
     private var occluded = emptySet<GlTargetId>()
     @Volatile var hasVisibleTargets = false
         private set
@@ -289,6 +294,26 @@ internal class CameraGlEngine {
         }
     }
 
+    /** Recreates the OES producer Surface/SurfaceTexture so a prior CPU Canvas test cannot block Camera2. */
+    fun resetCameraInput() = sync {
+        if (display == EGL_NO_DISPLAY || context == EGL_NO_CONTEXT || pbuffer == EGL_NO_SURFACE) return@sync
+        if (!makeCurrent(pbuffer)) return@sync
+        inputSurface?.release()
+        inputTexture?.release()
+        inputSurface = null
+        inputTexture = null
+        hasOesFrame = false
+        oesSerial = 0L
+        lastSensorNs = 0L
+        inputTexture = SurfaceTexture(oes).apply {
+            setDefaultBufferSize(inputWidth, inputHeight)
+            setOnFrameAvailableListener({
+                if (!closed && !handler.hasMessages(FRAME)) handler.sendEmptyMessage(FRAME)
+            }, handler)
+        }
+        inputSurface = Surface(inputTexture)
+    }
+
     private fun configureInput(width: Int, height: Int): Surface? {
         initialize()
         if (inputWidth != width || inputHeight != height) invalidatePasses()
@@ -361,6 +386,8 @@ internal class CameraGlEngine {
             previewEpoch++
             oesSerial = 0
             fallbackSerial = 0
+            lastFallbackEpoch = -1L
+            lastFallbackSourceSeq = -1L
             lastSensorNs = 0
         }
         cameraStreaming = streaming
@@ -372,13 +399,20 @@ internal class CameraGlEngine {
         requestRedraw()
     }
 
-    fun setScreenOff(off: Boolean) = post { screenOff = off; visibilityChanged() }
-    fun setCameraYielded(value: Boolean) = post { yielded = value; visibilityChanged() }
+    fun setScreenOff(off: Boolean) = post { screenOff = off; isDemanded = !screenOff && !yielded; visibilityChanged() }
+    fun setCameraYielded(value: Boolean) = post { yielded = value; isDemanded = !screenOff && !yielded; visibilityChanged() }
     fun setLauncherVisible(visible: Boolean) = post { launcherVisible = visible; visibilityChanged() }
     fun setSimulation(value: Boolean) = post { simulation = value; visibilityChanged() }
 
-    /** The caller can reuse its bitmap as soon as the upload completes. */
-    fun uploadFallbackMosaic(bitmap: Bitmap): Boolean = sync {
+    /**
+     * Uploads a software-decoded fallback frame. The caller can reuse its bitmap as soon as the upload completes.
+     * When [sourceEpoch] and [sourceSequence] are supplied, re-uploading the same frame does not advance freshness.
+     */
+    fun uploadFallbackMosaic(
+        bitmap: Bitmap,
+        sourceEpoch: Long = -1L,
+        sourceSequence: Long = -1L,
+    ): Boolean = sync {
         initialize()
         check(makeCurrent(pbuffer))
         glBindTexture(GL_TEXTURE_2D, texture2d)
@@ -390,7 +424,15 @@ internal class CameraGlEngine {
             fallbackHeight = bitmap.height
             invalidatePasses()
         }
-        fallbackSerial = ++frameSerial
+        val isNewSourceFrame = sourceEpoch < 0L || sourceSequence < 0L ||
+            sourceEpoch != lastFallbackEpoch || sourceSequence != lastFallbackSourceSeq
+        if (isNewSourceFrame) {
+            if (sourceEpoch >= 0L && sourceSequence >= 0L) {
+                lastFallbackEpoch = sourceEpoch
+                lastFallbackSourceSeq = sourceSequence
+            }
+            fallbackSerial = ++frameSerial
+        }
         hasFallbackFrame = true
         requestRedraw()
         true
@@ -480,10 +522,17 @@ internal class CameraGlEngine {
                 destroyTarget(target)
                 iterator.remove()
             } else if ((hasOesFrame && cameraStreaming) || hasFallbackFrame) {
-                val serial = if (hasOesFrame && cameraStreaming) oesSerial else fallbackSerial
+                val liveOes = hasOesFrame && cameraStreaming
+                val serial = if (liveOes) oesSerial else fallbackSerial
+                val branch = if (liveOes) CameraSourceBranch.OES else CameraSourceBranch.FALLBACK
                 if (serial > 0 && target.lastPresentedSource != serial) {
                     target.lastPresentedSource = serial
-                    presentations[target.window] = CameraPresentation(previewEpoch, ++target.presentedSequence, SystemClock.elapsedRealtime())
+                    presentations[target.window] = CameraPresentation(
+                        previewEpoch,
+                        ++target.presentedSequence,
+                        SystemClock.elapsedRealtime(),
+                        branch,
+                    )
                 }
                 presentedFrames++
                 targetPresents.incrementAndGet(id.ordinal)
