@@ -185,6 +185,8 @@ internal class Vf3FrameAssembler {
     private val packet = ByteArray(VF3_USB_MIN_FRAME)
     private var size = 0
     private var lastByteAt = 0L
+    var rxBytes = 0L
+        private set
     var checksumRejects = 0L
         private set
     var syncRejects = 0L
@@ -205,8 +207,10 @@ internal class Vf3FrameAssembler {
     fun onBytes(data: ByteArray, length: Int, nowMs: Long, onFrame: (ByteArray, Int) -> Unit) {
         expire(nowMs)
         if (length <= 0) return
+        val count = minOf(data.size, length)
+        rxBytes += count
         lastByteAt = nowMs
-        for (i in 0 until minOf(data.size, length)) {
+        for (i in 0 until count) {
             val byte = data[i]
             if (size < vf3Sync.size && byte != vf3Sync[size]) {
                 syncRejects++
@@ -237,6 +241,8 @@ internal class Vf3Plausibility {
     private var previous: Vf3CanFrame? = null
     private var stable: Vf3CanFrame? = null
     private var lastAt = 0L
+    var rejects = 0L
+        private set
 
     fun reset() {
         previous = null
@@ -258,13 +264,16 @@ internal class Vf3Plausibility {
             kotlin.math.abs(it - base.speedKmh) <= maxOf(8.0, 0.025 * delta.coerceIn(0, 250)) ||
                 (prior != null && kotlin.math.abs(it - prior.speedKmh) <= 3)
         } ?: base.speedKmh
-        return raw.copy(
+        val accepted = raw.copy(
             speedKmh = speed,
             gear = confirmed(raw.gear, base.gear.takeUnless { old == null }, prior?.gear),
             parkingBrake = confirmed(raw.parkingBrake, base.parkingBrake, prior?.parkingBrake),
             doorMask = confirmed(raw.doorMask, base.doorMask, prior?.doorMask),
             trunkOpen = confirmed(raw.trunkOpen, base.trunkOpen, prior?.trunkOpen),
-        ).also { stable = it }
+        )
+        if (accepted != raw) rejects++
+        stable = accepted
+        return accepted
     }
 }
 
@@ -395,7 +404,11 @@ internal inline fun <Port> useVf3UsbPort(
         openPort(port)
         usePort(port)
     } finally {
-        runCatching { closePort(port) }.onFailure { runCatching(closeConnection) }
+        try {
+            closePort(port)
+        } catch (_: Throwable) {
+            try { closeConnection() } catch (_: Throwable) {}
+        }
     }
 }
 
@@ -721,7 +734,7 @@ class Vf3UsbCan(
                     openPort = { it.open(conn) },
                     closePort = { port ->
                         if (port.isOpen) {
-                            runCatching { port.dtr = false; port.rts = false }
+                            try { port.dtr = false; port.rts = false } catch (_: Throwable) {}
                             port.close()
                         }
                     },
@@ -810,7 +823,12 @@ class Vf3UsbCan(
                 if (now - lastHeartbeatAtMs >= HEARTBEAT_LOG_MS) {
                     lastHeartbeatAtMs = now
                     val age = if (lastFrameAtMs > 0L) now - lastFrameAtMs else -1L
-                    probe("usb can hb vid=$vidPid perm=true conn=true frames=$totalFramesReceived ageMs=$age syncRejects=${assembler.syncRejects} checksumRejects=${assembler.checksumRejects} resets=${assembler.resets}")
+                    probe(
+                        "usb can hb vid=$vidPid perm=true conn=true rxBytes=${assembler.rxBytes} " +
+                            "frames=$totalFramesReceived ageMs=$age syncRejects=${assembler.syncRejects} " +
+                            "checksumRejects=${assembler.checksumRejects} plausibilityRejects=${plausibility.rejects} " +
+                            "resets=${assembler.resets}",
+                    )
                     updateStatus {
                         it.copy(
                             framesReceived = totalFramesReceived,

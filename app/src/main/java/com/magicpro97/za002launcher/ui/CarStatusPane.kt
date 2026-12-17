@@ -207,9 +207,12 @@ internal fun CarStatusPane(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLauncherPalette.current
-    var showModelDialog by remember { mutableStateOf(false) }
+    val parked = state.drivingState == com.magicpro97.za002launcher.DrivingState.PARKED
+    var showModelDialog by remember(parked) { mutableStateOf(false) }
     val pickModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) actions.onImportModel(uri)
+        if (uri != null && state.drivingState == com.magicpro97.za002launcher.DrivingState.PARKED) {
+            actions.onImportModel(uri)
+        }
     }
     val limitDesc = state.speedLimit?.let { stringResource(R.string.cd_speed_limit_sign, it) }
     val signRow = remember(state.speedLimit, state.signs, limitDesc) {
@@ -270,7 +273,7 @@ internal fun CarStatusPane(
                 label = stringResource(R.string.chip_import_model),
                 on = state.importedModel != null,
                 description = stringResource(R.string.cd_import_model),
-                onClick = { showModelDialog = true },
+                onClick = { if (parked) showModelDialog = true },
                 modifier = Modifier.weight(1f),
             )
             CarActionButton(
@@ -293,7 +296,7 @@ internal fun CarStatusPane(
             )
         }
 
-        if (showModelDialog) {
+        if (parked && showModelDialog) {
             ModelDialog(
                 models = state.importedModels,
                 selectedId = state.selectedModelId,
@@ -558,6 +561,8 @@ private fun ClusterTelemetryHeader(
 @Composable
 internal fun PlateDialog(initial: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
     var draft by remember { mutableStateOf(initial) }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    DisposableEffect(Unit) { onDispose { keyboard?.hide() } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.dialog_plate_title)) },

@@ -187,4 +187,106 @@ class Vf3UsbCanTest {
         assertFalse(isUsbCanFrameStale(lastFrameAtMs = 10_000L, nowMs = 14_999L))
         assertTrue(isUsbCanFrameStale(lastFrameAtMs = 10_000L, nowMs = 15_000L))
     }
+
+    @Test
+    fun handlesRealLogBurstsAllZeroNoiseHeaderLikePayloadAndPartialExpiry() {
+        fun hex(s: String) = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val f1 = hex("2E03103300178000008000A1030221006C026409") // D/23
+        val f2 = hex("2E03103300178100008000A1030221006C026408") // D/23
+        val f3 = hex("2E031033002680000080002003025F036207643F") // D/38 (0x26)
+        // Payload containing embedded sync bytes 2E 03 10 inside valid checksummed frame.
+        val headerLike = frame(0 to 0x30, 2 to 42, 4 to 0x2e, 5 to 0x03, 6 to 0x90, 7 to 0x10)
+        // Burst: 124 zero bytes + mis-aligned 16-byte prefix from real log + f1 + headerLike + f2 + f3
+        val burst = ByteArray(124) + f2.copyOfRange(4, 20) + f1 + headerLike + f2 + f3
+        val assembler = Vf3FrameAssembler()
+        val decoded = mutableListOf<Vf3CanFrame>()
+        assembler.onBytes(burst, burst.size, 100L) { bytes, len ->
+            decoded += checkNotNull(parseVf3CanFrame(bytes, len))
+        }
+        assertEquals(listOf(23, 42, 23, 38), decoded.map { it.speedKmh })
+        assertTrue(decoded.none { it.parkingBrake || it.doorOpen })
+        assertEquals(burst.size.toLong(), assembler.rxBytes)
+        assertTrue(assembler.syncRejects > 0L)
+
+        // Single-bit flip in checksum is rejected and resynced.
+        val flipped = f1.clone().apply { this[19] = (this[19].toInt() xor 1).toByte() }
+        val flipAsm = Vf3FrameAssembler()
+        val afterFlip = mutableListOf<Vf3CanFrame>()
+        val seq = flipped + f3
+        flipAsm.onBytes(seq, seq.size, 200L) { b, l -> afterFlip += checkNotNull(parseVf3CanFrame(b, l)) }
+        assertEquals(listOf(38), afterFlip.map { it.speedKmh })
+        assertEquals(1L, flipAsm.checksumRejects)
+
+        // Partial frame expires after 250 ms without forcing a decode.
+        val partialAsm = Vf3FrameAssembler()
+        val partialOut = mutableListOf<Vf3CanFrame>()
+        partialAsm.onBytes(f1.copyOfRange(0, 10), 10, 100L) { b, l -> partialOut += checkNotNull(parseVf3CanFrame(b, l)) }
+        assertTrue(partialAsm.hasBufferedBytes)
+        partialAsm.expire(351L)
+        assertFalse(partialAsm.hasBufferedBytes)
+        assertEquals(1L, partialAsm.resets)
+        assertTrue(partialOut.isEmpty())
+    }
+
+    @Test
+    fun plausibilityHandlesSpeedRampJumpConfirmationTimeoutAndUnknownGear() {
+        val filter = Vf3Plausibility()
+        val base = checkNotNull(parseVf3CanFrame(frame(0 to 0x30, 2 to 30, 6 to 0x80)))
+        assertNull(filter.accept(base, 0L))
+        assertEquals(30, filter.accept(base, 50L)?.speedKmh)
+
+        // Reasonable ramp (+5 km/h in 50 ms <= 8 km/h) passes immediately.
+        val ramp = base.copy(speedKmh = 35)
+        assertEquals(35, filter.accept(ramp, 100L)?.speedKmh)
+
+        // Sudden jump (+40 km/h) is held as candidate, then confirmed by a second frame within 3 km/h.
+        val jump1 = base.copy(speedKmh = 75)
+        val held = filter.accept(jump1, 150L)
+        assertEquals(35, held?.speedKmh)
+        assertTrue(filter.rejects >= 1L)
+        val jump2 = base.copy(speedKmh = 77)
+        assertEquals(77, filter.accept(jump2, 200L)?.speedKmh)
+
+        // Candidate older than 250 ms expires and does not confirm.
+        val expiredJump = base.copy(speedKmh = 10)
+        assertEquals(77, filter.accept(expiredJump, 250L)?.speedKmh)
+        assertEquals(77, filter.accept(base.copy(speedKmh = 11), 600L)?.speedKmh)
+
+        // Unknown gear nibble decodes as null and never unlocks PARKED.
+        val unknown = checkNotNull(parseVf3CanFrame(frame(0 to 0xF0, 2 to 0, 6 to 0x80)))
+        assertNull(unknown.gear)
+    }
+
+    @Test
+    fun conservativeDrivingLockTriggersOnFirstCandidateAndUnlocksOnlyAfterConfirmedPark() {
+        LiveCanBus.clear()
+        try {
+            val park = checkNotNull(parseVf3CanFrame(frame(0 to 0x00, 2 to 0, 6 to 0x00)))
+            val drive = checkNotNull(parseVf3CanFrame(frame(0 to 0x30, 2 to 0, 6 to 0x80)))
+            val moving = checkNotNull(parseVf3CanFrame(frame(0 to 0x30, 2 to 1, 6 to 0x80)))
+            val filter = Vf3Plausibility()
+
+            // First P frame alone is unconfirmed -> still IDLING (locked).
+            val f1 = filter.accept(park, 100L)
+            LiveCanBus.updateDriving(park, f1, 100L)
+            assertEquals(DrivingState.IDLING, LiveCanBus.driving.value.drivingState(100L, reverse = false))
+
+            // Second consecutive P+0 frame confirms PARKED -> unlocks.
+            val f2 = filter.accept(park, 150L)
+            LiveCanBus.updateDriving(park, f2, 150L)
+            assertEquals(DrivingState.PARKED, LiveCanBus.driving.value.drivingState(150L, reverse = false))
+
+            // First valid non-P candidate immediately locks conservatively.
+            val f3 = filter.accept(drive, 200L)
+            LiveCanBus.updateDriving(drive, f3, 200L)
+            assertEquals(DrivingState.IDLING, LiveCanBus.driving.value.drivingState(200L, reverse = false))
+
+            // Positive raw speed locks immediately as MOVING.
+            val f4 = filter.accept(moving, 250L)
+            LiveCanBus.updateDriving(moving, f4, 250L)
+            assertEquals(DrivingState.MOVING, LiveCanBus.driving.value.drivingState(250L, reverse = false))
+        } finally {
+            LiveCanBus.clear()
+        }
+    }
 }

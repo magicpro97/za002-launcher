@@ -902,7 +902,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun importModel(uri: Uri) {
-        viewModelScope.launch {
+        editWhileParked {
             carPrefs.importModel(uri)
                 .onSuccess { model -> _events.emit(HomeEvent.Toast("Đã nhập ${model.name}")) }
                 .onFailure { err -> _events.emit(HomeEvent.Toast(err.message ?: "Không đọc được ảnh")) }
@@ -910,7 +910,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun deleteImportedModel(model: ImportedModel) {
-        viewModelScope.launch { carPrefs.deleteImportedModel(model) }
+        editWhileParked { carPrefs.deleteImportedModel(model) }
     }
 
     suspend fun decodeModelBitmap(file: File): Bitmap? = carPrefs.decodeModelBitmap(file)

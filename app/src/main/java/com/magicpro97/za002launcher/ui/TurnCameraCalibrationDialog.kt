@@ -45,6 +45,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 internal fun TurnCameraCalibrationDialog(
+    drivingState: com.magicpro97.za002launcher.DrivingState = com.magicpro97.za002launcher.DrivingState.PARKED,
     telemetry: TelemetryState,
     actions: HomeActions,
     onDismiss: () -> Unit,
@@ -66,7 +67,8 @@ internal fun TurnCameraCalibrationDialog(
     var leftDropOpen by remember { mutableStateOf(false) }
     var rightDropOpen by remember { mutableStateOf(false) }
     val quad = config.feedMode == CameraFeedMode.QUAD_2X2
-    val allowed = quad && parked && telemetry.gear == "P" &&
+    val drivingParked = drivingState == com.magicpro97.za002launcher.DrivingState.PARKED
+    val allowed = quad && drivingParked && parked && telemetry.gear == "P" &&
         !telemetry.turnLeft && !telemetry.turnRight && !telemetry.hazard && !CameraPreviewBridge.fullScreen360Open
     val active = trial?.takeIf { allowed }
 
@@ -91,6 +93,16 @@ internal fun TurnCameraCalibrationDialog(
     }
     LaunchedEffect(allowed) {
         if (!allowed) {
+            leftDropOpen = false
+            rightDropOpen = false
+            draftLeftCam = left.quadrant
+            draftLeftRot = left.rotationDeg
+            draftLeftFlipX = left.flipX
+            draftLeftFlipY = left.flipY
+            draftRightCam = right.quadrant
+            draftRightRot = right.rotationDeg
+            draftRightFlipX = right.flipX
+            draftRightFlipY = right.flipY
             actions.onTurnCameraTrial(null)
         }
     }
@@ -104,7 +116,11 @@ internal fun TurnCameraCalibrationDialog(
         title = { Text(stringResource(R.string.turn_cam_calibration)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(if (!quad) R.string.turn_cam_quad_required else if (!allowed) R.string.turn_cam_park else R.string.turn_cam_check))
+                if (!drivingParked) {
+                    Text("${stringResource(R.string.driving_settings_locked)} · ${stringResource(R.string.driving_settings_park)}")
+                } else {
+                    Text(stringResource(if (!quad) R.string.turn_cam_quad_required else if (!allowed) R.string.turn_cam_park else R.string.turn_cam_check))
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(enabled = allowed, onClick = {
                         val draftMap = trialMap(SideCamOverlay.LEFT)
@@ -130,8 +146,8 @@ internal fun TurnCameraCalibrationDialog(
                 Text(stringResource(R.string.turn_cam_signal_left))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box {
-                        TextButton(onClick = { leftDropOpen = true }) { Text("Cam $draftLeftCam ▾") }
-                        DropdownMenu(expanded = leftDropOpen, onDismissRequest = { leftDropOpen = false }) {
+                        TextButton(enabled = allowed, onClick = { leftDropOpen = true }) { Text("Cam $draftLeftCam ▾") }
+                        DropdownMenu(expanded = allowed && leftDropOpen, onDismissRequest = { leftDropOpen = false }) {
                             (0..3).forEach { idx ->
                                 DropdownMenuItem(text = { Text("Cam $idx") }, onClick = {
                                     draftLeftCam = idx; leftDropOpen = false
@@ -139,22 +155,24 @@ internal fun TurnCameraCalibrationDialog(
                             }
                         }
                     }
-                    TextButton(onClick = { draftLeftRot = ((draftLeftRot - 90 + 360) % 360) }) { Text(stringResource(R.string.settings_cam_rot_ccw)) }
-                    TextButton(onClick = { draftLeftRot = (draftLeftRot + 90) % 360 }) { Text(stringResource(R.string.settings_cam_rot_cw)) }
+                    TextButton(enabled = allowed, onClick = { draftLeftRot = ((draftLeftRot - 90 + 360) % 360) }) { Text(stringResource(R.string.settings_cam_rot_ccw)) }
+                    TextButton(enabled = allowed, onClick = { draftLeftRot = (draftLeftRot + 90) % 360 }) { Text(stringResource(R.string.settings_cam_rot_cw)) }
                     Text("${draftLeftRot}°")
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
+                        enabled = allowed,
                         selected = draftLeftFlipX,
                         onClick = { draftLeftFlipX = !draftLeftFlipX },
                         label = { Text(stringResource(R.string.settings_cam_flip_h)) },
                     )
                     FilterChip(
+                        enabled = allowed,
                         selected = draftLeftFlipY,
                         onClick = { draftLeftFlipY = !draftLeftFlipY },
                         label = { Text(stringResource(R.string.settings_cam_flip_v)) },
                     )
-                    TextButton(onClick = {
+                    TextButton(enabled = allowed, onClick = {
                         actions.onSetCameraSlot(CameraViewAngle.LEFT, draftLeftCam, draftLeftRot, draftLeftFlipX, draftLeftFlipY)
                     }) {
                         Text(stringResource(R.string.turn_cam_save))
@@ -165,8 +183,8 @@ internal fun TurnCameraCalibrationDialog(
                 Text(stringResource(R.string.turn_cam_signal_right))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box {
-                        TextButton(onClick = { rightDropOpen = true }) { Text("Cam $draftRightCam ▾") }
-                        DropdownMenu(expanded = rightDropOpen, onDismissRequest = { rightDropOpen = false }) {
+                        TextButton(enabled = allowed, onClick = { rightDropOpen = true }) { Text("Cam $draftRightCam ▾") }
+                        DropdownMenu(expanded = allowed && rightDropOpen, onDismissRequest = { rightDropOpen = false }) {
                             (0..3).forEach { idx ->
                                 DropdownMenuItem(text = { Text("Cam $idx") }, onClick = {
                                     draftRightCam = idx; rightDropOpen = false
@@ -174,28 +192,30 @@ internal fun TurnCameraCalibrationDialog(
                             }
                         }
                     }
-                    TextButton(onClick = { draftRightRot = ((draftRightRot - 90 + 360) % 360) }) { Text(stringResource(R.string.settings_cam_rot_ccw)) }
-                    TextButton(onClick = { draftRightRot = (draftRightRot + 90) % 360 }) { Text(stringResource(R.string.settings_cam_rot_cw)) }
+                    TextButton(enabled = allowed, onClick = { draftRightRot = ((draftRightRot - 90 + 360) % 360) }) { Text(stringResource(R.string.settings_cam_rot_ccw)) }
+                    TextButton(enabled = allowed, onClick = { draftRightRot = (draftRightRot + 90) % 360 }) { Text(stringResource(R.string.settings_cam_rot_cw)) }
                     Text("${draftRightRot}°")
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
+                        enabled = allowed,
                         selected = draftRightFlipX,
                         onClick = { draftRightFlipX = !draftRightFlipX },
                         label = { Text(stringResource(R.string.settings_cam_flip_h)) },
                     )
                     FilterChip(
+                        enabled = allowed,
                         selected = draftRightFlipY,
                         onClick = { draftRightFlipY = !draftRightFlipY },
                         label = { Text(stringResource(R.string.settings_cam_flip_v)) },
                     )
-                    TextButton(onClick = {
+                    TextButton(enabled = allowed, onClick = {
                         actions.onSetCameraSlot(CameraViewAngle.RIGHT, draftRightCam, draftRightRot, draftRightFlipX, draftRightFlipY)
                     }) {
                         Text(stringResource(R.string.turn_cam_save))
                     }
                 }
-                TextButton(onClick = {
+                TextButton(enabled = allowed, onClick = {
                     actions.onTurnCameraTrial(null)
                     val defaultLeft = CameraMap.DEFAULT.slot(CameraViewAngle.LEFT)
                     val defaultRight = CameraMap.DEFAULT.slot(CameraViewAngle.RIGHT)

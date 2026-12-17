@@ -807,8 +807,10 @@ internal class FullScreen360OverlayView(
         editsAllowed = allowed
         if (!allowed) {
             calibrating = false
+            selectedTile = null
             pending.clear()
             rearPending = null
+            draft = null
             clearGesture()
         }
         invalidate()

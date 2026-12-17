@@ -886,6 +886,7 @@ internal fun LauncherSettingsDialog(
             if (telemetry.gear == "R") onDismiss()
         }
         TurnCameraCalibrationDialog(
+            drivingState = state.drivingState,
             telemetry = telemetry,
             actions = actions,
         ) {
