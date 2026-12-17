@@ -108,10 +108,16 @@ class HousekeepingWorker(
         val resolver = applicationContext.contentResolver
         val owner = applicationContext.packageName
         val records = runCatching {
+            StorageQuota.RECORDS.pruneStalePendingMedia(
+                resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, RECORD_RELATIVE_DIR, owner,
+            )
             StorageQuota.RECORDS.pruneMedia(resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                 RECORD_RELATIVE_DIR, owner)
         }.getOrNull()
         val screenshots = runCatching {
+            StorageQuota.SCREENSHOTS.pruneStalePendingMedia(
+                resolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, SCREENSHOT_RELATIVE_DIR, owner,
+            )
             StorageQuota.SCREENSHOTS.pruneMedia(resolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 SCREENSHOT_RELATIVE_DIR, owner)
         }.getOrNull()

@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.CancellationException
@@ -217,8 +218,12 @@ internal class AddressCache(private val dir: File) {
                 val temp = File.createTempFile("address-", ".tmp", dir)
                 try {
                     temp.writeBytes(bytes)
-                    Files.move(temp.toPath(), file.toPath(),
-                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                    try {
+                        Files.move(temp.toPath(), file.toPath(),
+                            StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                    } catch (_: AtomicMoveNotSupportedException) {
+                        Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    }
                 } finally {
                     temp.delete()
                 }

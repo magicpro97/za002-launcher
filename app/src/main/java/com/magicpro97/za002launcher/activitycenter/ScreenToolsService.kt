@@ -452,7 +452,9 @@ class ScreenToolsService : Service() {
                 val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
                 published = runCatching { contentResolver.update(uri, done, null, null) == 1 }.getOrDefault(false)
             }
-            if (!published) runCatching { contentResolver.delete(uri, null, null) }
+            if (!published) {
+                try { contentResolver.delete(uri, null, null) } catch (_: Throwable) {}
+            }
         }
         releaseProjectionResources()
         return published

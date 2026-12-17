@@ -41,7 +41,7 @@ class StorageQuotaMediaTest {
             })
         } finally {
             resolver.delete(active, null, null)
-            runCatching { resolver.delete(published, null, null) }
+            try { resolver.delete(published, null, null) } catch (_: Throwable) {}
         }
     }
 }
