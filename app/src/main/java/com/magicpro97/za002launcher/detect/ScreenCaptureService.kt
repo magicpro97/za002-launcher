@@ -450,6 +450,9 @@ class ScreenCaptureService : Service() {
     private var lastMaskLine: String? = null
 
     private var thermalMonitor: AndroidThermalMonitor? = null
+    @Volatile private var thermalPolicyGen = 0L
+    private var thermalSkippedInferences = 0L
+    private var lastThermalSummaryMs = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -459,7 +462,9 @@ class ScreenCaptureService : Service() {
         thermalMonitor = AndroidThermalMonitor(getSystemService(android.os.PowerManager::class.java), { tier ->
             DetectGate.thermalTier.value = tier
             if (tier == ThermalTier.SUSPENDED) {
+                thermalPolicyGen++
                 DetectionBus.publish(detectionGeneration, null)
+                DetectionBus.publishLane(detectionGeneration, null)
                 handler.post {
                     resetSurroundState()
                     tracker.reset()
@@ -1114,10 +1119,12 @@ class ScreenCaptureService : Service() {
             log("cam cadence drain=$cameraDrainCount atNs=$now maxGapNs=$cameraMaxGapNs drops=${cameraFrames.drops}")
             cameraMaxGapNs = 0L
         }
-        if (!cameraWanted() || (DetectGate.previewActive && previewOnlyMode) ||
+        val thermalSuspendedOesLive = DetectGate.previewActive && DetectGate.thermalTier.value == ThermalTier.SUSPENDED
+        if (!cameraWanted() || (DetectGate.previewActive && previewOnlyMode) || thermalSuspendedOesLive ||
             image.planes.size < 3 ||
             now - cameraSampleAtNs < (if (previewOnlyMode) 66_000_000L else 30_000_000L)
         ) {
+            if (thermalSuspendedOesLive) recordThermalSkip(now / 1_000_000L, DetectGate.thermalTier.value, "oes-live")
             image.close()
             return
         }
@@ -1170,7 +1177,13 @@ class ScreenCaptureService : Service() {
                 zeroSpeedSinceMs = 0L
                 pacer.intervalMs
             }
-            if (now - lastDetectMs < DetectGate.thermalTier.value.inferenceGapMs(minGapMs)) return
+            val thermalTier = DetectGate.thermalTier.value
+            val thermalGapMs = thermalTier.inferenceGapMs(minGapMs)
+            if (now - lastDetectMs < thermalGapMs) {
+                if (thermalTier != ThermalTier.NORMAL) recordThermalSkip(now, thermalTier, "cam")
+                return
+            }
+            val policyGen = thermalPolicyGen
             if (detector == null) detector = FrameDetector(applicationContext)
             val planes = image.planes
 
@@ -1312,6 +1325,7 @@ class ScreenCaptureService : Service() {
                 epoch = image.epoch,
                 config = quadConfig,
                 frameAtMs = image.receivedAtMs,
+                policyGen = policyGen,
             )
         } catch (e: IllegalStateException) {
             Log.w(TAG, "camera frame dropped: ${e.message}")
@@ -1364,6 +1378,7 @@ class ScreenCaptureService : Service() {
         epoch: Long,
         config: QuadCameraConfig,
         frameAtMs: Long,
+        policyGen: Long = thermalPolicyGen,
     ) {
         val sideIdx = side.ordinal
         val sig = signature(luma, bitmap.width, bitmap.height)
@@ -1397,7 +1412,10 @@ class ScreenCaptureService : Service() {
             fisheyeRange = frontRange,
         ).orEmpty()
 
-        if (epoch != cameraFrameEpoch || config != CameraPreviewBridge.quadConfig || !cameraWanted()) return
+        if (epoch != cameraFrameEpoch || policyGen != thermalPolicyGen ||
+            DetectGate.thermalTier.value == ThermalTier.SUSPENDED ||
+            config != CameraPreviewBridge.quadConfig || !cameraWanted()
+        ) return
         val fw = bitmap.width.toFloat()
         when (side) {
             SurroundSide.FRONT -> {
@@ -1493,7 +1511,9 @@ class ScreenCaptureService : Service() {
             rightSignalActive = rightSig,
         )
 
-        if (epoch != cameraFrameEpoch) return
+        if (epoch != cameraFrameEpoch || policyGen != thermalPolicyGen ||
+            DetectGate.thermalTier.value == ThermalTier.SUSPENDED
+        ) return
         publishFrame(Frame(
             bitmap = null,
             tracks = lastFrontScene.tracks,
@@ -1511,6 +1531,17 @@ class ScreenCaptureService : Service() {
         frames++
         lastObjs = lastFrontScene.tracks.size + lastLeftTracks.size + lastRightTracks.size + lastRearTracks.size
         laneShown = lastFrontLane != null
+    }
+
+    private fun recordThermalSkip(nowMs: Long, tier: ThermalTier, branch: String) {
+        thermalSkippedInferences++
+        if (lastThermalSummaryMs == 0L || nowMs - lastThermalSummaryMs >= 60_000L) {
+            lastThermalSummaryMs = nowMs
+            log(
+                "thermal summary tier=$tier branch=$branch skipped=$thermalSkippedInferences " +
+                    "pacerMs=${pacer.intervalMs} previewPresents=${glEngine.presentedFrames}",
+            )
+        }
     }
 
     private fun publishFrame(frame: Frame) {
@@ -1636,7 +1667,12 @@ class ScreenCaptureService : Service() {
             if (LiveCanBus.reversing) return  // skip ADAS inference; image closed in finally below
             val now = SystemClock.elapsedRealtime()
             // Frame gap from the last frame's cost: the reader itself fires at screen rate.
-            if (now - lastDetectMs < DetectGate.thermalTier.value.inferenceGapMs(pacer.intervalMs)) return
+            val thermalTier = DetectGate.thermalTier.value
+            val thermalGapMs = thermalTier.inferenceGapMs(pacer.intervalMs)
+            if (now - lastDetectMs < thermalGapMs) {
+                if (thermalTier != ThermalTier.NORMAL) recordThermalSkip(now, thermalTier, "screen")
+                return
+            }
             // A real app window on screen is the only frame worth reading; the launcher alone is not.
             val pane = LauncherWindow.appPane
             if (LauncherWindow.visible && pane == null) {
@@ -1695,6 +1731,7 @@ class ScreenCaptureService : Service() {
         val newPixels = signature != lastSignature
         lastSignature = signature
         val epoch = cameraFrameEpoch
+        val policyGen = thermalPolicyGen
         lastDetectMs = now
         skipWhy = null
 
@@ -1712,6 +1749,10 @@ class ScreenCaptureService : Service() {
             crop = crop,
             includeFar = pacer.includeFar(frames.toLong()),
         ).orEmpty()
+        if (policyGen != thermalPolicyGen || DetectGate.thermalTier.value == ThermalTier.SUSPENDED) {
+            if (!cameraMode && !bitmap.isRecycled) bitmap.recycle()
+            return
+        }
         val scene = tracker.update(warnings, now, bitmap.width.toFloat())
         val rawLane = findLane(luma, bitmap.width, bitmap.height)
         val lane = lanes.update(rawLane)
