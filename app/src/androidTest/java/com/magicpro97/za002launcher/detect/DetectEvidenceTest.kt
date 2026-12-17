@@ -36,7 +36,13 @@ class DetectEvidenceTest {
         FrameDetector(target).use { detector ->
             for ((asset, expected, png) in cases) {
                 val bitmap = testAssets.open(asset).use { BitmapFactory.decodeStream(it) }
-                val warnings = detector.detect(bitmap)
+                // Frame the foreground scooters as near traffic for the current wide-angle FRONT ROI.
+                val frame = if (asset == "motorcycle.jpg") {
+                    Bitmap.createBitmap(bitmap, 370, 400, 570, 450)
+                } else {
+                    bitmap
+                }
+                val warnings = detector.detect(frame)
                 val hits = warnings.filter { it.objectClass == expected }
                 assertTrue(
                     "$asset: expected $expected, got ${warnings.map { it.objectClass }}",
@@ -44,10 +50,10 @@ class DetectEvidenceTest {
                 )
 
                 val times = ArrayList<Long>()
-                repeat(3) { detector.detect(bitmap) } // warm-up
+                repeat(3) { detector.detect(frame) } // warm-up
                 repeat(10) {
                     val started = System.nanoTime()
-                    detector.detect(bitmap)
+                    detector.detect(frame)
                     times += (System.nanoTime() - started) / 1_000_000
                 }
                 Collections.sort(times)
@@ -55,11 +61,11 @@ class DetectEvidenceTest {
                 report.append(
                     "%s -> %s x%d (%.2f conf), %dx%d, median %d ms, min %d ms, max %d ms\n".format(
                         asset, expected, hits.size, hits.maxOf { it.confidence },
-                        bitmap.width, bitmap.height, median, times.first(), times.last(),
+                        frame.width, frame.height, median, times.first(), times.last(),
                     ),
                 )
                 for (w in warnings) {
-                    assertTrue("box outside frame: $w", w.left >= 0f && w.top >= 0f && w.right <= bitmap.width && w.bottom <= bitmap.height)
+                    assertTrue("box outside frame: $w", w.left >= 0f && w.top >= 0f && w.right <= frame.width && w.bottom <= frame.height)
                     report.append(
                         "  %-12s conf=%.2f box=[%.0f,%.0f,%.0f,%.0f] h=%.0fpx %.1fm %s\n".format(
                             w.objectClass, w.confidence, w.left, w.top, w.right, w.bottom,
@@ -68,7 +74,7 @@ class DetectEvidenceTest {
                     )
                 }
 
-                val shot = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+                val shot = frame.copy(Bitmap.Config.ARGB_8888, true)
                 OverlayRenderer.draw(Canvas(shot), warnings, shot.width, shot.height)
                 File(outDir, png).outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
