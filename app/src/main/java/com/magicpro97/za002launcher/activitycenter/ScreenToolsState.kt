@@ -11,6 +11,8 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+internal const val MAX_RECORD_BYTES = 128L * 1024 * 1024
+internal const val SCREENSHOT_RESERVE_BYTES = 24L * 1024 * 1024
 internal const val MAX_RECORD_SECONDS = 600
 internal const val MAX_RECORD_DURATION_MS = MAX_RECORD_SECONDS * 1_000
 internal const val MIN_RECORD_FREE_BYTES = 100L * 1024L * 1024L

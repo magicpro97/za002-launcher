@@ -25,6 +25,10 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.provider.MediaStore
+import com.magicpro97.za002launcher.work.StorageQuota
+import com.magicpro97.za002launcher.work.pruneMedia
+import java.io.FilterOutputStream
+import java.io.IOException
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import com.magicpro97.za002launcher.AppLog
@@ -233,7 +237,11 @@ class ScreenToolsService : Service() {
         }
     }
 
-    private fun saveScreenshotToMediaStore(bitmap: Bitmap, displayName: String): Boolean {
+    private fun saveScreenshotToMediaStore(bitmap: Bitmap, displayName: String): Boolean =
+        synchronized(StorageQuota.SCREENSHOTS) { saveScreenshotWithinQuota(bitmap, displayName) }
+
+    private fun saveScreenshotWithinQuota(bitmap: Bitmap, displayName: String): Boolean {
+        if (!canReserveMedia(StorageQuota.SCREENSHOTS, SCREENSHOT_RESERVE_BYTES)) return false
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
@@ -244,10 +252,25 @@ class ScreenToolsService : Service() {
             ?: return false
         return try {
             contentResolver.openOutputStream(uri)?.use { out ->
-                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                val limited = object : FilterOutputStream(out) {
+                    private var remaining = SCREENSHOT_RESERVE_BYTES
+                    override fun write(b: Int) {
+                        checkSpace(1)
+                        out.write(b)
+                    }
+                    override fun write(b: ByteArray, off: Int, len: Int) {
+                        checkSpace(len)
+                        out.write(b, off, len)
+                    }
+                    private fun checkSpace(len: Int) {
+                        if (len > remaining) throw IOException("Screenshot exceeds quota reservation")
+                        remaining -= len
+                    }
+                }
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, limited)) {
                     throw IllegalStateException("PNG compress returned false")
                 }
-            } ?: return false
+            } ?: throw IOException("Screenshot output unavailable")
             val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
             contentResolver.update(uri, done, null, null)
             true
@@ -258,7 +281,19 @@ class ScreenToolsService : Service() {
         }
     }
 
+    private fun canReserveMedia(quota: StorageQuota, bytes: Long): Boolean = runCatching {
+        val records = quota == StorageQuota.RECORDS
+        quota.pruneMedia(contentResolver,
+            if (records) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            if (records) RECORD_RELATIVE_DIR else SCREENSHOT_RELATIVE_DIR, packageName, bytes).allowed
+    }.getOrDefault(false)
+
     private fun runStartRecording(resultCode: Int, data: Intent) {
+        if (!canReserveMedia(StorageQuota.RECORDS, MAX_RECORD_BYTES)) {
+            screenToolsRepo.markFailed("Recording storage quota reached")
+            stopSelf()
+            return
+        }
         val (displayW, displayH, densityDpi) = queryRealDisplayMetrics()
         val (recW, recH) = computeRecordingSize(displayW, displayH)
         val mediaProjection = obtainProjection(resultCode, data)
@@ -300,6 +335,7 @@ class ScreenToolsService : Service() {
                 setVideoFrameRate(RECORD_FPS)
                 setVideoEncodingBitRate(RECORD_BITRATE_BPS)
                 setMaxDuration(MAX_RECORD_DURATION_MS)
+                setMaxFileSize(MAX_RECORD_BYTES - 2 * 1024 * 1024)
                 setOutputFile(pfd.fileDescriptor)
                 setOnInfoListener { _, what, _ ->
                     if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED ||
@@ -410,7 +446,10 @@ class ScreenToolsService : Service() {
         try { recorder?.release() } catch (_: Throwable) {}
         try { pfd?.close() } catch (_: Throwable) {}
         if (uri != null) {
-            if (finalizePending) {
+            val fitsReservation = runCatching {
+                contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }?.let { it in 1..MAX_RECORD_BYTES }
+            }.getOrNull() == true
+            if (finalizePending && fitsReservation) {
                 val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
                 try { contentResolver.update(uri, done, null, null) } catch (_: Throwable) {}
             } else {

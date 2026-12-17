@@ -1,5 +1,9 @@
 package com.magicpro97.za002launcher
 
+import android.util.AtomicFile
+import com.magicpro97.za002launcher.work.StorageQuota
+import com.magicpro97.za002launcher.work.pruneFiles
+
 import android.content.Context
 import android.location.Geocoder
 import android.location.Location
@@ -168,7 +172,6 @@ internal class AddressCache(private val dir: File) {
     private val memory = object : LinkedHashMap<String, String>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 64
     }
-    private var writesSincePrune = 0
 
     @Synchronized
     fun clearMemory() {
@@ -189,26 +192,29 @@ internal class AddressCache(private val dir: File) {
         return hit
     }
 
+    @Synchronized
     fun put(key: String, address: String) {
-        synchronized(this) { memory[key] = address }
+        memory[key] = address
         runCatching {
-            dir.mkdirs()
-            File(dir, "$key.txt").writeText(address)
-            if (++writesSincePrune >= 50) {
-                writesSincePrune = 0
-                pruneIfNeeded()
+            synchronized(StorageQuota.ADDRESS) {
+                dir.mkdirs()
+                val file = File(dir, "$key.txt")
+                val bytes = address.toByteArray()
+                if (file.exists() && file.readText() == address) return
+                if (!StorageQuota.ADDRESS.pruneFiles(dir, reserve = bytes.size.toLong(),
+                        protected = file, maxEntries = ADDRESS_CACHE_MAX_FILES - 1).allowed
+                ) return
+                val atomic = AtomicFile(file)
+                val stream = atomic.startWrite()
+                try {
+                    stream.write(bytes)
+                    atomic.finishWrite(stream)
+                } catch (error: Exception) {
+                    atomic.failWrite(stream)
+                    throw error
+                }
             }
-        }.onFailure { Log.w(ADDRESS_LOG, "cache write failed: ${it.message}") }
-    }
-
-    private fun pruneIfNeeded() {
-        val files = dir.listFiles() ?: return
-        if (files.size <= ADDRESS_CACHE_MAX_FILES) return
-        files.sortBy { it.lastModified() }
-        val excess = files.size - ADDRESS_CACHE_MAX_FILES
-        for (i in 0 until excess) {
-            files[i].delete()
-        }
+        }.onFailure { Log.w(ADDRESS_LOG, "cache write failed: ${it.javaClass.simpleName}") }
     }
 }
 

@@ -2,6 +2,9 @@ package com.magicpro97.za002launcher.work
 
 import android.content.Context
 import android.util.Log
+import android.provider.MediaStore
+import com.magicpro97.za002launcher.activitycenter.RECORD_RELATIVE_DIR
+import com.magicpro97.za002launcher.activitycenter.SCREENSHOT_RELATIVE_DIR
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -100,11 +103,22 @@ class HousekeepingWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val logsDir = File(applicationContext.filesDir, "logs")
         val cacheDir = File(applicationContext.filesDir, "address-cache")
-        val prunedLogs = pruneExpiredLogs(logsDir)
-        val prunedCache = pruneAddressCacheDir(cacheDir)
-        if (prunedLogs > 0 || prunedCache > 0) {
+        val logs = StorageQuota.LOGS.pruneFiles(logsDir)
+        val cache = StorageQuota.ADDRESS.pruneFiles(cacheDir, maxEntries = ADDRESS_CACHE_MAX_FILES)
+        val resolver = applicationContext.contentResolver
+        val owner = applicationContext.packageName
+        val records = runCatching {
+            StorageQuota.RECORDS.pruneMedia(resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                RECORD_RELATIVE_DIR, owner)
+        }.getOrNull()
+        val screenshots = runCatching {
+            StorageQuota.SCREENSHOTS.pruneMedia(resolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                SCREENSHOT_RELATIVE_DIR, owner)
+        }.getOrNull()
+        val results = listOfNotNull(logs, cache, records, screenshots)
+        if (results.any { it.removed != 0 || !it.allowed } || results.size < 4) {
             AppLog.shared(applicationContext).writeProbe(
-                "housekeeping pruned logs=$prunedLogs addressCache=$prunedCache",
+                "housekeeping logs=$logs addressCache=$cache records=$records screenshots=$screenshots",
             )
         }
         Result.success()

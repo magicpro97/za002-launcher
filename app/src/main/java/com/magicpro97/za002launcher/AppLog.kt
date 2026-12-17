@@ -1,5 +1,8 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.work.StorageQuota
+import com.magicpro97.za002launcher.work.pruneFiles
+
 import android.content.Context
 import android.util.Log
 import java.io.File
@@ -13,6 +16,8 @@ import java.util.concurrent.Executors
 internal const val LOG_RESULT_MAX = 200
 
 /** Logs are kept 30 days, then pruned. */
+private const val LOG_SEGMENT_BYTES = 4L * 1024 * 1024
+
 internal const val LOG_RETENTION_MS = 30L * 24 * 60 * 60 * 1000
 
 /**
@@ -60,7 +65,6 @@ class AppLog private constructor(
         mirror: ((name: String, file: File) -> String?)? = null,
     ) : this(dir, executor = null, mirror = mirror)
 
-    private var lastChunk: String? = null
     private var lastMirrorError: String? = null
     private var lastMirrorAtMs: Long = 0L
     private var unmirroredCount: Int = 0
@@ -118,14 +122,28 @@ class AppLog private constructor(
     @Synchronized
     private fun append(now: Instant, body: String, forceMirror: Boolean = false) {
         runCatching {
-            val name = logChunkName(now)
-            dir.mkdirs()
-            if (name != lastChunk) {
-                lastChunk = name
-                prune(now)
+            val base = logChunkName(now)
+            val line = "${DateTimeFormatter.ISO_INSTANT.format(now)} $body\n".toByteArray()
+            if (line.size > LOG_SEGMENT_BYTES) return
+            val file = synchronized(StorageQuota.LOGS) {
+                dir.mkdirs()
+                val stem = base.removeSuffix(".log")
+                val newest = dir.listFiles()?.mapNotNull { candidate ->
+                    when {
+                        candidate.name == base -> 0
+                        candidate.name.startsWith("$stem-") && candidate.extension == "log" ->
+                            candidate.nameWithoutExtension.removePrefix("$stem-").toIntOrNull()
+                        else -> null
+                    }
+                }?.maxOrNull() ?: 0
+                fun segment(index: Int) = File(dir, if (index == 0) base else "$stem-$index.log")
+                val current = segment(newest)
+                val target = if (current.length() + line.size > LOG_SEGMENT_BYTES) segment(newest + 1) else current
+                if (!StorageQuota.LOGS.pruneFiles(dir, now.toEpochMilli(), line.size.toLong(), target).allowed) return
+                target.appendBytes(line)
+                target
             }
-            val file = File(dir, name)
-            file.appendText("${DateTimeFormatter.ISO_INSTANT.format(now)} $body\n")
+            val name = file.name
             unmirroredCount++
             val nowMs = now.toEpochMilli()
             val shouldMirror = executor == null || forceMirror ||
@@ -143,14 +161,6 @@ class AppLog private constructor(
                 } ?: run { lastMirrorError = null }
             }
         }.onFailure { Log.w(ADDRESS_LOG, "log write failed: ${it.message}") }
-    }
-
-    /** Delete chunk files last written more than 30 days ago; runs once per chunk, not per line. */
-    private fun prune(now: Instant) {
-        val nowMs = now.toEpochMilli()
-        dir.listFiles()?.forEach { file ->
-            if (logExpired(nowMs - file.lastModified())) file.delete()
-        }
     }
 
     companion object {
