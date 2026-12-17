@@ -49,4 +49,26 @@ class LaneDepartureTrackerTest {
         tracker.refresh(2_100L, LaneDrivingSnapshot("D", 45, false, true, false, 2_100L), true)
         assertNull(tracker.active)
     }
+
+    @Test
+    fun replaysOldLogOffsetsAndDropsEpisodesAcrossSourceInterruptions() {
+        // Offsets of the legacy warning lines in both Dec 17 exports.
+        val offsets = listOf(.12f, .22f, .11f, .01f, .24f, .06f, .18f, .08f, .15f,
+            .07f, .12f, -.10f, .02f, -.09f, .05f)
+        offsets.forEachIndexed { index, offset -> assertNull(sample(100L * index, offset)) }
+        for ((index, gear) in listOf("P", "N", "R").withIndex()) {
+            repeat(3) { assertNull(sample(2_000L + index * 500 + it * 100, .55f, gear = gear)) }
+        }
+        val stale = LaneDrivingSnapshot("D", 35, false, false, false, 0)
+        assertNull(tracker.sample(5_000, 5_000, .55f, stale, true))
+        assertNull(sample(5_100, .55f))
+        assertNull(sample(5_200, .55f))
+        tracker.refresh(5_250, stale.copy(atMs = 5_250), enabled = false)
+        assertNull(sample(5_300, .55f))
+        assertNull(sample(5_400, null))
+        assertNull(sample(5_500, .55f))
+        assertNull(sample(5_600, .55f))
+        assertEquals(LaneDepartureSide.LEFT, sample(5_700, .55f)?.side)
+        assertNull(sample(5_800, .55f))
+    }
 }
