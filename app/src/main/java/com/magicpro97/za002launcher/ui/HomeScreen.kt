@@ -319,6 +319,7 @@ internal fun HomeScreen(
                 isNight = isSystemInDarkTheme(),
                 onSelectAngle = actions.onSelectFull360Angle,
                 onClose = actions.onCloseFull360,
+                onHome = actions.onCloseFull360,
                 onOpenStock360 = actions.onOpenStock360,
             )
         }
@@ -1100,6 +1101,7 @@ private fun FullScreen360ComposeFallback(
     isNight: Boolean,
     onSelectAngle: (CameraViewAngle) -> Unit,
     onClose: () -> Unit,
+    onHome: () -> Unit,
     onOpenStock360: () -> Unit,
 ) {
     val detect by DetectionBus.frames.collectAsStateWithLifecycle()
@@ -1123,6 +1125,7 @@ private fun FullScreen360ComposeFallback(
                 onClose = onClose,
                 onOpenStock360 = onOpenStock360,
                 telemetry = telemetryFlow,
+                onHome = onHome,
             )
         },
         update = { view ->

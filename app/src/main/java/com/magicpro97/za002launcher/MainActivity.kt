@@ -364,6 +364,10 @@ class MainActivity : AppCompatActivity() {
             onDismissFull360 = ::closeFullScreen360,
             onRearTrim = viewModel::setRearCameraTrim,
             onOpenStock360 = ::launchStock360FromOverlay,
+            onHomeFromFull360 = {
+                closeFullScreen360()
+                returnFromExpandedApp()
+            },
             onHardwareFallback = ::applyCameraOverlayVisibility,
         ).also { host ->
             host.setNightMode(isNight)

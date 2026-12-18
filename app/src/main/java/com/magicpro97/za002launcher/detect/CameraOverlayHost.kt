@@ -95,6 +95,7 @@ internal class CameraOverlayHost(
     private val onDismissFull360: () -> Unit,
     private val onRearTrim: (RearCameraTrim) -> Unit = {},
     private val onOpenStock360: () -> Unit,
+    private val onHomeFromFull360: () -> Unit = {},
     private val onHardwareFallback: () -> Unit = {},
 ) {
     private val wm: WindowManager? = context.getSystemService(WindowManager::class.java)
@@ -265,6 +266,7 @@ internal class CameraOverlayHost(
             onToggleFlipX = onToggleFlipX,
             onToggleFlipY = onToggleFlipY,
             onOpenStock360 = onOpenStock360,
+            onHome = onHomeFromFull360,
             onSoftwareRendering = ::onSoftwareOverlay,
             telemetry = telemetry,
         )
@@ -753,6 +755,7 @@ internal class FullScreen360OverlayView(
     private val onRearTrim: (RearCameraTrim) -> Unit = {},
     onSoftwareRendering: (() -> Unit)? = null,
     telemetry: StateFlow<TelemetryState>,
+    private val onHome: () -> Unit = {},
 ) : CameraHudLayout(context, GlTargetId.FULL360, telemetry, onSoftwareRendering) {
 
     override val statusBarTopDp: Int = 68
@@ -818,6 +821,9 @@ internal class FullScreen360OverlayView(
     // Cached touch hit-rects updated on each layout/draw
     private val closeRect = RectF()
     private val stock360Rect = RectF()
+    private val homeRect = RectF()
+    private var homePressed = false
+    private val homeLabel = context.getString(R.string.fullscreen_home_button)
     private val calibrateRect = RectF()
     private val railRect = RectF()
     private val rotCcwRect = RectF()
@@ -993,7 +999,18 @@ internal class FullScreen360OverlayView(
         stock360Rect.set(closeRect.left - gap - stockW, ctrlTop, closeRect.left - gap, ctrlTop + ctrlH)
         calibrateRect.set(stock360Rect.left - gap - calibrateW, ctrlTop, stock360Rect.left - gap, ctrlTop + ctrlH)
         if (editsAllowed) drawControl(canvas, calibrateRect, "Căn chỉnh", if (calibrating) accentArgb else panelArgb)
-        val tabsEnd = calibrateRect.left - gap
+        // Home button shares the 64 dp control row; hidden while reversing (R = camera priority).
+        val homeW = minOf(128f * density, w * 0.14f)
+        val homeRight = calibrateRect.left - gap
+        val homeLeft = homeRight - homeW
+        if (LiveCanBus.reversing) {
+            homeRect.setEmpty()
+            homePressed = false
+        } else {
+            homeRect.set(homeLeft, ctrlTop, homeRight, ctrlTop + ctrlH)
+            drawControl(canvas, homeRect, homeLabel, if (homePressed) panelArgb else accentArgb)
+        }
+        val tabsEnd = homeLeft - gap
         val tabsStart = if (tabsEnd > 670f * density) {
             textPaint.color = inkArgb
             textPaint.textSize = 20f * density
@@ -1017,7 +1034,7 @@ internal class FullScreen360OverlayView(
         centerTextPaint.textSize = 14f * density
         canvas.drawText("App 360 gốc", stock360Rect.centerX(), stock360Rect.centerY() + 5f * density, centerTextPaint)
 
-        // × Đóng button (>= 56dp height)
+        // × Đóng button (64 dp control row)
         fillPaint.color = dangerArgb
         canvas.drawRoundRect(closeRect, 16f * density, 16f * density, fillPaint)
         centerTextPaint.color = Color.WHITE
@@ -1535,20 +1552,25 @@ internal class FullScreen360OverlayView(
         val x = event.x
         val y = event.y
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> if (calibrating && !railRect.contains(x, y)) {
-                val fit = rearFit
-                if (editingRear && fit != null && fit.renderedRearRect.containsPoint(x, y)) {
-                    rearDraft = rearPending ?: rearTrim
-                    rememberPointers(event)
-                }
-                val angle = if (editingRear) null else hitQuadAngle(x, y)
-                if (angle != null) {
-                    selectedTile = angle
-                    swapTarget = null
-                    draft = currentWarp(angle)
-                    rememberPointers(event)
-                    refreshValues()
+            MotionEvent.ACTION_DOWN -> {
+                homePressed = !LiveCanBus.reversing && homeRect.contains(x, y)
+                if (homePressed) {
                     invalidate()
+                } else if (calibrating && !railRect.contains(x, y)) {
+                    val fit = rearFit
+                    if (editingRear && fit != null && fit.renderedRearRect.containsPoint(x, y)) {
+                        rearDraft = rearPending ?: rearTrim
+                        rememberPointers(event)
+                    }
+                    val angle = if (editingRear) null else hitQuadAngle(x, y)
+                    if (angle != null) {
+                        selectedTile = angle
+                        swapTarget = null
+                        draft = currentWarp(angle)
+                        rememberPointers(event)
+                        refreshValues()
+                        invalidate()
+                    }
                 }
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
@@ -1579,11 +1601,20 @@ internal class FullScreen360OverlayView(
             }
             MotionEvent.ACTION_CANCEL -> {
                 swapTarget = null
+                homePressed = false
                 clearGesture()
                 refreshValues()
                 invalidate()
             }
             MotionEvent.ACTION_UP -> {
+                val homeTap = homePressed && !LiveCanBus.reversing && homeRect.contains(x, y)
+                homePressed = false
+                if (homeTap) {
+                    performClick()
+                    onHome()
+                    invalidate()
+                    return true
+                }
                 val angle = selectedTile
                 val warp = draft
                 val trim = rearDraft
