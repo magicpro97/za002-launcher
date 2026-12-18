@@ -29,7 +29,7 @@ internal object Home {
     const val W = 1600
 
     /** Status strip above the light app card (left) and RightPaneHeaderStrip (right). */
-    const val STATUS = 60
+    const val STATUS = 64
     const val PANE_H = H - STATUS
     const val CARD_INSET = 4
     const val CARD_W = 456
@@ -42,12 +42,12 @@ internal object Home {
     const val COLS = 4
     const val PAGE_TOP = 34
 
-    /** Widget cards down the right column below the 60 dp header strip: time+weather, media, calendar. */
+    /** Widget cards down the right column below the 64 dp header strip: time+weather, media, calendar. */
     const val CARD_A = 148
     const val CARD_B = 154
-    const val CARD_C = 358
+    const val CARD_C = 354
 
-    /** The drawn widget column below the 60 dp RightPaneHeaderStrip: 148 + 154 + 358 = 660 dp. */
+    /** The drawn widget column below the 64 dp RightPaneHeaderStrip: 148 + 154 + 354 = 656 dp. */
     const val COLUMN_H = CARD_A + CARD_B + CARD_C
 
     /** Rail icon centres, evenly distributed across the 720 dp height (>=48 dp automotive hit targets). */

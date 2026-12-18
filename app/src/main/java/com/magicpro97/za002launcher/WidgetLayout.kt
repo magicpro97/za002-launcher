@@ -1,13 +1,13 @@
 package com.magicpro97.za002launcher
 
 /**
- * Heights (dp) of the right column's three widget cards inside the `660 dp` region below
- * `RightPaneHeaderStrip` (`y = 60..720 dp`). Clock is always drawn; media and calendar are optional.
+ * Heights (dp) of the right column's three widget cards inside the `656 dp` region below
+ * `RightPaneHeaderStrip` (`y = 64..720 dp`). Clock is always drawn; media and calendar are optional.
  */
 internal data class WidgetHeights(val clock: Int, val media: Int, val calendar: Int)
 
 /**
- * Row geometry (dp) for `CalendarCard` inside [Home.CARD_C] (`358 dp`), ensuring both 5-week and
+ * Row geometry (dp) for `CalendarCard` inside [Home.CARD_C] (`354 dp`), ensuring both 5-week and
  * 6-week Vietnamese lunar months fit cleanly with zero bottom or diacritic clipping.
  */
 internal data class CalendarGridMetrics(
@@ -25,10 +25,10 @@ internal data class CalendarGridMetrics(
 }
 
 /**
- * The widget column spans [Home.COLUMN_H] (`660 dp`, sitting cleanly below the `60 dp`
+ * The widget column spans [Home.COLUMN_H] (`656 dp`, sitting cleanly below the `64 dp`
  * `RightPaneHeaderStrip` so a floating app in `PaneSlot.RIGHT` never slices `ClockCard`/`MediaCard`).
  * When one optional card is hidden the remaining card expands to fill the space, and when both are
- * hidden the clock takes the full `660 dp`, leaving zero gaps.
+ * hidden the clock takes the full `656 dp`, leaving zero gaps.
  */
 internal fun widgetHeights(showMedia: Boolean, showCalendar: Boolean): WidgetHeights {
     val total = Home.COLUMN_H

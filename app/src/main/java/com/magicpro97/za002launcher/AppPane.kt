@@ -121,7 +121,7 @@ internal val FULLSCREEN_PREFERRED_PACKAGES: Set<String> = setOf(
 
 /**
  * Packages that must ALWAYS launch full-screen (`PaneLaunchMode.FULLSCREEN`) with zero launch
- * bounds (`464×660` floating panes are unusable for 360 surround cameras and automotive DSP/EQ
+ * bounds (`464×656` floating panes are unusable for 360 surround cameras and automotive DSP/EQ
  * consoles on 1600×720 head units).
  */
 internal val ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES: Set<String> = setOf(
@@ -319,7 +319,7 @@ internal fun PaneSlot.opposite(): PaneSlot =
     if (this == PaneSlot.LEFT) PaneSlot.RIGHT else PaneSlot.LEFT
 
 /**
- * Pure UI model for Column 3's `60 dp` `RightPaneHeaderStrip` (`y = 0..60 dp`, aligned horizontally
+ * Pure UI model for Column 3's `64 dp` `RightPaneHeaderStrip` (`y = 0..64 dp`, aligned horizontally
  * with Column 1's `StatusStrip`).
  */
 internal sealed interface RightPaneHeaderState {
@@ -450,10 +450,10 @@ internal fun shouldRestoreFloatingPane(
 
 /**
  * Symmetric flush pixel bounds aligned to the 1600×720 launcher grid (`Home.RAIL=96`,
- * `Home.STATUS=60`, `Home.GRID=464`, `Home.CAR=480`, `Home.COL=464`, `Home.H=720`), scaled by
+ * `Home.STATUS=64`, `Home.GRID=464`, `Home.CAR=480`, `Home.COL=464`, `Home.H=720`), scaled by
  * [density] and bounded within the physical display (`[screenWidthPx] × [screenHeightPx]`):
- * - [PaneSlot.LEFT]: `96, 60, 560, 720` (`464 × 660`) — sits cleanly below the 60 dp `StatusStrip`.
- * - [PaneSlot.RIGHT]: `1040, 60, 1504, 720` (`464 × 660`) — sits cleanly below the 60 dp
+ * - [PaneSlot.LEFT]: `96, 64, 560, 720` (`464 × 656`) — sits cleanly below the 64 dp `StatusStrip`.
+ * - [PaneSlot.RIGHT]: `1040, 64, 1504, 720` (`464 × 656`) — sits cleanly below the 64 dp
  *   `RightPaneHeaderStrip`, symmetric with `LEFT` (`Δtop == 0, Δbottom == 0, Δwidth == 0, Δheight == 0`)
  *   so swapping `LEFT ↔ RIGHT` avoids ZA002's 60 px `mStable.top` inset push-down and Activity
  *   relayout/recreate on `TaskRecord` reuse.

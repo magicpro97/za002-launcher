@@ -56,9 +56,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 /**
- * Dedicated `60 dp` Column-3 header (`y = 0..60 dp`, aligned horizontally with Column 1's
- * `StatusStrip`). Sits permanently above the symmetric `PaneSlot.RIGHT` window (`y = 60..720 dp`):
- * - When an app occupies `PaneSlot.RIGHT`: displays its name + 1-tap `56×56 dp` `⇄`, `⤢`, `×` buttons.
+ * Dedicated `64 dp` Column-3 header (`y = 0..64 dp`, aligned horizontally with Column 1's
+ * `StatusStrip`). Sits permanently above the symmetric `PaneSlot.RIGHT` window (`y = 64..720 dp`):
+ * - When an app occupies `PaneSlot.RIGHT`: displays its name + 1-tap `64×64 dp` `⇄`, `⤢`, `×` buttons.
  * - Otherwise: displays quick `Nhạc` / `Lịch` toggles (spatial-stable left anchor) and, when a Left
  *   pane app is open, a 1-tap `⇄ Đưa sang phải` pill.
  *
@@ -168,11 +168,11 @@ internal fun RightPaneHeaderStrip(
                 )
                 Spacer(Modifier.weight(1f))
                 if (headerState.canMoveLeftAppToRight) {
-                    val moveShape = RoundedCornerShape(24.dp)
+                    val moveShape = RoundedCornerShape(32.dp)
                     val moveDesc = stringResource(R.string.cd_right_header_move_right)
                     Row(
                         Modifier
-                            .height(48.dp)
+                            .height(64.dp)
                             .clip(moveShape)
                             .background(palette.panel.copy(alpha = 0.92f), moveShape)
                             .border(1.dp, palette.accent, moveShape)
@@ -214,10 +214,10 @@ private fun HeaderActionButton(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
-    // 56 dp fills the 60 dp pane header strip (strip height caps anything inside it).
+    // 64×64 dp fills the 64 dp pane header strip (>= 64 dp touch target).
     Box(
         Modifier
-            .size(56.dp)
+            .size(64.dp)
             .clip(shape)
             .background(bg, shape)
             .border(1.dp, border, shape)
@@ -237,14 +237,14 @@ private fun HeaderWidgetTogglePill(
     onClick: () -> Unit,
 ) {
     val palette = LocalLauncherPalette.current
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(32.dp)
     val bg = if (checked) palette.actionFill else palette.panel.copy(alpha = 0.78f)
     val border = if (checked) palette.actionFill else palette.ink.copy(alpha = 0.16f)
     val ink = if (checked) palette.onAccent else palette.inkDim
     Box(
         Modifier
-            .height(48.dp)
-            .widthIn(min = 74.dp)
+            .height(64.dp)
+            .widthIn(min = 64.dp)
             .clip(shape)
             .background(bg, shape)
             .border(1.dp, border, shape)

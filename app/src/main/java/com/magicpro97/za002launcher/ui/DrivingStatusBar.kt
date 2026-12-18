@@ -39,7 +39,7 @@ internal const val STATUS_DASH = "–"
 /** Fixed width of the speed slot (dp): "8", "88" and "188" all keep the same footprint. */
 internal const val STATUS_SPEED_SLOT_DP = 104
 
-/** Height of the strip (dp) — fits the 60 dp Home status strip with 2 dp clearance. */
+/** Height of the strip (dp) — fits the 64 dp Home status strip with 4 dp clearance. */
 internal const val STATUS_BAR_H_DP = 56
 
 /**

@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -150,7 +151,7 @@ internal fun HomeScreen(
                 drawRect(seam, Offset(559.dp.toPx(), 0f), Size(w1, hFull))
                 drawRect(seam, Offset(1039.dp.toPx(), 0f), Size(w1, hFull))
                 drawRect(seam, Offset(1503.dp.toPx(), 0f), Size(w1, hFull))
-                // Symmetric 60 dp header seams for Column 1 (StatusStrip) and Column 3 (RightPaneHeaderStrip).
+                // Symmetric 64 dp header seams for Column 1 (StatusStrip) and Column 3 (RightPaneHeaderStrip).
                 drawRect(seam, Offset(96.dp.toPx(), headerSeamY), Size(Home.GRID.dp.toPx(), w1))
                 drawRect(seam, Offset(1040.dp.toPx(), headerSeamY), Size(Home.COL.dp.toPx(), w1))
                 if (showTopWidgetSeam) {
@@ -202,11 +203,11 @@ internal fun HomeScreen(
                 onEditPlate = { if (parked) editingPlate = true },
                 modifier = Modifier.width(Home.CAR.dp).fillMaxHeight().pane("car-status"),
             )
-            // Always keep RightPaneHeaderStrip (y=0..60 dp) + WidgetColumn (y=60..720 dp) rendered
+            // Always keep RightPaneHeaderStrip (y=0..64 dp) + WidgetColumn (y=64..720 dp) rendered
             // in Column 3 (mirroring StatusStrip + GridPane in Column 1): a floating app in
-            // PaneSlot.RIGHT draws cleanly from y=60..720 dp underneath the header, and when that
+            // PaneSlot.RIGHT draws cleanly from y=64..720 dp underneath the header, and when that
             // app hides/closes (e.g. during Cam 360 turns), widgets appear immediately with zero
-            // blank/white hole and zero slicing at y=60 dp.
+            // blank/white hole and zero slicing at y=64 dp.
             Column(Modifier.width(Home.COL.dp).fillMaxHeight()) {
                 RightPaneHeaderStrip(
                     activePaneSlot = state.activePaneSlot,
@@ -577,7 +578,7 @@ private fun GridPane(
 
         Column(
             Modifier
-                .at(Home.CARD_INSET, Home.STATUS, Home.CARD_W, 660)
+                .at(Home.CARD_INSET, Home.STATUS, Home.CARD_W, Home.PANE_H)
                 .background(card),
         ) {
             if (isDefaultHome) {
@@ -897,9 +898,8 @@ private fun StatusStrip(
         Box(Modifier.size(20.dp, 18.dp).drawBehind { signalGlyph(palette.inkDim) })
         Box(Modifier.size(20.dp, 18.dp).drawBehind { wifiGlyph(palette.inkDim) })
 
-        // 56 dp automotive Activity Center trigger pill filling the 60 dp strip (largest height the
-        // strip geometry allows; 64 dp is unreachable without growing Home.STATUS)
-        val pillShape = RoundedCornerShape(28.dp)
+        // 64 dp automotive Activity Center trigger pill filling the 64 dp strip (>= 64×64 dp).
+        val pillShape = RoundedCornerShape(32.dp)
         val pillBg = when {
             isScreenRecording -> palette.danger.copy(alpha = 0.22f)
             badgeText != null -> palette.accent.copy(alpha = 0.20f)
@@ -912,7 +912,8 @@ private fun StatusStrip(
         }
         Row(
             Modifier
-                .height(56.dp)
+                .height(64.dp)
+                .widthIn(min = 64.dp)
                 .clip(pillShape)
                 .background(pillBg, pillShape)
                 .border(1.dp, pillBorder, pillShape)

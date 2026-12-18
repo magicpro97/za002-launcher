@@ -7,8 +7,8 @@ import org.junit.Test
 import kotlin.math.roundToInt
 
 /**
- * Guards the freeform pane geometry: symmetric `LEFT` and `RIGHT` slots (`464 × 660` below the
- * `60 dp` status/header strip on `1600 × 720`) and scaling invariants across display densities and
+ * Guards the freeform pane geometry: symmetric `LEFT` and `RIGHT` slots (`464 × 656` below the
+ * `64 dp` status/header strip on `1600 × 720`) and scaling invariants across display densities and
  * physical screen sizes.
  */
 class PaneBoundsTest {
@@ -29,7 +29,7 @@ class PaneBoundsTest {
     }
 
     /**
-     * The column app: the widget column's own rect below `RightPaneHeaderStrip` (`y = 60..720`),
+     * The column app: the widget column's own rect below `RightPaneHeaderStrip` (`y = 64..720`),
      * derived from the same constants the Compose column uses so the window cannot drift away from
      * the cards it replaces.
      */
@@ -55,13 +55,13 @@ class PaneBoundsTest {
 
     @Test
     fun flushSlotBoundsAreExactAndSymmetricOnZa002Panel() {
-        // Left slot sits below the 60 dp StatusStrip: (96, 60, 560, 720) -> 464 × 660.
+        // Left slot sits below the 64 dp StatusStrip: (96, 64, 560, 720) -> 464 × 656.
         val left = paneSlotEdges(PaneSlot.LEFT, density = 1f, screenWidthPx = 1600, screenHeightPx = 720)
-        assertArrayEquals(intArrayOf(96, 60, 560, 720), left)
+        assertArrayEquals(intArrayOf(96, 64, 560, 720), left)
 
-        // Right slot sits below the 60 dp RightPaneHeaderStrip: (1040, 60, 1504, 720) -> 464 × 660.
+        // Right slot sits below the 64 dp RightPaneHeaderStrip: (1040, 64, 1504, 720) -> 464 × 656.
         val right = paneSlotEdges(PaneSlot.RIGHT, density = 1f, screenWidthPx = 1600, screenHeightPx = 720)
-        assertArrayEquals(intArrayOf(1040, 60, 1504, 720), right)
+        assertArrayEquals(intArrayOf(1040, 64, 1504, 720), right)
 
         // Zero Δtop / Δbottom / Δwidth / Δheight when swapping LEFT ↔ RIGHT.
         assertEquals(left[1], right[1])
@@ -69,7 +69,7 @@ class PaneBoundsTest {
         assertEquals(left[2] - left[0], right[2] - right[0])
         assertEquals(left[3] - left[1], right[3] - right[1])
         assertEquals(464, left[2] - left[0])
-        assertEquals(660, left[3] - left[1])
+        assertEquals(656, left[3] - left[1])
     }
 
     @Test
@@ -98,7 +98,7 @@ class PaneBoundsTest {
             assertEquals("$tag: left.bottom == right.bottom", left[3], right[3])
             assertEquals("$tag: left.width == right.width", leftW, rightW)
             assertEquals("$tag: left.height == right.height", leftH, rightH)
-            assertTrue("$tag: left.top (${left[1]}) >= 60", left[1] >= 60)
+            assertTrue("$tag: left.top (${left[1]}) >= 64", left[1] >= 64)
             assertTrue("$tag: right.bottom (${right[3]}) <= $screenH", right[3] <= screenH)
             assertTrue("$tag: right.right (${right[2]}) <= $screenW", right[2] <= screenW)
             assertTrue("$tag: left.left >= 0", left[0] >= 0)

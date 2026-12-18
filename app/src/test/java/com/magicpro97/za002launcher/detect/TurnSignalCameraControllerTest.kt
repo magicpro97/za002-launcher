@@ -207,13 +207,13 @@ class TurnSignalCameraControllerTest {
 
     @Test
     fun sideOverlayBoundsMatchAppPaneExactCoordinatesAndFlagsNeverBlockIme() {
-        assertArrayEquals(intArrayOf(96, 60, 560, 720), sideCamOverlayBounds(SideCamOverlay.LEFT, 1f, 1600, 720))
-        assertArrayEquals(intArrayOf(1040, 60, 1504, 720), sideCamOverlayBounds(SideCamOverlay.RIGHT, 1f, 1600, 720))
+        assertArrayEquals(intArrayOf(96, 64, 560, 720), sideCamOverlayBounds(SideCamOverlay.LEFT, 1f, 1600, 720))
+        assertArrayEquals(intArrayOf(1040, 64, 1504, 720), sideCamOverlayBounds(SideCamOverlay.RIGHT, 1f, 1600, 720))
         assertNull(sideCamOverlayBounds(SideCamOverlay.NONE, 1f, 1600, 720))
 
         // Scaled display metrics (1.5x -> 2400x1080) scale identically to AppPane.
-        assertArrayEquals(intArrayOf(144, 90, 840, 1080), sideCamOverlayBounds(SideCamOverlay.LEFT, 1.5f, 2400, 1080))
-        assertArrayEquals(intArrayOf(1560, 90, 2256, 1080), sideCamOverlayBounds(SideCamOverlay.RIGHT, 1.5f, 2400, 1080))
+        assertArrayEquals(intArrayOf(144, 96, 840, 1080), sideCamOverlayBounds(SideCamOverlay.LEFT, 1.5f, 2400, 1080))
+        assertArrayEquals(intArrayOf(1560, 96, 2256, 1080), sideCamOverlayBounds(SideCamOverlay.RIGHT, 1.5f, 2400, 1080))
 
         // Window flags must NEVER set FLAG_ALT_FOCUSABLE_IM and MUST set NOT_FOCUSABLE | NOT_TOUCH_MODAL.
         assertTrue((TURN_CAM_OVERLAY_WINDOW_FLAGS and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0)

@@ -315,7 +315,7 @@ class PaneLaunchAndImeTest {
         assertEquals(PaneLaunchMode.RIGHT, stateAfterSwap.targetMode)
         assertTrue(stateAfterSwap.columnTaken)
 
-        val expectedRightBounds = intArrayOf(1040, 60, 1504, 720)
+        val expectedRightBounds = intArrayOf(1040, 64, 1504, 720)
 
         // 2. Tapping any app on LeftRail (Map/YouTube/Chrome/EQ), RightRail (Radio), or 360 stays in RIGHT.
         val leftRailSlot = resolveFloatingLaunchSlot(
