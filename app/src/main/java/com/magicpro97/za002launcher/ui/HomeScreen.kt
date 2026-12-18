@@ -181,7 +181,8 @@ internal fun HomeScreen(
             )
             GridPane(
                 clockFlow = clockFlow,
-                weather = state.weather,
+                telemetryFlow = telemetryFlow,
+                speedLimit = state.speedLimit,
                 tiles = state.tiles,
                 isDefaultHome = state.isDefaultHome,
                 targetPane = state.targetPane,
@@ -313,6 +314,7 @@ internal fun HomeScreen(
             FullScreen360ComposeFallback(
                 state = state,
                 actions = actions,
+                telemetryFlow = telemetryFlow,
                 isNight = isSystemInDarkTheme(),
                 onSelectAngle = actions.onSelectFull360Angle,
                 onClose = actions.onCloseFull360,
@@ -542,7 +544,8 @@ private fun RailButton(
 @Composable
 private fun GridPane(
     clockFlow: StateFlow<ClockNow>,
-    weather: Weather?,
+    telemetryFlow: StateFlow<TelemetryState>,
+    speedLimit: Int?,
     tiles: List<AppEntry>,
     isDefaultHome: Boolean,
     targetPane: PaneLaunchMode,
@@ -559,7 +562,8 @@ private fun GridPane(
     Box(modifier) {
         StatusStrip(
             clockFlow = clockFlow,
-            weather = weather,
+            telemetryFlow = telemetryFlow,
+            speedLimit = speedLimit,
             unreadNotifications = unreadNotifications,
             isScreenRecording = isScreenRecording,
             onOpenActivityCenter = onOpenActivityCenter,
@@ -839,7 +843,8 @@ private fun AppCell(
 @Composable
 private fun StatusStrip(
     clockFlow: StateFlow<ClockNow>,
-    weather: Weather?,
+    telemetryFlow: StateFlow<TelemetryState>,
+    speedLimit: Int?,
     unreadNotifications: Int,
     isScreenRecording: Boolean,
     onOpenActivityCenter: () -> Unit,
@@ -847,6 +852,7 @@ private fun StatusStrip(
 ) {
     val palette = LocalLauncherPalette.current
     val now by clockFlow.collectAsStateWithLifecycle()
+    val telemetry by telemetryFlow.collectAsStateWithLifecycle()
     val badgeText = unreadNotifications.formatUnreadBadge()
     val triggerDesc = stringResource(R.string.cd_open_activity_center)
     val recPulseAlpha = if (isScreenRecording) {
@@ -866,33 +872,28 @@ private fun StatusStrip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            now.status,
-            color = palette.inkDim,
-            fontSize = 15.sp,
-            lineHeight = 20.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        val tempText = weather?.temp
-        if (!tempText.isNullOrBlank()) {
+        DrivingStatusBar(telemetry = telemetry, speedLimit = speedLimit)
+        Column(
+            Modifier.weight(1f),
+            horizontalAlignment = Alignment.End,
+        ) {
             Text(
-                tempText,
-                color = palette.inkDim,
-                fontSize = 15.sp,
-                lineHeight = 20.sp,
+                now.time,
+                color = palette.ink,
+                fontSize = 16.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
+            Text(
+                now.status,
+                color = palette.inkDim,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Text(
-            now.time,
-            color = palette.ink,
-            fontSize = 16.sp,
-            lineHeight = 20.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
         Box(Modifier.size(20.dp, 18.dp).drawBehind { signalGlyph(palette.inkDim) })
         Box(Modifier.size(20.dp, 18.dp).drawBehind { wifiGlyph(palette.inkDim) })
 
@@ -1093,6 +1094,7 @@ private fun SideCamComposeFallback(
 private fun FullScreen360ComposeFallback(
     state: HomeUiState,
     actions: HomeActions,
+    telemetryFlow: StateFlow<TelemetryState>,
     isNight: Boolean,
     onSelectAngle: (CameraViewAngle) -> Unit,
     onClose: () -> Unit,
@@ -1118,6 +1120,7 @@ private fun FullScreen360ComposeFallback(
                 onSelectAngle = onSelectAngle,
                 onClose = onClose,
                 onOpenStock360 = onOpenStock360,
+                telemetry = telemetryFlow,
             )
         },
         update = { view ->
@@ -1130,6 +1133,7 @@ private fun FullScreen360ComposeFallback(
             view.updateCalibration(state.quadTileCalibrations, state.quadTileInsets)
             view.updateDetection(detect)
             view.updateCameraSource(cameraSource)
+            view.setSpeedLimit(state.speedLimit)
         },
         onRelease = { view -> view.clearBuffers() },
         modifier = Modifier.fillMaxSize(),

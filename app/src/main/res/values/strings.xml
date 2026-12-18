@@ -51,6 +51,11 @@
     <string name="unit_km">%1$d Km</string>
     <string name="cd_turn_left">xi-nhan trái</string>
     <string name="cd_turn_right">xi-nhan phải</string>
+    <string name="cd_driving_status">tốc độ %1$s km/h, giới hạn %2$s, xi-nhan %3$s, số %4$s</string>
+    <string name="driving_turn_left">trái</string>
+    <string name="driving_turn_right">phải</string>
+    <string name="driving_turn_hazard">cả hai, khẩn cấp</string>
+    <string name="driving_turn_none">không bật</string>
     <string name="cd_high_beam">đèn pha cao</string>
     <string name="cd_low_beam">đèn chiếu gần</string>
     <string name="cd_fog_light">đèn sương mù</string>

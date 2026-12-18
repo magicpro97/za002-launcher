@@ -42,6 +42,9 @@ import androidx.compose.runtime.setValue
 import com.magicpro97.za002launcher.camera.CameraFreshness
 import com.magicpro97.za002launcher.detect.gl.CameraSignalMask
 import com.magicpro97.za002launcher.detect.gl.CameraGlMath
+import com.magicpro97.za002launcher.ui.DrivingStatusBar
+import com.magicpro97.za002launcher.ui.TelemetryState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.detect.gl.CameraTargetTextureView
 import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
 import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
@@ -83,6 +86,7 @@ internal class CameraOverlayHost(
     private val onExpandSideToFull360: (CameraViewAngle) -> Unit,
     private val onSelectFull360Angle: (CameraViewAngle) -> Unit,
     private val uiState: StateFlow<HomeUiState>,
+    private val telemetry: StateFlow<TelemetryState>,
     private val onCalibrateTile: (CameraViewAngle, QuadTileCalibration) -> Unit,
     private val onSwapTiles: (CameraViewAngle, CameraViewAngle) -> Unit = { _, _ -> },
     private val onRotateCamera: (CameraViewAngle, Int) -> Unit = { _, _ -> },
@@ -169,7 +173,9 @@ internal class CameraOverlayHost(
             onDismiss = onDismissTurnSignal,
             onExpand360 = { angle -> onExpandSideToFull360(angle) },
             onSoftwareRendering = ::onSoftwareOverlay,
+            telemetry = telemetry,
         )
+        view.setSpeedLimit(uiState.value.speedLimit)
         val added = runCatching {
             manager.addView(view, params)
             true
@@ -182,6 +188,9 @@ internal class CameraOverlayHost(
         sideCollectorJob = scope.launch {
             launch {
                 CameraPreviewBridge.quadConfigFlow.collect { sideView?.invalidate() }
+            }
+            launch {
+                uiState.collect { sideView?.setSpeedLimit(it.speedLimit) }
             }
             launch {
                 DetectionBus.frames.collect { frame ->
@@ -257,7 +266,9 @@ internal class CameraOverlayHost(
             onToggleFlipY = onToggleFlipY,
             onOpenStock360 = onOpenStock360,
             onSoftwareRendering = ::onSoftwareOverlay,
+            telemetry = telemetry,
         )
+        view.setSpeedLimit(uiState.value.speedLimit)
         val added = runCatching {
             manager.addView(view, params)
             true
@@ -279,6 +290,7 @@ internal class CameraOverlayHost(
                     view.updateCarColor(it.carColor)
                     view.updateDrivingState(it.drivingState)
                     view.updateRearTrim(it.rearTrim)
+                    view.setSpeedLimit(it.speedLimit)
                 }
             }
             launch {
@@ -355,15 +367,24 @@ private class OverlayLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner {
 internal abstract class CameraHudLayout(
     context: Context,
     id: GlTargetId,
+    private val telemetryFlow: StateFlow<TelemetryState>,
     onSoftwareRendering: (() -> Unit)?,
 ) : FrameLayout(context) {
     val cameraTexture = CameraTargetTextureView(context, id, onSoftwareRendering = onSoftwareRendering)
     private var currentSpec: GlRenderSpec? = null
     private var overlayLifecycle: OverlayLifecycleOwner? = null
+    private var limitKmh by mutableStateOf<Int?>(null)
     protected var cameraFreshness by mutableStateOf(CameraFreshness.WAITING)
         private set
 
     protected var drivingLocked by mutableStateOf(false)
+
+    /** Top offset (dp) for the shared status bar: just below this host's own control bar. */
+    protected open val statusBarTopDp: Int = 56
+
+    fun setSpeedLimit(limit: Int?) {
+        limitKmh = limit
+    }
 
     private val signalMask = ComposeView(context).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
@@ -372,8 +393,16 @@ internal abstract class CameraHudLayout(
                 cameraFreshness = it
                 this@CameraHudLayout.invalidate()
             }
+            val telemetry by telemetryFlow.collectAsStateWithLifecycle()
             Box(Modifier.fillMaxSize()) {
                 CameraSignalMask(cameraFreshness)
+                DrivingStatusBar(
+                    telemetry = telemetry,
+                    speedLimit = limitKmh,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = statusBarTopDp.dp),
+                )
                 if (drivingLocked) {
                     androidx.compose.material3.Surface(
                         modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
@@ -459,7 +488,8 @@ internal class SideCamOverlayView(
     private val onDismiss: () -> Unit,
     private val onExpand360: (CameraViewAngle) -> Unit,
     onSoftwareRendering: (() -> Unit)? = null,
-) : CameraHudLayout(context, GlTargetId.SIDE_CAM, onSoftwareRendering) {
+    telemetry: StateFlow<TelemetryState>,
+) : CameraHudLayout(context, GlTargetId.SIDE_CAM, telemetry, onSoftwareRendering) {
 
     private val density = context.resources.displayMetrics.density
     private var side: SideCamOverlay = initialSide
@@ -644,8 +674,9 @@ internal class SideCamOverlayView(
         centerTextPaint.textSize = 20f * density
         canvas.drawText("×", closeBtnRect.centerX(), closeBtnRect.centerY() + 7f * density, centerTextPaint)
 
-        // BSD Blind-spot alert badge & flashing border
-        val risk = activeRiskSummary()
+        // BSD Blind-spot alert badge & flashing border (suppressed while the signal-lost mask owns
+        // the viewport — lost signal outranks any ADAS warning).
+        val risk = if (signalMaskActive()) null else activeRiskSummary()
         val riskLevel = risk?.level ?: WarnLevel.NONE
         if (risk != null && riskLevel >= WarnLevel.ORANGE) {
             val isRed = riskLevel == WarnLevel.RED
@@ -721,7 +752,10 @@ internal class FullScreen360OverlayView(
     private val onOpenStock360: () -> Unit,
     private val onRearTrim: (RearCameraTrim) -> Unit = {},
     onSoftwareRendering: (() -> Unit)? = null,
-) : CameraHudLayout(context, GlTargetId.FULL360, onSoftwareRendering) {
+    telemetry: StateFlow<TelemetryState>,
+) : CameraHudLayout(context, GlTargetId.FULL360, telemetry, onSoftwareRendering) {
+
+    override val statusBarTopDp: Int = 68
 
     private val density = context.resources.displayMetrics.density
     private var activeAngle = initialAngle
