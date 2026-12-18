@@ -39,6 +39,7 @@ class AutomotiveSafetyEvidenceTest {
     @Test fun capturesLockCameraTimeoutAndThermalPill() {
         val tier = mutableStateOf(ThermalTier.NORMAL)
         val engine = CameraGlEngine()
+        grantLauncherTestPermissions()
         try {
             ActivityScenario.launch(MainActivity::class.java).use { activity ->
                 val locked = mutableStateOf(true)
@@ -76,14 +77,23 @@ class AutomotiveSafetyEvidenceTest {
                     frame.eraseColor(android.graphics.Color.rgb(28, 66, 110))
                     assertTrue(engine.uploadFallbackMosaic(frame))
                     SystemClock.sleep(270)
-                    assertTrue(engine.uploadFallbackMosaic(frame))
                     val lost = context.getString(R.string.camera_signal_lost)
+                    assertNotNull("one fresh presentation keeps the mask", findLabel(lost))
+                    assertTrue(engine.uploadFallbackMosaic(frame))
                     val deadline = SystemClock.elapsedRealtime() + 1_200
                     while (findLabel(lost) != null && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50)
                     assertTrue("two fresh presentations restore preview", findLabel(lost) == null)
+                    activity.onActivity { tier.value = ThermalTier.REDUCED }
+                    awaitText(R.string.thermal_reduced)
+                    var reducedSignature = 0
+                    screenshot("item43-thermal-reduced") { bitmap ->
+                        hasThermalPill(bitmap).also { if (it) reducedSignature = pillSignature(bitmap) }
+                    }
                     activity.onActivity { tier.value = ThermalTier.SUSPENDED }
                     awaitText(R.string.thermal_suspended)
-                    screenshot("item43-thermal-suspended")
+                    screenshot("item43-thermal-suspended") { bitmap ->
+                        hasThermalPill(bitmap) && pillSignature(bitmap) != reducedSignature
+                    }
                 } finally {
                     frame.recycle()
                     engine.setCameraStreaming(false)
@@ -96,19 +106,55 @@ class AutomotiveSafetyEvidenceTest {
 
     private fun awaitText(id: Int) {
         val text = context.getString(id)
-        assertNotNull(text, waitForLabel(text))
+        val node = waitForLabel(text)
+        if (node == null) screenshot("failed-await-$id")
+        assertNotNull("$text; visible: ${visibleLabels()}", node)
     }
 
-    private fun screenshot(name: String) {
+    private fun visibleLabels(): List<String> {
+        val labels = mutableListOf<String>()
+        fun collect(node: AccessibilityNodeInfo) {
+            listOfNotNull(node.text, node.contentDescription).forEach { labels += it.toString() }
+            for (i in 0 until node.childCount) collect(node.getChild(i) ?: continue)
+        }
+        automation.rootInActiveWindow?.let(::collect)
+        return labels
+    }
+
+    private fun screenshot(name: String, ready: (Bitmap) -> Boolean = { true }) {
         val directory = checkNotNull(context.getExternalFilesDir("item43-evidence"))
-        val bitmap = checkNotNull(automation.takeScreenshot())
+        val deadline = SystemClock.elapsedRealtime() + 3_000
+        var bitmap = checkNotNull(automation.takeScreenshot())
+        // The accessibility tree can update a frame before SurfaceFlinger presents the pixels.
+        while (!ready(bitmap) && SystemClock.elapsedRealtime() < deadline) {
+            bitmap.recycle()
+            SystemClock.sleep(100)
+            bitmap = checkNotNull(automation.takeScreenshot())
+        }
         try {
+            assertTrue("$name pixels not presented", ready(bitmap))
             File(directory, "$name.png").outputStream().use {
                 assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
             }
         } finally {
             bitmap.recycle()
         }
+    }
+
+    private fun pillSignature(bitmap: Bitmap): Int {
+        var hash = 1
+        for (x in bitmap.width - 184 until bitmap.width step 2) {
+            for (y in 0 until 36 step 2) hash = 31 * hash + bitmap.getPixel(x, y)
+        }
+        return hash
+    }
+
+    private fun hasThermalPill(bitmap: Bitmap): Boolean {
+        val pill = android.graphics.Color.rgb(0x51, 0x34, 0x14)
+        for (x in bitmap.width - 120 until bitmap.width step 8) {
+            for (y in 4 until 32 step 4) if (bitmap.getPixel(x, y) == pill) return true
+        }
+        return false
     }
 
     private fun waitForLabel(label: String): AccessibilityNodeInfo? {
@@ -122,6 +168,8 @@ class AutomotiveSafetyEvidenceTest {
 
     private fun findLabel(label: String): AccessibilityNodeInfo? {
         fun search(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            // In-place text changes (REDUCED -> SUSPENDED) can leave UiAutomation's node cache stale.
+            node.refresh()
             if (node.text?.toString() == label || node.contentDescription?.toString() == label) return node
             for (i in 0 until node.childCount) search(node.getChild(i) ?: continue)?.let { return it }
             return null
