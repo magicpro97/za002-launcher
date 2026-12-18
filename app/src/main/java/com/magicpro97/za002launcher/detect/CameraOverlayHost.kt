@@ -983,7 +983,7 @@ internal class FullScreen360OverlayView(
             rearTrim = rearDraft ?: rearPending ?: rearTrim,
         ))
 
-        val ctrlH = 50f * density
+        val ctrlH = 64f * density
         val ctrlTop = (topBarH - ctrlH) * 0.5f
         val gap = 6f * density
         val closeW = minOf(118f * density, w * 0.12f)
