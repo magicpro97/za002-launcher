@@ -29,6 +29,18 @@ internal enum class AdasAlertKind(val isCritical: Boolean) {
     OVERSPEED(false),
 }
 
+/**
+ * Three-level ADAS severity driving the edge border: a quiet frame normally, a yellow border for
+ * warnings (WARN level, LDW, overspeed) and a red border for critical hazards (`isCritical`).
+ */
+internal enum class AdasSeverity { QUIET, WARN, CRITICAL }
+
+internal fun adasSeverity(alert: AdasEmergencyAlert?, maxWarn: WarnLevel?): AdasSeverity = when {
+    alert?.kind?.isCritical == true || maxWarn == WarnLevel.RED -> AdasSeverity.CRITICAL
+    alert != null || maxWarn == WarnLevel.ORANGE || maxWarn == WarnLevel.YELLOW -> AdasSeverity.WARN
+    else -> AdasSeverity.QUIET
+}
+
 internal data class AdasEmergencyAlert(
     val kind: AdasAlertKind,
     val distanceM: Int? = null,

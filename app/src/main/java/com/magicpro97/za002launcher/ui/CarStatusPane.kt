@@ -1291,7 +1291,7 @@ private fun QuadRegionBadge(
     val badgeText = if (distM != null && summary.level >= WarnLevel.YELLOW) "$label · ${distM}m" else label
     val badgeBorder = when (summary.level) {
         WarnLevel.RED -> Home.red
-        WarnLevel.ORANGE -> Color(0xFFFF9800)
+        WarnLevel.ORANGE, WarnLevel.YELLOW -> LocalLauncherPalette.current.amber
         else -> Color(0x55FFFFFF)
     }
     Box(
@@ -1348,16 +1348,21 @@ private fun AdasArLiveOverlay(
     val frontWarn = detect?.tracks?.maxOfOrNull { it.warning.level } ?: WarnLevel.NONE
     val surroundWarn = detect?.surround?.highestRiskLevel ?: WarnLevel.NONE
     val maxWarn = if (surroundWarn.ordinal > frontWarn.ordinal) surroundWarn else frontWarn
-    val borderColor = when {
-        alert?.kind?.isCritical == true || maxWarn == WarnLevel.RED -> Home.red
-        alert != null || maxWarn == WarnLevel.ORANGE -> Color(0xFFFF9800)
-        else -> Color(0x5538BDF8)
+    val palette = LocalLauncherPalette.current
+    val borderColor = when (adasSeverity(alert, maxWarn)) {
+        AdasSeverity.CRITICAL -> Home.red
+        AdasSeverity.WARN -> palette.amber
+        AdasSeverity.QUIET -> Color.Transparent
     }
-    val borderWidth = if (alert?.kind?.isCritical == true || maxWarn == WarnLevel.RED) 3.dp else 1.dp
+    val borderWidth = when (adasSeverity(alert, maxWarn)) {
+        AdasSeverity.CRITICAL -> 3.dp
+        AdasSeverity.WARN -> 2.dp
+        AdasSeverity.QUIET -> 0.dp
+    }
 
     AdasAlertBeeper(alert = alert, enabled = audioAlertEnabled)
 
-    Box(modifier.border(borderWidth, borderColor, shape)) {
+    Box(modifier.then(if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier)) {
         Canvas(Modifier.fillMaxSize().clipToBounds()) {
             val densityScale = size.height / CAR_VIEW_H
             drawArOverlay(
@@ -1828,16 +1833,22 @@ private fun DetectMapCanvas(
     val frontWarn = detect?.tracks?.maxOfOrNull { it.warning.level } ?: WarnLevel.NONE
     val surroundWarn = detect?.surround?.highestRiskLevel ?: WarnLevel.NONE
     val maxWarn = if (surroundWarn.ordinal > frontWarn.ordinal) surroundWarn else frontWarn
-    val borderColor = when {
-        alert?.kind?.isCritical == true || maxWarn == WarnLevel.RED -> Home.red
-        alert != null || maxWarn == WarnLevel.ORANGE -> Color(0xFFFF9800)
-        else -> Color(0x5538BDF8)
+    val palette = LocalLauncherPalette.current
+    val severity = adasSeverity(alert, maxWarn)
+    val borderColor = when (severity) {
+        AdasSeverity.CRITICAL -> Home.red
+        AdasSeverity.WARN -> palette.amber
+        AdasSeverity.QUIET -> Color.Transparent
     }
-    val borderWidth = if (alert?.kind?.isCritical == true || maxWarn == WarnLevel.RED) 3.dp else 1.dp
+    val borderWidth = when (severity) {
+        AdasSeverity.CRITICAL -> 3.dp
+        AdasSeverity.WARN -> 2.dp
+        AdasSeverity.QUIET -> 0.dp
+    }
 
     AdasAlertBeeper(alert = alert, enabled = audioAlertEnabled)
 
-    Box(modifier.border(borderWidth, borderColor, shape)) {
+    Box(modifier.then(if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier)) {
         Canvas(Modifier.fillMaxSize().clipToBounds()) {
             val sx = size.width / (CAR_BOX_W - 16f)
             val sy = size.height / (CAR_VIEW_H - 8f)

@@ -334,4 +334,34 @@ class AdasHudLogicTest {
         assertFalse(limiter.shouldBeep(AdasAlertKind.REAR_WARNING, 11_000L))
         assertTrue(limiter.shouldBeep(AdasAlertKind.REAR_WARNING, 12_300L))
     }
+
+    @Test
+    fun `three level ADAS border severity`() {
+        // Quiet frame: no alert, no warning level.
+        assertEquals(AdasSeverity.QUIET, adasSeverity(null, WarnLevel.NONE))
+        assertEquals(AdasSeverity.QUIET, adasSeverity(null, null))
+
+        // Warning border: WARN level (YELLOW/ORANGE) and non-critical alert kinds.
+        assertEquals(AdasSeverity.WARN, adasSeverity(null, WarnLevel.YELLOW))
+        assertEquals(AdasSeverity.WARN, adasSeverity(null, WarnLevel.ORANGE))
+        assertEquals(
+            AdasSeverity.WARN,
+            adasSeverity(AdasEmergencyAlert(AdasAlertKind.LANE_DEPARTURE), WarnLevel.NONE),
+        )
+        assertEquals(
+            AdasSeverity.WARN,
+            adasSeverity(AdasEmergencyAlert(AdasAlertKind.OVERSPEED, speedLimitKmh = 50), WarnLevel.NONE),
+        )
+
+        // Critical border: isCritical kind wins even when tracking is quiet, and RED level alone is enough.
+        assertEquals(
+            AdasSeverity.CRITICAL,
+            adasSeverity(AdasEmergencyAlert(AdasAlertKind.COLLISION, distanceM = 6), WarnLevel.NONE),
+        )
+        assertEquals(AdasSeverity.CRITICAL, adasSeverity(null, WarnLevel.RED))
+        assertEquals(
+            AdasSeverity.CRITICAL,
+            adasSeverity(AdasEmergencyAlert(AdasAlertKind.LANE_DEPARTURE), WarnLevel.RED),
+        )
+    }
 }
