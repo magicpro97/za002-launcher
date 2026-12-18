@@ -58,7 +58,7 @@ import kotlinx.coroutines.flow.map
 /**
  * Dedicated `60 dp` Column-3 header (`y = 0..60 dp`, aligned horizontally with Column 1's
  * `StatusStrip`). Sits permanently above the symmetric `PaneSlot.RIGHT` window (`y = 60..720 dp`):
- * - When an app occupies `PaneSlot.RIGHT`: displays its name + 1-tap `48×48 dp` `⇄`, `⤢`, `×` buttons.
+ * - When an app occupies `PaneSlot.RIGHT`: displays its name + 1-tap `56×56 dp` `⇄`, `⤢`, `×` buttons.
  * - Otherwise: displays quick `Nhạc` / `Lịch` toggles (spatial-stable left anchor) and, when a Left
  *   pane app is open, a 1-tap `⇄ Đưa sang phải` pill.
  *
@@ -214,9 +214,10 @@ private fun HeaderActionButton(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
+    // 56 dp fills the 60 dp pane header strip (strip height caps anything inside it).
     Box(
         Modifier
-            .size(48.dp)
+            .size(56.dp)
             .clip(shape)
             .background(bg, shape)
             .border(1.dp, border, shape)
