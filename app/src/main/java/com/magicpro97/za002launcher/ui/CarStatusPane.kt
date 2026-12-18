@@ -7,9 +7,12 @@ import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
 import com.magicpro97.za002launcher.detect.gl.GlTargetId
 
 import android.graphics.Bitmap
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.SystemClock
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
@@ -2104,11 +2107,26 @@ private fun AdasAlertBeeper(alert: AdasEmergencyAlert?, enabled: Boolean) {
     val limiter = remember { AdasAlertRateLimiter() }
     val lastLaneEpisode = remember { mutableStateOf<Long?>(null) }
     val toneHolder = remember { mutableStateOf<ToneGenerator?>(null) }
+    val context = LocalContext.current
+    val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
+    val focusRequest = remember { mutableStateOf<AudioFocusRequest?>(null) }
 
     DisposableEffect(enabled) {
         if (enabled) {
             toneHolder.value = runCatching {
                 ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
+            }.getOrNull()
+            // Duck music/nav audio instead of fully stopping it while ADAS beeps play.
+            focusRequest.value = runCatching {
+                AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build(),
+                    )
+                    .build()
+                    .also { audioManager?.requestAudioFocus(it) }
             }.getOrNull()
         }
         onDispose {
@@ -2117,6 +2135,10 @@ private fun AdasAlertBeeper(alert: AdasEmergencyAlert?, enabled: Boolean) {
                 try { tg.release() } catch (_: Throwable) {}
             }
             toneHolder.value = null
+            focusRequest.value?.let { req ->
+                try { audioManager?.abandonAudioFocusRequest(req) } catch (_: Throwable) {}
+            }
+            focusRequest.value = null
             limiter.reset()
         }
     }

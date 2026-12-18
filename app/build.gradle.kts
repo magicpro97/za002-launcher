@@ -30,6 +30,10 @@ val appVersionName = "0.1"
 val apkAbiTag: String = ((findProperty("abiFilters") as String?) ?: "arm64-v8a").replace(",", "+")
 val gitSha: String = providers.exec { commandLine("git", "rev-parse", "--short=7", "HEAD") }
     .standardOutput.asText.get().trim().ifEmpty { "nogit" }
+// One versionCode per commit on this history, so Play/OTA/MDM never sees the same code twice
+// across builds. Falls back to 1 on a shallow clone with no history (CI rarely needs it).
+val gitCommitCount: Int = providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }
+    .standardOutput.asText.get().trim().toIntOrNull() ?: 1
 
 android {
     namespace = "com.magicpro97.za002launcher"
@@ -39,7 +43,7 @@ android {
         applicationId = "com.magicpro97.za002launcher"
         minSdk = 29
         targetSdk = 31
-        versionCode = 1
+        versionCode = gitCommitCount
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "VIETMAP_APIKEY", "\"$vietmapApiKey\"")
