@@ -53,8 +53,8 @@ internal object Home {
     /** Rail icon centres, evenly distributed across the 720 dp height (>=48 dp automotive hit targets). */
     val LEFT_RAIL_Y = intArrayOf(76, 182, 297, 411, 526, 641)
 
-    /** Right-rail button height (dp): 60 dp (>=48 dp touch target) across 5 actions + 200 dp volume rocker. */
-    const val RIGHT_RAIL_BTN_H = 60
+    /** Right-rail button height (dp): 64 dp (>=64 dp touch target) across 5 actions + 200 dp volume rocker. */
+    const val RIGHT_RAIL_BTN_H = 64
 
     /** Right-rail 5 button centres: GRID, SWAP_PANE, EXPAND_PANE, CLOSE_PANE, RADIO (y = 20..384 dp). */
     val RIGHT_RAIL_Y = intArrayOf(50, 126, 202, 278, 354)

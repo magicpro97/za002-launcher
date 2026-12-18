@@ -897,8 +897,9 @@ private fun StatusStrip(
         Box(Modifier.size(20.dp, 18.dp).drawBehind { signalGlyph(palette.inkDim) })
         Box(Modifier.size(20.dp, 18.dp).drawBehind { wifiGlyph(palette.inkDim) })
 
-        // >= 48 dp automotive Activity Center trigger pill (always uncovered at y = 0..60 dp)
-        val pillShape = RoundedCornerShape(24.dp)
+        // 56 dp automotive Activity Center trigger pill filling the 60 dp strip (largest height the
+        // strip geometry allows; 64 dp is unreachable without growing Home.STATUS)
+        val pillShape = RoundedCornerShape(28.dp)
         val pillBg = when {
             isScreenRecording -> palette.danger.copy(alpha = 0.22f)
             badgeText != null -> palette.accent.copy(alpha = 0.20f)
@@ -911,7 +912,7 @@ private fun StatusStrip(
         }
         Row(
             Modifier
-                .height(48.dp)
+                .height(56.dp)
                 .clip(pillShape)
                 .background(pillBg, pillShape)
                 .border(1.dp, pillBorder, pillShape)

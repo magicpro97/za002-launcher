@@ -361,6 +361,7 @@ private fun ClusterTelemetryHeader(
         val trunkDesc = stringResource(R.string.cd_trunk_open)
         val seatbeltDesc = stringResource(R.string.cd_seatbelt)
         val dialDesc = stringResource(R.string.cd_climate_dial)
+        val speedPermissionDesc = stringResource(R.string.cd_speed_location_permission)
 
         // Row 1 (y = 13..56): Safety telltales + Climate + VF3 7-step Temp Dial
         IconChip(
@@ -380,20 +381,26 @@ private fun ClusterTelemetryHeader(
             modifier = Modifier.at(128, 16, 36, 36).semantics { contentDescription = seatbeltDesc },
         ) { seatbeltGlyph(seatbeltInk) }
 
-        Row(
-            Modifier.at(168, 14, 152, 42).clickable(onClick = onRefreshAir),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        // 64 dp tap zone; text keeps its original right edge so the visual does not move.
+        Box(
+            Modifier.at(168, 0, 152, 64).clickable(role = Role.Button, onClick = onRefreshAir),
+            contentAlignment = Alignment.Center,
         ) {
-            Text(telemetry.climate.leftTemp?.let { "L $it" } ?: "", color = palette.ink, fontSize = 14.sp, maxLines = 1)
-            Text(telemetry.climate.rightTemp?.let { "R $it" } ?: "", color = palette.ink, fontSize = 14.sp, maxLines = 1)
-            Text(
-                stringResource(R.string.label_ac),
-                color = if (telemetry.climate.acOn == true) palette.green else palette.inkDim,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-            )
+            Row(
+                Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                Text(telemetry.climate.leftTemp?.let { "L $it" } ?: "", color = palette.ink, fontSize = 14.sp, maxLines = 1)
+                Text(telemetry.climate.rightTemp?.let { "R $it" } ?: "", color = palette.ink, fontSize = 14.sp, maxLines = 1)
+                Text(
+                    stringResource(R.string.label_ac),
+                    color = if (telemetry.climate.acOn == true) palette.green else palette.inkDim,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
         }
         val fanActive = telemetry.climate.fanLevel != null
         val fanPillBg = if (fanActive) palette.actionFill else palette.panel.copy(alpha = 0.65f)
@@ -461,6 +468,15 @@ private fun ClusterTelemetryHeader(
             modifier = Modifier.at(376, 116, 88, 28),
         )
 
+        // 64 dp tap zone above the speedometer (clears the 102 dp speed glyph box, no overlap).
+        if (!hasFineLocation && telemetry.canSpeed == null) {
+            Box(
+                Modifier
+                    .at(116, 64, 248, 94)
+                    .clickable(role = Role.Button, onClick = onRequestLocation)
+                    .semantics { contentDescription = speedPermissionDesc },
+            )
+        }
         Text(
             telemetry.displaySpeed?.toString() ?: "",
             color = speedInk,
@@ -469,9 +485,7 @@ private fun ClusterTelemetryHeader(
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             textAlign = TextAlign.Center,
-            modifier = Modifier
-                .at(116, 56, 248, 102)
-                .clickable(enabled = !hasFineLocation && telemetry.canSpeed == null, onClick = onRequestLocation),
+            modifier = Modifier.at(116, 56, 248, 102),
         )
         Text(
             stringResource(R.string.unit_kmh),

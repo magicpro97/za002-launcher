@@ -52,6 +52,7 @@
     <string name="cd_turn_left">xi-nhan trái</string>
     <string name="cd_turn_right">xi-nhan phải</string>
     <string name="cd_driving_status">tốc độ %1$s km/h, giới hạn %2$s, xi-nhan %3$s, số %4$s</string>
+    <string name="cd_speed_location_permission">Cấp quyền vị trí để đọc tốc độ GPS</string>
     <string name="driving_turn_left">trái</string>
     <string name="driving_turn_right">phải</string>
     <string name="driving_turn_hazard">cả hai, khẩn cấp</string>
