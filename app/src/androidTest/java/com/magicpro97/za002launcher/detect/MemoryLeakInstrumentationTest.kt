@@ -34,6 +34,7 @@ import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
 import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
 import com.magicpro97.za002launcher.ui.Rail
 import com.magicpro97.za002launcher.ui.HomeViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import com.magicpro97.za002launcher.ui.TelemetryState
 import kotlinx.coroutines.flow.first
@@ -53,6 +54,7 @@ class MemoryLeakInstrumentationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val engine = CameraGlEngine.shared
+    private val overlayTelemetry = MutableStateFlow(TelemetryState())
 
     @Test
     fun overlayTargetsAndBitmapsReleaseAcrossFiftyCycles() {
@@ -104,9 +106,9 @@ class MemoryLeakInstrumentationTest {
 
     private fun exerciseOverlays(cycle: Int, watch: WatchedReferences, input: android.view.Surface? = null) {
         val windows = checkNotNull(context.getSystemService(WindowManager::class.java))
-        val side = SideCamOverlayView(context, SideCamOverlay.LEFT, true, {}, {})
+        val side = SideCamOverlayView(context, SideCamOverlay.LEFT, true, {}, {}, telemetry = overlayTelemetry)
         val full = FullScreen360OverlayView(context, CameraViewAngle.ALL_4, true, {}, { _, _ -> },
-            onClose = {}, onOpenStock360 = {}).apply {
+            onClose = {}, onOpenStock360 = {}, telemetry = overlayTelemetry).apply {
             updateDrivingState(com.magicpro97.za002launcher.DrivingState.PARKED)
         }
         val views = listOf(full, side)

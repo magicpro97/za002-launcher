@@ -17,6 +17,8 @@ import com.magicpro97.za002launcher.detect.gl.CameraTargetTextureView
 import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
 import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
 import com.magicpro97.za002launcher.detect.gl.GlTargetId
+import com.magicpro97.za002launcher.ui.TelemetryState
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,6 +32,7 @@ class CameraGlEngineInstrumentationTest {
     private val context: Context = instrumentation.targetContext
     private val windows = context.getSystemService(WindowManager::class.java)
     private val cameraMap = CameraMap.from(listOf(0, 1, 2, 3), listOf(0, 0, 0, 0))
+    private val overlayTelemetry = MutableStateFlow(TelemetryState())
 
     @Test
     fun externalOesMatchesYuvAtAllHalRotations() {
@@ -114,9 +117,9 @@ class CameraGlEngineInstrumentationTest {
             repeat(20) { cycle ->
                 val side = cycle % 2 == 0
                 val view = if (side) {
-                    SideCamOverlayView(context, SideCamOverlay.LEFT, true, {}, {})
+                    SideCamOverlayView(context, SideCamOverlay.LEFT, true, {}, {}, telemetry = overlayTelemetry)
                 } else {
-                    FullScreen360OverlayView(context, CameraViewAngle.ALL_4, true, {}, { _, _ -> }, onClose = {}, onOpenStock360 = {})
+                    FullScreen360OverlayView(context, CameraViewAngle.ALL_4, true, {}, { _, _ -> }, onClose = {}, onOpenStock360 = {}, telemetry = overlayTelemetry)
                 }
                 instrumentation.runOnMainSync {
                     windows.addView(view, overlayParams(if (side) 464 else 1600, 640))
