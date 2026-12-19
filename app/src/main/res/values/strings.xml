@@ -24,7 +24,6 @@
     <string name="right_header_move_right">Đưa sang phải</string>
     <string name="right_header_active_fallback">Khung phải</string>
     <string name="cd_right_header_move_right">Đưa ứng dụng đang mở sang khung phải</string>
-    <string name="cd_right_header_move_left">Chuyển ứng dụng sang khung trái</string>
     <string name="cd_right_header_expand">Phóng to ứng dụng toàn màn hình</string>
     <string name="cd_right_header_close">Đóng ứng dụng ở khung phải</string>
     <string name="media_grant_prompt">Cấp quyền đọc nhạc</string>

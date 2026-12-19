@@ -84,6 +84,40 @@ internal fun drivingStatus(
 }
 
 /**
+ * Pre-sampled strip state for hosts that must not collect 20 Hz telemetry themselves
+ * (e.g. [RightPaneHeaderStrip][com.magicpro97.za002launcher.ui.RightPaneHeaderStrip]):
+ * produced at ~3 Hz off the UI tree and read as one immutable snapshot.
+ */
+@Immutable
+internal data class DrivingStatusSnapshot(
+    val status: DrivingStatus,
+    val overspeed: Boolean,
+)
+
+/** Pure snapshot used by [DrivingStatusBar] and by the throttled pane header flow. */
+internal fun drivingStatusSnapshot(
+    telemetry: TelemetryState,
+    speedLimit: Int?,
+    nowMs: Long,
+): DrivingStatusSnapshot {
+    val status = drivingStatus(
+        displaySpeed = telemetry.displaySpeed,
+        gear = telemetry.gear,
+        speedLimit = speedLimit,
+        turnLeft = telemetry.turnLeft,
+        turnRight = telemetry.turnRight,
+        hazard = telemetry.hazard,
+        lastFrameAtMs = telemetry.usbCanStatus.lastFrameAtMs,
+        usbCanLive = telemetry.usbCanLive,
+        nowMs = nowMs,
+    )
+    return DrivingStatusSnapshot(
+        status = status,
+        overspeed = !status.stale && isOverspeeding(telemetry.displaySpeed, speedLimit),
+    )
+}
+
+/**
  * One reusable driving strip for every host: the Home status strip, the in-activity camera
  * fallbacks, the side-cam / 360-R overlay windows and the expanded app pane.
  *
@@ -97,19 +131,18 @@ internal fun DrivingStatusBar(
     modifier: Modifier = Modifier,
     nowMs: Long = SystemClock.elapsedRealtime(),
 ) {
+    DrivingStatusBar(drivingStatusSnapshot(telemetry, speedLimit, nowMs), modifier)
+}
+
+/** Render variant for hosts holding a pre-sampled [DrivingStatusSnapshot]. */
+@Composable
+internal fun DrivingStatusBar(
+    snapshot: DrivingStatusSnapshot,
+    modifier: Modifier = Modifier,
+) {
     val palette = LocalLauncherPalette.current
-    val status = drivingStatus(
-        displaySpeed = telemetry.displaySpeed,
-        gear = telemetry.gear,
-        speedLimit = speedLimit,
-        turnLeft = telemetry.turnLeft,
-        turnRight = telemetry.turnRight,
-        hazard = telemetry.hazard,
-        lastFrameAtMs = telemetry.usbCanStatus.lastFrameAtMs,
-        usbCanLive = telemetry.usbCanLive,
-        nowMs = nowMs,
-    )
-    val overspeed = !status.stale && isOverspeeding(telemetry.displaySpeed, speedLimit)
+    val status = snapshot.status
+    val overspeed = snapshot.overspeed
     val speedInk = when {
         status.stale -> palette.inkDim
         overspeed -> palette.danger

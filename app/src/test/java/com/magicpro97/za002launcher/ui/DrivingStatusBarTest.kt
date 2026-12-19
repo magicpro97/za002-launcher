@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher.ui
 
 import com.magicpro97.za002launcher.USB_CAN_STALE_TIMEOUT_MS
+import com.magicpro97.za002launcher.UsbCanStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -79,6 +80,22 @@ class DrivingStatusBarTest {
         assertEquals(STATUS_DASH, s.speedText)
         assertEquals(STATUS_DASH, s.limitText)
         assertEquals(STATUS_DASH, s.gearText)
+    }
+
+    @Test
+    fun `sampled snapshot keeps overspeed and drops it when stale`() {
+        val t = TelemetryState(
+            displaySpeed = 88,
+            gear = "D",
+            usbCanLive = true,
+            usbCanStatus = UsbCanStatus(lastFrameAtMs = 1_000L),
+        )
+        val live = drivingStatusSnapshot(t, 50, 1_500L)
+        assertTrue(live.overspeed)
+        assertEquals("88", live.status.speedText)
+        val stale = drivingStatusSnapshot(t, 50, 1_000L + USB_CAN_STALE_TIMEOUT_MS)
+        assertTrue(stale.status.stale)
+        assertFalse(stale.overspeed)
     }
 
     @Test

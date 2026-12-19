@@ -122,6 +122,7 @@ internal fun HomeScreen(
     telemetryFlow: StateFlow<TelemetryState>,
     clockFlow: StateFlow<ClockNow>,
     activityCenterFlow: StateFlow<ActivityCenterUiState>,
+    drivingSampleFlow: StateFlow<DrivingStatusSnapshot>,
     actions: HomeActions,
     activityActions: ActivityCenterActions,
 ) {
@@ -215,6 +216,7 @@ internal fun HomeScreen(
                     activePaneLabel = state.activePaneLabel,
                     showMedia = state.showMedia,
                     showCalendar = state.showCalendar,
+                    drivingSampleFlow = drivingSampleFlow,
                     onSwapPane = actions.onSwapPane,
                     onExpandPane = actions.onExpandPane,
                     onClosePane = actions.onClosePane,
@@ -1178,6 +1180,7 @@ private fun ScreenPreview() {
             telemetryFlow = telemetry,
             clockFlow = clock,
             activityCenterFlow = activityCenter,
+            drivingSampleFlow = remember { MutableStateFlow(drivingStatusSnapshot(telemetry.value, 50, 0L)) },
             actions = HomeActions(
                 onRail = {},
                 onTile = { _, _ -> },

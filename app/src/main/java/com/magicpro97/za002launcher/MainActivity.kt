@@ -586,6 +586,7 @@ class MainActivity : AppCompatActivity() {
                     telemetryFlow = viewModel.telemetry,
                     clockFlow = viewModel.clock,
                     activityCenterFlow = viewModel.activityCenter,
+                    drivingSampleFlow = viewModel.drivingSample,
                     actions = actions,
                     activityActions = activityActions,
                 )

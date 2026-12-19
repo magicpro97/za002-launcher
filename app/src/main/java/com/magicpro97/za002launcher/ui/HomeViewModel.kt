@@ -71,6 +71,7 @@ import com.magicpro97.za002launcher.detect.loadIviCameraMapOnce
 import com.magicpro97.za002launcher.di.VehicleRuntimeFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -85,6 +86,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -391,6 +393,26 @@ class HomeViewModel @Inject constructor(
         started = SharingStarted.Eagerly,
         initialValue = ActivityCenterUiState(),
     )
+
+    /**
+     * Driving strip snapshot sampled at ~3 Hz for hosts that must not collect 20 Hz [telemetry]
+     * (the embedded right-pane header): distinct values only, so a steady speed emits nothing and
+     * a changing one emits at most ~3 times per second.
+     */
+    @OptIn(FlowPreview::class)
+    internal val drivingSample: StateFlow<DrivingStatusSnapshot> = combine(
+        telemetry,
+        uiState.map { it.speedLimit }.distinctUntilChanged(),
+    ) { t, limit ->
+        drivingStatusSnapshot(t, limit, SystemClock.elapsedRealtime())
+    }
+        .distinctUntilChanged()
+        .sample(300L)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = drivingStatusSnapshot(telemetry.value, null, 0L),
+        )
 
     init {
         carSignals.start()
