@@ -84,9 +84,8 @@ internal fun drivingStatus(
 }
 
 /**
- * Pre-sampled strip state for hosts that must not collect 20 Hz telemetry themselves
- * (e.g. [RightPaneHeaderStrip][com.magicpro97.za002launcher.ui.RightPaneHeaderStrip]):
- * produced at ~3 Hz off the UI tree and read as one immutable snapshot.
+ * Pre-sampled strip state for hosts that read the 3 Hz snapshot off the UI tree
+ * (the background bubble overlay), independent of the 20 Hz CAN stream.
  */
 @Immutable
 internal data class DrivingStatusSnapshot(
@@ -118,8 +117,9 @@ internal fun drivingStatusSnapshot(
 }
 
 /**
- * One reusable driving strip for every host: the Home status strip, the in-activity camera
- * fallbacks, the side-cam / 360-R overlay windows and the expanded app pane.
+ * One reusable driving strip for every host: the Home status strip (the only in-launcher one),
+ * the in-activity camera fallbacks, the side-cam / 360-R overlay windows, and the background
+ * driving bubble.
  *
  * Layout stability (UX item 38 (iii)): every slot has a fixed width, the speed uses tabular digits
  * (`tnum`) and overspeed / stale only change ink, never geometry.

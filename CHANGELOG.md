@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **One driving strip + floating bubble:** Launcher keeps the driving status only in Column 1's
+  `StatusStrip`; the duplicate strip in `RightPaneHeaderStrip` and the 86 sp speedometer in
+  `CarStatusPane` are gone. While another app is foreground, a small draggable overlay bubble shows
+  the 3 Hz snapshot (speed, speed limit, turn signals, gear); it hides when the launcher is
+  foreground or the car is reversing, collapses or dismisses on tap, and reuses the existing
+  **Display over other apps** permission.
+
 - **Về Home after expanding a pane:** The fullscreen return button no longer requires the physical Home
   key once overlay and Usage Access are granted. See [pane controls](docs/app-pane.md#going-home-after-expanding).
 

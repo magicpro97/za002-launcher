@@ -230,10 +230,7 @@ internal fun CarStatusPane(
     Box(modifier) {
         ClusterTelemetryHeader(
             telemetryFlow = telemetryFlow,
-            speedLimit = state.speedLimit,
-            hasFineLocation = state.hasFineLocation,
             onRefreshAir = actions.onRefreshAir,
-            onRequestLocation = actions.onRequestLocation,
             modifier = Modifier.at(0, 0, Home.CAR, 254),
         )
 
@@ -330,17 +327,11 @@ internal fun CarStatusPane(
 @Composable
 private fun ClusterTelemetryHeader(
     telemetryFlow: StateFlow<TelemetryState>,
-    speedLimit: Int?,
-    hasFineLocation: Boolean,
     onRefreshAir: () -> Unit,
-    onRequestLocation: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLauncherPalette.current
     val telemetry by telemetryFlow.collectAsStateWithLifecycle()
-    val overspeedLatch = remember { OverspeedLatch() }
-    val overspeed = overspeedLatch.update(telemetry.displaySpeed, speedLimit)
-    val speedInk = if (overspeed) palette.danger else palette.ink
 
     Box(modifier) {
         val dimTelltale = palette.inkDim.copy(alpha = 0.38f)
@@ -361,7 +352,6 @@ private fun ClusterTelemetryHeader(
         val trunkDesc = stringResource(R.string.cd_trunk_open)
         val seatbeltDesc = stringResource(R.string.cd_seatbelt)
         val dialDesc = stringResource(R.string.cd_climate_dial)
-        val speedPermissionDesc = stringResource(R.string.cd_speed_location_permission)
 
         // Row 1 (y = 13..56): Safety telltales + Climate + VF3 7-step Temp Dial
         IconChip(
@@ -426,7 +416,7 @@ private fun ClusterTelemetryHeader(
             climateTempLevelGlyph(telemetry.climate.airFlow, palette.glyph, palette.isNight)
         }
 
-        // Row 2 (y = 56..188): Turn signals + ISO Headlamps + Speedometer + CAN/GPS badge (zero overlap)
+        // Row 2 (y = 56..188): Turn signals + ISO Headlamps + CAN/GPS badge (speed lives once in StatusStrip)
         TurnIndicator(
             right = false,
             active = leftBlink,
@@ -468,33 +458,6 @@ private fun ClusterTelemetryHeader(
             modifier = Modifier.at(376, 116, 88, 28),
         )
 
-        // 64 dp tap zone above the speedometer (clears the 102 dp speed glyph box, no overlap).
-        if (!hasFineLocation && telemetry.canSpeed == null) {
-            Box(
-                Modifier
-                    .at(116, 64, 248, 94)
-                    .clickable(role = Role.Button, onClick = onRequestLocation)
-                    .semantics { contentDescription = speedPermissionDesc },
-            )
-        }
-        Text(
-            telemetry.displaySpeed?.toString() ?: "",
-            color = speedInk,
-            fontSize = 86.sp,
-            lineHeight = 94.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.at(116, 56, 248, 102),
-        )
-        Text(
-            stringResource(R.string.unit_kmh),
-            color = speedInk,
-            fontSize = 22.sp,
-            maxLines = 1,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.at(116, 158, 248, 28),
-        )
         Text(
             vf3ClimateTempLabel(telemetry.climate.airFlow),
             color = palette.inkDim,

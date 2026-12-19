@@ -58,13 +58,12 @@ import kotlinx.coroutines.flow.map
 /**
  * Dedicated `64 dp` Column-3 header (`y = 0..64 dp`, aligned horizontally with Column 1's
  * `StatusStrip`). Sits permanently above the symmetric `PaneSlot.RIGHT` window (`y = 64..720 dp`):
- * - When an app occupies `PaneSlot.RIGHT`: displays the shared driving strip (same anchor as
- *   Column 1) + 1-tap `64×64 dp` `⤢`, `×` buttons (`⇄` swap stays on the right rail).
+ * - When an app occupies `PaneSlot.RIGHT`: displays the `64×64 dp` `⤢`, `×` buttons (`⇄` swap
+ *   stays on the right rail). The driving strip lives only in Column 1's `StatusStrip`.
  * - Otherwise: displays quick `Nhạc` / `Lịch` toggles (spatial-stable left anchor) and, when a Left
  *   pane app is open, a 1-tap `⇄ Đưa sang phải` pill.
  *
- * Performance: reads ONLY lightweight pane/widget flags plus the pre-sampled 3 Hz
- * [DrivingStatusSnapshot] — NEVER `TelemetryState`, `clockFlow`, or
+ * Performance: reads ONLY lightweight pane/widget flags — NEVER `TelemetryState`, `clockFlow`, or
  * `DetectionBus` — so CAN bus ticks, clock ticks, and ADAS frames never recompose this strip.
  */
 @Composable
@@ -74,7 +73,6 @@ internal fun RightPaneHeaderStrip(
     activePaneLabel: String?,
     showMedia: Boolean,
     showCalendar: Boolean,
-    drivingSampleFlow: StateFlow<DrivingStatusSnapshot>,
     onSwapPane: () -> Unit,
     onExpandPane: () -> Unit,
     onClosePane: () -> Unit,
@@ -100,10 +98,6 @@ internal fun RightPaneHeaderStrip(
     ) {
         when (headerState) {
             is RightPaneHeaderState.ActiveRightApp -> {
-                // Embedded-pane anchor for the shared strip (UX item 38 (ii)): only the sampled
-                // snapshot is read here, never TelemetryState, so the 20 Hz CAN stream stays out.
-                val sample by drivingSampleFlow.collectAsStateWithLifecycle()
-                DrivingStatusBar(snapshot = sample)
                 Spacer(Modifier.weight(1f))
                 HeaderActionButton(
                     item = Rail.EXPAND_PANE,

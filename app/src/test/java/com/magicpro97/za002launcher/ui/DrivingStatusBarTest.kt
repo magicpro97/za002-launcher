@@ -102,4 +102,21 @@ class DrivingStatusBarTest {
     fun `non positive limit is treated as unknown`() {
         assertEquals(STATUS_DASH, status(limit = 0).limitText)
     }
+
+    @Test
+    fun `launcher keeps one driving strip and no big speed duplicate`() {
+        fun source(relative: String): String {
+            val candidates = listOf(
+                java.io.File("src/main/java/com/magicpro97/za002launcher/$relative"),
+                java.io.File("app/src/main/java/com/magicpro97/za002launcher/$relative"),
+            )
+            return candidates.first { it.isFile }.readText()
+        }
+        val homeCount = Regex("DrivingStatusBar\\(").findAll(source("ui/HomeScreen.kt")).count()
+        assertEquals("StatusStrip is the only launcher driving strip", 1, homeCount)
+        assertFalse("RightPaneHeaderStrip must not repeat the driving strip", "DrivingStatusBar" in source("ui/WidgetColumn.kt"))
+        val car = source("ui/CarStatusPane.kt")
+        assertFalse("CarStatusPane must not draw the 86 sp speed duplicate", "86.sp" in car)
+        assertFalse("CarStatusPane must not repeat the km/h unit", "R.string.unit_kmh" in car)
+    }
 }

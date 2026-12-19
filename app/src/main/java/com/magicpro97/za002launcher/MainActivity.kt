@@ -63,6 +63,7 @@ import com.magicpro97.za002launcher.detect.CameraOverlayHost
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
+import com.magicpro97.za002launcher.detect.DrivingBubbleHost
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.ScreenCaptureService
 import com.magicpro97.za002launcher.detect.SideCamOverlay
@@ -130,6 +131,7 @@ class MainActivity : AppCompatActivity() {
     }
     private val turnSignalController = TurnSignalCameraController()
     private var cameraOverlayHost: CameraOverlayHost? = null
+    private var drivingBubbleHost: DrivingBubbleHost? = null
     private var currentSideOverlay: SideCamOverlay = SideCamOverlay.NONE
     private var fullScreen360Open = false
     private var fullScreen360Angle: CameraViewAngle = CameraViewAngle.FRONT
@@ -374,6 +376,12 @@ class MainActivity : AppCompatActivity() {
             viewModel.onOverlayPermissionChanged(host.canDrawOverlays())
         }
 
+        drivingBubbleHost = DrivingBubbleHost(
+            context = this,
+            scope = lifecycleScope,
+            sample = viewModel.drivingSample,
+        )
+
         ContextCompat.registerReceiver(
             this, packageReceiver,
             IntentFilter().apply {
@@ -500,7 +508,6 @@ class MainActivity : AppCompatActivity() {
                     onOpenTimeSettings = ::openTimeSettings,
                     onOpenCalendar = ::openCalendar,
                     onRefreshAir = { appLog.writeProbe("air refresh ${openVendorCanScreen(this)}") },
-                    onRequestLocation = { askLocation.launch(LOCATION_PERMISSIONS) },
                     onToggleMedia = viewModel::toggleMedia,
                     onToggleCalendar = viewModel::toggleCalendar,
                     onModel = viewModel::selectModel,
@@ -586,7 +593,6 @@ class MainActivity : AppCompatActivity() {
                     telemetryFlow = viewModel.telemetry,
                     clockFlow = viewModel.clock,
                     activityCenterFlow = viewModel.activityCenter,
-                    drivingSampleFlow = viewModel.drivingSample,
                     actions = actions,
                     activityActions = activityActions,
                 )
@@ -626,7 +632,7 @@ class MainActivity : AppCompatActivity() {
             LauncherWindow.appPane = null
             appLog.writeProbe(launcherWindowLine("resume-home", null))
         }
-        LauncherWindow.visible = true
+        LauncherWindow.setForeground(true)
         CameraGlEngine.shared.setLauncherVisible(true)
         appLog.writeProbe(launcherWindowLine("foreground", LauncherWindow.appPane))
         restorePendingPane()
@@ -650,7 +656,7 @@ class MainActivity : AppCompatActivity() {
         pausedByExternalApp = true
         mainHandler.removeCallbacks(restorePaneRunnable)
         mainHandler.removeCallbacks(rehideSystemBarsRunnable)
-        LauncherWindow.visible = false
+        LauncherWindow.setForeground(false)
         CameraGlEngine.shared.setLauncherVisible(false)
         if (!stockLaunched) clearStockHandover()
         appLog.writeProbe(launcherWindowLine("hidden", LauncherWindow.appPane))
@@ -681,6 +687,8 @@ class MainActivity : AppCompatActivity() {
         CameraPreviewBridge.reconcileCamera?.invoke(CameraDemand.Idle)
         cameraOverlayHost?.destroy()
         cameraOverlayHost = null
+        drivingBubbleHost?.destroy()
+        drivingBubbleHost = null
         if (packageReceiverRegistered) {
             try { unregisterReceiver(packageReceiver) } catch (_: Throwable) {}
             packageReceiverRegistered = false

@@ -185,7 +185,6 @@ internal data class HomeActions(
     val onOpenTimeSettings: () -> Unit,
     val onOpenCalendar: () -> Unit,
     val onRefreshAir: () -> Unit,
-    val onRequestLocation: () -> Unit,
     val onToggleMedia: () -> Unit,
     val onToggleCalendar: () -> Unit,
     val onModel: (String) -> Unit,

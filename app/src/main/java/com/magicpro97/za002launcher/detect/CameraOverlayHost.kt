@@ -340,7 +340,7 @@ internal class CameraOverlayHost(
 }
 
 /** Dedicated lifecycle + saved-state owner for WindowManager overlay Compose layers. */
-private class OverlayLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner {
+internal class OverlayLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner {
     private val registry = LifecycleRegistry(this)
     private val savedState = SavedStateRegistryController.create(this)
     private var restored = false

@@ -112,6 +112,16 @@ fun detectIntervalMs(detectMs: Long): Long = (detectMs + 25L).coerceIn(100L, 280
 object LauncherWindow {
     @Volatile var visible = false
 
+    private val _foreground = MutableStateFlow(true)
+
+    /** [visible] as state, so the driving bubble can follow the Activity foreground lifecycle. */
+    val foreground: StateFlow<Boolean> = _foreground.asStateFlow()
+
+    fun setForeground(value: Boolean) {
+        visible = value
+        _foreground.value = value
+    }
+
     /** The app window on top of this launcher, screen px; null when no real app window is up. */
     @Volatile var appPane: Rect? = null
 }
