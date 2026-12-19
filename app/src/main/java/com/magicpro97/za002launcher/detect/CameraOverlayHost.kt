@@ -9,6 +9,8 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -17,6 +19,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.FrameLayout
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.foundation.layout.Box
@@ -457,7 +460,7 @@ internal abstract class CameraHudLayout(
 
     override fun invalidate() {
         super.invalidate()
-        if (childCount > 0) getChildAt(childCount - 1).invalidate()
+        hud.invalidate()
     }
 
     protected fun signalMaskActive(): Boolean =
@@ -782,7 +785,7 @@ internal class FullScreen360OverlayView(
         rearHudJob = CoroutineScope(Dispatchers.Main.immediate).launch {
             launch { CameraGlEngine.shared.rearFit.collect { invalidate() } }
             launch { CameraPreviewBridge.verifiedReverseSteering.sample.collect { invalidate() } }
-            launch { LiveCanBus.reverseChanges.collect { invalidate() } }
+            launch { LiveCanBus.reverseChanges.collect { invalidate(); syncHomeButton() } }
         }
     }
     private var latestDetect: Frame? = null
@@ -822,8 +825,82 @@ internal class FullScreen360OverlayView(
     private val closeRect = RectF()
     private val stock360Rect = RectF()
     private val homeRect = RectF()
-    private var homePressed = false
     private val homeLabel = context.getString(R.string.fullscreen_home_button)
+
+    /**
+     * Real [Button] instead of a Canvas-drawn hit rect so TalkBack/UIAutomator see it (role,
+     * contentDescription from `fullscreen_home_button`, pressed state list) and it is hidden +
+     * untouchable while [LiveCanBus.reversing], exactly like the previous canvas hit rect.
+     */
+    private val homeButton = Button(context).apply {
+        text = homeLabel
+        contentDescription = homeLabel
+        gravity = Gravity.CENTER
+        maxLines = 1
+        setTextColor(Color.WHITE)
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
+        setTypeface(typeface, Typeface.BOLD)
+        isAllCaps = false
+        minWidth = 0
+        minHeight = 0
+        minimumWidth = 0
+        minimumHeight = 0
+        setPadding(0, 0, 0, 0)
+        stateListAnimator = null
+        backgroundTintList = null
+        isFocusable = false
+        setOnClickListener { if (!LiveCanBus.reversing) onHome() }
+    }
+
+    private fun homeButtonDrawable(color: Int): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = 12f * density
+        setColor(color)
+    }
+
+    private fun homeButtonBackground(): StateListDrawable = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_pressed), homeButtonDrawable(panelArgb))
+        addState(intArrayOf(), homeButtonDrawable(accentArgb))
+    }
+
+    /** Home button bounds (px) for a control row [w] wide — shared with the canvas tab row. */
+    private fun homeButtonBounds(w: Float, out: RectF) {
+        val pad = 12f * density
+        val topBarH = 68f * density
+        val ctrlH = 64f * density
+        val ctrlTop = (topBarH - ctrlH) * 0.5f
+        val gap = 6f * density
+        val closeW = minOf(118f * density, w * 0.12f)
+        val stockW = minOf(148f * density, w * 0.16f)
+        val calibrateW = minOf(132f * density, w * 0.15f)
+        val calibrateLeft = w - pad - closeW - gap - stockW - gap - calibrateW
+        val homeW = minOf(128f * density, w * 0.14f)
+        val homeRight = calibrateLeft - gap
+        out.set(homeRight - homeW, ctrlTop, homeRight, ctrlTop + ctrlH)
+    }
+
+    /** Keeps the real Home button in its 64 dp control-row slot and hides it while reversing. */
+    private fun syncHomeButton() {
+        val w = width.toFloat()
+        if (w <= 1f) return
+        homeButtonBounds(w, homeRect)
+        val reversing = LiveCanBus.reversing
+        homeButton.visibility = if (reversing) View.GONE else View.VISIBLE
+        homeButton.isEnabled = !reversing
+        val l = homeRect.left.toInt()
+        val t = homeRect.top.toInt()
+        val bw = homeRect.width().toInt()
+        val bh = homeRect.height().toInt()
+        val lp = homeButton.layoutParams as? FrameLayout.LayoutParams
+            ?: FrameLayout.LayoutParams(bw, bh, Gravity.TOP or Gravity.START)
+        if (lp.width == bw && lp.height == bh && lp.leftMargin == l && lp.topMargin == t) return
+        lp.width = bw
+        lp.height = bh
+        lp.leftMargin = l
+        lp.topMargin = t
+        lp.gravity = Gravity.TOP or Gravity.START
+        homeButton.layoutParams = lp
+    }
+
     private val calibrateRect = RectF()
     private val railRect = RectF()
     private val rotCcwRect = RectF()
@@ -874,6 +951,7 @@ internal class FullScreen360OverlayView(
     init {
         isFocusable = true
         isFocusableInTouchMode = true
+        addView(homeButton)
         applyTheme(isNight)
     }
 
@@ -887,7 +965,13 @@ internal class FullScreen360OverlayView(
         dangerArgb = p.danger.toArgb()
         amberArgb = p.amber.toArgb()
         greenArgb = p.green.toArgb()
+        homeButton.background = homeButtonBackground()
         invalidate()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        syncHomeButton()
     }
 
     fun setActiveAngle(angle: CameraViewAngle) {
@@ -999,17 +1083,10 @@ internal class FullScreen360OverlayView(
         stock360Rect.set(closeRect.left - gap - stockW, ctrlTop, closeRect.left - gap, ctrlTop + ctrlH)
         calibrateRect.set(stock360Rect.left - gap - calibrateW, ctrlTop, stock360Rect.left - gap, ctrlTop + ctrlH)
         if (editsAllowed) drawControl(canvas, calibrateRect, "Căn chỉnh", if (calibrating) accentArgb else panelArgb)
-        // Home button shares the 64 dp control row; hidden while reversing (R = camera priority).
-        val homeW = minOf(128f * density, w * 0.14f)
-        val homeRight = calibrateRect.left - gap
-        val homeLeft = homeRight - homeW
-        if (LiveCanBus.reversing) {
-            homeRect.setEmpty()
-            homePressed = false
-        } else {
-            homeRect.set(homeLeft, ctrlTop, homeRight, ctrlTop + ctrlH)
-            drawControl(canvas, homeRect, homeLabel, if (homePressed) panelArgb else accentArgb)
-        }
+        // Home lives in a real Button (syncHomeButton) sharing this 64 dp row; the canvas tab row
+        // still reserves its slot so tabs never jump when Home is hidden during reversing.
+        homeButtonBounds(w, homeRect)
+        val homeLeft = homeRect.left
         val tabsEnd = homeLeft - gap
         val tabsStart = if (tabsEnd > 670f * density) {
             textPaint.color = inkArgb
@@ -1553,10 +1630,7 @@ internal class FullScreen360OverlayView(
         val y = event.y
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                homePressed = !LiveCanBus.reversing && homeRect.contains(x, y)
-                if (homePressed) {
-                    invalidate()
-                } else if (calibrating && !railRect.contains(x, y)) {
+                if (calibrating && !railRect.contains(x, y)) {
                     val fit = rearFit
                     if (editingRear && fit != null && fit.renderedRearRect.containsPoint(x, y)) {
                         rearDraft = rearPending ?: rearTrim
@@ -1601,20 +1675,11 @@ internal class FullScreen360OverlayView(
             }
             MotionEvent.ACTION_CANCEL -> {
                 swapTarget = null
-                homePressed = false
                 clearGesture()
                 refreshValues()
                 invalidate()
             }
             MotionEvent.ACTION_UP -> {
-                val homeTap = homePressed && !LiveCanBus.reversing && homeRect.contains(x, y)
-                homePressed = false
-                if (homeTap) {
-                    performClick()
-                    onHome()
-                    invalidate()
-                    return true
-                }
                 val angle = selectedTile
                 val warp = draft
                 val trim = rearDraft
