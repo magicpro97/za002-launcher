@@ -382,7 +382,7 @@ internal abstract class CameraHudLayout(
     protected var drivingLocked by mutableStateOf(false)
 
     /** Top offset (dp) for the shared status bar: just below this host's own control bar. */
-    protected open val statusBarTopDp: Int = 56
+    protected open val statusBarTopDp: Int = 64
 
     fun setSpeedLimit(limit: Int?) {
         limitKmh = limit
@@ -479,7 +479,7 @@ private class CameraHudSource(angle: CameraViewAngle, width: Float, height: Floa
 
 /**
  * Zero-allocation Canvas overlay for the Left / Right Turn-Signal Side Camera (`464×660` scaled),
- * featuring a `>= 48dp` header (`⤢ 360`, `×`), live BSD blind-spot flashing red border & badge,
+ * featuring a `64dp` header with `64×64 dp` touch targets (`⤢ 360`, `×`), live BSD blind-spot flashing red border & badge,
  * and AR track boxes scaled directly over the upright side-camera feed.
  */
 @SuppressLint("ViewConstructor")
@@ -587,8 +587,8 @@ internal class SideCamOverlayView(
         if (w <= 1f || h <= 1f) return
 
         val corner = 18f * density
-        val headerH = 56f * density
-        val btnH = 48f * density
+        val headerH = 64f * density
+        val btnH = 64f * density
         val pad = 8f * density
         outerRect.set(0f, 0f, w, h)
 
@@ -646,12 +646,12 @@ internal class SideCamOverlayView(
             }
         }
 
-        // Top header bar (56dp with >= 48dp touch buttons)
+        // Top header bar (64dp with 64x64dp touch buttons)
         fillPaint.color = headerBgArgb
         canvas.drawRect(0f, 0f, w, headerH, fillPaint)
 
-        val closeW = 48f * density
-        val expandW = 78f * density
+        val closeW = 64f * density
+        val expandW = 96f * density
         val btnTop = (headerH - btnH) * 0.5f
         closeBtnRect.set(w - pad - closeW, btnTop, w - pad, btnTop + btnH)
         expandBtnRect.set(closeBtnRect.left - pad - expandW, btnTop, closeBtnRect.left - pad, btnTop + btnH)
