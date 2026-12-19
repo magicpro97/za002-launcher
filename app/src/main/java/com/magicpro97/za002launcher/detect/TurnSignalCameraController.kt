@@ -221,7 +221,7 @@ internal class TurnSignalCameraController(
 
 /**
  * Exact pixel bounds `[left, top, right, bottom]` for the turn-signal side-camera overlay,
- * matching `AppPane.paneSlotEdges` 1:1 (`LEFT`: `96,60,560,720`; `RIGHT`: `1040,60,1504,720`
+ * matching `AppPane.paneSlotEdges` 1:1 (`LEFT`: `96,64,560,720`; `RIGHT`: `1040,64,1504,720`
  * at 1600×720 density 1.0, scaled proportionally to real display metrics).
  */
 internal fun sideCamOverlayBounds(

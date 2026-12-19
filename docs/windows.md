@@ -9,13 +9,15 @@ the three widget cards step aside while it is up.
 - **Tap** a tile: `openTile` tries `ActivityView` in the grid pane first (`docs/pane-freeform.md`);
   when the platform refuses, it opens a freeform window on the widget column.
 - The column is `Home.RAIL + Home.GRID + Home.CAR = 1040` … `+ Home.COL = 1504` dp wide, and
-  `Home.COLUMN_H = CARD_A + CARD_B + CARD_C = 718` dp tall - the three cards as drawn, which stop 2 px
-  above the panel edge. `columnEdges(density)` / `columnBounds(density)` in `AppPane.kt` scale that to
-  pixels, so the window covers the cards' own rectangle and the car pane keeps its place.
+  `Home.COLUMN_H = CARD_A + CARD_B + CARD_C = 656` dp tall - the three cards as drawn, sitting under the
+  64 dp status strip (`Home.STATUS`) and running to the 720 dp panel edge. `columnEdges(density)` /
+  `columnBounds(density)` in `AppPane.kt` scale that to pixels (`y = Home.STATUS .. Home.STATUS +
+  Home.COLUMN_H`, i.e. `64..720` in dp), so the window covers the cards' own rectangle and the car pane
+  keeps its place.
 - The system hangs a caption strip above a freeform window (24 px on the unit's density, drawn by
-  SystemUI, not by the app) and the app's content starts under it. `launchInColumn` therefore gives the
-  system `column.bottom - captionPx()`, so caption + content span `0..718` together: measured frame
-  `[1040,24][1504,718]`, first content row 24, last 717, nothing running past the cards.
+  SystemUI, not by the app) and the app's content starts under it. The `launchInColumn`/`captionPx` path
+  that gave the system `column.bottom - captionPx()` is gone; its measurements below are for the old
+  718 dp column (caption + content spanning `0..718`).
 - The widgets hide while the window has focus (`columnTaken` in `MainActivity`, set from
   `onWindowFocusChanged`) and come back when it closes. Nothing else in the layout moves: the column
   keeps its width as an empty box, so the right rail does not jump.
