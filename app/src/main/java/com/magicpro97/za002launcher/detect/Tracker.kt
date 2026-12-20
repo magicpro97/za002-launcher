@@ -265,7 +265,10 @@ class Tracker(
 
     /** Adds the two derived warnings: TTC (from closing speed) and the blind corner flag. */
     private fun annotate(w: Warning, closingMps: Float, frameWidth: Float): Warning {
-        val ttc = ttcSeconds(w.distanceM, closingMps)
+        // Sub-21px zoom hits are now visible. A single pixel of height jitter can
+        // imply a collision, so retain distance alerts but do not extrapolate TTC.
+        val tinyFar = w.farTile && minOf(w.right - w.left, w.bottom - w.top) < MIN_OBJECT_PX
+        val ttc = if (tinyFar) null else ttcSeconds(w.distanceM, closingMps)
         val blind = frameWidth > 0f && w.distanceM <= BLIND_M && inBlindSpot(centerX(w), frameWidth)
         return w.copy(ttcS = ttc, blind = blind, level = warnLevel(w.distanceM, ttc))
     }

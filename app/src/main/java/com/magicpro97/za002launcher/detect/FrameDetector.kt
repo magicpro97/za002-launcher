@@ -120,6 +120,19 @@ fun farRoi(frameW: Int, frameH: Int, cropW: Int): Roi {
     return Roi(x, y, size, size, FAR_THRESHOLD)
 }
 
+internal fun Warning.containsVehiclePart(part: Warning): Boolean {
+    if (objectClass != ObjectClass.CAR && objectClass != ObjectClass.TRUCK) return false
+    if (part.objectClass != ObjectClass.CAR && part.objectClass != ObjectClass.TRUCK) return false
+    return (part.left + part.right) / 2f in left..right && (part.top + part.bottom) / 2f in top..bottom &&
+        (part.right - part.left) * (part.bottom - part.top) < (right - left) * (bottom - top)
+}
+
+/** The upright VF3 DVR front view has its road horizon around y=60/180. */
+internal fun cameraFarRoi(w: Int, h: Int, cropW: Int, slot: CameraSlot): Roi {
+    val roi = farRoi(w, h, cropW)
+    return if (slot == CameraSlot(0, 0)) roi.copy(y = (h / 3 - roi.h / 2).coerceAtLeast(0)) else roi
+}
+
 /**
  * The near tile for [side]: empirically calibrated VF3 wide-angle road coverage.
  */
@@ -128,6 +141,14 @@ fun nearRoi(frameW: Int, frameH: Int, side: SurroundSide = SurroundSide.FRONT): 
     SurroundSide.REAR -> roi(frameW, frameH, REAR_NEAR_X0, REAR_NEAR_X1, REAR_NEAR_Y0, REAR_NEAR_Y1, NEAR_THRESHOLD)
     SurroundSide.LEFT, SurroundSide.RIGHT ->
         roi(frameW, frameH, SIDE_NEAR_X0, SIDE_NEAR_X1, SIDE_NEAR_Y0, SIDE_NEAR_Y1, NEAR_THRESHOLD)
+}
+
+// Upright side cameras on the VF3 DVR have the roadway above the door and ego shadow.
+internal fun uprightSideRoi(side: SurroundSide, slot: CameraSlot?, w: Int, h: Int): Roi? {
+    if ((side == SurroundSide.LEFT && slot == CameraSlot(2, 0)) ||
+        (side == SurroundSide.RIGHT && slot == CameraSlot(3, 0))
+    ) return roi(w, h, 0.22f, 0.78f, 0f, 0.60f, NEAR_THRESHOLD)
+    return null
 }
 
 private fun roi(
@@ -261,11 +282,14 @@ class FrameDetector internal constructor(
         frontLens: Vf3Fisheye? = null,
         useDefaultFisheyePose: Boolean = false,
         stats: DetectionStats? = null,
+        cameraSlot: CameraSlot? = null,
     ): List<Warning> {
         val rows = ArrayList<Warning>(8)
+        var far: Roi? = null
         var ranTiles = 0
         if (includeFar && crop != null) {
             val fRoi = farTileRoi ?: farRoi(frame.width, frame.height, crop.widthPx)
+            far = fRoi
             if (farTileFrame != null) {
                 rows += detectTileFromSource(
                     source = farTileFrame,
@@ -274,21 +298,32 @@ class FrameDetector internal constructor(
                     srcW = farTileFrame.width,
                     srcH = farTileFrame.height,
                     mappingRoi = fRoi,
+                    farTile = true,
                     stats = stats,
                     frameW = frame.width,
                     frameH = frame.height,
                 )
             } else {
-                rows += detectTile(frame, fRoi, stats)
+                rows += detectTile(frame, fRoi, stats, farTile = true)
             }
             ranTiles++
         }
-        val near = nearRoi(frame.width, frame.height, side)
+        val upright = uprightSideRoi(side, cameraSlot, frame.width, frame.height)
+        val near = upright ?: nearRoi(frame.width, frame.height, side)
         val nearRows = detectTile(frame, near, stats, side == SurroundSide.REAR && rearLowLight)
         rows += nearRows
         ranTiles++
         lastTiles = ranTiles
         stats?.frame(ranTiles, rows.size)
+        // Low IoU is common for a zoomed fragment inside a complete near vehicle.
+        // Suppress just that fragment, leaving other objects in the far tile visible.
+        if (far != null && nearRows.isNotEmpty()) {
+            rows.removeAll { fragment ->
+                fragment.farTile && nearRows.any { n ->
+                    n.isValidBox(frame.width.toFloat(), frame.height.toFloat(), side) && n.containsVehiclePart(fragment)
+                }
+            }
+        }
         val afterNms = nms(rows)
         lastRawCount = afterNms.size
         lastTopScore = afterNms.maxOfOrNull { it.confidence.toDouble() }?.toFloat() ?: 0f
@@ -299,7 +334,14 @@ class FrameDetector internal constructor(
         }?.toFloat() ?: 0f
         // Apply shared geometric validity filter — rejects full-frame & REAR curb/sidewalk artifacts.
         val kept = afterNms.filter {
-            val reject = it.boxReject(fw, fh, side)
+            // Partial objects on the far crop boundary have unreliable height and TTC.
+            val reject = it.boxReject(fw, fh, side) ?: when {
+                upright != null && (it.right - it.left) * (it.bottom - it.top) >
+                    MAX_BOX_AREA_FRAC * upright.w * upright.h -> BoxReject.LARGE
+                far != null && it.farTile && (it.left <= far.x + 1 || it.top <= far.y + 1 ||
+                    it.right >= far.x + far.w - 1 || it.bottom >= far.y + far.h - 1) -> BoxReject.EDGE
+                else -> null
+            }
             stats?.afterNms(reject, it)
             reject == null
         }
@@ -316,7 +358,13 @@ class FrameDetector internal constructor(
     }
 
     /** Run one tile: crop, letterbox, infer, map every box back into frame pixels. */
-    private fun detectTile(frame: Bitmap, roi: Roi, stats: DetectionStats?, rearLowLight: Boolean = false): List<Warning> =
+    private fun detectTile(
+        frame: Bitmap,
+        roi: Roi,
+        stats: DetectionStats?,
+        rearLowLight: Boolean = false,
+        farTile: Boolean = false,
+    ): List<Warning> =
         detectTileFromSource(
             source = frame,
             srcX = roi.x,
@@ -324,6 +372,7 @@ class FrameDetector internal constructor(
             srcW = roi.w,
             srcH = roi.h,
             mappingRoi = roi,
+            farTile = farTile,
             stats = stats,
             frameW = frame.width,
             frameH = frame.height,
@@ -337,6 +386,7 @@ class FrameDetector internal constructor(
         srcW: Int,
         srcH: Int,
         mappingRoi: Roi,
+        farTile: Boolean,
         stats: DetectionStats?,
         frameW: Int,
         frameH: Int,
@@ -393,7 +443,8 @@ class FrameDetector internal constructor(
             out += Warning(
                 objectClass, confidence,
                 rect.left, rect.top, rect.right, rect.bottom,
-                distance, warnLevel(distance),
+                distance, warnLevel(distance), modelScale = mappingRoi.scale(inputWidth),
+                farTile = farTile,
             )
         }
         return out
@@ -443,7 +494,7 @@ class FrameDetector internal constructor(
 }
 
 /** One camera direction per heartbeat. Counts include both front tiles, before tracking. */
-internal class DetectionStats {
+internal class DetectionStats(private val observer: ((Warning, BoxReject?) -> Unit)? = null) {
     private var frames = 0
     private var far = 0
     private var outputs = 0
@@ -471,6 +522,7 @@ internal class DetectionStats {
     private var bestKept: Warning? = null
 
     fun afterNms(reason: BoxReject?, box: Warning) {
+        observer?.invoke(box, reason)
         raw++
         if (reason == null) {
             if (box.confidence > (bestKept?.confidence ?: -1f)) bestKept = box
@@ -487,7 +539,8 @@ internal class DetectionStats {
 
     private fun Warning.summary() =
         "${objectClass.name}${(confidence * 100).toInt()}@${left.roundToInt()},${top.roundToInt()}," +
-            "${(right - left).roundToInt()}x${(bottom - top).roundToInt()}"
+            "${(right - left).roundToInt()}x${(bottom - top).roundToInt()}" +
+            if (modelScale == 1f) "" else "/${if (farTile) "f" else "n"}${((right - left) * modelScale).roundToInt()}x${((bottom - top) * modelScale).roundToInt()}"
 
     fun drain(tracks: List<Track> = emptyList()): String {
         val snapshot = if (tracks.isEmpty()) "" else tracks.take(2).joinToString(",", " live=${tracks.size}:") {

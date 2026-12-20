@@ -433,7 +433,7 @@ class ScreenCaptureService : Service() {
             }
             log(
                 "detect frames=$frames skipped=$skipped objs=$lastObjs ids=${tracker.issuedIds} " +
-                    "lane=${if (laneShown) "ok" else "off"} avgMs=$avg maxMs=$msMax tiles=$lastTiles " +
+                    "lane=${if (laneShown) "ok" else "off"} avgMs=$avg maxMs=$msMax tiles=$lastTiles includeFar=${lastTiles == 2} " +
                     "src=$lastSrc surr=${if (surr) "4way" else "front"} " +
                     "laneFits=$primaryLaneFits/$faintLaneFits/$missedLaneFits dimRear=$dimRearFrames/$dimRearBoxes",
             )
@@ -1326,7 +1326,7 @@ class ScreenCaptureService : Service() {
                 val quadW = image.width * sideMapping.roi.width
                 val quadH = image.height * sideMapping.roi.height
                 if (quadW >= HIGH_RES_QUAD_MIN_W && quadH >= HIGH_RES_QUAD_MIN_H) {
-                    val fRoi = farRoi(dstW, dstH, crop.widthPx)
+                    val fRoi = cameraFarRoi(dstW, dstH, crop.widthPx, quadConfig.cameraMap.slot(CameraViewAngle.FRONT))
                     val normFar = NormalizedRoi(
                         left = fRoi.x.toFloat() / dstW,
                         top = fRoi.y.toFloat() / dstH,
@@ -1475,6 +1475,7 @@ class ScreenCaptureService : Service() {
             farTileFrame = farTileFrame,
             farTileRoi = farTileRoi,
             rearLowLight = dimRear,
+            cameraSlot = config.cameraMap.slot(side.toCameraViewAngle()),
             fisheyeRange = frontRange,
             frontLens = rangeLens,
             useDefaultFisheyePose = useBev,

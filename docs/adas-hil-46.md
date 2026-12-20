@@ -42,3 +42,35 @@ Neither clip reproduces the reported false alert. Keep policy unchanged.
 For the next run, pair UTC times and camera with video of a shadow alone
 and a passing vehicle, including 10 s either side. Compare reject, kept
 and live with the visible object before tuning thresholds.
+
+## Item 46 · continuous replay
+
+Use FFmpeg to decode each VF3 stream to raw 1280×720 yuv420p with
+`-fps_mode passthrough -pix_fmt yuv420p -f rawvideo`. Place 13.yuv and
+18.yuv in Android/data/com.magicpro97.za002launcher/files under /sdcard.
+Run VideoReplayTest with instrumentation argument vf3=1. Repeat with
+upright=1 for zero rotation on the DVR sides. Copy files/result after each run.
+The default matches the logged F0/0 B1/0 L2/270 R3/90. The all pass runs
+each view on every frame. Paced simulates 240 ms compute and 30 km/h.
+Idle simulates the already-active 1200 ms zero-speed interval. Both use
+the scheduler without turn signals. Timestamps advance by video PTS steps
+of 40 ms. No static skip, thermal suspension, reverse handoff or CAN replay.
+
+The 35 m band uses 82 analysis pixels. The old 21 analysis pixel minimum
+required 76.8 model pixels on this tile. It now requires 21 model pixels
+(5.74 analysis pixels). Near needs 19.74 analysis pixels. The /f or /n
+suffix on samples gives far or near and model dimensions after clipping.
+For native upright F0 the far centre moves from y=100 to y=60. Small far
+hits retain distance levels but skip TTC extrapolation. Full-frame and
+hood rejection remain. Side zoom applies only for upright L2/R3. Check
+physical orientation before adjusting the map. Camera2 may differ from DVR.
+The diagnostic tiles/includeFar fields describe the last inference only.
+Use the FRONT frames/far counters for the whole window.
+
+The two local truncated streams have 96 and 98 decoded frames. At 35 m
+the daytime FRONT baseline rejected 305 of 313 post-NMS candidates as
+SMALL. Correcting units alone introduced glare alerts. With the crop and
+geometry changes 42 frames have hits and 82 have tracks, with no orange/red
+daytime FRONT levels. At idle only two FRONT ticks fit and neither confirms
+a daytime track. The nighttime front vehicle tracks on all 98 frames both
+before and after. These clips cannot establish the cause of every live miss.

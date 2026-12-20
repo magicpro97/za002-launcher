@@ -47,7 +47,7 @@ internal enum class BoxReject { SMALL, LARGE, EDGE, CURB }
 /**
  * Returns true when this Warning is a geometrically plausible detection.
  * Rejects:
- * 1. Box smaller than [MIN_OBJECT_PX] in either dimension,
+ * 1. Box smaller than [MIN_OBJECT_PX] in either dimension of the SSD input,
  * 2. Box area > [MAX_BOX_AREA_FRAC] of frame,
  * 3. Box hugging 3+ edges within [BOX_EDGE_FRAC],
  * 4. On [SurroundSide.REAR]: oversized lower-corner sidewalk/curb artifact (`area >= 15%`,
@@ -62,7 +62,7 @@ internal fun Warning.isValidBox(
 ): Boolean = boxReject(frameW, frameH, side) == null
 
 internal fun Warning.boxReject(frameW: Float, frameH: Float, side: SurroundSide): BoxReject? {
-    if (right - left < MIN_OBJECT_PX || bottom - top < MIN_OBJECT_PX) return BoxReject.SMALL
+    if ((right - left) * modelScale < MIN_OBJECT_PX || (bottom - top) * modelScale < MIN_OBJECT_PX) return BoxReject.SMALL
     val frac = ((right - left) * (bottom - top)) / (frameW * frameH)
     if (frac > MAX_BOX_AREA_FRAC) return BoxReject.LARGE
     val ex = frameW * BOX_EDGE_FRAC
@@ -161,6 +161,9 @@ data class Warning(
     /** Near object outside the lane centre: in the 360's blind corner. */
     val blind: Boolean = false,
     val fisheyeEstimate: FisheyeEstimate? = null,
+    /** SSD input pixels per analysis pixel for the tile that produced this hit. */
+    val modelScale: Float = 1f,
+    val farTile: Boolean = false,
 ) {
     val displayDistanceM: Float get() = fisheyeEstimate?.metres ?: distanceM
     val label: String
