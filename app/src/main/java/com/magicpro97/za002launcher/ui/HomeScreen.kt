@@ -564,8 +564,6 @@ private fun GridPane(
     Box(modifier) {
         StatusStrip(
             clockFlow = clockFlow,
-            telemetryFlow = telemetryFlow,
-            speedLimit = speedLimit,
             unreadNotifications = unreadNotifications,
             isScreenRecording = isScreenRecording,
             onOpenActivityCenter = onOpenActivityCenter,
@@ -618,6 +616,12 @@ private fun GridPane(
                     modifier = Modifier.align(Alignment.BottomCenter).offset(y = (-14).dp),
                 )
             }
+            val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+            DrivingStatusBar(
+                telemetry = telemetry,
+                speedLimit = speedLimit,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
+            )
         }
     }
 }
@@ -845,8 +849,6 @@ private fun AppCell(
 @Composable
 private fun StatusStrip(
     clockFlow: StateFlow<ClockNow>,
-    telemetryFlow: StateFlow<TelemetryState>,
-    speedLimit: Int?,
     unreadNotifications: Int,
     isScreenRecording: Boolean,
     onOpenActivityCenter: () -> Unit,
@@ -854,7 +856,6 @@ private fun StatusStrip(
 ) {
     val palette = LocalLauncherPalette.current
     val now by clockFlow.collectAsStateWithLifecycle()
-    val telemetry by telemetryFlow.collectAsStateWithLifecycle()
     val badgeText = unreadNotifications.formatUnreadBadge()
     val triggerDesc = stringResource(R.string.cd_open_activity_center)
     val recPulseAlpha = if (isScreenRecording) {
@@ -874,24 +875,23 @@ private fun StatusStrip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        DrivingStatusBar(telemetry = telemetry, speedLimit = speedLimit)
         Column(
             Modifier.weight(1f),
-            horizontalAlignment = Alignment.End,
+            horizontalAlignment = Alignment.Start,
         ) {
             Text(
                 now.time,
                 color = palette.ink,
-                fontSize = 16.sp,
-                lineHeight = 18.sp,
+                fontSize = 24.sp,
+                lineHeight = 28.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
             Text(
                 now.status,
                 color = palette.inkDim,
-                fontSize = 11.sp,
-                lineHeight = 13.sp,
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
