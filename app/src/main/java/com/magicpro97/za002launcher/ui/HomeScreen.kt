@@ -304,14 +304,14 @@ internal fun HomeScreen(
             )
         }
         // In-activity Compose fallbacks when SYSTEM_ALERT_WINDOW overlay permission is not granted.
-        if (!state.canDrawOverlays && state.fallbackSideOverlay != SideCamOverlay.NONE && !state.fallbackFull360Open) {
+        if (state.fallbackSideOverlay != SideCamOverlay.NONE && !state.fallbackFull360Open) {
             SideCamComposeFallback(
                 side = state.fallbackSideOverlay,
                 onDismiss = actions.onDismissFallbackSideCam,
                 onExpand360 = actions.onOpenCamera360,
             )
         }
-        if (!state.canDrawOverlays && state.fallbackFull360Open) {
+        if (state.fallbackFull360Open) {
             FullScreen360ComposeFallback(
                 state = state,
                 actions = actions,

@@ -68,6 +68,7 @@ import com.magicpro97.za002launcher.ui.HomeUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.atan2
@@ -103,7 +104,10 @@ internal class CameraOverlayHost(
 ) {
     private val wm: WindowManager? = context.getSystemService(WindowManager::class.java)
     private var isNight: Boolean = false
-    private var overlayHardwareUnavailable = false
+    private val appLog = AppLog.shared(context)
+    private val retry = CameraOverlayRetry()
+    private var retryJob: Job? = null
+    val overlayHardwareUnavailable get() = retry.hardwareUnavailable
 
     private var sideView: SideCamOverlayView? = null
     private var sideWindowSide: SideCamOverlay = SideCamOverlay.NONE
@@ -121,15 +125,42 @@ internal class CameraOverlayHost(
     }
 
     fun canDrawOverlays(): Boolean = runCatching {
-        !overlayHardwareUnavailable && Settings.canDrawOverlays(context)
-    }.getOrDefault(false)
+        Settings.canDrawOverlays(context)
+    }.onFailure { appLog.writeProbe("cam overlay permission failed: $it") }.getOrDefault(false)
 
-    private fun onSoftwareOverlay() {
-        if (overlayHardwareUnavailable) return
-        overlayHardwareUnavailable = true
-        hideSideOverlay()
-        hideFull360()
+    fun requestTarget(target: GlTargetId?) {
+        if (retry.select(target)) {
+            retryJob?.cancel()
+            retryJob = null
+        }
+    }
+
+    private fun failed(target: GlTargetId, software: Boolean) {
+        if (retry.fail(software)) {
+            retryJob = scope.launch {
+                delay(500)
+                appLog.writeProbe("cam overlay retry target=$target")
+                retry.resume()
+                onHardwareFallback()
+            }
+        }
+    }
+
+    private fun onSoftwareOverlay(target: GlTargetId) {
+        appLog.writeProbe("cam overlay target=$target reason=hwAccel=false after attach")
+        failed(target, software = true)
         onHardwareFallback()
+    }
+
+    private fun addWindow(
+        manager: WindowManager, view: View, params: WindowManager.LayoutParams, target: GlTargetId,
+    ): Boolean = try {
+        manager.addView(view, params)
+        true
+    } catch (e: RuntimeException) {
+        appLog.writeProbe("cam overlay addView failed target=$target exception=$e")
+        failed(target, software = false)
+        false
     }
 
     fun setNightMode(night: Boolean) {
@@ -150,7 +181,7 @@ internal class CameraOverlayHost(
             return true
         }
         val manager = wm ?: return false
-        if (!canDrawOverlays()) {
+        if (retry.blocked || !canDrawOverlays()) {
             hideSideOverlay()
             return false
         }
@@ -184,15 +215,11 @@ internal class CameraOverlayHost(
             isNight = isNight,
             onDismiss = onDismissTurnSignal,
             onExpand360 = { angle -> onExpandSideToFull360(angle) },
-            onSoftwareRendering = ::onSoftwareOverlay,
+            onSoftwareRendering = { onSoftwareOverlay(GlTargetId.SIDE_CAM) },
             telemetry = telemetry,
         )
         view.setSpeedLimit(uiState.value.speedLimit)
-        val added = runCatching {
-            manager.addView(view, params)
-            true
-        }.getOrDefault(false)
-        if (!added) return false
+        if (!addWindow(manager, view, params, GlTargetId.SIDE_CAM)) return false
 
         sideView = view
         sideWindowSide = side
@@ -239,7 +266,7 @@ internal class CameraOverlayHost(
             return true
         }
         val manager = wm ?: return false
-        if (!canDrawOverlays()) {
+        if (retry.blocked || !canDrawOverlays()) {
             hideFull360()
             return false
         }
@@ -249,7 +276,9 @@ internal class CameraOverlayHost(
             return true
         }
         @Suppress("DEPRECATION")
-        val flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+        // Keep keyboard focus in the pane while the overlay handles camera touches.
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_FULLSCREEN or
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
@@ -278,15 +307,11 @@ internal class CameraOverlayHost(
             onToggleFlipY = onToggleFlipY,
             onOpenStock360 = onOpenStock360,
             onHome = onHomeFromFull360,
-            onSoftwareRendering = ::onSoftwareOverlay,
+            onSoftwareRendering = { onSoftwareOverlay(GlTargetId.FULL360) },
             telemetry = telemetry,
         )
         view.setSpeedLimit(uiState.value.speedLimit)
-        val added = runCatching {
-            manager.addView(view, params)
-            true
-        }.getOrDefault(false)
-        if (!added) return false
+        if (!addWindow(manager, view, params, GlTargetId.FULL360)) return false
 
         view.updateCalibration(uiState.value.quadTileCalibrations, uiState.value.quadTileInsets)
         view.updateCameraMap(CameraPreviewBridge.quadConfig.cameraMap)
@@ -340,11 +365,43 @@ internal class CameraOverlayHost(
     }
 
     fun destroy() {
+        requestTarget(null)
         hideSideOverlay()
         hideFull360()
     }
 
     private fun overlayWindowType(): Int = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+}
+
+/** One delayed retry per opening. A failed side window must never disable full 360. */
+internal class CameraOverlayRetry {
+    private var target: GlTargetId? = null
+    private var retried = false
+    var blocked = false
+        private set
+    var hardwareUnavailable = false
+        private set
+
+    fun select(next: GlTargetId?): Boolean {
+        if (target == next) return false
+        target = next
+        retried = false
+        resume()
+        return true
+    }
+
+    fun fail(software: Boolean): Boolean {
+        blocked = true
+        hardwareUnavailable = software
+        if (retried) return false
+        retried = true
+        return true
+    }
+
+    fun resume() {
+        blocked = false
+        hardwareUnavailable = false
+    }
 }
 
 /** Dedicated lifecycle + saved-state owner for WindowManager overlay Compose layers. */
@@ -887,8 +944,7 @@ internal class FullScreen360OverlayView(
     }
 
     /** Keeps the real Home button in its 64 dp control-row slot and hides it while reversing. */
-    private fun syncHomeButton() {
-        val w = width.toFloat()
+    private fun syncHomeButton(w: Float = width.toFloat()) {
         if (w <= 1f) return
         homeButtonBounds(w, homeRect)
         val reversing = LiveCanBus.reversing
@@ -959,7 +1015,7 @@ internal class FullScreen360OverlayView(
     init {
         isFocusable = true
         isFocusableInTouchMode = true
-        addView(homeButton)
+        addView(homeButton, LayoutParams(0, 0))
         applyTheme(isNight)
     }
 
@@ -977,9 +1033,11 @@ internal class FullScreen360OverlayView(
         invalidate()
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        syncHomeButton()
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // onSizeChanged runs after child measurement. With MATCH_PARENT the button then
+        // paints over the entire right side until another layout happens to remeasure it.
+        syncHomeButton(MeasureSpec.getSize(widthMeasureSpec).toFloat())
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     fun setActiveAngle(angle: CameraViewAngle) {

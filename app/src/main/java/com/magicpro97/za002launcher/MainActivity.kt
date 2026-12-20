@@ -60,6 +60,7 @@ import com.magicpro97.za002launcher.data.AppGridRepository
 import com.magicpro97.za002launcher.data.DefaultAppGridRepository
 import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.detect.CameraOverlayHost
+import com.magicpro97.za002launcher.detect.gl.GlTargetId
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
@@ -1184,6 +1185,12 @@ class MainActivity : AppCompatActivity() {
         val hasOverlayPerm = host?.canDrawOverlays() == true
         viewModel.onOverlayPermissionChanged(hasOverlayPerm)
 
+        host?.requestTarget(when {
+            !hasOverlayPerm -> null
+            fullScreen360Open -> GlTargetId.FULL360
+            currentSideOverlay != SideCamOverlay.NONE -> GlTargetId.SIDE_CAM
+            else -> null
+        })
         val overlayShown = if (host == null || !hasOverlayPerm) {
             false
         } else if (fullScreen360Open) {
@@ -1193,6 +1200,11 @@ class MainActivity : AppCompatActivity() {
             host.hideFull360()
             host.showOrUpdateSideOverlay(currentSideOverlay)
         }
+        val overlayRequested = fullScreen360Open || currentSideOverlay != SideCamOverlay.NONE
+        appLog.writeProbe(
+            "cam overlay apply perm=$hasOverlayPerm hwUnavailable=${host?.overlayHardwareUnavailable} " +
+                "overlayShown=${overlayShown && overlayRequested} full360=$fullScreen360Open side=$currentSideOverlay",
+        )
         if (overlayShown) {
             viewModel.setFallbackOverlayState(SideCamOverlay.NONE, false, fullScreen360Angle)
         } else {
@@ -1206,7 +1218,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         val internalReverse = LiveCanBus.reversing && viewModel.uiState.value.autoOpen360OnReverse
-        val overlayRequested = fullScreen360Open || currentSideOverlay != SideCamOverlay.NONE
         val trial = CameraPreviewBridge.turnCameraTrial.value != null
         val demand = cameraDemand(
             homeVisible = LauncherWindow.visible,
