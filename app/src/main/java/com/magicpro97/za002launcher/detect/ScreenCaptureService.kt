@@ -442,7 +442,13 @@ class ScreenCaptureService : Service() {
                 log("ssd " + SurroundSide.entries.joinToString(" ") { side ->
                     val slot = map.slot(side.toCameraViewAngle())
                     val flips = (if (slot.flipX) "x" else "") + (if (slot.flipY) "y" else "")
-                    "$side@${slot.quadrant}r${slot.rotationDeg}$flips=${cameraStats[side.ordinal].drain()}"
+                    val tracks = when (side) {
+                        SurroundSide.FRONT -> lastFrontScene.tracks
+                        SurroundSide.LEFT -> lastLeftTracks
+                        SurroundSide.RIGHT -> lastRightTracks
+                        SurroundSide.REAR -> lastRearTracks
+                    }
+                    "$side@${slot.quadrant}r${slot.rotationDeg}$flips=${cameraStats[side.ordinal].drain(tracks)}"
                 })
             }
             fisheyeSample?.let {

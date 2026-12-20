@@ -135,10 +135,30 @@ class WarningFilterTest {
         stats.candidate(ObjectClass.TRUCK, 0.76f)
         stats.candidate(ObjectClass.PEDESTRIAN, 0.91f)
         stats.frame(1, 2)
-        stats.afterNms(w(0f, 0f, 258f, 100f).boxReject(320f, 144f, SurroundSide.LEFT))
-        stats.afterNms(w(210f, 36f, 310f, 108f).boxReject(320f, 144f, SurroundSide.LEFT))
-        assertEquals("1/0 v76 2/2/2/2/1 drop=0/1/0/0", stats.drain())
+        val large = w(0f, 0f, 258f, 100f).copy(objectClass = ObjectClass.TRUCK, confidence = 0.76f)
+        stats.afterNms(large.boxReject(320f, 144f, SurroundSide.LEFT), large)
+        val person = w(210f, 36f, 310f, 108f).copy(objectClass = ObjectClass.PEDESTRIAN, confidence = 0.91f)
+        stats.afterNms(person.boxReject(320f, 144f, SurroundSide.LEFT), person)
+        assertEquals("1/0 v76 2/2/2/2/1 drop=0/1/0/0 reject=LARGE:TRUCK76@0,0,258x100 kept=PEDESTRIAN91@210,36,100x72", stats.drain())
+        val held = Track(7, person, 0f, 0f, emptyList(), consecutiveMisses = 1)
+        assertEquals("- live=1:#7m1=PEDESTRIAN91@210,36,100x72", stats.drain(listOf(held)))
         assertEquals("-", stats.drain())
+    }
+
+    @Test
+    fun letterboxIsUndoneBeforeCheckingShortEdgeAndReportingSmallVehicles() {
+        val roi = nearRoi(320, 180)
+        // Centered 30x22 model pixels become 28.2x20.68 frame pixels, just below the gate.
+        val rect = roi.toFrame(floatArrayOf(139f / 300, .45f, 161f / 300, .55f), 300, 320, 180)
+        val small = w(rect.left, rect.top, rect.right, rect.bottom)
+        val stats = DetectionStats()
+        stats.frame(1, 1)
+        stats.afterNms(small.boxReject(320f, 180f, SurroundSide.FRONT), small)
+        assertTrue(stats.drain().contains("reject=SMALL:CAR50@"))
+        // Rounded FRONT box from the Dec 19 night DVR replay.
+        assertTrue(w(133f, 35f, 209f, 83f).isValidBox(320f, 180f, SurroundSide.FRONT))
+        stats.frame(1, 0)
+        assertEquals("1/0 v0 0/0/0/0/0", stats.drain())
     }
 
     @Test
@@ -146,8 +166,8 @@ class WarningFilterTest {
         val stats = DetectionStats()
         repeat(2) { stats.candidate(ObjectClass.CAR, 0.7f) }
         stats.frame(2, 2)
-        stats.afterNms(null)
+        stats.afterNms(null, w(133f, 35f, 209f, 83f).copy(confidence = 0.7f))
         stats.frame(1, 0)
-        assertEquals("2/1 v70 2/2/2/1/1", stats.drain())
+        assertEquals("2/1 v70 2/2/2/1/1 kept=CAR70@133,35,76x48", stats.drain())
     }
 }

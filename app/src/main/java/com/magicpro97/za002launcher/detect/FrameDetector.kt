@@ -300,7 +300,7 @@ class FrameDetector internal constructor(
         // Apply shared geometric validity filter — rejects full-frame & REAR curb/sidewalk artifacts.
         val kept = afterNms.filter {
             val reject = it.boxReject(fw, fh, side)
-            stats?.afterNms(reject)
+            stats?.afterNms(reject, it)
             reject == null
         }
         lastFilteredCount = afterNms.size - kept.size
@@ -466,16 +466,42 @@ internal class DetectionStats {
         passed += accepted
     }
 
-    fun afterNms(reason: BoxReject?) {
+    private var bestRejectedVehicle: Warning? = null
+    private var rejection: BoxReject? = null
+    private var bestKept: Warning? = null
+
+    fun afterNms(reason: BoxReject?, box: Warning) {
         raw++
-        if (reason != null) rejects[reason.ordinal]++
+        if (reason == null) {
+            if (box.confidence > (bestKept?.confidence ?: -1f)) bestKept = box
+            return
+        }
+        rejects[reason.ordinal]++
+        if ((box.objectClass == ObjectClass.CAR || box.objectClass == ObjectClass.TRUCK) &&
+            box.confidence > (bestRejectedVehicle?.confidence ?: -1f)
+        ) {
+            bestRejectedVehicle = box
+            rejection = reason
+        }
     }
 
-    fun drain(): String {
-        if (frames == 0) return "-"
+    private fun Warning.summary() =
+        "${objectClass.name}${(confidence * 100).toInt()}@${left.roundToInt()},${top.roundToInt()}," +
+            "${(right - left).roundToInt()}x${(bottom - top).roundToInt()}"
+
+    fun drain(tracks: List<Track> = emptyList()): String {
+        val snapshot = if (tracks.isEmpty()) "" else tracks.take(2).joinToString(",", " live=${tracks.size}:") {
+            "#${it.id}m${it.consecutiveMisses}=${it.warning.summary()}"
+        }
+        if (frames == 0) return "-$snapshot"
         // frames/far, peak car or truck %, finite outputs / supported candidates / score pass / NMS / kept.
         val result = "$frames/$far v${(vehiclePeak * 100).toInt()} $outputs/$candidates/$passed/$raw/${raw - rejects.sum()}" +
-            if (rejects.any { it > 0 }) " drop=" + rejects.joinToString("/") else ""
+            (if (rejects.any { it > 0 }) " drop=" + rejects.joinToString("/") else "") +
+            (bestRejectedVehicle?.let { " reject=$rejection:${it.summary()}" } ?: "") +
+            (bestKept?.let { " kept=${it.summary()}" } ?: "") + snapshot
+        bestRejectedVehicle = null
+        rejection = null
+        bestKept = null
         frames = 0
         far = 0
         outputs = 0
