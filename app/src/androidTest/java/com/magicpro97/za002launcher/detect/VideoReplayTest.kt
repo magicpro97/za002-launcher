@@ -29,6 +29,36 @@ class VideoReplayTest {
         }
     }
 
+    // DVR quadrants are upright. Rotate their 2x2 I420 blocks into synthetic
+    // portrait sensor quadrants, preserving the sampler's top-left pixel phase.
+    private fun sensorFrame(bytes: ByteArray, side: SurroundSide, config: QuadCameraConfig): Bitmap {
+        val left = side == SurroundSide.LEFT
+        val raw = ByteArray(bytes.size)
+        fun rotatePlane(offset: Int, stride: Int, block: Int) {
+            val rawStride = 720 * block / 2
+            for (y in 0 until 180) for (x in 0 until 320) {
+                val rx = if (left) 179 - y else 180 + y
+                val ry = 320 + if (left) x else 319 - x
+                val src = offset + ((180 + y) * stride + (if (left) x else 320 + x)) * block
+                val dst = offset + (ry * rawStride + rx) * block
+                for (j in 0 until block) for (i in 0 until block) {
+                    raw[dst + j * rawStride + i] = bytes[src + j * stride + i]
+                }
+            }
+        }
+        rotatePlane(0, 1280, 2)
+        rotatePlane(921600, 640, 1)
+        rotatePlane(1152000, 640, 1)
+        fun plane(offset: Int) = ByteBuffer.wrap(raw, offset, raw.size - offset).slice()
+        val rgb = IntArray(320 * 180)
+        yuv420ToRgbAndLuma(plane(0), plane(921600), plane(1152000), 720, 1, 360, 1,
+            720, 1280, 320, 180, rgb, null, config.mappingFor(side))
+        return Bitmap.createBitmap(rgb, 320, 180, Bitmap.Config.ARGB_8888)
+    }
+
+    private val sensorConfig = QuadCameraConfig(cameraMap =
+        CameraMap.from(listOf(0, 1, 2, 3), listOf(0, 0, 270, 90)))
+
     private fun replay(detector: FrameDetector, clip: String, run: String) {
         val paced = run != "all"
         val speed = if (run == "idle") 0f else 30f
@@ -83,6 +113,16 @@ class VideoReplayTest {
                         val hits = detector.detect(frame, crop, far, side, tile, r,
                             side == SurroundSide.REAR && isDimRearFrame(gray, 320, 180), stats = stats,
                             cameraSlot = map.slot(side.toCameraViewAngle()))
+                        if (!paced && (side == SurroundSide.LEFT || side == SurroundSide.RIGHT) &&
+                            m.rotation == 0) {
+                            val sensor = sensorFrame(bytes, side, sensorConfig)
+                            check(frame.sameAs(sensor)) { "Pixel mismatch $clip $i $side" }
+                            val actual = detector.detect(sensor, crop, false, side,
+                                cameraSlot = sensorConfig.cameraMap.slot(side.toCameraViewAngle()))
+                            check(detector.lastTiles == 3 && !detector.lastIncludedFar)
+                            check(hits == actual) { "Box mismatch $clip $i $side: $hits vs $actual" }
+                            sensor.recycle()
+                        }
                         if (side == front) fronts++
                         val tracks = trackers.getValue(side).update(hits, now, 320f).tracks
                         risks[side] = evaluateSideRisk(side, tracks, now)

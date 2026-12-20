@@ -62,8 +62,12 @@ required 76.8 model pixels on this tile. It now requires 21 model pixels
 suffix on samples gives far or near and model dimensions after clipping.
 For native upright F0 the far centre moves from y=100 to y=60. Small far
 hits retain distance levels but skip TTC extrapolation. Full-frame and
-hood rejection remain. Side zoom applies only for upright L2/R3. Check
-physical orientation before adjusting the map. Camera2 may differ from DVR.
+hood rejection remain. Camera2 samples the configured quadrant into the upright analysis
+bitmap once. L2 at 0/270 and R3 at 0/90 without flips use three overlapping
+near tiles at x=[19,199), [70,250) and [121,301), y=[0,108). This retains the DVR
+zoom scale while covering both ends of the road strip. Other slots keep the
+fallback crop. Three side tiles report includeFar=false. Check inference
+latency, pacer and missed encounters on the head unit with the owner map.
 The diagnostic tiles/includeFar fields describe the last inference only.
 Use the FRONT frames/far counters for the whole window.
 
@@ -74,3 +78,12 @@ geometry changes 42 frames have hits and 82 have tracks, with no orange/red
 daytime FRONT levels. At idle only two FRONT ticks fit and neither confirms
 a daytime track. The nighttime front vehicle tracks on all 98 frames both
 before and after. These clips cannot establish the cause of every live miss.
+
+Run VideoReplayTest with instrumentation arguments -e vf3 1 -e upright 1
+on the upright DVR streams. On every LEFT and RIGHT tick in the all-frame
+pass it also constructs a portrait quadrant by inverse rotation of the
+320x180 grid of 2x2 I420 blocks. The block layout preserves the YUV
+sampler's top-left sample phase. QuadCameraConfig and Camera2Yuv must
+recover identical ARGB pixels and FrameDetector must return identical
+warnings using the vehicle slots. This synthetic check does not measure
+the real sensor's rescaling, driver orientation, or scheduler latency.

@@ -130,11 +130,11 @@ class WarningFilterTest {
         val stats = DetectionStats()
         stats.candidate(null, 0.97f)
         stats.candidate(ObjectClass.CAR, 0.44f)
-        stats.frame(1, 0)
+        stats.frame(false, 0)
         assertEquals("1/0 v44 2/1/0/0/0", stats.drain())
         stats.candidate(ObjectClass.TRUCK, 0.76f)
         stats.candidate(ObjectClass.PEDESTRIAN, 0.91f)
-        stats.frame(1, 2)
+        stats.frame(false, 2)
         val large = w(0f, 0f, 258f, 100f).copy(objectClass = ObjectClass.TRUCK, confidence = 0.76f)
         stats.afterNms(large.boxReject(320f, 144f, SurroundSide.LEFT), large)
         val person = w(210f, 36f, 310f, 108f).copy(objectClass = ObjectClass.PEDESTRIAN, confidence = 0.91f)
@@ -152,12 +152,12 @@ class WarningFilterTest {
         val rect = roi.toFrame(floatArrayOf(139f / 300, .45f, 161f / 300, .55f), 300, 320, 180)
         val small = w(rect.left, rect.top, rect.right, rect.bottom)
         val stats = DetectionStats()
-        stats.frame(1, 1)
+        stats.frame(false, 1)
         stats.afterNms(small.boxReject(320f, 180f, SurroundSide.FRONT), small)
         assertTrue(stats.drain().contains("reject=SMALL:CAR50@"))
         // Rounded FRONT box from the Dec 19 night DVR replay.
         assertTrue(w(133f, 35f, 209f, 83f).isValidBox(320f, 180f, SurroundSide.FRONT))
-        stats.frame(1, 0)
+        stats.frame(false, 0)
         assertEquals("1/0 v0 0/0/0/0/0", stats.drain())
     }
 
@@ -165,9 +165,9 @@ class WarningFilterTest {
     fun frontHeartbeatCountsFarTilesAndNmsSuppression() {
         val stats = DetectionStats()
         repeat(2) { stats.candidate(ObjectClass.CAR, 0.7f) }
-        stats.frame(2, 2)
+        stats.frame(true, 2)
         stats.afterNms(null, w(133f, 35f, 209f, 83f).copy(confidence = 0.7f))
-        stats.frame(1, 0)
+        stats.frame(false, 0)
         assertEquals("2/1 v70 2/2/2/1/1 kept=CAR70@133,35,76x48", stats.drain())
     }
 }

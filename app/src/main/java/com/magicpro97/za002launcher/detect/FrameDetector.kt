@@ -143,12 +143,22 @@ fun nearRoi(frameW: Int, frameH: Int, side: SurroundSide = SurroundSide.FRONT): 
         roi(frameW, frameH, SIDE_NEAR_X0, SIDE_NEAR_X1, SIDE_NEAR_Y0, SIDE_NEAR_Y1, NEAR_THRESHOLD)
 }
 
-// Upright side cameras on the VF3 DVR have the roadway above the door and ego shadow.
+// The sampler already applied the slot rotation. Cover the road from front to rear
+// with equal-scale overlapping tiles, retaining the central crop's SSD magnification.
 internal fun uprightSideRoi(side: SurroundSide, slot: CameraSlot?, w: Int, h: Int): Roi? {
-    if ((side == SurroundSide.LEFT && slot == CameraSlot(2, 0)) ||
-        (side == SurroundSide.RIGHT && slot == CameraSlot(3, 0))
-    ) return roi(w, h, 0.22f, 0.78f, 0f, 0.60f, NEAR_THRESHOLD)
-    return null
+    if (slot == null || slot.flipX || slot.flipY) return null
+    val known = when (side) {
+        SurroundSide.LEFT -> slot.quadrant == 2 && (slot.rotationDeg == 0 || slot.rotationDeg == 270)
+        SurroundSide.RIGHT -> slot.quadrant == 3 && (slot.rotationDeg == 0 || slot.rotationDeg == 90)
+        else -> false
+    }
+    if (!known) return null
+    return roi(w, h, 0.22f, 0.78f, 0f, 0.60f, NEAR_THRESHOLD)
+}
+
+internal fun Roi.sideEnd(frameW: Int, right: Boolean): Roi {
+    val inset = (frameW * SIDE_NEAR_X0).roundToInt()
+    return copy(x = if (right) frameW - inset - w else inset)
 }
 
 private fun roi(
@@ -244,7 +254,9 @@ class FrameDetector internal constructor(
         }
     }
 
-    /** Tiles the last [detect] call actually ran: 1 near-only, 2 near+far. */
+    /** Tiles the last [detect] call actually ran: all side tiles are near. */
+    var lastIncludedFar = false
+        private set
     var lastTiles = 0
         private set
 
@@ -313,8 +325,15 @@ class FrameDetector internal constructor(
         val nearRows = detectTile(frame, near, stats, side == SurroundSide.REAR && rearLowLight)
         rows += nearRows
         ranTiles++
+        if (upright != null) {
+            // Keep the centre view intact for vehicles split by the two end crops.
+            rows += detectTile(frame, upright.sideEnd(frame.width, right = false), stats)
+            rows += detectTile(frame, upright.sideEnd(frame.width, right = true), stats)
+            ranTiles += 2
+        }
         lastTiles = ranTiles
-        stats?.frame(ranTiles, rows.size)
+        lastIncludedFar = far != null
+        stats?.frame(lastIncludedFar, rows.size)
         // Low IoU is common for a zoomed fragment inside a complete near vehicle.
         // Suppress just that fragment, leaving other objects in the far tile visible.
         if (far != null && nearRows.isNotEmpty()) {
@@ -511,9 +530,9 @@ internal class DetectionStats(private val observer: ((Warning, BoxReject?) -> Un
         if (kind == ObjectClass.CAR || kind == ObjectClass.TRUCK) vehiclePeak = max(vehiclePeak, score)
     }
 
-    fun frame(tiles: Int, accepted: Int) {
+    fun frame(includedFar: Boolean, accepted: Int) {
         frames++
-        if (tiles == 2) far++
+        if (includedFar) far++
         passed += accepted
     }
 
