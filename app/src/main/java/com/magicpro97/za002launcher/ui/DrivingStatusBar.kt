@@ -93,23 +93,25 @@ internal data class DrivingStatusSnapshot(
     val overspeed: Boolean,
 )
 
+internal fun TelemetryState.drivingStatus(speedLimit: Int?, nowMs: Long) = drivingStatus(
+    displaySpeed = displaySpeed,
+    gear = gear,
+    speedLimit = speedLimit,
+    turnLeft = turnLeft,
+    turnRight = turnRight,
+    hazard = hazard,
+    lastFrameAtMs = usbCanStatus.lastFrameAtMs,
+    usbCanLive = usbCanLive,
+    nowMs = nowMs,
+)
+
 /** Pure snapshot used by [DrivingStatusBar] and by the throttled pane header flow. */
 internal fun drivingStatusSnapshot(
     telemetry: TelemetryState,
     speedLimit: Int?,
     nowMs: Long,
 ): DrivingStatusSnapshot {
-    val status = drivingStatus(
-        displaySpeed = telemetry.displaySpeed,
-        gear = telemetry.gear,
-        speedLimit = speedLimit,
-        turnLeft = telemetry.turnLeft,
-        turnRight = telemetry.turnRight,
-        hazard = telemetry.hazard,
-        lastFrameAtMs = telemetry.usbCanStatus.lastFrameAtMs,
-        usbCanLive = telemetry.usbCanLive,
-        nowMs = nowMs,
-    )
+    val status = telemetry.drivingStatus(speedLimit, nowMs)
     return DrivingStatusSnapshot(
         status = status,
         overspeed = !status.stale && isOverspeeding(telemetry.displaySpeed, speedLimit),
@@ -117,7 +119,7 @@ internal fun drivingStatusSnapshot(
 }
 
 /**
- * One reusable driving strip for every host: the Home status strip (the only in-launcher one),
+ * Reusable driving strip for
  * the in-activity camera fallbacks, the side-cam / 360-R overlay windows, and the background
  * driving bubble.
  *

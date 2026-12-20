@@ -182,8 +182,6 @@ internal fun HomeScreen(
             )
             GridPane(
                 clockFlow = clockFlow,
-                telemetryFlow = telemetryFlow,
-                speedLimit = state.speedLimit,
                 tiles = state.tiles,
                 isDefaultHome = state.isDefaultHome,
                 targetPane = state.targetPane,
@@ -546,8 +544,6 @@ private fun RailButton(
 @Composable
 private fun GridPane(
     clockFlow: StateFlow<ClockNow>,
-    telemetryFlow: StateFlow<TelemetryState>,
-    speedLimit: Int?,
     tiles: List<AppEntry>,
     isDefaultHome: Boolean,
     targetPane: PaneLaunchMode,
@@ -616,12 +612,6 @@ private fun GridPane(
                     modifier = Modifier.align(Alignment.BottomCenter).offset(y = (-14).dp),
                 )
             }
-            val telemetry by telemetryFlow.collectAsStateWithLifecycle()
-            DrivingStatusBar(
-                telemetry = telemetry,
-                speedLimit = speedLimit,
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
-            )
         }
     }
 }
@@ -1193,6 +1183,7 @@ private fun ScreenPreview() {
                 onOpenTimeSettings = {},
                 onOpenCalendar = {},
                 onRefreshAir = {},
+                onRequestLocation = {},
                 onToggleMedia = {},
                 onToggleCalendar = {},
                 onModel = {},

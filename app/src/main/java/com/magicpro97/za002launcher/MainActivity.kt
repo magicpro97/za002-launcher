@@ -523,6 +523,7 @@ class MainActivity : AppCompatActivity() {
                     onOpenTimeSettings = ::openTimeSettings,
                     onOpenCalendar = ::openCalendar,
                     onRefreshAir = { appLog.writeProbe("air refresh ${openVendorCanScreen(this)}") },
+                    onRequestLocation = { askLocation.launch(LOCATION_PERMISSIONS) },
                     onToggleMedia = viewModel::toggleMedia,
                     onToggleCalendar = viewModel::toggleCalendar,
                     onModel = viewModel::selectModel,

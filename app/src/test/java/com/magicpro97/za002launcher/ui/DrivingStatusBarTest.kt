@@ -104,7 +104,7 @@ class DrivingStatusBarTest {
     }
 
     @Test
-    fun `launcher keeps one driving strip and no big speed duplicate`() {
+    fun `launcher shows speed only in the center cluster`() {
         fun source(relative: String): String {
             val candidates = listOf(
                 java.io.File("src/main/java/com/magicpro97/za002launcher/$relative"),
@@ -114,14 +114,19 @@ class DrivingStatusBarTest {
         }
         val home = source("ui/HomeScreen.kt")
         val strip = Regex("DrivingStatusBar\\s*\\(")
-        assertEquals("Home must host exactly one driving strip", 1, strip.findAll(home).count())
-        val grid = home.substringAfter("private fun GridPane(").substringBefore("\n}")
-        assertTrue("Driving strip belongs below pager dots", strip.containsMatchIn(grid.substringAfter("PagerDots(", "")))
-        val status = home.substringAfter("private fun StatusStrip(").substringBefore("\n}")
-        assertFalse("StatusStrip must stay clear of speed", strip.containsMatchIn(status))
-        assertFalse("RightPaneHeaderStrip must not repeat the driving strip", "DrivingStatusBar" in source("ui/WidgetColumn.kt"))
+        assertFalse(strip.containsMatchIn(home))
+        assertFalse(strip.containsMatchIn(source("ui/WidgetColumn.kt")))
         val car = source("ui/CarStatusPane.kt")
-        assertFalse("CarStatusPane must not draw the 86 sp speed duplicate", "86.sp" in car)
-        assertFalse("CarStatusPane must not repeat the km/h unit", "R.string.unit_kmh" in car)
+        val header = car.substringAfter("private fun ClusterTelemetryHeader(").substringBefore("\n}")
+        assertEquals(1, "86.sp".toRegex(RegexOption.LITERAL).findAll(header).count())
+        assertTrue("R.string.unit_kmh" in header)
+    }
+
+    @Test
+    fun `location tap is available only without fine permission and CAN speed`() {
+        assertTrue(needsSpeedLocation(false, null))
+        assertFalse(needsSpeedLocation(false, 0))
+        assertFalse(needsSpeedLocation(true, null))
+        assertFalse(needsSpeedLocation(true, 88))
     }
 }
