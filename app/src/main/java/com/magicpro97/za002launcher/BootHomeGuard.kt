@@ -16,6 +16,8 @@ import com.magicpro97.za002launcher.detect.LauncherWindow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -30,7 +32,7 @@ internal fun readStartupNavigatorEnabled(context: Context): Boolean = runCatchin
  * Process-wide Android runtime host for [BootHomeGuardController]:
  * - Registers a dynamic BroadcastReceiver in [Za002App.onCreate] for vendor ACC ON/OFF
  *   (`android.mcu.device.action.ACC`) and `ACTION_SCREEN_OFF` / `ACTION_SCREEN_ON`.
- * - Attaches [CameraManager.AvailabilityCallback] strictly during the 35 s boot window and
+ * - Attaches [CameraManager.AvailabilityCallback] strictly during the 75 s boot window and
  *   unregisters it immediately on disarm (0% polling, 0% steady-state battery impact).
  * - Pulls `CATEGORY_HOME` safely inside `try/catch (Throwable)` and logs every state transition
  *   as `boot-guard ...` into [AppLog].
@@ -47,7 +49,15 @@ internal object BootHomeGuard {
     @Volatile private var enabled = true
     private var cameraCallbackRegistered = false
 
-    private val cameraAvailabilityCallback = object : CameraManager.AvailabilityCallback() {
+    private val _observing = MutableStateFlow(false)
+    val observing = _observing.asStateFlow()
+    private var focused = false
+    private var resumedAt = 0L
+    private var cameraOwner = "unknown"
+    @Volatile private var bootCount = -1
+
+    @androidx.annotation.VisibleForTesting
+    internal val cameraAvailabilityCallback: CameraManager.AvailabilityCallback = object : CameraManager.AvailabilityCallback() {
         override fun onCameraUnavailable(cameraId: String) {
             if (cameraId != "0") return
             val ownsCam = DetectGate.launcherHoldingCamera0
@@ -55,9 +65,14 @@ internal object BootHomeGuard {
             val action = synchronized(lock) {
                 controller.onCameraUnavailable(cameraId, launcherOwnsCamera = ownsCam, nowMs = now)
             }
+            cameraOwner = if (ownsCam) "launcher" else "external-or-unavailable"
             if (!ownsCam && synchronized(lock) { controller.externalCameraActive }) {
                 mainHandler.removeCallbacks(fallbackRunnable)
-                log("boot-guard ext-cam0-busy (ivicar 360 active)")
+                mainHandler.removeCallbacks(cameraSettleRunnable)
+                mainHandler.removeCallbacks(retryRunnable)
+                log("boot-guard ext-cam0-busy")
+            } else if (ownsCam) {
+                log("boot-guard cam0-busy")
             }
             dispatch(action)
         }
@@ -66,6 +81,7 @@ internal object BootHomeGuard {
             if (cameraId != "0") return
             val now = SystemClock.elapsedRealtime()
             val action = synchronized(lock) {
+                cameraOwner = "available"
                 controller.onCameraAvailable(cameraId, nowMs = now)
             }
             dispatch(action)
@@ -114,7 +130,12 @@ internal object BootHomeGuard {
     // The existing boot window still expires and cancels these timers even if R never clears.
     private fun whenNotReversing(action: () -> Unit): Runnable = object : Runnable {
         override fun run() {
-            if (LiveCanBus.reversing) mainHandler.postDelayed(this, 250L) else action()
+            val delay = bootDecisionDelayMs(
+                reversing = LiveCanBus.reversing,
+                visible = LauncherWindow.visible,
+                resumedForMs = SystemClock.elapsedRealtime() - resumedAt,
+            )
+            if (delay > 0) mainHandler.postDelayed(this, delay) else action()
         }
     }
 
@@ -142,7 +163,7 @@ internal object BootHomeGuard {
                     dispatch(action)
                 }
                 Intent.ACTION_SCREEN_OFF -> {
-                    synchronized(lock) { controller.onScreenOff(now) }
+                    dispatch(controller.onScreenOff(now))
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     val action = synchronized(lock) {
@@ -152,6 +173,7 @@ internal object BootHomeGuard {
                             nowMs = now,
                         )
                     }
+                    log("boot-guard screen-on decision=$action")
                     dispatch(action)
                 }
             }
@@ -177,7 +199,10 @@ internal object BootHomeGuard {
                 log("boot-guard register-err ${t.javaClass.simpleName}: ${t.message}")
             }
             ioScope.launch {
-                enabled = app.readPersistedReturnHomeAfterBootEnabled()
+                bootCount = runCatching {
+                    Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1)
+                }.getOrDefault(-1)
+                setEnabled(app.readPersistedReturnHomeAfterBootEnabled())
             }
         }
     }
@@ -187,40 +212,47 @@ internal object BootHomeGuard {
         install(context)
         val ctx = context.applicationContext
         ioScope.launch {
-            enabled = ctx.readPersistedReturnHomeAfterBootEnabled()
-            val action = synchronized(lock) {
-                controller.onBootTrigger(
+            val preference = ctx.readPersistedReturnHomeAfterBootEnabled()
+            mainHandler.post {
+                enabled = preference
+                val action = controller.onBootTrigger(
                     trigger = actionName,
                     isDefaultHome = isDefaultHome(ctx),
                     enabled = enabled,
                     nowMs = SystemClock.elapsedRealtime(),
                 )
+                log("boot-guard trigger=$actionName decision=$action")
+                dispatch(action)
             }
-            mainHandler.post { dispatch(action) }
         }
     }
 
-    /** Updates persisted setting live from [com.magicpro97.za002launcher.ui.HomeViewModel]. */
     fun setEnabled(newEnabled: Boolean) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { setEnabled(newEnabled) }
+            return
+        }
         enabled = newEnabled
-        val action = synchronized(lock) { controller.onEnabledChanged(newEnabled) }
-        mainHandler.post { dispatch(action) }
+        dispatch(controller.onEnabledChanged(newEnabled))
     }
 
-    /** Called from [MainActivity.onResume] so the guard disarms as soon as Home is back on top. */
     fun onLauncherResumed() {
-        val action = synchronized(lock) { controller.onLauncherResumed() }
-        if (action !is BootGuardAction.None) {
-            mainHandler.post { dispatch(action) }
-        }
+        resumedAt = SystemClock.elapsedRealtime()
+        if (observing.value) log("boot-guard resume awaiting-stable-home")
+    }
+
+    fun onFocusChanged(hasFocus: Boolean) {
+        focused = hasFocus
+        if (observing.value) log("boot-guard focus-changed")
     }
 
     /** Called whenever the user intentionally opens an app from Launcher: disarms immediately. */
     fun onUserOpenedApp() {
-        val action = synchronized(lock) { controller.onUserOpenedApp() }
-        if (action !is BootGuardAction.None) {
-            mainHandler.post { dispatch(action) }
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { onUserOpenedApp() }
+            return
         }
+        dispatch(controller.onUserOpenedApp())
     }
 
     private fun dispatch(action: BootGuardAction) {
@@ -228,7 +260,14 @@ internal object BootHomeGuard {
             BootGuardAction.None -> Unit
             is BootGuardAction.Arm -> {
                 cancelTimers()
+                _observing.value = true
+                cameraOwner = "unknown"
                 registerCameraCallback()
+                if (!cameraCallbackRegistered) {
+                    controller.onWindowExpired()
+                    teardownGuard("camera-observation-unavailable")
+                    return
+                }
                 mainHandler.postDelayed(windowExpireRunnable, action.windowTimeoutMs)
                 mainHandler.postDelayed(fallbackRunnable, action.fallbackDelayMs)
                 log("boot-guard armed windowMs=${action.windowTimeoutMs} fallbackMs=${action.fallbackDelayMs}")
@@ -257,12 +296,17 @@ internal object BootHomeGuard {
 
     private fun pullHome(reason: String) {
         val ctx = appContext ?: return
+        // CAN input can change off the main thread while PackageManager resolves HOME.
+        if (LiveCanBus.reversing || controller.externalCameraActive || !cameraCallbackRegistered) {
+            log("boot-guard skipped reason=unsafe-at-dispatch")
+            return
+        }
         val homeIntent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_HOME)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         try {
             ctx.startActivity(homeIntent)
-            log("boot-guard pull-home reason=$reason ok=true")
+            log("boot-guard pull-home reason=$reason requested=true")
         } catch (t: Throwable) {
             log("boot-guard pull-home reason=$reason err=${t.javaClass.simpleName}: ${t.message}")
         }
@@ -301,13 +345,17 @@ internal object BootHomeGuard {
     private fun teardownGuard(reason: String) {
         cancelTimers()
         unregisterCameraCallback()
+        _observing.value = false
         log("boot-guard disarmed reason=$reason")
     }
 
     private fun log(line: String) {
         val ctx = appContext ?: return
         try {
-            AppLog.shared(ctx).writeProbe(line)
+            AppLog.shared(ctx).writeProbe(
+                "$line elapsedRealtime=${SystemClock.elapsedRealtime()} boot_count=$bootCount " +
+                    "focus=$focused foreground=${LauncherWindow.visible} owner=$cameraOwner R=${LiveCanBus.reversing}",
+            )
         } catch (_: Throwable) {
         }
     }
