@@ -25,6 +25,7 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.provider.MediaStore
+import com.magicpro97.za002launcher.work.OwnedMedia
 import com.magicpro97.za002launcher.work.StorageQuota
 import com.magicpro97.za002launcher.work.pruneMedia
 import java.io.FilterOutputStream
@@ -275,7 +276,7 @@ class ScreenToolsService : Service() {
             contentResolver.update(uri, done, null, null)
             true
         } catch (err: Throwable) {
-            try { contentResolver.delete(uri, null, null) } catch (_: Throwable) {}
+            OwnedMedia(SCREENSHOT_RELATIVE_DIR, packageName, true).delete(contentResolver, uri)
             appLog.writeProbe("tools screenshot store-err=${err.javaClass.simpleName}: ${err.message}")
             false
         }
@@ -309,7 +310,13 @@ class ScreenToolsService : Service() {
             put(MediaStore.Video.Media.RELATIVE_PATH, RECORD_RELATIVE_DIR)
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
-        val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+        val uri = synchronized(StorageQuota.RECORDS) {
+            contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                .also {
+                    recordingUri = it
+                    activeRecordingUri = it
+                }
+        }
         if (uri == null) {
             releaseProjectionResources()
             screenToolsRepo.markFailed("Không tạo được tệp video")
@@ -318,13 +325,16 @@ class ScreenToolsService : Service() {
         }
         val pfd = runCatching { contentResolver.openFileDescriptor(uri, "rw") }.getOrNull()
         if (pfd == null) {
-            try { contentResolver.delete(uri, null, null) } catch (_: Throwable) {}
+            synchronized(StorageQuota.RECORDS) {
+                OwnedMedia(RECORD_RELATIVE_DIR, packageName, true).delete(contentResolver, uri)
+                if (activeRecordingUri == uri) activeRecordingUri = null
+                recordingUri = null
+            }
             releaseProjectionResources()
             screenToolsRepo.markFailed("Không mở được tệp video")
             stopSelf()
             return
         }
-        recordingUri = uri
         outputPfd = pfd
         try {
             val recorder = createMediaRecorder().apply {
@@ -436,25 +446,28 @@ class ScreenToolsService : Service() {
     private fun releaseRecorderAndProjection(finalizePending: Boolean): Boolean {
         val recorder = mediaRecorder
         val pfd = outputPfd
-        val uri = recordingUri
         mediaRecorder = null
         outputPfd = null
-        recordingUri = null
         try { recorder?.reset() } catch (_: Throwable) {}
         try { recorder?.release() } catch (_: Throwable) {}
         try { pfd?.close() } catch (_: Throwable) {}
         var published = false
-        if (uri != null) {
-            val fitsReservation = runCatching {
-                contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }?.let { it in 1..MAX_RECORD_BYTES }
-            }.getOrNull() == true
-            if (finalizePending && fitsReservation) {
-                val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
-                published = runCatching { contentResolver.update(uri, done, null, null) == 1 }.getOrDefault(false)
+        synchronized(StorageQuota.RECORDS) {
+            val uri = recordingUri
+            if (uri != null) {
+                val fitsReservation = runCatching {
+                    contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }?.let { it in 1..MAX_RECORD_BYTES }
+                }.getOrNull() == true
+                if (finalizePending && fitsReservation) {
+                    val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+                    published = runCatching { contentResolver.update(uri, done, null, null) == 1 }.getOrDefault(false)
+                }
+                if (!published) {
+                    OwnedMedia(RECORD_RELATIVE_DIR, packageName, true).delete(contentResolver, uri)
+                }
             }
-            if (!published) {
-                try { contentResolver.delete(uri, null, null) } catch (_: Throwable) {}
-            }
+            if (activeRecordingUri == uri) activeRecordingUri = null
+            recordingUri = null
         }
         releaseProjectionResources()
         return published
@@ -558,6 +571,10 @@ class ScreenToolsService : Service() {
         }
 
     companion object {
+        // Access under the RECORDS lock, including insert and final publication.
+        internal var activeRecordingUri: Uri? = null
+            private set
+
         const val ACTION_SCREENSHOT = "com.magicpro97.za002launcher.tools.SCREENSHOT"
         const val ACTION_START_RECORD = "com.magicpro97.za002launcher.tools.START_RECORD"
         const val ACTION_STOP_RECORD = "com.magicpro97.za002launcher.tools.STOP_RECORD"

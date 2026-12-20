@@ -3,6 +3,7 @@ package com.magicpro97.za002launcher.work
 import android.content.Context
 import android.util.Log
 import android.provider.MediaStore
+import com.magicpro97.za002launcher.activitycenter.ScreenToolsService
 import com.magicpro97.za002launcher.activitycenter.RECORD_RELATIVE_DIR
 import com.magicpro97.za002launcher.activitycenter.SCREENSHOT_RELATIVE_DIR
 import androidx.work.Constraints
@@ -13,6 +14,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.magicpro97.za002launcher.ADDRESS_CACHE_MAX_FILES
 import com.magicpro97.za002launcher.AppLog
+import com.magicpro97.za002launcher.LogMirror
 import com.magicpro97.za002launcher.LOG_RETENTION_MS
 import com.magicpro97.za002launcher.logExpired
 import kotlinx.coroutines.Dispatchers
@@ -104,15 +106,18 @@ class HousekeepingWorker(
         val logsDir = File(applicationContext.filesDir, "logs")
         val cacheDir = File(applicationContext.filesDir, "address-cache")
         val logs = StorageQuota.LOGS.pruneFiles(logsDir)
+        runCatching { LogMirror(applicationContext).pruneExpired() }
+            .onFailure { Log.w(HOUSEKEEPING_TAG, "Mirror cleanup skipped", it) }
         val cache = StorageQuota.ADDRESS.pruneFiles(cacheDir, maxEntries = ADDRESS_CACHE_MAX_FILES)
         val resolver = applicationContext.contentResolver
         val owner = applicationContext.packageName
         val records = runCatching {
-            StorageQuota.RECORDS.pruneStalePendingMedia(
-                resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, RECORD_RELATIVE_DIR, owner,
-            )
-            StorageQuota.RECORDS.pruneMedia(resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                RECORD_RELATIVE_DIR, owner)
+            synchronized(StorageQuota.RECORDS) {
+                val active = ScreenToolsService.activeRecordingUri
+                val videos = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                StorageQuota.RECORDS.pruneStalePendingMedia(resolver, videos, RECORD_RELATIVE_DIR, owner, active)
+                StorageQuota.RECORDS.pruneMedia(resolver, videos, RECORD_RELATIVE_DIR, owner, activeUri = active)
+            }
         }.getOrNull()
         val screenshots = runCatching {
             StorageQuota.SCREENSHOTS.pruneStalePendingMedia(

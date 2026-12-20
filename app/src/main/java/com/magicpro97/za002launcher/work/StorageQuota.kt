@@ -3,6 +3,7 @@ package com.magicpro97.za002launcher.work
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.net.Uri
+import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 import com.magicpro97.za002launcher.LOG_RETENTION_MS
 import java.io.File
@@ -72,21 +73,33 @@ internal fun StorageQuota.pruneFiles(
     )
 }
 
+// Repeat the selection at deletion time. An ID alone does not describe the current row.
+internal class OwnedMedia(relativePath: String, owner: String, pending: Boolean) {
+    private val path = relativePath.trimEnd('/')
+    val where = "${MediaColumns.RELATIVE_PATH} IN (?, ?) AND owner_package_name = ? AND " +
+        "${MediaColumns.IS_PENDING} = ${if (pending) 1 else 0}"
+    val args = arrayOf(path, "$path/", owner)
+
+    fun delete(resolver: ContentResolver, uri: Uri, name: String? = null): Boolean = runCatching {
+        if (name == null) resolver.delete(uri, where, args) == 1
+        else resolver.delete(uri, "$where AND ${MediaColumns.DISPLAY_NAME} = ?", args + name) == 1
+    }.getOrDefault(false)
+}
+
 internal fun StorageQuota.pruneMedia(
     resolver: ContentResolver,
     collection: Uri,
     relativePath: String,
     owner: String,
     reserve: Long = 0,
+    activeUri: Uri? = null,
 ): QuotaResult = synchronized(this) {
     val entries = mutableListOf<QuotaEntry<Uri>>()
-    val ownerColumn = "owner_package_name"
-    val pathNoSlash = relativePath.trimEnd('/')
-    val pathSlash = "$pathNoSlash/"
+    val pending = OwnedMedia(relativePath, owner, pending = true)
+    val published = OwnedMedia(relativePath, owner, pending = false)
     val count = resolver.query(
         collection, arrayOf(MediaColumns._ID, MediaColumns.SIZE, MediaColumns.DATE_MODIFIED),
-        "${MediaColumns.RELATIVE_PATH} IN (?, ?) AND $ownerColumn = ? AND ${MediaColumns.IS_PENDING} = 0",
-        arrayOf(pathNoSlash, pathSlash, owner), null,
+        published.where, published.args, null,
     )?.use { cursor ->
         while (cursor.moveToNext()) {
             val uri = ContentUris.withAppendedId(collection, cursor.getLong(0))
@@ -102,9 +115,9 @@ internal fun StorageQuota.pruneMedia(
     val pendingBytes = runCatching {
         var total = 0L
         resolver.query(
-            collection, arrayOf(MediaColumns._ID, MediaColumns.SIZE),
-            "${MediaColumns.RELATIVE_PATH} IN (?, ?) AND $ownerColumn = ? AND ${MediaColumns.IS_PENDING} = 1",
-            arrayOf(pathNoSlash, pathSlash, owner), null,
+            MediaStore.setIncludePending(collection),
+            arrayOf(MediaColumns._ID, MediaColumns.SIZE),
+            pending.where, pending.args, null,
         )?.use { cursor ->
             while (cursor.moveToNext()) {
                 val uri = ContentUris.withAppendedId(collection, cursor.getLong(0))
@@ -116,8 +129,11 @@ internal fun StorageQuota.pruneMedia(
         }
         total
     }.getOrDefault(0L)
-    prune(entries, System.currentTimeMillis(), reserve + pendingBytes, null) { uri ->
-        runCatching { resolver.delete(uri, null, null) == 1 }.getOrDefault(false)
+    prune(
+        entries, System.currentTimeMillis(), reserve + pendingBytes,
+        entries.firstOrNull { it.key.lastPathSegment == activeUri?.lastPathSegment }?.key,
+    ) { uri ->
+        published.delete(resolver, uri)
     }
 }
 
@@ -131,24 +147,22 @@ internal fun StorageQuota.pruneStalePendingMedia(
     nowMs: Long = System.currentTimeMillis(),
     staleAgeMs: Long = STALE_PENDING_MEDIA_MS,
 ): Int = synchronized(this) {
-    val ownerColumn = "owner_package_name"
-    val pathNoSlash = relativePath.trimEnd('/')
-    val pathSlash = "$pathNoSlash/"
+    val pending = OwnedMedia(relativePath, owner, pending = true)
     var removed = 0
     try {
         resolver.query(
-            collection, arrayOf(MediaColumns._ID, MediaColumns.DISPLAY_NAME, MediaColumns.DATE_MODIFIED),
-            "${MediaColumns.RELATIVE_PATH} IN (?, ?) AND $ownerColumn = ? AND ${MediaColumns.IS_PENDING} = 1",
-            arrayOf(pathNoSlash, pathSlash, owner), null,
+            MediaStore.setIncludePending(collection),
+            arrayOf(MediaColumns._ID, MediaColumns.DISPLAY_NAME, MediaColumns.DATE_MODIFIED),
+            pending.where, pending.args, null,
         )?.use { cursor ->
             while (cursor.moveToNext()) {
                 val uri = ContentUris.withAppendedId(collection, cursor.getLong(0))
-                if (uri == activeUri) continue
+                if (uri.lastPathSegment == activeUri?.lastPathSegment) continue
                 val name = cursor.getString(1).orEmpty()
                 if (!name.startsWith("ZA002_")) continue
                 val modifiedMs = cursor.getLong(2) * 1000L
                 if (nowMs - modifiedMs >= staleAgeMs) {
-                    if (runCatching { resolver.delete(uri, null, null) == 1 }.getOrDefault(false)) {
+                    if (pending.delete(resolver, uri, name)) {
                         removed++
                     }
                 }
