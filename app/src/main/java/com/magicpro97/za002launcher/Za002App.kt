@@ -42,6 +42,7 @@ class Za002App : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        DiagnosticSsh.restore(this)
         LiveCanBus.setMirroredGear(readSettingsInt(GEAR_KEY)?.let(::gearText))
         ContextCompat.registerReceiver(
             this,

@@ -632,6 +632,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (DiagnosticSsh.consume(this, intent)) {
+            appLog.writeProbe("ssh triggerQuickScreenshot")
+            triggerQuickScreenshot()
+        }
         ResourceManager.resumed = java.lang.ref.WeakReference(this)
         fullscreenHome.dismiss("home-resume")
         if (!isImeVisible()) {

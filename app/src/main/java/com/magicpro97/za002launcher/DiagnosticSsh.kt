@@ -1,0 +1,125 @@
+package com.magicpro97.za002launcher
+
+import android.content.Context
+import android.content.Intent
+import android.os.UserManager
+import android.util.Log
+import androidx.compose.runtime.mutableStateOf
+import java.io.File
+import java.util.concurrent.Executors
+import org.apache.sshd.common.config.keys.KeyUtils
+import org.apache.sshd.common.file.nonefs.NoneFileSystemFactory
+import org.apache.sshd.server.SshServer
+import org.apache.sshd.server.auth.pubkey.UserAuthPublicKeyFactory
+import org.apache.sshd.server.command.AbstractCommandSupport
+import org.apache.sshd.server.forward.RejectAllForwardingFilter
+import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider
+
+internal object DiagnosticSsh {
+    private var pending: String? = null
+
+    @Synchronized
+    private fun requestScreenshot(ctx: Context) {
+        val token = java.util.UUID.randomUUID().toString()
+        pending = token
+        ctx.startActivity(Intent(ctx, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("sshScreenshot", token))
+    }
+
+    @Synchronized
+    fun consume(ctx: Context, intent: Intent): Boolean {
+        val token = pending ?: return false
+        if (intent.getStringExtra("sshScreenshot") != token) return false
+        pending = null
+        return enabled(ctx)
+    }
+
+    val status = mutableStateOf("Off")
+    private val worker = Executors.newSingleThreadExecutor()
+    private var active: SshServer? = null
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("ssh", Context.MODE_PRIVATE)
+
+    fun enabled(ctx: Context) = prefs(ctx).run {
+        sshEnabled(getBoolean("enabled", false), getString("approved", null))
+    }
+
+    fun setEnabled(ctx: Context, value: Boolean) {
+        prefs(ctx).edit().putBoolean("enabled", value).apply {
+            if (value) putString("approved", HERMES)
+        }.apply()
+        restore(ctx)
+    }
+
+    fun restore(context: Context) {
+        val ctx = context.applicationContext
+        if (ctx.getSystemService(UserManager::class.java)?.isUserUnlocked != true) return
+        worker.execute {
+            if (!enabled(ctx)) {
+                active?.stop(true)
+                active = null
+                status.value = "Off"
+            } else if (active == null) {
+                var server: SshServer? = null
+                try {
+                    status.value = "Starting"
+                    val diagnostics = SshDiagnostics(mapOf(
+                        "logs" to File(ctx.filesDir, "logs"),
+                        "download" to File("/sdcard/Download/za002-launcher"),
+                        "pictures" to File("/sdcard/Pictures/ZA002-Screenshots"),
+                    )) {
+                        AppLog.shared(ctx).writeProbe("ssh screenshot requested")
+                        Log.i("DiagnosticSsh", "ssh screenshot requested")
+                        requestScreenshot(ctx)
+                    }
+                    org.apache.sshd.common.util.io.PathUtils.setUserHomeFolderResolver { ctx.filesDir.toPath() }
+                    org.apache.sshd.common.util.OsUtils.setCurrentUser("launcher")
+                    server = SshServer.setUpDefaultServer()
+                    server.host = "0.0.0.0"
+                    server.port = 8022
+                    val keys = SimpleGeneratorHostKeyProvider(File(ctx.filesDir, "ssh-host").toPath()).apply {
+                        algorithm = "RSA"
+                        keySize = 3072
+                    }
+                    val fingerprint = KeyUtils.getFingerPrint(keys.loadKeys(null).first().public)
+                    server.keyPairProvider = keys
+                    server.userAuthFactories = listOf(UserAuthPublicKeyFactory.INSTANCE)
+                    server.setPublickeyAuthenticator { user, key, _ ->
+                        user == "hermes" && enabled(ctx) && KeyUtils.getFingerPrint(key) == sshFingerprint(HERMES)
+                    }
+                    server.forwardingFilter = RejectAllForwardingFilter.INSTANCE
+                    server.fileSystemFactory = NoneFileSystemFactory.INSTANCE
+                    server.setCommandFactory { _, cmd ->
+                        object : AbstractCommandSupport("diagnostic", null) {
+                            override fun run() {
+                                try {
+                                    check(enabled(ctx))
+                                    diagnostics.execute(cmd, outputStream)
+                                    outputStream.flush()
+                                    onExit(0)
+                                } catch (_: Exception) {
+                                    try {
+                                        errorStream.write("Denied or unavailable\n".toByteArray())
+                                        errorStream.flush()
+                                    } finally {
+                                        onExit(1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    server.start()
+                    active = server
+                    status.value = "On $fingerprint"
+                    Log.i("DiagnosticSsh", "SSH 8022 $fingerprint")
+                    AppLog.shared(ctx).writeProbe("ssh 8022 $fingerprint")
+                } catch (e: Throwable) {
+                    runCatching { server?.stop(true) }.onFailure { Log.w("DiagnosticSsh", "Close", it) }
+                    status.value = "Error " + generateSequence(e) { it.cause }.last()
+                    Log.e("DiagnosticSsh", "SSH 8022", e)
+                    AppLog.shared(ctx).writeProbe("ssh 8022 ${status.value}")
+                }
+            }
+        }
+    }
+}

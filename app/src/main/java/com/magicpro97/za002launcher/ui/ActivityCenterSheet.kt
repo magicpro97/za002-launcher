@@ -27,6 +27,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.magicpro97.za002launcher.DiagnosticSsh
+import com.magicpro97.za002launcher.HERMES
+import com.magicpro97.za002launcher.sshFingerprint
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
@@ -182,6 +185,7 @@ internal fun ActivityCenterSheet(
                         lineHeight = 28.sp,
                         fontWeight = FontWeight.Bold,
                     )
+                    SshControl()
                     val closeDesc = stringResource(R.string.cd_close_activity_center)
                     Box(
                         Modifier
@@ -1573,4 +1577,28 @@ private fun TpmsQuickAssignDialog(
             }
         }
     }
+}
+
+@Composable
+private fun SshControl() {
+    val context = LocalContext.current
+    var show by remember { mutableStateOf(false) }
+    val status by DiagnosticSsh.status
+    TextButton(onClick = { show = true }) {
+        Text("SSH 8022 · " + status.substringBefore(' '))
+    }
+    if (!show) return
+    val enabled = DiagnosticSsh.enabled(context)
+    AlertDialog(
+        onDismissRequest = { show = false },
+        title = { Text("SSH 8022 · $status") },
+        text = { Text("Hermes · ${sshFingerprint(HERMES)}\n\nRead logs, Download/za002-launcher and Pictures/ZA002-Screenshots, and request Quick Screenshot. Available on all networks after restart.") },
+        confirmButton = {
+            TextButton(onClick = {
+                DiagnosticSsh.setEnabled(context, !enabled)
+                show = false
+            }) { Text(if (enabled) "Disable" else "Trust Hermes and enable") }
+        },
+        dismissButton = { TextButton(onClick = { show = false }) { Text("Close") } },
+    )
 }

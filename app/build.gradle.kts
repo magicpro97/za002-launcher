@@ -61,6 +61,8 @@ android {
         localeFilters += listOf("en", "vi")
     }
 
+    packaging.resources.merges += listOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*")
+
     buildFeatures {
         compose = true
         // VIETMAP_APIKEY is a buildConfigField; no key in source.
@@ -144,6 +146,9 @@ configurations.configureEach {
 }
 
 dependencies {
+    implementation("org.apache.sshd:sshd-core:2.21.0")
+    implementation("net.i2p.crypto:eddsa:0.3.0")
+    implementation("org.slf4j:slf4j-android:1.7.36")
     implementation(libs.androidx.appcompat)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)

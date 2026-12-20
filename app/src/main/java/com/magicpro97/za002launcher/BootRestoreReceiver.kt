@@ -38,6 +38,7 @@ class BootRestoreReceiver : BroadcastReceiver() {
         }.getOrDefault(true)
         if (!unlocked) return
 
+        if (action == Intent.ACTION_BOOT_COMPLETED) DiagnosticSsh.restore(appContext)
         val pending = goAsync()
         Thread(
             {

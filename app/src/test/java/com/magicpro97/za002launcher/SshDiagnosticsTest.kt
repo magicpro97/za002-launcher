@@ -1,0 +1,37 @@
+package com.magicpro97.za002launcher
+
+import java.io.ByteArrayOutputStream
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class SshDiagnosticsTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun approvedKeyAndState() {
+        assertEquals("SHA256:jmO9lf6FD45hSeHDvI6wdS/wYUFvg8uXa9L2reDnHX4", sshFingerprint(HERMES))
+        assertTrue(runCatching { sshFingerprint("ssh-ed25519 AAAA") }.isFailure)
+        assertFalse(sshEnabled(true, null))
+        assertFalse(sshEnabled(true, "unknown"))
+        assertFalse(sshEnabled(false, HERMES))
+        assertTrue(sshEnabled(true, HERMES))
+    }
+
+    @Test fun onlyVirtualRootsAndExplicitCapture() {
+        val logs = tmp.newFolder("logs")
+        logs.resolve("test").writeText("hello")
+        tmp.newFile("secret")
+        var count = 0
+        val diag = SshDiagnostics(mapOf("logs" to logs)) { count++ }
+        fun run(cmd: String) = ByteArrayOutputStream().also { diag.execute(cmd, it) }.toString()
+        assertEquals("test\n", run("ls logs"))
+        assertEquals("hello", run("cat logs/test"))
+        assertEquals("hello\n", run("tail logs/test"))
+        for (cmd in listOf("cat logs/../secret", "ls /", "id", "ls logs; screenshot", "screenshot now")) {
+            assertTrue(cmd, runCatching { run(cmd) }.isFailure)
+        }
+        assertEquals("screenshot requested\n", run("screenshot"))
+        assertEquals(1, count)
+    }
+}
