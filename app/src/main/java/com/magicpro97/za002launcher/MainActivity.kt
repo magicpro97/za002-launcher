@@ -150,8 +150,22 @@ class MainActivity : AppCompatActivity() {
             hazard = lastTelemetryHazard,
         )
     }
+    private var restoreActivePane = false
+
+    private fun schedulePaneRestore() {
+        mainHandler.removeCallbacks(restorePaneRunnable)
+        if (LauncherWindow.visible && hasWindowFocus() && !BootHomeGuard.observing.value) {
+            mainHandler.postDelayed(restorePaneRunnable, 400L)
+        }
+    }
+
     private val restorePaneRunnable = Runnable {
-        if (LiveCanBus.reversing) return@Runnable
+        if (LiveCanBus.reversing || !hasWindowFocus() || !LauncherWindow.visible ||
+            BootHomeGuard.observing.value
+        ) return@Runnable
+        val restoreActive = restoreActivePane
+        restoreActivePane = false
+        if (restorePendingPane() || !restoreActive) return@Runnable
         val comp = viewModel.activePaneComponent
         val slot = viewModel.activePaneSlot
         if (!shouldRestoreFloatingPane(
@@ -421,7 +435,8 @@ class MainActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                viewModel.pendingPaneRestore.collect { restorePendingPane() }
+                launch { viewModel.pendingPaneRestore.collect { schedulePaneRestore() } }
+                BootHomeGuard.observing.collect { schedulePaneRestore() }
             }
         }
         // Cold-start / post-reboot ADAS auto-resume once DataStore emits persisted `adasEnabled=true`.
@@ -441,9 +456,8 @@ class MainActivity : AppCompatActivity() {
                 evaluateTurnSignalOverlay(lastTelemetryTurnLeft, lastTelemetryTurnRight, lastTelemetryHazard)
                 if (!reversing && wasReversing && LauncherWindow.visible) {
                     // Reverse ended: restore pane that was hidden while fullscreen 360 was up.
-                    restorePendingPane()
-                    mainHandler.removeCallbacks(restorePaneRunnable)
-                    mainHandler.postDelayed(restorePaneRunnable, 400L)
+                    restoreActivePane = true
+                    schedulePaneRestore()
                 }
                 applyCameraOverlayVisibility()
                 wasReversing = reversing
@@ -635,15 +649,8 @@ class MainActivity : AppCompatActivity() {
         LauncherWindow.setForeground(true)
         CameraGlEngine.shared.setLauncherVisible(true)
         appLog.writeProbe(launcherWindowLine("foreground", LauncherWindow.appPane))
-        restorePendingPane()
-
-        // Restore the floating pane app that ZA002's WindowManager hid when Cam 360 / turn signal opened.
-        mainHandler.removeCallbacks(restorePaneRunnable)
-        if (returningFromExternal && viewModel.paneUp && viewModel.activePaneComponent != null &&
-            viewModel.activePaneSlot != null && isDefaultHome(this)
-        ) {
-            mainHandler.postDelayed(restorePaneRunnable, 400L)
-        }
+        restoreActivePane = returningFromExternal && viewModel.paneUp
+        schedulePaneRestore()
 
         applyCameraOverlayVisibility()
 
@@ -713,6 +720,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        BootHomeGuard.onFocusChanged(hasFocus)
+        schedulePaneRestore()
         viewModel.onColumnTakenChanged(viewModel.paneUp && viewModel.activePaneSlot == PaneSlot.RIGHT)
         if (hasFocus) {
             if (LauncherWindow.visible && Stock360Handover.returnToHome()) {
@@ -1774,12 +1783,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun restorePendingPane() {
-        if (LiveCanBus.reversing || !LauncherWindow.visible) return
-        val (component, slot) = viewModel.takePendingPaneRestore() ?: return
+    private fun restorePendingPane(): Boolean {
+        val (component, slot) = viewModel.takePendingPaneRestore() ?: return false
         if (!viewModel.paneUp) {
             launchPane(component, if (slot == PaneSlot.RIGHT) "widget" else "rail", slot, userInitiated = false)
+            return true
         }
+        return false
     }
 
     private companion object {

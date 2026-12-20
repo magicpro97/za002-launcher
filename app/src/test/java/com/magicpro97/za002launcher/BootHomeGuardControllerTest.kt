@@ -12,7 +12,7 @@ class BootHomeGuardControllerTest {
     fun externalCameraSweepIsNeverInterruptedThenPullsHomeAfter350msWithMaxOneRetry() {
         val ctrl = BootHomeGuardController()
 
-        // 1. ACC ON arms the 35s window with a 4000ms fallback timer.
+        // 1. ACC ON arms the 75s window with a 4000ms fallback timer.
         val arm = ctrl.onAccBroadcast(accOn = true, isDefaultHome = true, enabled = true, nowMs = 1_000L)
         assertEquals(BootGuardAction.Arm(BOOT_GUARD_WINDOW_MS, BOOT_GUARD_FALLBACK_DELAY_MS), arm)
         assertTrue(ctrl.armed)
@@ -121,7 +121,7 @@ class BootHomeGuardControllerTest {
     }
 
     @Test
-    fun disarmsImmediatelyOnForegroundResumeOrUserAppLaunchAndNeverHijacksUserApps() {
+    fun checksForegroundAfterSettleAndNeverHijacksUserApps() {
         val ctrl = BootHomeGuardController()
 
         // Case A: Launcher already foreground at 4s fallback -> disarms without pulling Home.
@@ -132,7 +132,7 @@ class BootHomeGuardControllerTest {
         )
         assertFalse(ctrl.armed)
 
-        // Case B: User opens an app during the 35s window -> disarms immediately and ignores subsequent events.
+        // Case B: User opens an app during the 75s window -> disarms immediately and ignores subsequent events.
         ctrl.onAccBroadcast(accOn = true, isDefaultHome = true, enabled = true, nowMs = 10_000L)
         assertTrue(ctrl.armed)
         assertEquals(BootGuardAction.Disarm("user-opened-app"), ctrl.onUserOpenedApp())
@@ -142,15 +142,14 @@ class BootHomeGuardControllerTest {
             ctrl.onFallbackTimer(isLauncherForeground = false, isDefaultHome = true, enabled = true, nowMs = 14_000L),
         )
 
-        // Case C: After ivicar sweep finishes and Launcher resumes naturally -> disarms immediately.
+        // Case C: After ivicar sweep finishes and Launcher resumes naturally -> recheck after settling.
         ctrl.onAccBroadcast(accOn = true, isDefaultHome = true, enabled = true, nowMs = 20_000L)
         ctrl.onCameraUnavailable("0", launcherOwnsCamera = false, nowMs = 20_200L)
         ctrl.onCameraAvailable("0", nowMs = 24_000L)
-        assertEquals(BootGuardAction.Disarm("launcher-resumed"), ctrl.onLauncherResumed())
-        assertFalse(ctrl.armed)
+        assertTrue(ctrl.armed)
         assertEquals(
-            BootGuardAction.None,
-            ctrl.onCameraSettleTimer(isLauncherForeground = false, isDefaultHome = true, enabled = true, nowMs = 24_350L),
+            BootGuardAction.Disarm("already-foreground-after-cam"),
+            ctrl.onCameraSettleTimer(true, true, true, 24_350L),
         )
 
         // Case D: Screen-on wake only arms after >= 15,000 ms continuous screen-off.
@@ -209,5 +208,72 @@ class BootHomeGuardControllerTest {
         assertNull(
             (ctrl.onFallbackTimer(false, isDefaultHome = true, enabled = true, nowMs = 9_000L) as? BootGuardAction.PullHomeNow)?.reason,
         )
+    }
+
+    @Test
+    fun longSweepSurvivesDuplicateScreenAndAccWithoutResettingTheDeadline() {
+        val ctrl = BootHomeGuardController()
+        ctrl.onScreenOff(0)
+        assertTrue(ctrl.onScreenOn(true, true, 20_000) is BootGuardAction.Arm)
+        ctrl.onCameraUnavailable("0", false, 23_950)
+        assertEquals(BootGuardAction.None, ctrl.onAccBroadcast(true, true, true, 24_000))
+        assertEquals(BootGuardAction.None, ctrl.onFallbackTimer(false, true, true, 24_000))
+        assertEquals(BootGuardAction.ScheduleCameraReturn(350), ctrl.onCameraAvailable("0", 71_000))
+        assertTrue(ctrl.onCameraSettleTimer(false, true, true, 71_350) is BootGuardAction.PullHomeNow)
+        ctrl.onCameraUnavailable("0", false, 72_000)
+        assertEquals(BootGuardAction.None, ctrl.onRetryTimer(false, true, true, 72_850))
+        assertEquals(BootGuardAction.None, ctrl.onBootTrigger("duplicate", true, true, 94_000))
+        assertEquals(BootGuardAction.Disarm("window-expired"), ctrl.onCameraAvailable("0", 95_001))
+    }
+
+    @Test
+    fun cameraAfterFirstPullDefersRetryAndNeverIssuesThirdPull() {
+        val ctrl = BootHomeGuardController()
+        ctrl.onAccBroadcast(true, true, true, 0)
+        assertTrue(ctrl.onFallbackTimer(false, true, true, 4000) is BootGuardAction.PullHomeNow)
+        ctrl.onCameraUnavailable("0", false, 4024)
+        assertEquals(BootGuardAction.None, ctrl.onRetryTimer(true, true, true, 5500))
+        assertTrue(ctrl.armed)
+        ctrl.onCameraAvailable("0", 51_000)
+        assertEquals(BootGuardAction.None, ctrl.onRetryTimer(false, true, true, 51_001))
+        assertEquals(BootGuardAction.PullHomeNow("after-camera-retry", null),
+            ctrl.onCameraSettleTimer(false, true, true, 51_350))
+        assertEquals(BootGuardAction.None, ctrl.onRetryTimer(false, true, true, 52_850))
+    }
+
+    @Test
+    fun cancelledOrIneligibleDuringSweepNeverPulls() {
+        for (reason in listOf("user", "role", "setting", "acc-off")) {
+            val ctrl = BootHomeGuardController()
+            ctrl.onAccBroadcast(true, true, true, 0)
+            ctrl.onCameraUnavailable("0", false, 3950)
+            ctrl.onCameraAvailable("0", 51_000)
+            if (reason == "user") ctrl.onUserOpenedApp()
+            if (reason == "acc-off") ctrl.onAccBroadcast(false, true, true, 51_100)
+            assertFalse(ctrl.onCameraSettleTimer(false, reason != "role", reason != "setting",
+                51_350) is BootGuardAction.PullHomeNow)
+            assertFalse(ctrl.armed)
+        }
+    }
+
+    @Test
+    fun reverseAndTransientResumeDeferTheDecision() {
+        assertTrue(bootDecisionDelayMs(true, false, 6000) > 0)
+        assertTrue(bootDecisionDelayMs(true, true, 6000) > 0)
+        assertEquals(550L, bootDecisionDelayMs(false, true, 200))
+        assertEquals(0L, bootDecisionDelayMs(false, true, 750))
+        assertEquals(0L, bootDecisionDelayMs(false, false, 200))
+    }
+
+    @Test
+    fun screenOffCancelsPendingPullAndDuplicatesCannotUndoUserChoice() {
+        val ctrl = BootHomeGuardController()
+        ctrl.onAccBroadcast(true, true, true, 0)
+        assertEquals(BootGuardAction.Disarm("screen-off"), ctrl.onScreenOff(3000))
+        assertEquals(BootGuardAction.None, ctrl.onFallbackTimer(false, true, true, 4000))
+        assertTrue(ctrl.onScreenOn(true, true, 20_000) is BootGuardAction.Arm)
+        ctrl.onUserOpenedApp()
+        assertEquals(BootGuardAction.None, ctrl.onAccBroadcast(true, true, true, 20_200))
+        assertFalse(ctrl.armed)
     }
 }
