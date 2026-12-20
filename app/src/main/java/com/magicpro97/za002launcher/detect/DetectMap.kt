@@ -70,14 +70,14 @@ data class MapBlob(
  * data, no drawing - an object beyond the band or outside the panel is dropped, never pinned to an
  * edge).
  *
- * `d = Warning.distanceM` (pinhole, already measured), `y = bottom - d/range * h` so the top edge is
+ * `d = Warning.displayDistanceM` (estimated in the detector), `y = bottom - d/range * h` so the top edge is
  * exactly the legal safe distance, and the lateral offset `dx_px * d / f` is metres off the camera
  * axis, scaled by the same px per metre as the depth axis.
  * ponytail: linear depth mapping — switch to log/sqrt once objects far out pile up at the top edge.
  */
 fun mapBlob(w: Warning, panel: MapPanel, frameW: Float = MAP_FRAME_W): MapBlob? {
     val rangeM = panel.rangeM
-    val d = w.distanceM
+    val d = w.displayDistanceM
     if (!d.isFinite() || d < 0f || rangeM <= 0f || d > rangeM || frameW <= 0f) return null
     val pxPerM = panel.pxPerM
     val focalPx = frameW * FOCAL_RATIO
@@ -114,6 +114,7 @@ data class MapLane(
  * them with; calibrate rows -> metres first if that ever matters.
  */
 fun mapLane(fit: LaneFit, panel: MapPanel, frameW: Float = MAP_FRAME_W): MapLane? {
+    if (!fit.hasPair) return null
     val laneWidthPx = fit.rightAt(fit.bottomY) - fit.leftAt(fit.bottomY)
     if (laneWidthPx <= 1f || frameW <= 0f) return null
     val pxPerM = panel.pxPerM

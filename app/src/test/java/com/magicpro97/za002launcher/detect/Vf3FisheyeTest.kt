@@ -1,0 +1,55 @@
+package com.magicpro97.za002launcher.detect
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class Vf3FisheyeTest {
+    private val lens = Vf3Fisheye()
+    private val roi = Roi(19, 22, 282, 129, 0.5f)
+
+    @Test
+    fun projectsFrontAtStudyDepthAndOnlyDisplaysEstimateWithinScope() {
+        val point = lens.projectGround(0.0, 2.0)
+        val x = (point.x * 320).toFloat()
+        val y = (point.y * 180).toFloat()
+        val warning = Warning(ObjectClass.CAR, 0.8f, x - 30, 25f, x + 30, y, 4f, WarnLevel.RED)
+        val reading = lens.measure(warning, roi, 320, 180, null)
+        val estimate = requireNotNull(reading.estimate)
+        assertEquals(FisheyeValidity.VALID, reading.validity)
+        assertEquals(2f, estimate.metres, 0.15f)
+        assertTrue(estimate.sigmaM > 0f)
+        val withEstimate = warning.copy(fisheyeEstimate = estimate)
+        assertEquals(estimate.metres, withEstimate.displayDistanceM, 0f)
+        assertEquals(warning.distanceM, withEstimate.distanceM, 0f)
+        assertEquals(FisheyeValidity.CLIPPED, lens.measure(warning.copy(bottom = 151f), roi, 320, 180, null).validity)
+        val far = lens.projectGround(0.0, 20.0)
+        assertNull(lens.measure(warning.copy(top = 61f, bottom = (far.y * 180).toFloat()), roi, 320, 180, null).estimate)
+    }
+
+    @Test
+    fun aSingleObservedEdgeNeedsIndependentTemporalSupportAndDoesNotSurviveParking() {
+        val tracker = BevLaneTracker(lens)
+        val w = 320
+        val h = 180
+        val gray = IntArray(w * h) { 45 }
+        for (sample in 0..650) {
+            val p = lens.projectGround(-1.7, 0.9 + 0.01 * sample)
+            val x = (p.x * w).toInt()
+            val y = (p.y * h).toInt()
+            if (x in 2 until w - 2 && y in 0 until h) {
+                for (dx in -1..1) gray[y * w + x + dx] = 220
+            }
+        }
+        assertNull(tracker.update(gray, w, h, 100L, parked = false, moving = true))
+        assertNull(tracker.update(gray, w, h, 100L, parked = false, moving = true))
+        val lane = tracker.update(gray, w, h, 400L, parked = false, moving = true)
+        assertNotNull(lane)
+        assertTrue(lane!!.leftObserved)
+        assertTrue(!lane.rightObserved && !lane.hasPair)
+        assertNull(tracker.update(gray, w, h, 500L, parked = true))
+        assertNull(tracker.update(gray, w, h, 600L, parked = false, moving = true))
+    }
+}

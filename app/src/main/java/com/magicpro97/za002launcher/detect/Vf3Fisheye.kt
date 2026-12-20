@@ -1,0 +1,143 @@
+package com.magicpro97.za002launcher.detect
+
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** Near-field estimate from the VF3 DVR study. Sigma is an engineering uncertainty, in metres. */
+data class FisheyeEstimate(val metres: Float, val sigmaM: Float, val source: Source) {
+    enum class Source { HYBRID, GROUND, ANGULAR, CSV }
+}
+
+internal enum class FisheyeValidity { VALID, CLIPPED, OUT_OF_RANGE, DISAGREEMENT }
+
+internal data class FisheyeReading(val estimate: FisheyeEstimate?, val validity: FisheyeValidity)
+internal data class FisheyePoint(val x: Double, val y: Double)
+private data class GroundRay(val down: Double, val forward: Double)
+
+/**
+ * OEM 720p FRONT coefficients. The inverse theta table uses the same radial polynomial checked
+ * against ivicar's 0.brp, without bundling vendor data. Inputs are upright tile edge coordinates.
+ */
+internal class Vf3Fisheye {
+    private val pitch = Math.toRadians(19.0)
+    private val pitchSin = sin(pitch)
+    private val pitchCos = cos(pitch)
+    private val heightM = 0.483
+    private val inverse = DoubleArray(1025) { index ->
+        val radius = MAX_RADIUS * index / 1024
+        var low = 0.0
+        var high = Math.PI / 2
+        repeat(24) {
+            val middle = (low + high) / 2
+            if (distort(middle) < radius) low = middle else high = middle
+        }
+        (low + high) / 2
+    }
+
+    fun measure(
+        box: Warning,
+        roi: Roi,
+        width: Int,
+        height: Int,
+        override: FisheyeRange?,
+        useDefaultPose: Boolean = true,
+    ): FisheyeReading {
+        val x = ((box.left + box.right) / (2f * width)).toDouble()
+        val top = box.top.toDouble() / height
+        val bottom = box.bottom.toDouble() / height
+        // Fit evidence is for central, upright front vehicles with a visible road contact.
+        if (x !in 0.35..0.65 || bottom >= 0.84 || bottom <= top ||
+            box.left <= roi.x + 1 || box.right >= roi.x + roi.w - 1 ||
+            box.bottom >= roi.y + roi.h - 1
+        ) return FisheyeReading(null, FisheyeValidity.CLIPPED)
+        override?.estimate(x.toFloat(), bottom.toFloat())?.let {
+            return FisheyeReading(FisheyeEstimate(it, it * 0.2f, FisheyeEstimate.Source.CSV), FisheyeValidity.VALID)
+        }
+
+        if (!useDefaultPose) return FisheyeReading(null, FisheyeValidity.OUT_OF_RANGE)
+        val foot = ray(x, bottom) ?: return FisheyeReading(null, FisheyeValidity.OUT_OF_RANGE)
+        val head = ray(x, top)
+        val ground = ground(foot)
+        val angular = if (head != null && box.top > roi.y + 1 && head.forward > 0 && foot.forward > 0) {
+            val heightOverDepth = foot.down / foot.forward - head.down / head.forward
+            (box.objectClass.realHeightM / heightOverDepth).takeIf { it.isFinite() && it > 0 }
+        } else null
+        if (angular == null && ground != null && ground in STUDY_MIN_M..STUDY_MAX_M) {
+            return FisheyeReading(
+                FisheyeEstimate(ground.toFloat(), (ground * 0.45).toFloat(), FisheyeEstimate.Source.GROUND),
+                FisheyeValidity.VALID,
+            )
+        }
+        if (angular == null || angular !in STUDY_MIN_M..STUDY_MAX_M ||
+            (ground != null && ground < STUDY_MIN_M)
+        ) return FisheyeReading(null, FisheyeValidity.OUT_OF_RANGE)
+
+        val angularSigma = angular * 0.25
+        if (ground == null || ground > STUDY_MAX_M) {
+            return FisheyeReading(
+                FisheyeEstimate(angular.toFloat(), angularSigma.toFloat(), FisheyeEstimate.Source.ANGULAR),
+                FisheyeValidity.VALID,
+            )
+        }
+
+        val pixelDelta = 1.0 / height
+        val groundLow = ray(x, bottom + pixelDelta)?.let(::ground) ?: ground
+        val groundHigh = ray(x, bottom - pixelDelta)?.let(::ground) ?: ground
+        val groundSigma = hypot((groundHigh - groundLow) / 2, ground * 0.4)
+        if (kotlin.math.abs(ground - angular) > hypot(groundSigma, angularSigma)) {
+            return FisheyeReading(null, FisheyeValidity.DISAGREEMENT)
+        }
+        val wg = 1 / (groundSigma * groundSigma)
+        val wa = 1 / (angularSigma * angularSigma)
+        // Shared camera pose means the two estimates have correlated error.
+        val sigma = maxOf(angular * 0.20, sqrt(1 / (wg + wa)))
+        return FisheyeReading(
+            FisheyeEstimate(((wg * ground + wa * angular) / (wg + wa)).toFloat(), sigma.toFloat(), FisheyeEstimate.Source.HYBRID),
+            FisheyeValidity.VALID,
+        )
+    }
+
+    private fun ground(ray: GroundRay): Double? =
+        if (ray.down <= 0.01 || ray.forward <= 0) null else heightM * ray.forward / ray.down
+
+    private fun ray(x: Double, y: Double): GroundRay? {
+        val nx = (x * 1280 - 0.5 - CX) / FX
+        val ny = (y * 720 - 0.5 - CY) / FY
+        val radius = hypot(nx, ny)
+        if (radius > MAX_RADIUS) return null
+        val i = radius * 1024 / MAX_RADIUS
+        val j = i.toInt().coerceAtMost(1023)
+        val theta = inverse[j] + (inverse[j + 1] - inverse[j]) * (i - j)
+        val down = if (radius > 1e-8) ny * sin(theta) / radius else 0.0
+        val forward = cos(theta)
+        return GroundRay(down * pitchCos + forward * pitchSin, forward * pitchCos - down * pitchSin)
+    }
+
+    /** Experimental ground projection used for lane evidence in the upright front tile. */
+    fun projectGround(x: Double, z: Double): FisheyePoint {
+        val y = heightM * pitchCos - z * pitchSin
+        val forward = heightM * pitchSin + z * pitchCos
+        val radius = hypot(x, y)
+        val scale = if (radius > 1e-8) distort(atan2(radius, forward)) / radius else 0.0
+        return FisheyePoint((CX + 0.5 + FX * x * scale) / 1280, (CY + 0.5 + FY * y * scale) / 720)
+    }
+
+    private fun distort(theta: Double): Double {
+        val t2 = theta * theta
+        return theta * (1 + t2 * (-0.06014845 + t2 * 0.01594891))
+    }
+
+    private companion object {
+        const val FX = 363.5836
+        const val FY = 360.069
+        const val CX = 648.0
+        const val CY = 375.0
+        const val MAX_RADIUS = 1.43
+        // Supported by shape references in the rain clip. This is provisional, not a field calibration.
+        const val STUDY_MIN_M = 1.6
+        const val STUDY_MAX_M = 3.2
+    }
+}

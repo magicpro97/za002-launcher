@@ -1306,7 +1306,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun returnFromExpandedApp(): Boolean {
+    internal fun returnFromExpandedApp(): Boolean {
         if (LiveCanBus.reversing || fullScreen360Open || Stock360Handover.blocked()) return false
         return try {
             startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

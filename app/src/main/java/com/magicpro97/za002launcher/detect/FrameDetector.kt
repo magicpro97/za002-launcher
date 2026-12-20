@@ -29,6 +29,8 @@ const val FAR_THRESHOLD = 0.28f
 /** Two detections of the same object from two tiles: keep the more confident one. */
 const val ROI_NMS_IOU = 0.5f
 
+private val FISHEYE_VEHICLE_CLASSES = setOf(ObjectClass.CAR, ObjectClass.TRUCK, ObjectClass.MOTORCYCLE)
+
 /**
  * A crop of the native frame, letterboxed into the square model input. Fractions, not pixels, so a
  * mirrored or cropped frame still lands on the same piece of road.
@@ -256,6 +258,8 @@ class FrameDetector internal constructor(
         farTileRoi: Roi? = null,
         rearLowLight: Boolean = false,
         fisheyeRange: FisheyeRange? = null,
+        frontLens: Vf3Fisheye? = null,
+        useDefaultFisheyePose: Boolean = false,
     ): List<Warning> {
         val rows = ArrayList<Warning>(8)
         var ranTiles = 0
@@ -287,24 +291,22 @@ class FrameDetector internal constructor(
         lastRawCount = afterNms.size
         lastTopScore = afterNms.maxOfOrNull { it.confidence.toDouble() }?.toFloat() ?: 0f
         val fw = frame.width.toFloat(); val fh = frame.height.toFloat()
-        lastFisheyeSample = if (fisheyeRange != null && side == SurroundSide.FRONT) {
-            val target = nearRows.asSequence().filter { w ->
-                (w.objectClass == ObjectClass.CAR || w.objectClass == ObjectClass.TRUCK) &&
-                    w.bottom < near.y + near.h - 1f && w.isValidBox(fw, fh, side) &&
-                    (w.left + w.right) / (2f * fw) in 0.45f..0.55f
-            }.maxByOrNull { it.confidence }
-            target?.let { w ->
-                val y = w.bottom / fh
-                FisheyeSample(y, w.distanceM, fisheyeRange.estimate((w.left + w.right) / (2f * fw), y))
-            }
-        } else null
+        lastFisheyeSample = null
         lastMaxBoxAreaFrac = afterNms.maxOfOrNull { w ->
             (((w.right - w.left) * (w.bottom - w.top)) / (fw * fh)).toDouble()
         }?.toFloat() ?: 0f
         // Apply shared geometric validity filter — rejects full-frame & REAR curb/sidewalk artifacts.
         val kept = afterNms.filter { it.isValidBox(fw, fh, side) }
         lastFilteredCount = afterNms.size - kept.size
-        return kept
+        if (frontLens == null || side != SurroundSide.FRONT) return kept
+        return kept.map { warning ->
+            if (warning !in nearRows || warning.objectClass !in FISHEYE_VEHICLE_CLASSES) return@map warning
+            val reading = frontLens.measure(warning, near, frame.width, frame.height, fisheyeRange, useDefaultFisheyePose)
+            if (lastFisheyeSample == null || reading.estimate == null) {
+                lastFisheyeSample = FisheyeSample(warning.bottom / fh, warning.distanceM, reading)
+            }
+            warning.copy(fisheyeEstimate = reading.estimate)
+        }
     }
 
     /** Run one tile: crop, letterbox, infer, map every box back into frame pixels. */

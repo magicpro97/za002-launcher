@@ -1508,16 +1508,18 @@ private fun DrawScope.drawArOverlay(
             val trX = cropCache.mapFrameX(lane.rightAt(lane.topY), srcW)
             val topY = cropCache.mapFrameY(lane.topY, srcH)
             val botY = cropCache.mapFrameY(lane.bottomY, srcH)
-            corridorPath.rewind()
-            corridorPath.moveTo(blX, botY)
-            corridorPath.lineTo(tlX, topY)
-            corridorPath.lineTo(trX, topY)
-            corridorPath.lineTo(brX, botY)
-            corridorPath.close()
-            drawPath(corridorPath, ink.copy(alpha = 0.16f))
+            if (lane.hasPair) {
+                corridorPath.rewind()
+                corridorPath.moveTo(blX, botY)
+                corridorPath.lineTo(tlX, topY)
+                corridorPath.lineTo(trX, topY)
+                corridorPath.lineTo(brX, botY)
+                corridorPath.close()
+                drawPath(corridorPath, ink.copy(alpha = 0.16f))
+            }
             val strokeW = 3.2f * densityScale
-            drawLine(ink.copy(alpha = 0.90f), Offset(blX, botY), Offset(tlX, topY), strokeW)
-            drawLine(ink.copy(alpha = 0.90f), Offset(brX, botY), Offset(trX, topY), strokeW)
+            if (lane.leftObserved) drawLine(ink.copy(alpha = 0.90f), Offset(blX, botY), Offset(tlX, topY), strokeW)
+            if (lane.rightObserved) drawLine(ink.copy(alpha = 0.90f), Offset(brX, botY), Offset(trX, topY), strokeW)
         }
     }
 
@@ -1567,8 +1569,9 @@ private fun DrawScope.drawArOverlay(
         drawLine(edge, Offset(r, b - corner), Offset(r, b), strokeW)
 
         // Crisp bold white 15sp distance tag with collision avoidance in dense traffic.
-        if (w.distanceM.isFinite() && w.distanceM > 0f) {
-            val tag = "${arClassShortLabel(w.objectClass)} ${w.distanceM.roundToInt()}m"
+        if (w.displayDistanceM.isFinite() && w.displayDistanceM > 0f) {
+            val approximate = if (w.fisheyeEstimate != null) "≈" else ""
+            val tag = "${arClassShortLabel(w.objectClass)} $approximate${w.displayDistanceM.roundToInt()}m"
             val textW = textPaint.measureText(tag)
             val pillW = textW + padX * 2f
             val pillX = l.coerceIn(6f * densityScale, (size.width - pillW - 6f * densityScale).coerceAtLeast(6f * densityScale))
@@ -1674,8 +1677,9 @@ private fun DrawScope.drawQuadAll4Tracks(
                 CornerRadius(4f * densityScale),
                 style = Stroke(strokeW),
             )
-            if (w.distanceM.isFinite() && w.distanceM > 0f) {
-                val tag = "${w.distanceM.roundToInt()}m"
+            if (w.displayDistanceM.isFinite() && w.displayDistanceM > 0f) {
+                val approximate = if (w.fisheyeEstimate != null) "≈" else ""
+                val tag = "$approximate${w.displayDistanceM.roundToInt()}m"
                 val pillW = textPaint.measureText(tag) + padX * 2f
                 val pillX = l.coerceIn(4f * densityScale, (size.width - pillW - 4f * densityScale).coerceAtLeast(4f * densityScale))
                 val pillY = (top - pillH - 2f * densityScale).coerceIn(4f * densityScale, (size.height - pillH - 4f * densityScale).coerceAtLeast(4f * densityScale))

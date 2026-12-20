@@ -53,7 +53,10 @@ data class LaneFit(
     /** (lane centre - frame centre) / half frame width; positive means the car sits left of it. */
     val offset: Float,
     val rows: Int,
+    val leftObserved: Boolean = true,
+    val rightObserved: Boolean = true,
 ) {
+    val hasPair: Boolean get() = leftObserved && rightObserved
     fun leftAt(y: Float) = leftSlope * y + leftIntercept
     fun rightAt(y: Float) = rightSlope * y + rightIntercept
 
