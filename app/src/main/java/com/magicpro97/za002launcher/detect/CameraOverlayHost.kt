@@ -112,6 +112,14 @@ internal class CameraOverlayHost(
     private var full360View: FullScreen360OverlayView? = null
     private var full360CollectorJob: Job? = null
 
+    fun clearDetachedWindows(): Boolean {
+        val side = sideView?.parent == null && sideView != null
+        val full = full360View?.parent == null && full360View != null
+        if (side) hideSideOverlay()
+        if (full) hideFull360()
+        return side || full
+    }
+
     fun canDrawOverlays(): Boolean = runCatching {
         !overlayHardwareUnavailable && Settings.canDrawOverlays(context)
     }.getOrDefault(false)

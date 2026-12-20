@@ -52,6 +52,7 @@ import com.magicpro97.za002launcher.data.readPersistedAdasEnabled
 import com.magicpro97.za002launcher.data.readPersistedQuadCameraPrefs
 import com.magicpro97.za002launcher.readSettingsInt
 import com.magicpro97.za002launcher.resolveCanSpeed
+import com.magicpro97.za002launcher.ResourceManager
 import com.magicpro97.za002launcher.thermal.AndroidThermalMonitor
 import com.magicpro97.za002launcher.thermal.ThermalTier
 import com.magicpro97.za002launcher.thermal.inferenceGapMs
@@ -476,19 +477,41 @@ class ScreenCaptureService : Service() {
         detectionGeneration = DetectionBus.beginSession()
         thread = HandlerThread("detect").also { it.start() }
         handler = Handler(thread!!.looper)
-        thermalMonitor = AndroidThermalMonitor(getSystemService(android.os.PowerManager::class.java), { tier ->
-            DetectGate.thermalTier.value = tier
-            if (tier == ThermalTier.SUSPENDED) {
-                thermalPolicyGen++
-                DetectionBus.publish(detectionGeneration, null)
-                DetectionBus.publishLane(detectionGeneration, null)
-                handler.post {
-                    resetSurroundState()
-                    tracker.reset()
-                    laneDepartureTracker.reset()
+        val heat = kotlinx.coroutines.flow.MutableStateFlow(ThermalTier.NORMAL)
+        thermalMonitor = AndroidThermalMonitor(getSystemService(android.os.PowerManager::class.java), {
+            heat.value = it
+        }, ::log).also { it.start(serviceScope) }
+        serviceScope.launch {
+            kotlinx.coroutines.flow.combine(heat, ResourceManager.pressure) { temperature, memory ->
+                maxOf(temperature, memory)
+            }.collect { tier ->
+                if (tier == DetectGate.thermalTier.value) return@collect
+                log("resource effective=$tier heat=${heat.value} memory=${ResourceManager.pressure.value}")
+                overlay?.invalidate()
+                DetectGate.thermalTier.value = tier
+                if (tier == ThermalTier.SUSPENDED) {
+                    thermalPolicyGen++
+                    DetectionBus.publish(detectionGeneration, null)
+                    DetectionBus.publishLane(detectionGeneration, null)
+                    handler.post {
+                        resetSurroundState()
+                        tracker.reset()
+                        laneDepartureTracker.reset()
+                    }
                 }
             }
-        }, ::log).also { it.start(serviceScope) }
+        }
+        serviceScope.launch {
+            while (true) {
+                delay(30_000)
+                if (projectionRequested && !screenOff && !LiveCanBus.reversing &&
+                    overlay?.isAttachedToWindow != true && android.provider.Settings.canDrawOverlays(this@ScreenCaptureService)
+                ) {
+                    removeProjectionOverlay("detached")
+                    overlay = OverlayWindow.add(this@ScreenCaptureService, ::log, trigger = "watchdog")
+                }
+            }
+        }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -1140,7 +1163,11 @@ class ScreenCaptureService : Service() {
         val thermalSuspendedOesLive = DetectGate.previewActive && DetectGate.thermalTier.value == ThermalTier.SUSPENDED
         if (!cameraWanted() || (DetectGate.previewActive && previewOnlyMode) || thermalSuspendedOesLive ||
             image.planes.size < 3 ||
-            now - cameraSampleAtNs < (if (previewOnlyMode) 66_000_000L else 30_000_000L)
+            now - cameraSampleAtNs < when {
+                previewOnlyMode -> 66_000_000L
+                DetectGate.previewActive && DetectGate.thermalTier.value == ThermalTier.REDUCED -> 200_000_000L
+                else -> 30_000_000L
+            }
         ) {
             if (thermalSuspendedOesLive) recordThermalSkip(now / 1_000_000L, DetectGate.thermalTier.value, "oes-live")
             image.close()

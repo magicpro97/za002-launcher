@@ -630,6 +630,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        ResourceManager.resumed = java.lang.ref.WeakReference(this)
         fullscreenHome.dismiss("home-resume")
         if (!isImeVisible()) {
             applyStatusBar(statusBarOnly = viewModel.paneUp)
@@ -659,7 +660,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var nextRepair = 0L
+
+    internal fun checkHomeHealth(stalled: Boolean) {
+        val now = SystemClock.uptimeMillis()
+        if (isFinishing || isDestroyed || !LauncherWindow.visible || LiveCanBus.reversing ||
+            Stock360Handover.blocked() || now < nextRepair) return
+        val missing = CameraPreviewBridge.cameraDemand != CameraDemand.Idle &&
+            CameraPreviewBridge.reconcileCamera == null
+        val detached = cameraOverlayHost?.clearDetachedWindows() == true
+        if (!missing && !stalled && !detached) return
+        nextRepair = now + 30_000
+        appLog.writeProbe("resource home repair stalled=$stalled missingService=$missing detached=$detached")
+        if (stalled) window.decorView.requestLayout()
+        applyCameraOverlayVisibility()
+    }
+
     override fun onPause() {
+        if (ResourceManager.resumed.get() === this) ResourceManager.resumed.clear()
         pausedByExternalApp = true
         mainHandler.removeCallbacks(restorePaneRunnable)
         mainHandler.removeCallbacks(rehideSystemBarsRunnable)

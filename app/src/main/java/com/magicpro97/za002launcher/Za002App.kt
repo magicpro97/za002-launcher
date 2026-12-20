@@ -58,16 +58,19 @@ class Za002App : Application(), Configuration.Provider {
             ContextCompat.RECEIVER_EXPORTED,
         )
         BootHomeGuard.install(this)
+        ResourceManager.start(this)
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        ResourceManager.trim(level)
         if (!shouldTrimExpendableCaches(level)) return
         evictExpendableCaches("trim-$level")
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
+        ResourceManager.trim(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
         evictExpendableCaches("low-memory")
     }
 

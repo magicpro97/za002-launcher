@@ -275,6 +275,6 @@
     <string name="cd_driving_bubble_collapse">Thu gọn bong bóng trạng thái lái</string>
     <string name="cd_driving_bubble_expand">Mở rộng bong bóng trạng thái lái</string>
     <string name="cd_driving_bubble_dismiss">Cất bong bóng trạng thái lái</string>
-    <string name="thermal_reduced">ADAS giảm nhịp do nhiệt</string>
-    <string name="thermal_suspended">ADAS tạm dừng do nhiệt</string>
+    <string name="thermal_reduced">ADAS giảm nhịp do nhiệt hoặc RAM thấp</string>
+    <string name="thermal_suspended">ADAS tạm dừng do nhiệt hoặc RAM thấp</string>
 </resources>

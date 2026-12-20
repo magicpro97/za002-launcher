@@ -1,0 +1,92 @@
+package com.magicpro97.za002launcher
+
+import android.app.ActivityManager
+import android.content.ComponentCallbacks2
+import android.os.Debug
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import com.magicpro97.za002launcher.thermal.ThermalAdasPolicy
+import com.magicpro97.za002launcher.thermal.ThermalTier
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
+
+// Soft budgets for the 4 GiB head unit. PSS includes native detector and graphics allocations.
+internal fun memoryPressure(pssKb: Long, available: Long, threshold: Long, low: Boolean): ThermalTier = when {
+    low || pssKb >= 512 * 1024 || available <= threshold -> ThermalTier.SUSPENDED
+    pssKb >= 320 * 1024 || available <= threshold + 128L * 1024 * 1024 -> ThermalTier.REDUCED
+    else -> ThermalTier.NORMAL
+}
+
+@Suppress("DEPRECATION")
+internal fun trimPressure(level: Int): ThermalTier = when (level) {
+    ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+    ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> ThermalTier.SUSPENDED
+    ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
+    ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
+    ComponentCallbacks2.TRIM_MEMORY_MODERATE -> ThermalTier.REDUCED
+    else -> ThermalTier.NORMAL // UI_HIDDEN alone says nothing about free RAM.
+}
+
+internal object ResourceManager {
+    private val policy = ThermalAdasPolicy()
+    private var sampled = ThermalTier.NORMAL
+    val pressure = kotlinx.coroutines.flow.MutableStateFlow(ThermalTier.NORMAL)
+    var resumed = WeakReference<MainActivity>(null)
+
+    fun trim(level: Int) {
+        val tier = trimPressure(level)
+        if (tier != ThermalTier.NORMAL) update(tier)
+    }
+
+    @Synchronized
+    private fun update(trim: ThermalTier = ThermalTier.NORMAL, sample: ThermalTier? = null) {
+        if (sample != null) sampled = sample
+        pressure.value = policy.update(maxOf(trim, sampled), SystemClock.elapsedRealtime())
+    }
+
+    fun start(app: Za002App) {
+        val manager = app.getSystemService(ActivityManager::class.java) ?: return
+        val main = Handler(Looper.getMainLooper())
+        val pending = AtomicBoolean()
+        // Process lifetime. Never queue another probe behind an unresponsive main thread.
+        CoroutineScope(Dispatchers.IO).launch {
+            val log = AppLog.shared(app)
+            var posted = 0L
+            var reported = false
+            var nextSample = 0L
+            while (true) {
+                val now = SystemClock.uptimeMillis()
+                if (pending.compareAndSet(false, true)) {
+                    posted = now
+                    reported = false
+                    main.post {
+                        pending.set(false)
+                        val lag = SystemClock.uptimeMillis() - now
+                        if (lag >= 6_000) log.writeProbe("resource responsive lagMs=$lag")
+                        resumed.get()?.checkHomeHealth(lag >= 6_000)
+                    }
+                } else if (!reported && now - posted >= 6_000) {
+                    reported = true
+                    log.writeProbe("resource main stalled lagMs=${now - posted}")
+                }
+                if (now >= nextSample) {
+                    nextSample = now + 30_000
+                    try {
+                        val info = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+                        val pss = Debug.getPss()
+                        update(sample = memoryPressure(pss, info.availMem, info.threshold, info.lowMemory))
+                        log.writeProbe("resource pssKb=$pss availMb=${info.availMem shr 20} low=${info.lowMemory} tier=${pressure.value}")
+                    } catch (failure: RuntimeException) {
+                        log.writeProbe("resource sample failed=${failure.javaClass.simpleName}")
+                    }
+                }
+                delay(3_000)
+            }
+        }
+    }
+}

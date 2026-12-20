@@ -1,0 +1,31 @@
+package com.magicpro97.za002launcher
+
+import com.magicpro97.za002launcher.thermal.ThermalTier.*
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class ResourceManagerTest {
+    @Test fun trimDoesNotConfuseHiddenWithLowRam() {
+        assertEquals(NORMAL, trimPressure(20))
+        assertEquals(NORMAL, trimPressure(5))
+        for (level in listOf(10, 40, 60)) assertEquals(REDUCED, trimPressure(level))
+        for (level in listOf(15, 80)) assertEquals(SUSPENDED, trimPressure(level))
+    }
+
+    @Test fun processBudgetIncludesNativeMemory() {
+        fun at(mib: Long) = memoryPressure(mib * 1024, Long.MAX_VALUE, 0, false)
+        assertEquals(NORMAL, at(319))
+        assertEquals(REDUCED, at(320))
+        assertEquals(REDUCED, at(511))
+        assertEquals(SUSPENDED, at(512))
+    }
+
+    @Test fun systemReserveIsRelativeToDeviceThreshold() {
+        val mb = 1024L * 1024
+        fun at(free: Long, low: Boolean = false) = memoryPressure(0, free * mb, 100 * mb, low)
+        assertEquals(NORMAL, at(229))
+        assertEquals(REDUCED, at(228))
+        assertEquals(SUSPENDED, at(100))
+        assertEquals(SUSPENDED, at(512, true))
+    }
+}
