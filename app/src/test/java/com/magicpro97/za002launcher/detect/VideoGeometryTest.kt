@@ -33,9 +33,19 @@ class VideoGeometryTest {
         val hit = box(roi, 30f)
         assertEquals(60f, (hit.bottom + hit.top) / 2f, 0.001f)
         assertEquals(farRoi(320, 180, 411), cameraFarRoi(320, 180, 411, CameraSlot(0, 270)))
-        assertNull(uprightSideRoi(SurroundSide.LEFT, CameraSlot(2, 270), 320, 180))
-        assertEquals(Roi(70, 0, 180, 108, NEAR_THRESHOLD),
-            uprightSideRoi(SurroundSide.LEFT, CameraSlot(2, 0), 320, 180))
+    }
+
+    @Test fun uprightSideTilesOverlapAcrossTheRoadAfterSensorRotation() {
+        for ((side, slot) in listOf(SurroundSide.LEFT to CameraSlot(2, 270),
+            SurroundSide.RIGHT to CameraSlot(3, 90))) {
+            val centre = requireNotNull(uprightSideRoi(side, slot, 320, 180))
+            assertEquals(centre, uprightSideRoi(side, slot.copy(rotationDeg = 0), 320, 180))
+            assertEquals(Roi(70, 0, 180, 108, NEAR_THRESHOLD), centre)
+            assertEquals(Roi(19, 0, 180, 108, NEAR_THRESHOLD), centre.sideEnd(320, right = false))
+            assertEquals(Roi(121, 0, 180, 108, NEAR_THRESHOLD), centre.sideEnd(320, right = true))
+            assertNull(uprightSideRoi(side, slot.copy(rotationDeg = 180), 320, 180))
+        }
+        assertNull(uprightSideRoi(SurroundSide.FRONT, CameraSlot(0, 0), 320, 180))
     }
 
     @Test fun zoomFragmentsDoNotHidePeopleOrOtherCars() {

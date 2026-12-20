@@ -376,6 +376,7 @@ class ScreenCaptureService : Service() {
     private var msMax = 0L
     private val cameraStats = Array(SurroundSide.entries.size) { DetectionStats() }
     private var lastTiles = 0
+    private var lastIncludedFar = false
     private var lastSrc = "cam"
     private var zeroSpeedSinceMs = 0L
     @Volatile private var screenOff = false
@@ -433,7 +434,7 @@ class ScreenCaptureService : Service() {
             }
             log(
                 "detect frames=$frames skipped=$skipped objs=$lastObjs ids=${tracker.issuedIds} " +
-                    "lane=${if (laneShown) "ok" else "off"} avgMs=$avg maxMs=$msMax tiles=$lastTiles includeFar=${lastTiles == 2} " +
+                    "lane=${if (laneShown) "ok" else "off"} avgMs=$avg maxMs=$msMax tiles=$lastTiles includeFar=${lastIncludedFar} " +
                     "src=$lastSrc surr=${if (surr) "4way" else "front"} " +
                     "laneFits=$primaryLaneFits/$faintLaneFits/$missedLaneFits dimRear=$dimRearFrames/$dimRearBoxes",
             )
@@ -1560,6 +1561,7 @@ class ScreenCaptureService : Service() {
         msCount++
         if (detectMs > msMax) msMax = detectMs
         lastTiles = detector?.lastTiles ?: 0
+        lastIncludedFar = detector?.lastIncludedFar == true
         lastSrc = "cam"
 
         val frontSummary = evaluateSideRisk(
@@ -1846,6 +1848,7 @@ class ScreenCaptureService : Service() {
         msCount++
         if (detectMs > msMax) msMax = detectMs
         lastTiles = detector?.lastTiles ?: 0
+        lastIncludedFar = detector?.lastIncludedFar == true
         lastSrc = if (cameraMode) "cam" else "scr"
         logRange(speedKmh, crop)
         // When hardware 30 fps TextureView preview is streaming, UI never reads Frame.bitmap pixels;
