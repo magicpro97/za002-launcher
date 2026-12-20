@@ -1,6 +1,9 @@
 package com.magicpro97.za002launcher.ui
 
+import android.content.ComponentName
+import android.content.Intent
 import android.os.SystemClock
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -67,7 +70,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.magicpro97.za002launcher.AnrDismissService
 import com.magicpro97.za002launcher.CarColor
 import com.magicpro97.za002launcher.Home
 import com.magicpro97.za002launcher.LocalLauncherPalette
@@ -848,6 +853,7 @@ internal fun LauncherSettingsDialog(
                                 onClick = actions.onReconnectUsbCan,
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            AnrServiceSetting()
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -927,6 +933,39 @@ internal fun DrivingSettingsLockedDialog(telemetry: TelemetryState, onDismiss: (
             androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
         },
     )
+}
+
+@Composable
+private fun AnrServiceSetting() {
+    val context = LocalContext.current
+    val palette = LocalLauncherPalette.current
+    var enabled by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(context) {
+        val service = ComponentName(context, AnrDismissService::class.java)
+        enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            .orEmpty().split(':').any { ComponentName.unflattenFromString(it) == service }
+        onPauseOrDispose { }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.anr_service_title), color = palette.ink, fontSize = 15.sp)
+            Text(stringResource(R.string.anr_service_description), color = palette.inkDim, fontSize = 13.sp)
+        }
+        Text(
+            stringResource(if (enabled) R.string.anr_enabled else R.string.anr_disabled),
+            color = if (enabled) palette.green else palette.inkDim,
+            fontSize = 13.sp,
+        )
+        ActionPill(
+            label = stringResource(R.string.anr_open_settings),
+            bg = palette.panel,
+            fg = palette.ink,
+            onClick = {
+                runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    .onFailure { Toast.makeText(context, R.string.anr_settings_unavailable, Toast.LENGTH_SHORT).show() }
+            },
+        )
+    }
 }
 
 @Composable

@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:locale="vi">
     <string name="app_name">ZA002 Launcher</string>
+    <string name="anr_service_title">Tự đóng app không phản hồi (Trợ năng)</string>
+    <string name="anr_service_description">Đọc hộp thoại hệ thống và chọn Đóng ứng dụng khi app không phản hồi. Chỉ hoạt động khi bạn bật dịch vụ trong Trợ năng.</string>
+    <string name="anr_enabled">Đang bật</string>
+    <string name="anr_disabled">Đang tắt</string>
+    <string name="anr_open_settings">Mở Trợ năng</string>
+    <string name="anr_settings_unavailable">Không mở được cài đặt Trợ năng</string>
     <string name="unit_kmh">Km/h</string>
     <string name="label_ac">AC</string>
     <string name="label_fan_flow">Quạt %1$d</string>
