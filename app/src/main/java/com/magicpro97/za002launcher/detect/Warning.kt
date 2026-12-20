@@ -42,6 +42,8 @@ internal const val REAR_CURB_FP_MIN_AREA_FRAC = 0.15f
 internal const val REAR_CURB_FP_MIN_BOTTOM_FRAC = 0.70f
 internal const val REAR_CURB_FP_SIDE_CX_MARGIN = 0.38f
 
+internal enum class BoxReject { SMALL, LARGE, EDGE, CURB }
+
 /**
  * Returns true when this Warning is a geometrically plausible detection.
  * Rejects:
@@ -57,10 +59,12 @@ internal fun Warning.isValidBox(
     frameW: Float,
     frameH: Float,
     side: SurroundSide = SurroundSide.FRONT,
-): Boolean {
-    if (right - left < MIN_OBJECT_PX || bottom - top < MIN_OBJECT_PX) return false
+): Boolean = boxReject(frameW, frameH, side) == null
+
+internal fun Warning.boxReject(frameW: Float, frameH: Float, side: SurroundSide): BoxReject? {
+    if (right - left < MIN_OBJECT_PX || bottom - top < MIN_OBJECT_PX) return BoxReject.SMALL
     val frac = ((right - left) * (bottom - top)) / (frameW * frameH)
-    if (frac > MAX_BOX_AREA_FRAC) return false
+    if (frac > MAX_BOX_AREA_FRAC) return BoxReject.LARGE
     val ex = frameW * BOX_EDGE_FRAC
     val ey = frameH * BOX_EDGE_FRAC
     var edgeHits = 0
@@ -68,14 +72,14 @@ internal fun Warning.isValidBox(
     if (top < ey) edgeHits++
     if (right > frameW - ex) edgeHits++
     if (bottom > frameH - ey) edgeHits++
-    if (edgeHits >= 3) return false
+    if (edgeHits >= 3) return BoxReject.EDGE
     if (side == SurroundSide.REAR && frac >= REAR_CURB_FP_MIN_AREA_FRAC && bottom >= frameH * REAR_CURB_FP_MIN_BOTTOM_FRAC) {
         val cxFrac = ((left + right) * 0.5f) / frameW
         if (cxFrac < REAR_CURB_FP_SIDE_CX_MARGIN || cxFrac > 1f - REAR_CURB_FP_SIDE_CX_MARGIN) {
-            return false
+            return BoxReject.CURB
         }
     }
-    return true
+    return null
 }
 
 /** Pinhole depth: `distance = f * real_height / box_height_px`. Infinity when the box is empty. */

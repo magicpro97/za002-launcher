@@ -374,6 +374,7 @@ class ScreenCaptureService : Service() {
     private var msSum = 0L
     private var msCount = 0
     private var msMax = 0L
+    private val cameraStats = Array(SurroundSide.entries.size) { DetectionStats() }
     private var lastTiles = 0
     private var lastSrc = "cam"
     private var zeroSpeedSinceMs = 0L
@@ -436,6 +437,14 @@ class ScreenCaptureService : Service() {
                     "src=$lastSrc surr=${if (surr) "4way" else "front"} " +
                     "laneFits=$primaryLaneFits/$faintLaneFits/$missedLaneFits dimRear=$dimRearFrames/$dimRearBoxes",
             )
+            if (lastSrc == "cam" && surr) {
+                val map = CameraPreviewBridge.quadConfig.cameraMap
+                log("ssd " + SurroundSide.entries.joinToString(" ") { side ->
+                    val slot = map.slot(side.toCameraViewAngle())
+                    val flips = (if (slot.flipX) "x" else "") + (if (slot.flipY) "y" else "")
+                    "$side@${slot.quadrant}r${slot.rotationDeg}$flips=${cameraStats[side.ordinal].drain()}"
+                })
+            }
             fisheyeSample?.let {
                 val estimate = it.reading.estimate
                 val status = if (estimate == null) "fallback" else "estimate"
@@ -1074,6 +1083,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun resetSurroundState() {
+        cameraStats.forEach { it.drain() }
         tracker.reset()
         leftTracker.reset()
         rightTracker.reset()
@@ -1098,6 +1108,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun resetSecondarySurroundState() {
+        cameraStats.forEach { it.drain() }
         leftTracker.reset()
         rightTracker.reset()
         rearTracker.reset()
@@ -1461,6 +1472,7 @@ class ScreenCaptureService : Service() {
             fisheyeRange = frontRange,
             frontLens = rangeLens,
             useDefaultFisheyePose = useBev,
+            stats = if (config.surroundEnabled && config.feedMode == CameraFeedMode.QUAD_2X2) cameraStats[sideIdx] else null,
         ).orEmpty()
 
         if (epoch != cameraFrameEpoch || policyGen != thermalPolicyGen ||

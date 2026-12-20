@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -122,5 +123,31 @@ class WarningFilterTest {
         // Real passing black SUV at right corner of REAR (17-08-05_004/005, x=0.75..0.98, y=0.30..0.60, area ~7%) MUST pass!
         val realCornerSuv = w(fw * 0.75f, fh * 0.30f, fw * 0.98f, fh * 0.60f)
         assertTrue("Real corner passing SUV in REAR must pass", realCornerSuv.isValidBox(fw, fh, SurroundSide.REAR))
+    }
+
+    @Test
+    fun sideHeartbeatSeparatesLowScoresAndLargeBoxesAndClearsCounts() {
+        val stats = DetectionStats()
+        stats.candidate(null, 0.97f)
+        stats.candidate(ObjectClass.CAR, 0.44f)
+        stats.frame(1, 0)
+        assertEquals("1/0 v44 2/1/0/0/0", stats.drain())
+        stats.candidate(ObjectClass.TRUCK, 0.76f)
+        stats.candidate(ObjectClass.PEDESTRIAN, 0.91f)
+        stats.frame(1, 2)
+        stats.afterNms(w(0f, 0f, 258f, 100f).boxReject(320f, 144f, SurroundSide.LEFT))
+        stats.afterNms(w(210f, 36f, 310f, 108f).boxReject(320f, 144f, SurroundSide.LEFT))
+        assertEquals("1/0 v76 2/2/2/2/1 drop=0/1/0/0", stats.drain())
+        assertEquals("-", stats.drain())
+    }
+
+    @Test
+    fun frontHeartbeatCountsFarTilesAndNmsSuppression() {
+        val stats = DetectionStats()
+        repeat(2) { stats.candidate(ObjectClass.CAR, 0.7f) }
+        stats.frame(2, 2)
+        stats.afterNms(null)
+        stats.frame(1, 0)
+        assertEquals("2/1 v70 2/2/2/1/1", stats.drain())
     }
 }

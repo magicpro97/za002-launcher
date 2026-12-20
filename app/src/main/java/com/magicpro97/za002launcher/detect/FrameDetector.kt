@@ -228,7 +228,7 @@ class FrameDetector internal constructor(
         private set
 
     /**
-     * Raw detection count before [isValidBox] filter and NMS, from the last [detect] call.
+     * Detection count after NMS and before [isValidBox] filter, from the last [detect] call.
      * Useful for diagnostics: compare [lastRawCount] with the returned list size.
      */
     var lastRawCount: Int = 0; private set
@@ -260,6 +260,7 @@ class FrameDetector internal constructor(
         fisheyeRange: FisheyeRange? = null,
         frontLens: Vf3Fisheye? = null,
         useDefaultFisheyePose: Boolean = false,
+        stats: DetectionStats? = null,
     ): List<Warning> {
         val rows = ArrayList<Warning>(8)
         var ranTiles = 0
@@ -273,20 +274,21 @@ class FrameDetector internal constructor(
                     srcW = farTileFrame.width,
                     srcH = farTileFrame.height,
                     mappingRoi = fRoi,
+                    stats = stats,
                     frameW = frame.width,
                     frameH = frame.height,
                 )
             } else {
-                rows += detectTile(frame, fRoi)
+                rows += detectTile(frame, fRoi, stats)
             }
             ranTiles++
         }
         val near = nearRoi(frame.width, frame.height, side)
-        val nearRows = detectTile(frame, near, side == SurroundSide.REAR && rearLowLight)
+        val nearRows = detectTile(frame, near, stats, side == SurroundSide.REAR && rearLowLight)
         rows += nearRows
         ranTiles++
         lastTiles = ranTiles
-        // Track raw stats before filter for diagnostics (FrameDetector.kt:267).
+        stats?.frame(ranTiles, rows.size)
         val afterNms = nms(rows)
         lastRawCount = afterNms.size
         lastTopScore = afterNms.maxOfOrNull { it.confidence.toDouble() }?.toFloat() ?: 0f
@@ -296,7 +298,11 @@ class FrameDetector internal constructor(
             (((w.right - w.left) * (w.bottom - w.top)) / (fw * fh)).toDouble()
         }?.toFloat() ?: 0f
         // Apply shared geometric validity filter — rejects full-frame & REAR curb/sidewalk artifacts.
-        val kept = afterNms.filter { it.isValidBox(fw, fh, side) }
+        val kept = afterNms.filter {
+            val reject = it.boxReject(fw, fh, side)
+            stats?.afterNms(reject)
+            reject == null
+        }
         lastFilteredCount = afterNms.size - kept.size
         if (frontLens == null || side != SurroundSide.FRONT) return kept
         return kept.map { warning ->
@@ -310,7 +316,7 @@ class FrameDetector internal constructor(
     }
 
     /** Run one tile: crop, letterbox, infer, map every box back into frame pixels. */
-    private fun detectTile(frame: Bitmap, roi: Roi, rearLowLight: Boolean = false): List<Warning> =
+    private fun detectTile(frame: Bitmap, roi: Roi, stats: DetectionStats?, rearLowLight: Boolean = false): List<Warning> =
         detectTileFromSource(
             source = frame,
             srcX = roi.x,
@@ -318,6 +324,7 @@ class FrameDetector internal constructor(
             srcW = roi.w,
             srcH = roi.h,
             mappingRoi = roi,
+            stats = stats,
             frameW = frame.width,
             frameH = frame.height,
             rearLowLight = rearLowLight,
@@ -330,6 +337,7 @@ class FrameDetector internal constructor(
         srcW: Int,
         srcH: Int,
         mappingRoi: Roi,
+        stats: DetectionStats?,
         frameW: Int,
         frameH: Int,
         rearLowLight: Boolean = false,
@@ -365,8 +373,11 @@ class FrameDetector internal constructor(
         val minScore = if (rearLowLight) REAR_LOW_LIGHT_SCORE else mappingRoi.threshold
         for (i in 0 until count) {
             val confidence = scoresOut[0][i]
-            if (!confidence.isFinite() || confidence < minScore) continue
-            val objectClass = ObjectClass.COCO_INDEX[classesOut[0][i].roundToInt()] ?: continue
+            if (!confidence.isFinite()) continue
+            if (stats == null && confidence < minScore) continue
+            val objectClass = ObjectClass.COCO_INDEX[classesOut[0][i].roundToInt()]
+            stats?.candidate(objectClass, confidence)
+            if (objectClass == null || confidence < minScore) continue
             val raw = boxesOut[0][i]
             boxBuf[0] = raw[0].coerceIn(0f, 1f)
             boxBuf[1] = raw[1].coerceIn(0f, 1f)
@@ -428,5 +439,51 @@ class FrameDetector internal constructor(
     override fun close() {
         square.recycle()
         interpreter.close()
+    }
+}
+
+/** One camera direction per heartbeat. Counts include both front tiles, before tracking. */
+internal class DetectionStats {
+    private var frames = 0
+    private var far = 0
+    private var outputs = 0
+    private var candidates = 0
+    private var vehiclePeak = 0f
+    private var passed = 0
+    private var raw = 0
+    private val rejects = IntArray(BoxReject.entries.size)
+
+    fun candidate(kind: ObjectClass?, score: Float) {
+        outputs++
+        if (kind == null) return
+        candidates++
+        if (kind == ObjectClass.CAR || kind == ObjectClass.TRUCK) vehiclePeak = max(vehiclePeak, score)
+    }
+
+    fun frame(tiles: Int, accepted: Int) {
+        frames++
+        if (tiles == 2) far++
+        passed += accepted
+    }
+
+    fun afterNms(reason: BoxReject?) {
+        raw++
+        if (reason != null) rejects[reason.ordinal]++
+    }
+
+    fun drain(): String {
+        if (frames == 0) return "-"
+        // frames/far, peak car or truck %, finite outputs / supported candidates / score pass / NMS / kept.
+        val result = "$frames/$far v${(vehiclePeak * 100).toInt()} $outputs/$candidates/$passed/$raw/${raw - rejects.sum()}" +
+            if (rejects.any { it > 0 }) " drop=" + rejects.joinToString("/") else ""
+        frames = 0
+        far = 0
+        outputs = 0
+        candidates = 0
+        vehiclePeak = 0f
+        passed = 0
+        raw = 0
+        rejects.fill(0)
+        return result
     }
 }
