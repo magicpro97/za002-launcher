@@ -158,6 +158,7 @@ class CameraUnifiedSyncScreenshotTest {
                 feedOes()
                 capture(instrumentation, "sync-6-reverse-auto360.png")
                 instrumentation.runOnMainSync {
+                    // Positive OEM steering bends the guides toward screen left on VF3.
                     val packet = checkNotNull(SteeringPacket.parse("""{"angle":320,"speed":0}"""))
                     CameraPreviewBridge.verifiedReverseSteering.accept(packet, SystemClock.elapsedRealtime())
                 }

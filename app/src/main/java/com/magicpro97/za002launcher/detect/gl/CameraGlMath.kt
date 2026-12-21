@@ -34,7 +34,7 @@ internal object CameraGlMath {
         // Reserve room to translate and rotate the entire tile without cropping its corners.
         val baseScale = minOf((dst.width - 2f * abs(dx)) / rotatedWidth, (dst.height - 2f * abs(dy)) / rotatedHeight)
         // Keep the bumper edge fixed and crop the upper field only in reverse.
-        val scale = if (reverse) baseScale * 1.20f else baseScale
+        val scale = if (reverse) baseScale * 1.30f else baseScale
         val x = dst.left + dst.width / 2f + dx
         val y = dst.top + dst.height / 2f + dy - rotatedHeight * (scale - baseScale) / 2f
         fun centered(w: Float, h: Float) = RegionRect(x - w / 2f, y - h / 2f, x + w / 2f, y + h / 2f)

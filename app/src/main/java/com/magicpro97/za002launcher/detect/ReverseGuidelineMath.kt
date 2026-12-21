@@ -5,13 +5,23 @@ import kotlin.math.sin
 import kotlin.math.tan
 
 internal object ReverseGuidelineMath {
-    fun guides(rect: RegionRect, rawAngle: Int?): List<List<Point2F>> {
+    data class GuideLine(val points: List<Point2F>, val color: Int)
+
+    private val yellow = 0xFFFFC24D.toInt()
+    private val green = 0xFF69F0AE.toInt()
+    private val red = 0xFFFF5252.toInt()
+
+    fun guides(rect: RegionRect, rawAngle: Int?): List<GuideLine> {
         val rails = ackermann(rect, rawAngle ?: 0)
+        val railColor = if (rawAngle == null) yellow else green
         return buildList {
-            addAll(rails)
-            if (rawAngle == null) add(staticBumper(rect))
+            for (rail in rails) add(GuideLine(rail, railColor))
+            if (rawAngle == null) add(GuideLine(staticBumper(rect), yellow))
             // Reference bars along the same path, without unverified metric labels.
-            for (step in listOf(8, 16, 24)) add(listOf(rails[0][step], rails[1][step]))
+            fun bar(step: Int, color: Int) = GuideLine(listOf(rails[0][step], rails[1][step]), color)
+            add(bar(8, red))
+            add(bar(16, yellow))
+            add(bar(24, green))
         }
     }
 
@@ -21,11 +31,11 @@ internal object ReverseGuidelineMath {
     )
 
     /**
-     * Illustrative ground-plane projection in wheelbase units. Positive raw angles turn
-     * toward screen right in the fixture. Vehicle sign and projection require validation.
+     * Illustrative ground-plane projection in wheelbase units. VF3 vehicle testing confirmed
+     * positive raw angles turn toward screen left. Projection remains illustrative.
      */
     fun ackermann(rect: RegionRect, rawAngle: Int): List<List<Point2F>> {
-        val curvature = tan(Math.toRadians(rawAngle.coerceIn(-540, 540) / 10.0))
+        val curvature = -tan(Math.toRadians(rawAngle.coerceIn(-540, 540) / 10.0))
         return listOf(-0.30, 0.30).map { side ->
             (0..24).map { step ->
                 val travel = step / 24.0 * 0.85

@@ -37,7 +37,7 @@ class ReverseCameraTest {
         for ((w, h) in listOf(1280f to 720f, 640f to 480f)) {
             val full = spec.rearFit(w, h)!!
             val fit = zoom.rearFit(w, h)!!
-            assertEquals(full.scale * 1.2f, fit.scale, 0.001f)
+            assertEquals(full.scale * 1.3f, fit.scale, 0.001f)
             assertEquals(full.imageRect.bottom, fit.imageRect.bottom, 0.001f)
             assertTrue(fit.imageRect.top < full.imageRect.top)
             assertEquals(dst.centerX, fit.imageRect.centerX, 0.001f)
@@ -49,12 +49,20 @@ class ReverseCameraTest {
 
     @Test fun missingAndVerifiedSteeringChooseDifferentGuides() {
         val fixed = ReverseGuidelineMath.guides(dst, null)
-        assertEquals(ReverseGuidelineMath.staticBumper(dst), fixed[2])
-        assertEquals(ReverseGuidelineMath.ackermann(dst, 0), fixed.take(2))
-        for (angle in listOf(-250, 0, 250)) {
+        assertEquals(ReverseGuidelineMath.staticBumper(dst), fixed[2].points)
+        assertEquals(ReverseGuidelineMath.ackermann(dst, 0), fixed.take(2).map { it.points })
+        val yellow = 0xFFFFC24D.toInt()
+        val green = 0xFF69F0AE.toInt()
+        for (angle in listOf(null, -250, 0, 250)) {
             val paths = ReverseGuidelineMath.guides(dst, angle)
-            assertEquals(ReverseGuidelineMath.ackermann(dst, angle), paths.take(2))
-            assertEquals(listOf(paths[0][8], paths[1][8]), paths[2])
+            val rails = ReverseGuidelineMath.ackermann(dst, angle ?: 0)
+            assertEquals(rails, paths.take(2).map { it.points })
+            assertTrue(paths.take(2).all { it.color == if (angle == null) yellow else green })
+            val bars = paths.takeLast(3)
+            assertEquals(listOf(0xFFFF5252.toInt(), yellow, green), bars.map { it.color })
+            for ((index, step) in listOf(8, 16, 24).withIndex()) {
+                assertEquals(listOf(rails[0][step], rails[1][step]), bars[index].points)
+            }
         }
     }
 
@@ -116,8 +124,8 @@ class ReverseCameraTest {
         val image = CameraGlMath.rearFit(dst, 360f, 640f, RearCameraTrim.ZERO).imageRect
         val static = ReverseGuidelineMath.staticBumper(image)
         assertTrue(static.all { it.y > image.top + image.height * 0.8f })
-        val left = ReverseGuidelineMath.ackermann(image, -350)
-        val right = ReverseGuidelineMath.ackermann(image, 350)
+        val left = ReverseGuidelineMath.ackermann(image, 350)
+        val right = ReverseGuidelineMath.ackermann(image, -350)
         val straight = ReverseGuidelineMath.ackermann(image, 0)
         assertTrue(left[0].last().x < straight[0].last().x)
         assertTrue(right[1].last().x > straight[1].last().x)

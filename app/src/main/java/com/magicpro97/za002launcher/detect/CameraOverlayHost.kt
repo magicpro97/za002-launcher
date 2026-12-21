@@ -1688,12 +1688,11 @@ internal class FullScreen360OverlayView(
             ?.takeIf { LiveCanBus.reversing }
         val paths = ReverseGuidelineMath.guides(image, rawAngle)
         val guideDensity = density
-        val guideColor = if (rawAngle == null) 0xFFFFC24D.toInt() else 0xFF69F0AE.toInt()
         canvas.withSave {
             rotate(fit.rollDeg, image.centerX, image.centerY)
             clipRect(image.left, image.top, image.right, image.bottom)
             strokePaint.strokeCap = Paint.Cap.ROUND
-            for (points in paths) {
+            for ((points, guideColor) in paths) {
                 guidePath.reset()
                 guidePath.moveTo(points.first().x, points.first().y)
                 for (i in 1 until points.size) guidePath.lineTo(points[i].x, points[i].y)
