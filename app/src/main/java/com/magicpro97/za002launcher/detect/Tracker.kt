@@ -57,6 +57,9 @@ const val BOX_EMA = 0.68f
 /** Confidence/distance shortcut so real hazards in 18 m or `conf >= 0.42` appear on the very 1st frame. */
 internal const val INSTANT_CONFIRM_CONF = 0.42f
 internal const val INSTANT_CONFIRM_M = 18f
+/** Far-tile hits already passed FAR_THRESHOLD and run only every other FRONT tick; waiting 3 of
+ * those outruns LIVE_HOLD_MS on a loaded UIS8581A. Confirm a plausible far hit on sight. */
+internal const val FAR_INSTANT_CONFIRM_CONF = 0.32f
 
 /** One id this frame, with the velocity the direction arrow is drawn from (frame px / s). */
 data class Track(
@@ -169,7 +172,8 @@ class Tracker(
                 }
             }
             if (best < 0) {
-                val instant = w.confidence >= INSTANT_CONFIRM_CONF || w.distanceM <= INSTANT_CONFIRM_M
+                val instant = w.confidence >= INSTANT_CONFIRM_CONF || w.distanceM <= INSTANT_CONFIRM_M ||
+                    (w.farTile && w.confidence >= FAR_INSTANT_CONFIRM_CONF)
                 val initialHits = if (instant) minHits else 1
                 next += Live(nextId++, annotate(w, 0f, frameWidth), nowMs, hits = initialHits)
                 continue
@@ -196,11 +200,13 @@ class Tracker(
             next += l
         }
         // A miss is not a departure: hold & gently coast the box for holdMs before turning ghost.
+        // ponytail: far boxes only arrive every other FRONT tick, so give them 2x hold to bridge.
         for (i in live.indices) {
             if (i in matched) continue
             val l = live[i]
+            val hold = if (l.warning.farTile) holdMs * 2 else holdMs
             val goneMs = nowMs - l.lastMs
-            if (goneMs <= holdMs) {
+            if (goneMs <= hold) {
                 val stepDt = ((nowMs - l.lastTickMs).coerceIn(0L, 400L)) / 1000f
                 if (stepDt > 0f && l.hits >= minHits) {
                     val dx = l.vx * stepDt * 0.35f
@@ -214,7 +220,7 @@ class Tracker(
                 }
                 l.lastTickMs = nowMs
                 l.consecutiveMisses++
-                l.hold = (1f - goneMs.toFloat() / holdMs).coerceIn(0.15f, 1f)
+                l.hold = (1f - goneMs.toFloat() / hold).coerceIn(0.15f, 1f)
                 next += l
             } else if (l.hits >= minHits) {
                 lost += Lost(l.warning, nowMs + ghostMs)

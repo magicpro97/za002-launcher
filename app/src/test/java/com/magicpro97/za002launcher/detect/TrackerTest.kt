@@ -195,6 +195,20 @@ class TrackerTest {
     }
 
     @Test
+    fun farTileHitConfirmsOnFirstSightingAndHoldsAcrossFarCadence() {
+        // Far tile runs every other FRONT tick; a 0.32+ hit must not wait 3 far sightings.
+        val tracker = Tracker(holdMs = LIVE_HOLD_MS, minHits = LIVE_MIN_HITS)
+        val truck = Warning(ObjectClass.TRUCK, 0.34f, 150f, 50f, 180f, 62f, 30f, WarnLevel.YELLOW, farTile = true)
+        val first = tracker.update(listOf(truck), nowMs = 0)
+        assertEquals("first far sighting must confirm", 1, first.tracks.size)
+        // Next far sighting can be ~1.3 s later under city time-slicing; 2x hold must bridge it.
+        assertEquals(1, tracker.update(emptyList(), nowMs = 1_300).tracks.size)
+        val second = tracker.update(listOf(truck), nowMs = 2_600)
+        assertEquals(1, second.tracks.size)
+        assertEquals(0, second.tracks.single().consecutiveMisses)
+    }
+
+    @Test
     fun consecutiveMissCounterResetsOnRematch() {
         val tracker = Tracker(holdMs = LIVE_HOLD_MS, minHits = LIVE_MIN_HITS)
         val car = Warning(ObjectClass.CAR, 0.3f, 100f, 50f, 160f, 110f, 25f, WarnLevel.YELLOW)
