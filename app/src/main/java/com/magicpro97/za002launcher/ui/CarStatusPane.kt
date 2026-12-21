@@ -1478,6 +1478,12 @@ private fun AdasSimulationViewport(
             modifier = Modifier.fillMaxSize(),
         )
 
+        // ponytail: blobs sit above the ego photo; below it the center lane is covered by the car body.
+        DetectMapBlobs(
+            speedKmh = speedKmh,
+            modifier = Modifier.fillMaxSize().clipToBounds(),
+        )
+
         // Top HUD bar inside the asphalt viewport: status pill (left) + compact 36 dp signs (right).
         Row(
             Modifier
@@ -1904,7 +1910,7 @@ private fun DetectMapCanvas(
                     sw,
                 )
             }
-            detectMap(detect, panel, scale = sy, speedKmh = speedKmh, quadPath = scratchPath, textPaint = textPaint)
+            detectMap(detect, panel, scale = sy, quadPath = scratchPath, textPaint = textPaint)
 
             // 4-way surround BSD & rear radar arcs around the VF3 silhouette (strictly above bottom dock).
             detect?.surround?.let { surround ->
@@ -2472,7 +2478,6 @@ private fun DrawScope.detectMap(
     frame: Frame?,
     panel: MapPanel,
     scale: Float,
-    speedKmh: Float?,
     quadPath: Path,
     textPaint: android.graphics.Paint,
 ) {
@@ -2523,12 +2528,25 @@ private fun DrawScope.detectMap(
             )
         }
     }
-    val blobBoost = displayBlobBoost(speedKmh)
-    for (t in frame?.tracks.orEmpty()) {
-        val blob = mapBlob(t.warning, panel, frameW) ?: continue
-        val near = ((blob.cy - panel.top) / panel.h).coerceIn(0f, 1f)
-        val objSpeed = hypot(t.vxPxPerS, t.vyPxPerS)
-        drawBlob(blob, panel, near, headingDeg(t.vxPxPerS, t.vyPxPerS), objSpeed, t.hold, scale, blobBoost, textPaint)
+}
+
+@Composable
+private fun DetectMapBlobs(speedKmh: Float?, modifier: Modifier = Modifier) {
+    val detect by DetectionBus.frames.collectAsStateWithLifecycle()
+    val targetRangeM = displayMapRangeM(speedKmh, fallbackRangeM = detect?.rangeM ?: 24f)
+    val textPaint = remember { createHudTextPaint() }
+    Canvas(modifier) {
+        val sx = size.width / (CAR_BOX_W - 16f)
+        val sy = size.height / (CAR_VIEW_H - 8f)
+        val panel = MapPanel(MAP_LEFT * sx, MAP_TOP * sy, MAP_W * sx, MAP_H * sy, targetRangeM)
+        val frameW = detect?.frameWidth?.toFloat() ?: MAP_FRAME_W
+        val blobBoost = displayBlobBoost(speedKmh)
+        for (t in detect?.tracks.orEmpty()) {
+            val blob = mapBlob(t.warning, panel, frameW) ?: continue
+            val near = ((blob.cy - panel.top) / panel.h).coerceIn(0f, 1f)
+            val objSpeed = hypot(t.vxPxPerS, t.vyPxPerS)
+            drawBlob(blob, panel, near, headingDeg(t.vxPxPerS, t.vyPxPerS), objSpeed, t.hold, sy, blobBoost, textPaint)
+        }
     }
 }
 
