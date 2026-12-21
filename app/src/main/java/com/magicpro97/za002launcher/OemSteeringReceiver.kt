@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
@@ -55,9 +56,7 @@ internal class OemSteeringReceiver(context: Context) : AutoCloseable {
     private var registered = false
     private var lastLogMs: Long? = null
 
-    // The current firmware rebroadcasts OEM test events through the same privileged sender.
-    // Capture samples for diagnostics until hardware provenance and camera projection are verified.
-    private val session = ReverseSteeringSession()
+    private val session = CameraPreviewBridge.verifiedReverseSteering
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {

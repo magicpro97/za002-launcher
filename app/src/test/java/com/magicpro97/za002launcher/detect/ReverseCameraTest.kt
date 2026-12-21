@@ -146,6 +146,7 @@ class ReverseCameraTest {
         assertNull(session.sample.value)
         session.accept(packet, 40_002)
         session.updateReverse(false, 40_003)
+        assertNull(session.sample.value)
         session.updateReverse(true, 40_004)
         assertNull(session.sample.value)
     }
