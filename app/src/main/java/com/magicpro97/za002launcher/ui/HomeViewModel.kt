@@ -443,19 +443,16 @@ class HomeViewModel @Inject constructor(
 
     /**
      * Owns GPS fallback collection + [SpeedHold] in the ViewModel so [CarStatusPane] has zero
-     * `produceState` / `LaunchedEffect` churn on every CAN speed update.
+     * `produceState` / `LaunchedEffect` churn on every CAN speed update. GPS stays subscribed
+     * while fine location is granted even when CAN is present: CAN frames drop intermittently,
+     * and restarting GPS after each gap left the tile on a dash once the 10 s hold expired.
      */
     private fun observeSpeedSources() {
         viewModelScope.launch {
-            combine(
-                _hasFineLocation,
-                rawVehicleFlow.map { it.canSpeed != null }.distinctUntilChanged(),
-            ) { fine, hasCan -> fine && !hasCan }
-                .distinctUntilChanged()
-                .collect { needGps ->
+            _hasFineLocation.collect { fine ->
                     gpsJob?.cancel()
                     gpsJob = null
-                    if (needGps) {
+                    if (fine) {
                         gpsJob = viewModelScope.launch {
                             runtimeFactory.gpsSpeedFlow().collect { _gpsSpeed.value = it }
                         }
