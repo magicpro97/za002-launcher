@@ -195,17 +195,78 @@ class TrackerTest {
     }
 
     @Test
-    fun farTileHitConfirmsOnFirstSightingAndHoldsAcrossFarCadence() {
-        // Far tile runs every other FRONT tick; a 0.32+ hit must not wait 3 far sightings.
+    fun farTileHitNeedsTwoSightingsThenHoldsTwiceAsLong() {
+        // Far tile runs every other FRONT tick; 0.32+ needs two sightings (not three, not one glare).
         val tracker = Tracker(holdMs = LIVE_HOLD_MS, minHits = LIVE_MIN_HITS)
         val truck = Warning(ObjectClass.TRUCK, 0.34f, 150f, 50f, 180f, 62f, 30f, WarnLevel.YELLOW, farTile = true)
-        val first = tracker.update(listOf(truck), nowMs = 0)
-        assertEquals("first far sighting must confirm", 1, first.tracks.size)
-        // Next far sighting can be ~1.3 s later under city time-slicing; 2x hold must bridge it.
-        assertEquals(1, tracker.update(emptyList(), nowMs = 1_300).tracks.size)
-        val second = tracker.update(listOf(truck), nowMs = 2_600)
-        assertEquals(1, second.tracks.size)
+        assertTrue("one far sighting must not confirm", tracker.update(listOf(truck), nowMs = 0).tracks.isEmpty())
+        val second = tracker.update(listOf(truck), nowMs = 1_300)
+        assertEquals("second far sighting confirms", 1, second.tracks.size)
         assertEquals(0, second.tracks.single().consecutiveMisses)
+        assertTrue("farTile flag must survive smoothing", second.tracks.single().warning.farTile)
+        // 2x hold bridges the 1.1-1.3 s far cadence, then ghost fades and clears.
+        assertEquals(1, tracker.update(emptyList(), nowMs = 1_300 + LIVE_HOLD_MS * 2).tracks.size)
+        val pastHold = tracker.update(emptyList(), nowMs = 1_300 + LIVE_HOLD_MS * 2 + 1)
+        assertTrue(pastHold.tracks.isEmpty())
+        assertEquals(1, pastHold.ghosts.size)
+        assertTrue(tracker.update(emptyList(), nowMs = 1_300 + LIVE_HOLD_MS * 2 + 1 + GHOST_MS).ghosts.isEmpty())
+    }
+
+    @Test
+    fun farTileBelowFastThresholdStillNeedsThreeHits() {
+        val tracker = Tracker(holdMs = LIVE_HOLD_MS, minHits = LIVE_MIN_HITS)
+        val weak = Warning(ObjectClass.CAR, 0.31f, 100f, 50f, 160f, 110f, 25f, WarnLevel.YELLOW, farTile = true)
+        assertTrue(tracker.update(listOf(weak), nowMs = 0).tracks.isEmpty())
+        assertTrue("0.31 must not fast-confirm on hit 2", tracker.update(listOf(weak), nowMs = 400).tracks.isEmpty())
+        assertEquals("third hit confirms", 1, tracker.update(listOf(weak), nowMs = 800).tracks.size)
+
+        // Exactly at the fast threshold needs only two sightings.
+        val edge = Tracker(holdMs = LIVE_HOLD_MS, minHits = LIVE_MIN_HITS)
+        val atThreshold = weak.copy(confidence = FAR_FAST_CONFIRM_CONF)
+        assertTrue(edge.update(listOf(atThreshold), nowMs = 0).tracks.isEmpty())
+        assertEquals(1, edge.update(listOf(atThreshold), nowMs = 400).tracks.size)
+    }
+
+    @Test
+    fun farTileOneFrameGlareAbove18mNeverConfirmsOrGhosts() {
+        val tracker = Tracker(holdMs = LIVE_HOLD_MS, minHits = LIVE_MIN_HITS)
+        val glare = Warning(ObjectClass.CAR, 0.34f, 140f, 50f, 170f, 65f, 25f, WarnLevel.YELLOW, farTile = true)
+        assertTrue(tracker.update(listOf(glare), nowMs = 0).tracks.isEmpty())
+        assertTrue(tracker.update(emptyList(), nowMs = LIVE_HOLD_MS * 2 + 100).tracks.isEmpty())
+        assertTrue(tracker.update(emptyList(), nowMs = LIVE_HOLD_MS * 2 + 2_000).ghosts.isEmpty())
+    }
+
+    @Test
+    fun farTileMovingTargetConfirmsAcrossOnePointThreeSecondGap() {
+        val tracker = Tracker(holdMs = LIVE_HOLD_MS, minHits = LIVE_MIN_HITS)
+        val first = Warning(ObjectClass.TRUCK, 0.34f, 150f, 50f, 180f, 62f, 30f, WarnLevel.YELLOW, farTile = true)
+        val moved = first.copy(left = 170f, right = 200f)
+        assertTrue(tracker.update(listOf(first), nowMs = 0).tracks.isEmpty())
+        val second = tracker.update(listOf(moved), nowMs = 1_300)
+        assertEquals(1, second.tracks.size)
+        assertEquals(1, second.tracks.single().id)
+        assertTrue("motion must keep the track moving right", second.tracks.single().vxPxPerS > 0f)
+    }
+
+    @Test
+    fun nearFarAlternationKeepsFarHoldStickyPerTrack() {
+        val tracker = Tracker(holdMs = LIVE_HOLD_MS, minHits = LIVE_MIN_HITS)
+        val far = Warning(ObjectClass.CAR, 0.34f, 100f, 50f, 160f, 100f, 25f, WarnLevel.YELLOW, farTile = true)
+        val near = far.copy(confidence = 0.80f, farTile = false)
+        assertTrue(tracker.update(listOf(far), nowMs = 0).tracks.isEmpty())
+        val confirmed = tracker.update(listOf(near), nowMs = 400)
+        assertEquals(1, confirmed.tracks.size)
+        assertTrue("near match must not clear farTile", confirmed.tracks.single().warning.farTile)
+        // A miss 1.6 s later is past the near hold (1.15 s) but still inside the sticky far hold (2.3 s).
+        assertEquals(1, tracker.update(emptyList(), nowMs = 2_000).tracks.size)
+        assertTrue(tracker.update(emptyList(), nowMs = 400 + LIVE_HOLD_MS * 2 + 1).tracks.isEmpty())
+
+        // The reverse swap (near-born track matched by a far box) must also latch farTile.
+        val nearFirst = Tracker(holdMs = LIVE_HOLD_MS, minHits = LIVE_MIN_HITS)
+        assertEquals(1, nearFirst.update(listOf(near), nowMs = 0).tracks.size)
+        val switched = nearFirst.update(listOf(far), nowMs = 400)
+        assertEquals(1, switched.tracks.size)
+        assertTrue("far match must latch farTile", switched.tracks.single().warning.farTile)
     }
 
     @Test

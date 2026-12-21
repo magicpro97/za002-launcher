@@ -58,8 +58,9 @@ const val BOX_EMA = 0.68f
 internal const val INSTANT_CONFIRM_CONF = 0.42f
 internal const val INSTANT_CONFIRM_M = 18f
 /** Far-tile hits already passed FAR_THRESHOLD and run only every other FRONT tick; waiting 3 of
- * those outruns LIVE_HOLD_MS on a loaded UIS8581A. Confirm a plausible far hit on sight. */
-internal const val FAR_INSTANT_CONFIRM_CONF = 0.32f
+ * those outruns LIVE_HOLD_MS on a loaded UIS8581A. A plausible far hit needs only 2 sightings
+ * (not 1) so a single-frame night glare still cannot confirm a track. */
+internal const val FAR_FAST_CONFIRM_CONF = 0.32f
 
 /** One id this frame, with the velocity the direction arrow is drawn from (frame px / s). */
 data class Track(
@@ -172,9 +173,13 @@ class Tracker(
                 }
             }
             if (best < 0) {
-                val instant = w.confidence >= INSTANT_CONFIRM_CONF || w.distanceM <= INSTANT_CONFIRM_M ||
-                    (w.farTile && w.confidence >= FAR_INSTANT_CONFIRM_CONF)
-                val initialHits = if (instant) minHits else 1
+                val instant = w.confidence >= INSTANT_CONFIRM_CONF || w.distanceM <= INSTANT_CONFIRM_M
+                val farFast = !instant && w.farTile && w.confidence >= FAR_FAST_CONFIRM_CONF
+                val initialHits = when {
+                    instant -> minHits
+                    farFast -> (minHits - 1).coerceAtLeast(1)
+                    else -> 1
+                }
                 next += Live(nextId++, annotate(w, 0f, frameWidth), nowMs, hits = initialHits)
                 continue
             }
@@ -266,6 +271,8 @@ class Tracker(
             } else {
                 new.distanceM
             },
+            // Sticky per track: a near/far tile swap must not silently drop the 2x hold or TTC guard.
+            farTile = old.farTile || new.farTile,
         )
     }
 
