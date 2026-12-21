@@ -60,6 +60,7 @@ import com.magicpro97.za002launcher.CarColor
 import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import com.magicpro97.za002launcher.detect.gl.RearFit
+import com.magicpro97.za002launcher.detect.gl.rearFit
 import kotlinx.coroutines.Dispatchers
 import com.magicpro97.za002launcher.Home
 import com.magicpro97.za002launcher.launcherPalette
@@ -835,7 +836,7 @@ internal class FullScreen360OverlayView(
     private var rearPending: RearCameraTrim? = null
     private var rearLogWritten = false
     private var rearHudJob: Job? = null
-    private val rearFit get() = CameraGlEngine.shared.rearFit.value
+    private var rearFit: RearFit? = null
     private val editingRear get() = calibrating && activeAngle == CameraViewAngle.REAR
 
     fun updateRearTrim(trim: RearCameraTrim) {
@@ -848,7 +849,7 @@ internal class FullScreen360OverlayView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         rearHudJob = CoroutineScope(Dispatchers.Main.immediate).launch {
-            launch { CameraGlEngine.shared.rearFit.collect { invalidate() } }
+            launch { CameraGlEngine.shared.fullSourceSize.collect { invalidate() } }
             launch { CameraPreviewBridge.verifiedReverseSteering.sample.collect { invalidate() } }
             launch { LiveCanBus.reverseChanges.collect { invalidate(); syncHomeButton() } }
         }
@@ -1081,6 +1082,7 @@ internal class FullScreen360OverlayView(
 
     fun updateDetection(frame: Frame?) {
         latestDetect = frame
+        if (LiveCanBus.reversing && frame != null) postInvalidateDelayed(REVERSE_FRESH_MS + 1L)
         invalidate()
     }
 
@@ -1124,7 +1126,8 @@ internal class FullScreen360OverlayView(
         val activeCalibrations = draft?.let { warp -> selectedTile?.let { edited + (it to warp) } } ?: edited
         val quadRect = RegionRect(pad, contentTop, pad + leftColW, contentTop + contentH)
         val singleRect = RegionRect(rightColLeft, contentTop, rightColLeft + rightColW, contentTop + contentH)
-        renderSpec(GlRenderSpec(
+        val reversing = LiveCanBus.reversing && activeAngle == CameraViewAngle.REAR
+        val spec = GlRenderSpec(
             when {
                 !all -> GlLayoutMode.FULL360_SPLIT
                 calibrating -> GlLayoutMode.QUAD_TWO_PIECE_CALIB
@@ -1137,7 +1140,11 @@ internal class FullScreen360OverlayView(
             primaryRectPx = if (all) quadRect else singleRect, secondaryRectPx = if (all) null else quadRect,
             cornerRadiusPx = if (all) 0f else 18f * density,
             rearTrim = rearDraft ?: rearPending ?: rearTrim,
-        ))
+            reverseZoom = reversing && !editingRear,
+        )
+        renderSpec(spec)
+        val (sourceW, sourceH) = CameraGlEngine.shared.fullSourceSize.value
+        rearFit = spec.rearFit(sourceW, sourceH)
 
         val ctrlH = 64f * density
         val ctrlTop = (topBarH - ctrlH) * 0.5f
@@ -1184,13 +1191,20 @@ internal class FullScreen360OverlayView(
         centerTextPaint.textSize = 17f * density
         canvas.drawText("× Đóng", closeRect.centerX(), closeRect.centerY() + 6f * density, centerTextPaint)
 
-        if (signalMaskActive()) return
+        // While waiting for the texture keep the signal-loss message, but never paint old tracks.
+        if (signalMaskActive()) {
+            if (reversing) drawReverseHud(canvas, singleRect, rearFit, !editingRear)
+            return
+        }
         drawQuad(canvas, pad, contentTop, leftColW, contentH)
         if (!all) {
             tmpRect.set(singleRect.left, singleRect.top, singleRect.right, singleRect.bottom)
 
             guidePath.reset()
-            val fit = rearFit?.takeIf { activeAngle == CameraViewAngle.REAR }
+            val fit = rearFit
+            val rearRisk = if (reversing) latestDetect?.surround?.rear?.takeIf {
+                android.os.SystemClock.elapsedRealtime() - it.updatedAtMs in 0L..REVERSE_FRESH_MS
+            } else null
             if (fit != null && !rearLogWritten) {
                 rearLogWritten = true
                 AppLog.shared(context).writeProbe("cam rear-fit view=${width}x${height} density=$density slot=${cameraMap.slot(CameraViewAngle.REAR)} " +
@@ -1201,6 +1215,8 @@ internal class FullScreen360OverlayView(
             else guidePath.addRoundRect(tmpRect, 18f * density, 18f * density, Path.Direction.CW)
             canvas.withSave {
                 clipPath(guidePath)
+                // Canvas.density can be zero on a hardware recording canvas.
+                val hudDensity = if (reversing) this@FullScreen360OverlayView.density else density.toFloat()
 
                 if (cameraSource == AdasSource.CAMERA || cameraTexture.isAvailable && latestDetect != null) {
                     val source = CameraHudSource(activeAngle, tmpRect.width(), tmpRect.height())
@@ -1218,12 +1234,13 @@ internal class FullScreen360OverlayView(
                         CameraViewAngle.RIGHT -> SurroundSide.RIGHT
                         else -> SurroundSide.FRONT
                     }
-                    val sideTracks = det?.surround?.summaryFor(activeSide)?.topTracks.orEmpty()
+                    val sideTracks = if (reversing) rearRisk?.topTracks.orEmpty()
+                        else det?.surround?.summaryFor(activeSide)?.topTracks.orEmpty()
                     if (det != null && sideTracks.isNotEmpty() && det.frameWidth > 0 && det.frameHeight > 0) {
                         val sx = (image?.width ?: (source.widthPx * tx.scale)) / det.frameWidth.toFloat()
                         val sy = (image?.height ?: (source.heightPx * tx.scale)) / det.frameHeight.toFloat()
-                        strokePaint.strokeWidth = 3f * density
-                        textPaint.textSize = 14f * density
+                        strokePaint.strokeWidth = 3f * hudDensity
+                        textPaint.textSize = 14f * hudDensity
                         for (track in sideTracks) {
                             val tr = track.warning
                             val col = when (tr.level) {
@@ -1236,30 +1253,30 @@ internal class FullScreen360OverlayView(
                             val br = (image?.left ?: (tmpRect.left + tx.offsetX)) + tr.right * sx
                             val bb = (image?.top ?: (tmpRect.top + tx.offsetY)) + tr.bottom * sy
                             strokePaint.color = col
-                            drawRoundRect(bl, bt, br, bb, 8f * density, 8f * density, strokePaint)
+                            drawRoundRect(bl, bt, br, bb, 8f * hudDensity, 8f * hudDensity, strokePaint)
                             val tag = "${tr.objectClass.displayName} ${tr.distanceM.roundToInt()}m"
-                            val tw = textPaint.measureText(tag) + 14f * density
-                            val th = 24f * density
+                            val tw = textPaint.measureText(tag) + 14f * hudDensity
+                            val th = 24f * hudDensity
                             fillPaint.color = col
-                            drawRoundRect(bl, (bt - th).coerceAtLeast(tmpRect.top + 8f), bl + tw, bt.coerceAtLeast(tmpRect.top + 8f + th), 6f * density, 6f * density, fillPaint)
+                            drawRoundRect(bl, (bt - th).coerceAtLeast(tmpRect.top + 8f), bl + tw, bt.coerceAtLeast(tmpRect.top + 8f + th), 6f * hudDensity, 6f * hudDensity, fillPaint)
                             textPaint.color = Color.WHITE
-                            drawText(tag, bl + 7f * density, bt.coerceAtLeast(tmpRect.top + 8f + th) - 6f * density, textPaint)
+                            drawText(tag, bl + 7f * hudDensity, bt.coerceAtLeast(tmpRect.top + 8f + th) - 6f * hudDensity, textPaint)
                         }
                     }
                 } else {
-                    centerTextPaint.textSize = 18f * density
+                    centerTextPaint.textSize = 18f * hudDensity
                     when (cameraSource) {
                         AdasSource.CAMERA_YIELDED -> {
                             centerTextPaint.color = amberArgb
                             drawText(
                                 "Camera đang được ứng dụng khác sử dụng",
-                                tmpRect.centerX(), tmpRect.centerY() - 12f * density, centerTextPaint,
+                                tmpRect.centerX(), tmpRect.centerY() - 12f * hudDensity, centerTextPaint,
                             )
-                            centerTextPaint.textSize = 14f * density
+                            centerTextPaint.textSize = 14f * hudDensity
                             centerTextPaint.color = inkDimArgb
                             drawText(
                                 "Đang chờ camera được giải phóng…",
-                                tmpRect.centerX(), tmpRect.centerY() + 12f * density, centerTextPaint,
+                                tmpRect.centerX(), tmpRect.centerY() + 12f * hudDensity, centerTextPaint,
                             )
                         }
                         else -> {
@@ -1270,31 +1287,39 @@ internal class FullScreen360OverlayView(
                 }
 
             }
-            if (fit != null && !editingRear && cameraSource == AdasSource.CAMERA) drawRearParkingGuides(canvas, fit)
+            if (fit != null && (reversing || cameraSource == AdasSource.CAMERA)) {
+                drawReverseHud(canvas, singleRect, fit, !editingRear)
+            }
+            val danger = rearRisk?.takeIf { it.isRearDanger() }?.topTracks?.firstOrNull()?.warning
 
             // Corner angle badge drawn outside clipPath so HWUI never culls text/pill over clipPath.
             val angleLabel = when (activeAngle) {
                 CameraViewAngle.FRONT -> "CAMERA TRƯỚC"
-                CameraViewAngle.REAR -> "CAMERA SAU · LÙI XE"
+                CameraViewAngle.REAR -> danger?.let { "CẢNH BÁO SAU · ${it.label}" } ?: "CAMERA SAU · LÙI XE"
                 CameraViewAngle.LEFT -> "CAMERA TRÁI"
                 CameraViewAngle.RIGHT -> "CAMERA PHẢI"
                 CameraViewAngle.ALL_4 -> "4 CAMERA"
             }
             textPaint.textSize = 15f * density
             val badgeW = textPaint.measureText(angleLabel) + 28f * density
+            val badgeLeft = if (reversing) tmpRect.right - badgeW - 14f * density else tmpRect.left + 14f * density
             val badgeH = 34f * density
-            fillPaint.color = 0xCC09101E.toInt()
+            fillPaint.color = when (danger?.level) {
+                WarnLevel.RED -> dangerArgb
+                WarnLevel.ORANGE -> amberArgb
+                else -> 0xCC09101E.toInt()
+            }
             canvas.drawRoundRect(
-                tmpRect.left + 14f * density,
+                badgeLeft,
                 tmpRect.top + 14f * density,
-                tmpRect.left + 14f * density + badgeW,
+                badgeLeft + badgeW,
                 tmpRect.top + 14f * density + badgeH,
                 10f * density,
                 10f * density,
                 fillPaint,
             )
             textPaint.color = Color.WHITE
-            canvas.drawText(angleLabel, tmpRect.left + 28f * density, tmpRect.top + 36f * density, textPaint)
+            canvas.drawText(angleLabel, badgeLeft + 14f * density, tmpRect.top + 36f * density, textPaint)
 
             strokePaint.color = if (activeAngle == CameraViewAngle.REAR) amberArgb else accentArgb
             strokePaint.strokeWidth = 2f * density
@@ -1647,12 +1672,22 @@ internal class FullScreen360OverlayView(
         invalidate()
     }
 
+    private fun drawReverseHud(canvas: Canvas, tile: RegionRect, fit: RearFit?, enabled: Boolean) {
+        if (fit != null && enabled) canvas.withSave {
+            clipRect(tile.left, tile.top, tile.right, tile.bottom)
+            drawRearParkingGuides(canvas, fit)
+        }
+        if (LiveCanBus.reversing) {
+            CameraPreviewBridge.reverseDraw = "target=FULL360 rearFit=${fit != null} guides=${fit != null && enabled} freshness=$cameraFreshness"
+        }
+    }
+
     private fun drawRearParkingGuides(canvas: Canvas, fit: RearFit) {
         val image = fit.imageRect
         val rawAngle = CameraPreviewBridge.verifiedReverseSteering.sample.value?.packet?.rawAngle
             ?.takeIf { LiveCanBus.reversing }
-        val paths = if (rawAngle == null) listOf(ReverseGuidelineMath.staticBumper(image))
-            else ReverseGuidelineMath.ackermann(image, rawAngle)
+        val paths = ReverseGuidelineMath.guides(image, rawAngle)
+        val guideDensity = density
         val guideColor = if (rawAngle == null) 0xFFFFC24D.toInt() else 0xFF69F0AE.toInt()
         canvas.withSave {
             rotate(fit.rollDeg, image.centerX, image.centerY)
@@ -1662,10 +1697,10 @@ internal class FullScreen360OverlayView(
                 guidePath.reset()
                 guidePath.moveTo(points.first().x, points.first().y)
                 for (i in 1 until points.size) guidePath.lineTo(points[i].x, points[i].y)
-                strokePaint.strokeWidth = 7f * density
+                strokePaint.strokeWidth = 7f * guideDensity
                 strokePaint.color = 0xFF09101E.toInt()
                 drawPath(guidePath, strokePaint)
-                strokePaint.strokeWidth = 4f * density
+                strokePaint.strokeWidth = 4f * guideDensity
                 strokePaint.color = guideColor
                 drawPath(guidePath, strokePaint)
             }
@@ -1681,7 +1716,7 @@ internal class FullScreen360OverlayView(
         )
         val half = (centerTextPaint.measureText(label) + 16f * density) / 2f
         val x = image.centerX
-        val y = image.top + image.height * 0.80f
+        val y = image.top + image.height * 0.85f
         canvas.drawRoundRect(x - half, y - 13f * density, x + half, y + 9f * density, 6f * density, 6f * density, fillPaint)
         canvas.drawText(label, x, y + 2f * density, centerTextPaint)
     }

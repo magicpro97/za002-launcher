@@ -5,6 +5,16 @@ import kotlin.math.sin
 import kotlin.math.tan
 
 internal object ReverseGuidelineMath {
+    fun guides(rect: RegionRect, rawAngle: Int?): List<List<Point2F>> {
+        val rails = ackermann(rect, rawAngle ?: 0)
+        return buildList {
+            addAll(rails)
+            if (rawAngle == null) add(staticBumper(rect))
+            // Reference bars along the same path, without unverified metric labels.
+            for (step in listOf(8, 16, 24)) add(listOf(rails[0][step], rails[1][step]))
+        }
+    }
+
     fun staticBumper(rect: RegionRect): List<Point2F> = listOf(
         project(rect, 0.20f, 0.87f), project(rect, 0.20f, 0.94f),
         project(rect, 0.80f, 0.94f), project(rect, 0.80f, 0.87f),

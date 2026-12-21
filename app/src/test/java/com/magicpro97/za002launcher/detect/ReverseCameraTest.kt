@@ -9,6 +9,9 @@ import com.magicpro97.za002launcher.SteeringPacket
 import com.magicpro97.za002launcher.data.readRearCameraTrim
 import com.magicpro97.za002launcher.data.putRearCameraTrim
 import com.magicpro97.za002launcher.detect.gl.CameraGlMath
+import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
+import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
+import com.magicpro97.za002launcher.detect.gl.rearFit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +27,60 @@ import kotlin.math.abs
 class ReverseCameraTest {
     @get:Rule val temp = TemporaryFolder()
     private val dst = RegionRect(618f, 68f, 1588f, 708f)
+
+    @Test fun rearTileZoomKeepsBumperAndFollowsTargetSize() {
+        val spec = GlRenderSpec(
+            GlLayoutMode.FULL360_SPLIT, CameraFeedMode.QUAD_2X2, CameraMap.DEFAULT,
+            CameraViewAngle.REAR, primaryRectPx = dst,
+        )
+        val zoom = spec.copy(reverseZoom = true)
+        for ((w, h) in listOf(1280f to 720f, 640f to 480f)) {
+            val full = spec.rearFit(w, h)!!
+            val fit = zoom.rearFit(w, h)!!
+            assertEquals(full.scale * 1.2f, fit.scale, 0.001f)
+            assertEquals(full.imageRect.bottom, fit.imageRect.bottom, 0.001f)
+            assertTrue(fit.imageRect.top < full.imageRect.top)
+            assertEquals(dst.centerX, fit.imageRect.centerX, 0.001f)
+        }
+        assertNull(zoom.copy(primaryAngle = CameraViewAngle.FRONT).rearFit(1280f, 720f))
+        val moved = zoom.copy(primaryRectPx = RegionRect(0f, 0f, 400f, 300f))
+        assertEquals(200f, moved.rearFit(1280f, 720f)!!.imageRect.centerX, 0.001f)
+    }
+
+    @Test fun missingAndVerifiedSteeringChooseDifferentGuides() {
+        val fixed = ReverseGuidelineMath.guides(dst, null)
+        assertEquals(ReverseGuidelineMath.staticBumper(dst), fixed[2])
+        assertEquals(ReverseGuidelineMath.ackermann(dst, 0), fixed.take(2))
+        for (angle in listOf(-250, 0, 250)) {
+            val paths = ReverseGuidelineMath.guides(dst, angle)
+            assertEquals(ReverseGuidelineMath.ackermann(dst, angle), paths.take(2))
+            assertEquals(listOf(paths[0][8], paths[1][8]), paths[2])
+        }
+    }
+
+    @Test fun reverseAnalysisRequiresOpenRearQuad() {
+        fun enabled(r: Boolean, open: Boolean, angle: CameraViewAngle, mode: CameraFeedMode = CameraFeedMode.QUAD_2X2) =
+            reverseAnalysisEnabled(r, open, angle, mode)
+        assertTrue(enabled(true, true, CameraViewAngle.REAR))
+        assertFalse(enabled(false, true, CameraViewAngle.REAR))
+        assertFalse(enabled(true, false, CameraViewAngle.REAR))
+        assertFalse(enabled(true, true, CameraViewAngle.FRONT))
+        assertFalse(enabled(true, true, CameraViewAngle.REAR, CameraFeedMode.SINGLE_FULL))
+        assertEquals(400L, REVERSE_INTERVAL_MS)
+    }
+
+    @Test fun rearDangerIncludesOrangeAndRedByDistanceOrTtc() {
+        fun risk(m: Float, ttc: Float? = null): SideRiskSummary {
+            val box = Warning(ObjectClass.CAR, 0.95f, 12f, 20f, 100f, 160f, m, warnLevel(m, ttc), ttc)
+            return evaluateSideRisk(SurroundSide.REAR, listOf(Track(1, box, 0f, 0f, emptyList())), 100L)
+        }
+        assertFalse(risk(10.01f, 1.51f).isRearDanger())
+        assertTrue(risk(10f).isRearDanger())
+        assertTrue(risk(22f, 1.5f).isRearDanger())
+        assertEquals(WarnLevel.RED, risk(5f).level)
+        assertEquals(WarnLevel.RED, risk(22f, 1f).level)
+        assertFalse(SideRiskSummary(SurroundSide.REAR).isRearDanger())
+    }
 
     @Test fun landscapeAndPortraitFitKeepTheEntireTile() {
         for ((w, h, rotation) in listOf(Triple(640f, 360f, 0), Triple(360f, 640f, 90), Triple(360f, 640f, 270))) {

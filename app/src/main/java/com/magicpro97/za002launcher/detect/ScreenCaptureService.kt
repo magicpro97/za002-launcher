@@ -650,6 +650,11 @@ class ScreenCaptureService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun reverseAnalysis() = reverseAnalysisEnabled(
+        LiveCanBus.reversing, CameraPreviewBridge.fullScreen360Open,
+        CameraPreviewBridge.fullScreen360Angle, CameraPreviewBridge.quadConfig.feedMode,
+    )
+
     private fun cameraWanted() = !cameraDestroying && cameraMode && !screenOff &&
         !Stock360Handover.blocked() && CameraPreviewBridge.cameraDemand != CameraDemand.Idle
 
@@ -1185,9 +1190,11 @@ class ScreenCaptureService : Service() {
             cameraMaxGapNs = 0L
         }
         val thermalSuspendedOesLive = DetectGate.previewActive && DetectGate.thermalTier.value == ThermalTier.SUSPENDED
-        if (!cameraWanted() || (DetectGate.previewActive && previewOnlyMode) || thermalSuspendedOesLive ||
+        val reverse = reverseAnalysis()
+        if (!cameraWanted() || (DetectGate.previewActive && previewOnlyMode && !reverse) || thermalSuspendedOesLive ||
             image.planes.size < 3 ||
             now - cameraSampleAtNs < when {
+                reverse && DetectGate.previewActive -> REVERSE_INTERVAL_MS * 1_000_000L
                 previewOnlyMode -> 66_000_000L
                 DetectGate.previewActive && DetectGate.thermalTier.value == ThermalTier.REDUCED -> 200_000_000L
                 else -> 30_000_000L
@@ -1232,10 +1239,11 @@ class ScreenCaptureService : Service() {
             if (!DetectGate.previewActive && glEngine.hasVisibleTargets && now - lastFallbackMosaicMs >= 66L) {
                 if (uploadFallbackMosaic(image)) lastFallbackMosaicMs = now
             }
-            if (previewOnlyMode || shouldPauseSurroundInference(gear, screenOff)) return
+            val reverse = reverseAnalysis()
+            if (!reverse && (previewOnlyMode || LiveCanBus.reversing || shouldPauseSurroundInference(gear, screenOff))) return
 
             val liveSpeed = LiveCanBus.speedKmh
-            val minGapMs = if (liveSpeed != null && liveSpeed == 0) {
+            val minGapMs = if (reverse) REVERSE_INTERVAL_MS else if (liveSpeed != null && liveSpeed == 0) {
                 if (zeroSpeedSinceMs == 0L) zeroSpeedSinceMs = now
                 if (now - zeroSpeedSinceMs >= IDLE_ZERO_SPEED_DELAY_MS) {
                     maxOf(pacer.intervalMs, IDLE_ZERO_SPEED_INTERVAL_MS)
@@ -1291,7 +1299,7 @@ class ScreenCaptureService : Service() {
             lastSignalBits = signalBits
 
             val frontMaxLevel = lastFrontScene.tracks.maxOfOrNull { it.warning.level } ?: WarnLevel.NONE
-            val side = surroundScheduler.nextSide(
+            val side = if (reverse) SurroundSide.REAR else surroundScheduler.nextSide(
                 surroundEnabled = quadConfig.surroundEnabled,
                 feedMode = quadConfig.feedMode,
                 frontLevel = frontMaxLevel,
@@ -1390,7 +1398,8 @@ class ScreenCaptureService : Service() {
                 includeFar = includeFar,
                 farTileFrame = nativeFarBitmap,
                 farTileRoi = nativeFarRoi,
-                bypassStaticSkip = signalChanged,
+                bypassStaticSkip = reverse || signalChanged,
+                reverse = reverse,
                 epoch = image.epoch,
                 config = quadConfig,
                 frameAtMs = image.receivedAtMs,
@@ -1447,6 +1456,7 @@ class ScreenCaptureService : Service() {
         epoch: Long,
         config: QuadCameraConfig,
         frameAtMs: Long,
+        reverse: Boolean = false,
         policyGen: Long = thermalPolicyGen,
     ) {
         val sideIdx = side.ordinal
@@ -1492,7 +1502,7 @@ class ScreenCaptureService : Service() {
 
         if (epoch != cameraFrameEpoch || policyGen != thermalPolicyGen ||
             DetectGate.thermalTier.value == ThermalTier.SUSPENDED ||
-            config != CameraPreviewBridge.quadConfig || !cameraWanted()
+            config != CameraPreviewBridge.quadConfig || !cameraWanted() || reverse != reverseAnalysis()
         ) return
         val fw = bitmap.width.toFloat()
         when (side) {
@@ -1573,6 +1583,16 @@ class ScreenCaptureService : Service() {
         lastIncludedFar = detector?.lastIncludedFar == true
         lastSrc = "cam"
 
+        if (reverse) {
+            val risk = evaluateSideRisk(SurroundSide.REAR, lastRearTracks, now)
+            publishFrame(Frame(
+                bitmap = null, tracks = emptyList(), ghosts = emptyList(), lane = null,
+                detectMs = detectMs, capturedAtMs = now, frameWidth = bitmap.width, frameHeight = bitmap.height,
+                surround = SurroundSnapshot(rear = risk, highestRiskSide = SurroundSide.REAR, highestRiskLevel = risk.level),
+            ), reverse = true)
+            return
+        }
+
         val frontSummary = evaluateSideRisk(
             side = SurroundSide.FRONT,
             tracks = lastFrontScene.tracks,
@@ -1637,8 +1657,9 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun publishFrame(frame: Frame) {
-        if (!cameraDestroying && (!cameraMode || (cameraWanted() && !previewOnlyMode))) {
+    private fun publishFrame(frame: Frame, reverse: Boolean = false) {
+        if (reverse && !reverseAnalysis()) return
+        if (!cameraDestroying && (!cameraMode || (cameraWanted() && (!previewOnlyMode || reverse)))) {
             if (DetectGate.thermalTier.value != ThermalTier.SUSPENDED) DetectionBus.publish(detectionGeneration, frame)
         }
     }

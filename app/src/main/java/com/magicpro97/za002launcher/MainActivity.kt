@@ -450,6 +450,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             var wasReversing = false
             LiveCanBus.reverseChanges.collect { reversing ->
+                if (reversing) CameraPreviewBridge.reverseDraw = null
                 oemSteeringReceiver.updateReverse(reversing)
                 CameraPreviewBridge.verifiedReverseSteering.updateReverse(reversing, android.os.SystemClock.elapsedRealtime())
                 if (reversing && !stockLaunched) clearStockHandover()
@@ -461,6 +462,21 @@ class MainActivity : AppCompatActivity() {
                     schedulePaneRestore()
                 }
                 applyCameraOverlayVisibility()
+                if (reversing) {
+                    val internal = viewModel.uiState.value.autoOpen360OnReverse && !Stock360Handover.blocked()
+                    val route = if (internal) "internal" else "oem"
+                    val probe = Runnable {
+                        reverseProbe = null
+                        val draw = CameraPreviewBridge.reverseDraw ?: "target=none rearFit=false guides=false"
+                        val angle = CameraPreviewBridge.verifiedReverseSteering.sample.value != null
+                        appLog.writeProbe("cam reverse route=$route $draw rawAngle=$angle demand=${CameraPreviewBridge.cameraDemand}")
+                    }
+                    mainHandler.postDelayed(probe, 750L)
+                    reverseProbe = probe
+                } else {
+                    reverseProbe?.let { mainHandler.removeCallbacks(it); it.run() }
+                    reverseProbe = null
+                }
                 wasReversing = reversing
             }
         }
@@ -973,6 +989,8 @@ class MainActivity : AppCompatActivity() {
         appLog.writeProbe("voice open failed=no-assistant")
         toast("Chưa cài trợ lý giọng nói (Kiki / Google)")
     }
+
+    private var reverseProbe: Runnable? = null
 
     private fun evaluateTurnSignalOverlay(
         leftSignal: Boolean,

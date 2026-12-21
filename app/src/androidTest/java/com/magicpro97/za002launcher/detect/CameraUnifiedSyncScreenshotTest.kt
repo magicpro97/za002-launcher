@@ -161,6 +161,7 @@ class CameraUnifiedSyncScreenshotTest {
                     val packet = checkNotNull(SteeringPacket.parse("""{"angle":320,"speed":0}"""))
                     CameraPreviewBridge.verifiedReverseSteering.accept(packet, SystemClock.elapsedRealtime())
                 }
+                feedOes()
                 capture(instrumentation, "sync-6b-reverse-ackermann.png")
 
                 // The default rear orientation is portrait. Verify the full tile and both side bars.
@@ -176,8 +177,17 @@ class CameraUnifiedSyncScreenshotTest {
                 }
                 val portrait = buildSyntheticQuad(1280, 720, portraitMap)
                 try {
-                    feedOes(portrait)
+                    // Two new frames are needed to recover if mapping changes tripped the watchdog.
+                    repeat(2) { feedOes(portrait); SystemClock.sleep(120) }
+                    val now = SystemClock.elapsedRealtime()
+                    val box = Warning(ObjectClass.CAR, 0.95f, 90f, 68f, 200f, 101f, 4f, warnLevel(4f))
+                    val rear = evaluateSideRisk(SurroundSide.REAR, listOf(Track(1, box, 0f, 0f, emptyList())), now)
+                    DetectionBus.latest = Frame(
+                        null, emptyList(), emptyList(), null, 0L, capturedAtMs = now,
+                        surround = SurroundSnapshot(rear = rear),
+                    )
                     capture(instrumentation, "sync-6c-reverse-portrait.png")
+                    DetectionBus.latest = null
                 } finally {
                     portrait.recycle()
                 }
@@ -190,6 +200,8 @@ class CameraUnifiedSyncScreenshotTest {
                 LiveCanBus.gear = "P"
             }
             closeFull360(activity)
+            // Let the automatic reverse hold expire before opening the next manual view.
+            SystemClock.sleep(2_000)
             val real = instrumentation.context.assets.open("camera-gl/17-08-05_004.png").use {
                 checkNotNull(android.graphics.BitmapFactory.decodeStream(it))
             }

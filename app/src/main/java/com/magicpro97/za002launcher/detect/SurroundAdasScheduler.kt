@@ -297,3 +297,12 @@ internal fun buildSurroundSnapshot(
         rightSignalActive = rightSignalActive,
     )
 }
+
+internal const val REVERSE_INTERVAL_MS = 400L
+internal const val REVERSE_FRESH_MS = 3 * REVERSE_INTERVAL_MS
+
+internal fun SideRiskSummary.isRearDanger() = side == SurroundSide.REAR && level >= WarnLevel.ORANGE
+
+internal fun reverseAnalysisEnabled(
+    reversing: Boolean, open: Boolean, angle: CameraViewAngle, mode: CameraFeedMode,
+) = reversing && open && angle == CameraViewAngle.REAR && mode == CameraFeedMode.QUAD_2X2

@@ -153,6 +153,9 @@ internal object CameraPreviewBridge {
     }
 
     /** True while the built-in Full-Screen 360 overlay is open. */
+    // Main-thread draw receipt for the reverse entry probe.
+    internal var reverseDraw: String? = null
+
     @Volatile var fullScreen360Open: Boolean = false
 
     /** Currently selected large camera angle inside Full-Screen 360 (`FRONT`/`REAR`/`LEFT`/`RIGHT`). */

@@ -50,11 +50,29 @@ internal data class GlRenderSpec(
     val secondaryRectPx: RegionRect? = null,
     val cornerRadiusPx: Float = 0f,
     val rearTrim: RearCameraTrim = RearCameraTrim.ZERO,
+    val reverseZoom: Boolean = false,
 )
 
+// Both the GL pass and the HUD use the current tile, even while a surface is being replaced.
+internal fun GlRenderSpec.rearFit(sourceW: Float, sourceH: Float): RearFit? {
+    if (layoutMode != GlLayoutMode.FULL360_SPLIT || primaryAngle != CameraViewAngle.REAR) return null
+    val rect = primaryRectPx ?: return null
+    val mapping = cameraMap.mappingFor(feedMode, CameraViewAngle.REAR)
+    val roi = mapping.roi
+    val qw = sourceW * (roi.right - roi.left)
+    val qh = sourceH * (roi.bottom - roi.top)
+    val rotated = mapping.rotation == 90 || mapping.rotation == 270
+    val pixels = RegionRect(
+        rect.left.toInt().toFloat(), rect.top.toInt().toFloat(),
+        maxOf(rect.left.toInt() + 2, rect.right.toInt()).toFloat(),
+        maxOf(rect.top.toInt() + 2, rect.bottom.toInt()).toFloat(),
+    )
+    return CameraGlMath.rearFit(pixels, if (rotated) qh else qw, if (rotated) qw else qh, rearTrim, reverseZoom)
+}
+
 internal class CameraGlEngine {
-    private val _rearFit = MutableStateFlow<RearFit?>(null)
-    val rearFit = _rearFit.asStateFlow()
+    private val _fullSourceSize = MutableStateFlow(1280f to 720f)
+    val fullSourceSize = _fullSourceSize.asStateFlow()
 
     private class Target(
         val window: SurfaceTexture,
@@ -365,7 +383,6 @@ internal class CameraGlEngine {
                 if (target?.window === window) {
                     targets.remove(id)
                     presentations.remove(window)
-                    if (id == GlTargetId.FULL360) _rearFit.value = null
                     destroyTarget(target)
                     recomputeOcclusion()
                     requestRedraw()
@@ -597,21 +614,8 @@ internal class CameraGlEngine {
                 GlLayoutMode.QUAD_TWO_PIECE_CALIB -> 2
             }
             val rect = spec.primaryRectPx ?: full
-            val rear = spec.layoutMode == GlLayoutMode.FULL360_SPLIT && spec.primaryAngle == CameraViewAngle.REAR
-            val fit = if (rear) {
-                val mapping = spec.cameraMap.mappingFor(spec.feedMode, CameraViewAngle.REAR)
-                val roi = mapping.roi
-                val qw = sourceW * (roi.right - roi.left)
-                val qh = sourceH * (roi.bottom - roi.top)
-                val rotated = mapping.rotation == 90 || mapping.rotation == 270
-                val pixels = RegionRect(
-                    rect.left.toInt().toFloat(), rect.top.toInt().toFloat(),
-                    maxOf(rect.left.toInt() + 2, rect.right.toInt()).toFloat(),
-                    maxOf(rect.top.toInt() + 2, rect.bottom.toInt()).toFloat(),
-                )
-                CameraGlMath.rearFit(pixels, if (rotated) qh else qw, if (rotated) qw else qh, spec.rearTrim)
-            } else null
-            if (target === targets[GlTargetId.FULL360]) _rearFit.value = fit
+            if (target === targets[GlTargetId.FULL360]) _fullSourceSize.value = sourceW to sourceH
+            val fit = spec.rearFit(sourceW, sourceH)
             add(buildPass(spec, rect, mode, sourceW, sourceH, fit))
         }
     }
