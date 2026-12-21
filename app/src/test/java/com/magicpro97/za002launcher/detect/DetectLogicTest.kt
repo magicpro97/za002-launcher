@@ -43,13 +43,28 @@ class DetectLogicTest {
 
     @Test
     fun vf3FrontCarAnchorsDriveLabelsAndDistanceLevels() {
-        for ((raw, tape) in listOf(2f to 4f, 3.5f to 8f, 5.5f to 17f)) {
+        for ((raw, tape) in listOf(4f to 2f, 8f to 3.5f, 17f to 5.5f)) {
             val hit = frontCar(raw)
-            assertEquals(tape, hit.distanceM, tape * .2f)
+            assertEquals(tape, hit.distanceM, .25f)
             assertEquals(hit.distanceM, hit.displayDistanceM, 0f)
             assertEquals(warnLevel(tape), hit.level)
             assertEquals(raw, hit.rawDistanceM, 0f)
         }
+    }
+
+    @Test
+    fun frontBoxFitIsLimitedToCarsAndDoesNotRescaleMetricReadings() {
+        val box = Warning(ObjectClass.CAR, .8f, 110f, 30f, 210f, 100f, 17f, WarnLevel.YELLOW)
+        for (side in SurroundSide.entries) {
+            for (kind in ObjectClass.entries) {
+                if (side == SurroundSide.FRONT && kind == ObjectClass.CAR) continue
+                val hit = box.copy(objectClass = kind).calibrated(side)
+                assertEquals(17f, hit.distanceM, 0f)
+                assertEquals(WarnLevel.YELLOW, hit.level)
+            }
+        }
+        val csv = FisheyeEstimate(5f, 1f, FisheyeEstimate.Source.CSV)
+        assertEquals(5f, box.calibrated(SurroundSide.FRONT, csv).distanceM, 0f)
     }
 
     @Test

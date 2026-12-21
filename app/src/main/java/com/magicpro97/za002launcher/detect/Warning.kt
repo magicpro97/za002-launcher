@@ -91,13 +91,14 @@ fun distanceMeters(
 }
 
 /**
- * VF3 FRONT car observations (raw -> tape, m) 2 -> 4, 3.5 -> 8, 5.5 -> 17.
+ * VF3 FRONT car observations (old box display -> tape, m) 4 -> 2, 8 -> 3–4, 17 -> 5–6.
+ * The falling tape/display ratio suggests a range-dependent box height bias.
  * Keep other views and classes on their original scale, especially side blind spots.
  * A validated near-field or CSV reading is already metric and bypasses the box fit.
  */
 internal fun Warning.calibrated(side: SurroundSide, estimate: FisheyeEstimate? = null): Warning {
     val metres = estimate?.metres ?: if (side == SurroundSide.FRONT && objectClass == ObjectClass.CAR) {
-        1.48f * distanceM.pow(1.43f)
+        0.78f * distanceM.pow(0.70f)
     } else distanceM
     val bounded = if (metres.isNaN()) 150f else metres.coerceIn(1.2f, 150f)
     return copy(distanceM = bounded, level = warnLevel(bounded), fisheyeEstimate = estimate, rawDistanceM = distanceM)

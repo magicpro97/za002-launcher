@@ -37,11 +37,13 @@ class Vf3FisheyeTest {
         val x = (point.x * 320).toFloat()
         val y = (point.y * 180).toFloat()
         // At this foot, y=27.3 implies 2.5 m by angular height alone.
-        val box = Warning(ObjectClass.CAR, .8f, x - 30, 27.3f, x + 30, y, 2f, WarnLevel.RED)
+        val raw = distanceMeters(y - 27.3f, ObjectClass.CAR.realHeightM, 320f)
+        val box = Warning(ObjectClass.CAR, .8f, x - 30, 27.3f, x + 30, y, raw, warnLevel(raw))
         val reading = lens.measure(box, roi, 320, 180, null)
         assertEquals(FisheyeValidity.OUT_OF_RANGE, reading.validity)
         assertNull(reading.estimate)
-        assertEquals(4f, box.calibrated(SurroundSide.FRONT, reading.estimate).distanceM, .1f)
+        // The inconsistent synthetic box tests source selection, not ground-truth accuracy.
+        assertEquals(2.09f, box.calibrated(SurroundSide.FRONT, reading.estimate).distanceM, .02f)
     }
 
     @Test
