@@ -31,7 +31,7 @@ import kotlin.math.roundToInt
 internal const val FULLSCREEN_HOME_WINDOW_FLAGS =
     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
 
-private const val LAUNCH_GRACE_MS = 3_000L
+internal const val LAUNCH_GRACE_MS = 3_000L
 private const val POLL_MS = 350L
 
 internal fun keepFullscreenHomeButton(
@@ -42,7 +42,21 @@ internal fun keepFullscreenHomeButton(
 ): Boolean = (lastResumedPackage == target || (lastResumedPackage == null && inLaunchGrace)) &&
     (!homeHasFocus || inLaunchGrace)
 
-/** Owns one button-sized window, only for an explicit pane expand. No key injection. */
+internal fun shouldOfferFullscreenHome(
+    paneUp: Boolean,
+    panePackage: String?,
+    homePackage: String,
+    reversing: Boolean,
+    fullScreen360Open: Boolean,
+    handover: Boolean,
+): Boolean = paneUp && !panePackage.isNullOrBlank() && panePackage != homePackage &&
+    !reversing && !fullScreen360Open && !handover
+
+// A pane app may have resumed long before it covered Home.
+internal fun initialResumedPackage(target: String, assumeForeground: Boolean): String? =
+    if (assumeForeground) target else null
+
+/** Owns one button-sized window for a fullscreen pane app. */
 internal class FullscreenHomeOverlay(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -74,7 +88,7 @@ internal class FullscreenHomeOverlay(
         AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName,
     ) == AppOpsManager.MODE_ALLOWED
 
-    fun show(target: String, launchTimeMs: Long) {
+    fun show(target: String, launchTimeMs: Long, assumeForeground: Boolean = false) {
         dismiss("new-expand")
         val manager = windowManager ?: return
         if (power?.isInteractive != true || unavailableMessage() != null) return
@@ -130,7 +144,7 @@ internal class FullscreenHomeOverlay(
 
         val deadline = SystemClock.elapsedRealtime() + LAUNCH_GRACE_MS
         monitor = scope.launch {
-            var lastResumed: String? = null
+            var lastResumed = initialResumedPackage(target, assumeForeground)
             var from = launchTimeMs
             while (true) {
                 delay(POLL_MS)

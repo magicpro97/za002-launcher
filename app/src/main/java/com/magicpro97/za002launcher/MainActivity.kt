@@ -715,6 +715,23 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         viewModel.onForegroundStop()
         super.onStop()
+        val pkg = viewModel.activePaneComponent?.packageName ?: return
+        val offerHome = shouldOfferFullscreenHome(
+            paneUp = viewModel.paneUp,
+            panePackage = pkg,
+            homePackage = packageName,
+            reversing = LiveCanBus.reversing,
+            fullScreen360Open = fullScreen360Open,
+            handover = Stock360Handover.blocked(),
+        )
+        if (!offerHome) return
+        val missingPermission = fullscreenHome.unavailableMessage()
+        if (missingPermission != null) {
+            appLog.writeProbe("pane home-button unavailable ${resources.getResourceEntryName(missingPermission)}")
+            return
+        }
+        fullscreenHome.show(pkg, System.currentTimeMillis() - LAUNCH_GRACE_MS, assumeForeground = true)
+        appLog.writeProbe("pane home-button stopped-over-pane $pkg")
     }
 
     override fun onDestroy() {

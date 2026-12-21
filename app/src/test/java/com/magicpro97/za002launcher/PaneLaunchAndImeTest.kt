@@ -200,6 +200,36 @@ class PaneLaunchAndImeTest {
     }
 
     @Test
+    fun stoppedHomeOffersButtonOnlyForExternalPaneWithoutCameraPriority() {
+        fun offer(
+            up: Boolean = true,
+            pkg: String? = "com.google.android.youtube",
+            reversing: Boolean = false,
+            camera360: Boolean = false,
+            handover: Boolean = false,
+        ) = shouldOfferFullscreenHome(up, pkg, "home", reversing, camera360, handover)
+
+        assertTrue(offer())
+        assertFalse(offer(up = false))
+        assertFalse(offer(pkg = null))
+        assertFalse(offer(pkg = "home"))
+        assertFalse(offer(reversing = true))
+        assertFalse(offer(camera360 = true))
+        assertFalse(offer(handover = true))
+    }
+
+    @Test
+    fun alreadyResumedPaneSurvivesGraceWithoutEventsUntilAnotherAppResumes() {
+        val youtube = "com.google.android.youtube"
+        fun afterGrace(lastResumed: String?) =
+            keepFullscreenHomeButton(youtube, lastResumed, inLaunchGrace = false, homeHasFocus = false)
+
+        assertTrue(afterGrace(initialResumedPackage(youtube, assumeForeground = true)))
+        assertFalse(afterGrace("com.android.settings"))
+        assertFalse(afterGrace(initialResumedPackage(youtube, assumeForeground = false)))
+    }
+
+    @Test
     fun fullscreenHomeButtonIsTouchableWithoutTakingFocusAndLeavesWithTheExpandedApp() {
         val flags = FULLSCREEN_HOME_WINDOW_FLAGS
         assertEquals(
