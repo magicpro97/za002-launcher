@@ -338,6 +338,7 @@ class ScreenCaptureService : Service() {
     private var dimRearFrames = 0
     private var dimRearBoxes = 0
     private var fisheyeSample: FisheyeSample? = null
+    private var rangeSample: Warning? = null
     private val fisheyeRange by lazy {
         val file = getExternalFilesDir(null)?.let { java.io.File(it, FisheyeRange.FILE_NAME) }
         val calibration = try {
@@ -432,10 +433,13 @@ class ScreenCaptureService : Service() {
             val surr = CameraPreviewBridge.quadConfig.let {
                 it.surroundEnabled && it.feedMode == CameraFeedMode.QUAD_2X2
             }
+            val range = rangeSample?.let {
+                "raw=${it.rawDistanceM}/cal=${it.distanceM}/${it.fisheyeEstimate?.source ?: "BOX"}"
+            } ?: "-"
             log(
                 "detect frames=$frames skipped=$skipped objs=$lastObjs ids=${tracker.issuedIds} " +
                     "lane=${if (laneShown) "ok" else "off"} avgMs=$avg maxMs=$msMax tiles=$lastTiles includeFar=${lastIncludedFar} " +
-                    "src=$lastSrc surr=${if (surr) "4way" else "front"} " +
+                    "range=$range src=$lastSrc surr=${if (surr) "4way" else "front"} " +
                     "laneFits=$primaryLaneFits/$faintLaneFits/$missedLaneFits dimRear=$dimRearFrames/$dimRearBoxes",
             )
             if (lastSrc == "cam" && surr) {
@@ -459,6 +463,7 @@ class ScreenCaptureService : Service() {
                     "sigmaM=${estimate?.sigmaM} source=${estimate?.source} validity=${it.reading.validity}")
             }
             fisheyeSample = null
+            rangeSample = null
             primaryLaneFits = 0
             faintLaneFits = 0
             missedLaneFits = 0
@@ -1099,6 +1104,7 @@ class ScreenCaptureService : Service() {
         displayLanes.reset()
         bevLane.reset()
         fisheyeSample = null
+        rangeSample = null
         synchronized(laneDepartureTracker) {
             laneDepartureTracker.reset()
             DetectionBus.publishLane(detectionGeneration, null)
@@ -1467,7 +1473,8 @@ class ScreenCaptureService : Service() {
         val factoryFront = CameraMap.DEFAULT.slot(CameraViewAngle.FRONT)
         val studiedFront = CameraSlot(1, 270)
         val useBev = quadFront && (frontSlot == factoryFront || frontSlot == studiedFront)
-        val rangeLens = if (useBev || frontRange != null) frontLens else null
+        val useRangePose = quadFront && supportsFrontRange(frontSlot)
+        val rangeLens = if (useRangePose || frontRange != null) frontLens else null
         val warnings = detector?.detect(
             frame = bitmap,
             crop = crop,
@@ -1479,7 +1486,7 @@ class ScreenCaptureService : Service() {
             cameraSlot = config.cameraMap.slot(side.toCameraViewAngle()),
             fisheyeRange = frontRange,
             frontLens = rangeLens,
-            useDefaultFisheyePose = useBev,
+            useDefaultFisheyePose = useRangePose,
             stats = if (config.surroundEnabled && config.feedMode == CameraFeedMode.QUAD_2X2) cameraStats[sideIdx] else null,
         ).orEmpty()
 
@@ -1490,6 +1497,8 @@ class ScreenCaptureService : Service() {
         val fw = bitmap.width.toFloat()
         when (side) {
             SurroundSide.FRONT -> {
+                // Pair the same hit before tracker smoothing. Keep one sample per heartbeat.
+                warnings.minByOrNull { it.distanceM }?.let { rangeSample = it }
                 fisheyeSample = detector?.lastFisheyeSample
                 lastFrontScene = tracker.update(warnings, now, fw)
                 val rawLane = findLane(luma, bitmap.width, bitmap.height)

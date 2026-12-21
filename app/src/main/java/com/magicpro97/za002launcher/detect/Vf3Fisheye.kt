@@ -17,6 +17,9 @@ internal data class FisheyeReading(val estimate: FisheyeEstimate?, val validity:
 internal data class FisheyePoint(val x: Double, val y: Double)
 private data class GroundRay(val down: Double, val forward: Double)
 
+internal fun supportsFrontRange(slot: CameraSlot): Boolean =
+    slot == CameraMap.DEFAULT.slot(CameraViewAngle.FRONT) || slot == CameraSlot(1, 270) || slot == CameraSlot(0, 0)
+
 /**
  * OEM 720p FRONT coefficients. The inverse theta table uses the same radial polynomial checked
  * against ivicar's 0.brp, without bundling vendor data. Inputs are upright tile edge coordinates.
@@ -65,24 +68,13 @@ internal class Vf3Fisheye {
             val heightOverDepth = foot.down / foot.forward - head.down / head.forward
             (box.objectClass.realHeightM / heightOverDepth).takeIf { it.isFinite() && it > 0 }
         } else null
-        if (angular == null && ground != null && ground in STUDY_MIN_M..STUDY_MAX_M) {
-            return FisheyeReading(
-                FisheyeEstimate(ground.toFloat(), (ground * 0.45).toFloat(), FisheyeEstimate.Source.GROUND),
-                FisheyeValidity.VALID,
-            )
-        }
+        // A plausible roof alone can read ~2.5 m with the contact point at 4 m.
+        // Require independent in-study estimates before overriding box depth for FCW.
         if (angular == null || angular !in STUDY_MIN_M..STUDY_MAX_M ||
-            (ground != null && ground < STUDY_MIN_M)
+            ground == null || ground !in STUDY_MIN_M..STUDY_MAX_M
         ) return FisheyeReading(null, FisheyeValidity.OUT_OF_RANGE)
 
         val angularSigma = angular * 0.25
-        if (ground == null || ground > STUDY_MAX_M) {
-            return FisheyeReading(
-                FisheyeEstimate(angular.toFloat(), angularSigma.toFloat(), FisheyeEstimate.Source.ANGULAR),
-                FisheyeValidity.VALID,
-            )
-        }
-
         val pixelDelta = 1.0 / height
         val groundLow = ray(x, bottom + pixelDelta)?.let(::ground) ?: ground
         val groundHigh = ray(x, bottom - pixelDelta)?.let(::ground) ?: ground

@@ -1,13 +1,9 @@
 package com.magicpro97.za002launcher.detect
 
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
-/**
- * Focal length as a fraction of frame width, so the same constant works for the 320x144 mirror and
- * for the 1280-px evidence photos. ponytail: never calibrated on the car — a 360 stitch is not a
- * pinhole camera, so treat every distance as an order of magnitude. Calibrate once by parking an
- * object at a tape-measured 10 m and solving `ratio = d * h_px / (H * width)`.
- */
+/** Baseline pinhole ratio for raw box depth, crop geometry and lateral projection. */
 const val FOCAL_RATIO = 0.42f
 
 /** Ladder thresholds, metres: yellow 20, orange 10, red 5. */
@@ -94,6 +90,19 @@ fun distanceMeters(
     frameWidthPx * focalRatio * realHeightM / boxHeightPx
 }
 
+/**
+ * VF3 FRONT car observations (raw -> tape, m) 2 -> 4, 3.5 -> 8, 5.5 -> 17.
+ * Keep other views and classes on their original scale, especially side blind spots.
+ * A validated near-field or CSV reading is already metric and bypasses the box fit.
+ */
+internal fun Warning.calibrated(side: SurroundSide, estimate: FisheyeEstimate? = null): Warning {
+    val metres = estimate?.metres ?: if (side == SurroundSide.FRONT && objectClass == ObjectClass.CAR) {
+        1.48f * distanceM.pow(1.43f)
+    } else distanceM
+    val bounded = if (metres.isNaN()) 150f else metres.coerceIn(1.2f, 150f)
+    return copy(distanceM = bounded, level = warnLevel(bounded), fisheyeEstimate = estimate, rawDistanceM = distanceM)
+}
+
 /** A closer object than [BLIND_M] far off the lane centre is in the mirror's dead zone. */
 const val BLIND_M = 6f
 
@@ -164,8 +173,10 @@ data class Warning(
     /** SSD input pixels per analysis pixel for the tile that produced this hit. */
     val modelScale: Float = 1f,
     val farTile: Boolean = false,
+    /** Unsmoothed box estimate for the last associated hit, for HIL diagnostics. */
+    val rawDistanceM: Float = distanceM,
 ) {
-    val displayDistanceM: Float get() = fisheyeEstimate?.metres ?: distanceM
+    val displayDistanceM: Float get() = distanceM
     val label: String
         get() = if (displayDistanceM.isFinite()) {
             val approximate = if (fisheyeEstimate != null) "≈" else ""

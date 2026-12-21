@@ -61,7 +61,7 @@ data class MapBlob(
     val level: WarnLevel,
     /** Collision or blind spot: gets a ring, never a label. */
     val danger: Boolean,
-    /** The pinhole estimate the blob was placed with, metres: the only number the pane prints. */
+    /** The calibrated estimate the blob was placed with, metres: the only number the pane prints. */
     val distanceM: Float,
 )
 

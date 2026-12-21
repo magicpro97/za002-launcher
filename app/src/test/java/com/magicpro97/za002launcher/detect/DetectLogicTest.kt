@@ -37,6 +37,36 @@ class DetectLogicTest {
         assertTrue(distanceMeters(-3f, 1.7f, 320f).isInfinite())
     }
 
+    private fun frontCar(raw: Float) =
+        Warning(ObjectClass.CAR, .8f, 110f, 30f, 210f, 100f, raw, warnLevel(raw))
+            .calibrated(SurroundSide.FRONT)
+
+    @Test
+    fun vf3FrontCarAnchorsDriveLabelsAndDistanceLevels() {
+        for ((raw, tape) in listOf(2f to 4f, 3.5f to 8f, 5.5f to 17f)) {
+            val hit = frontCar(raw)
+            assertEquals(tape, hit.distanceM, tape * .2f)
+            assertEquals(hit.distanceM, hit.displayDistanceM, 0f)
+            assertEquals(warnLevel(tape), hit.level)
+            assertEquals(raw, hit.rawDistanceM, 0f)
+        }
+    }
+
+    @Test
+    fun vf3RangeMonotonicallySaturatesAtBothEnds() {
+        var previous = frontCar(0f).distanceM
+        assertEquals(1.2f, previous, 0f)
+        for (i in 1..4000) {
+            val current = frontCar(i / 100f).distanceM
+            assertTrue(current in previous..150f)
+            if (previous > 1.2f && previous < 150f) assertTrue(current > previous)
+            previous = current
+        }
+        for (raw in listOf(Float.MAX_VALUE, Float.POSITIVE_INFINITY, Float.NaN)) {
+            assertEquals(150f, frontCar(raw).distanceM, 0f)
+        }
+    }
+
     @Test
     fun distanceLadderColoursAtItsThresholds() {
         assertEquals(WarnLevel.RED, warnByDistance(5f))

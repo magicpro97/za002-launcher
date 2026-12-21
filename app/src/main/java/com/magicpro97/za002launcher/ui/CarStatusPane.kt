@@ -343,9 +343,9 @@ private fun ClusterTelemetryHeader(
     val telemetry by telemetryFlow.collectAsStateWithLifecycle()
     val overspeedLatch = remember { OverspeedLatch() }
     val status = telemetry.drivingStatus(speedLimit, SystemClock.elapsedRealtime())
-    val overspeed = overspeedLatch.update(telemetry.displaySpeed.takeUnless { status.stale }, speedLimit)
+    val overspeed = overspeedLatch.update(telemetry.displaySpeed, speedLimit)
     val speedInk = when {
-        status.stale -> palette.inkDim
+        status.speedText == STATUS_DASH -> palette.inkDim
         overspeed -> palette.danger
         else -> palette.ink
     }
@@ -355,8 +355,8 @@ private fun ClusterTelemetryHeader(
         val parkingInk = if (telemetry.parkingOn == true) palette.danger else dimTelltale
         val trunkInk = if (telemetry.trunkOpen) palette.danger else dimTelltale
         val seatbeltInk = if (telemetry.seatbeltWarn) palette.danger else dimTelltale
-        val leftBlink = telemetry.turnLeft || telemetry.hazard
-        val rightBlink = telemetry.turnRight || telemetry.hazard
+        val leftBlink = status.turnLeft
+        val rightBlink = status.turnRight
         val leftDoorOpen = (telemetry.doorMask and 0x05) != 0
         val rightDoorOpen = (telemetry.doorMask and 0x0A) != 0
         val doorDesc = when {

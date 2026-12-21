@@ -21,12 +21,27 @@ class Vf3FisheyeTest {
         assertEquals(FisheyeValidity.VALID, reading.validity)
         assertEquals(2f, estimate.metres, 0.15f)
         assertTrue(estimate.sigmaM > 0f)
-        val withEstimate = warning.copy(fisheyeEstimate = estimate)
+        val withEstimate = warning.calibrated(SurroundSide.FRONT, estimate)
         assertEquals(estimate.metres, withEstimate.displayDistanceM, 0f)
-        assertEquals(warning.distanceM, withEstimate.distanceM, 0f)
+        assertEquals(estimate.metres, withEstimate.distanceM, 0f)
+        assertEquals(warning.distanceM, withEstimate.rawDistanceM, 0f)
         assertEquals(FisheyeValidity.CLIPPED, lens.measure(warning.copy(bottom = 151f), roi, 320, 180, null).validity)
         val far = lens.projectGround(0.0, 20.0)
         assertNull(lens.measure(warning.copy(top = 61f, bottom = (far.y * 180).toFloat()), roi, 320, 180, null).estimate)
+    }
+
+    @Test
+    fun fourMetreGroundContactRejectsAnApparentlyNearRoof() {
+        assertTrue(supportsFrontRange(CameraSlot(0, 0)))
+        val point = lens.projectGround(0.0, 4.0)
+        val x = (point.x * 320).toFloat()
+        val y = (point.y * 180).toFloat()
+        // At this foot, y=27.3 implies 2.5 m by angular height alone.
+        val box = Warning(ObjectClass.CAR, .8f, x - 30, 27.3f, x + 30, y, 2f, WarnLevel.RED)
+        val reading = lens.measure(box, roi, 320, 180, null)
+        assertEquals(FisheyeValidity.OUT_OF_RANGE, reading.validity)
+        assertNull(reading.estimate)
+        assertEquals(4f, box.calibrated(SurroundSide.FRONT, reading.estimate).distanceM, .1f)
     }
 
     @Test

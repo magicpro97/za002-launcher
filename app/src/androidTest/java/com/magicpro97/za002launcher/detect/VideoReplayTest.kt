@@ -60,6 +60,8 @@ class VideoReplayTest {
         CameraMap.from(listOf(0, 1, 2, 3), listOf(0, 0, 270, 90)))
 
     private fun replay(detector: FrameDetector, clip: String, run: String) {
+        val lens = Vf3Fisheye()
+        val frontSlot = map.slot(CameraViewAngle.FRONT)
         val paced = run != "all"
         val speed = if (run == "idle") 0f else 30f
         val input = File(root, "$clip.yuv")
@@ -90,7 +92,7 @@ class VideoReplayTest {
         var fronts = 0L
         val dir = File(root, "result").apply { mkdirs() }
         File(dir, "$clip-$run.tsv").printWriter().use { out ->
-            out.println("frame\tside\tfar\tstats\tobjs\tlevel\tboxes")
+            out.println("frame\tside\tfar\tstats\tobjs\tlevel\tboxes\tranges")
             DataInputStream(input.inputStream().buffered()).use { stream ->
                 repeat((input.length() / bytes.size).toInt()) { i ->
                     stream.readFully(bytes)
@@ -112,6 +114,8 @@ class VideoReplayTest {
                         val stats = DetectionStats { box, reason -> boxes.add(box to reason) }
                         val hits = detector.detect(frame, crop, far, side, tile, r,
                             side == SurroundSide.REAR && isDimRearFrame(gray, 320, 180), stats = stats,
+                            frontLens = if (side == front) lens else null,
+                            useDefaultFisheyePose = supportsFrontRange(frontSlot),
                             cameraSlot = map.slot(side.toCameraViewAngle()))
                         if (!paced && (side == SurroundSide.LEFT || side == SurroundSide.RIGHT) &&
                             m.rotation == 0) {
@@ -136,8 +140,12 @@ class VideoReplayTest {
                             listOf(b.objectClass, b.confidence, b.left, b.top, b.right, b.bottom,
                                 b.modelScale, reason ?: "KEEP").joinToString(",")
                         }
+                        val ranges = hits.joinToString("|") { b ->
+                            listOf(b.objectClass, b.rawDistanceM, b.distanceM,
+                                b.fisheyeEstimate?.source ?: "BOX").joinToString(",")
+                        }
                         out.println(listOf(i, side, far, stats.drain(tracks), tracks.size,
-                            risks.getValue(side).level, details).joinToString("\t"))
+                            risks.getValue(side).level, details, ranges).joinToString("\t"))
                         if (!paced) {
                             val canvas = Canvas(frame)
                             val paint = Paint().apply { style = Paint.Style.STROKE }

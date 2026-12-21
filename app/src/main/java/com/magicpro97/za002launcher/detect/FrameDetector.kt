@@ -365,14 +365,15 @@ class FrameDetector internal constructor(
             reject == null
         }
         lastFilteredCount = afterNms.size - kept.size
-        if (frontLens == null || side != SurroundSide.FRONT) return kept
         return kept.map { warning ->
-            if (warning !in nearRows || warning.objectClass !in FISHEYE_VEHICLE_CLASSES) return@map warning
+            if (frontLens == null || side != SurroundSide.FRONT || warning !in nearRows ||
+                warning.objectClass !in FISHEYE_VEHICLE_CLASSES
+            ) return@map warning.calibrated(side)
             val reading = frontLens.measure(warning, near, frame.width, frame.height, fisheyeRange, useDefaultFisheyePose)
             if (lastFisheyeSample == null || reading.estimate == null) {
                 lastFisheyeSample = FisheyeSample(warning.bottom / fh, warning.distanceM, reading)
             }
-            warning.copy(fisheyeEstimate = reading.estimate)
+            warning.calibrated(side, reading.estimate)
         }
     }
 

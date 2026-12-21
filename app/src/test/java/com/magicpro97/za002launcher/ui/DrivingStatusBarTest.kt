@@ -51,7 +51,7 @@ class DrivingStatusBarTest {
 
     @Test
     fun `stale usb frames dash the can slots`() {
-        val s = status(nowMs = 1_000L + USB_CAN_STALE_TIMEOUT_MS)
+        val s = status(speed = null, turnLeft = true, nowMs = 1_000L + USB_CAN_STALE_TIMEOUT_MS)
         assertTrue(s.stale)
         assertEquals(STATUS_DASH, s.speedText)
         assertEquals(STATUS_DASH, s.gearText)
@@ -61,10 +61,19 @@ class DrivingStatusBarTest {
 
     @Test
     fun `dropped live flag dashes even before the timeout`() {
-        val s = status(usbCanLive = false, nowMs = 1_500L)
+        val s = status(speed = null, usbCanLive = false, nowMs = 1_500L)
         assertTrue(s.stale)
         assertEquals(STATUS_DASH, s.speedText)
         assertEquals(STATUS_DASH, s.gearText)
+    }
+
+    @Test
+    fun `stale CAN keeps GPS speed and blanks gear and turn signals`() {
+        val s = status(speed = 42, turnLeft = true, nowMs = 1_000L + USB_CAN_STALE_TIMEOUT_MS)
+        assertTrue(s.stale)
+        assertEquals("42", s.speedText)
+        assertEquals(STATUS_DASH, s.gearText)
+        assertFalse(s.turnLeft)
     }
 
     @Test
@@ -83,7 +92,7 @@ class DrivingStatusBarTest {
     }
 
     @Test
-    fun `sampled snapshot keeps overspeed and drops it when stale`() {
+    fun `sampled snapshot keeps overspeed and drops it when speed expires`() {
         val t = TelemetryState(
             displaySpeed = 88,
             gear = "D",
@@ -95,7 +104,8 @@ class DrivingStatusBarTest {
         assertEquals("88", live.status.speedText)
         val stale = drivingStatusSnapshot(t, 50, 1_000L + USB_CAN_STALE_TIMEOUT_MS)
         assertTrue(stale.status.stale)
-        assertFalse(stale.overspeed)
+        assertTrue(stale.overspeed)
+        assertFalse(drivingStatusSnapshot(t.copy(displaySpeed = null), 50, 100_000L).overspeed)
     }
 
     @Test

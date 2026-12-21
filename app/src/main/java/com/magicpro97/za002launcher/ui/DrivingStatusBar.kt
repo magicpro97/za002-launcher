@@ -59,7 +59,7 @@ internal data class DrivingStatus(
 /**
  * Freshness rule for the shared strip (UX item 38 (ii)): USB-CAN frames that stopped arriving, or a
  * live flag that dropped after frames were already seen, blank the CAN-fed slots to [STATUS_DASH]
- * instead of freezing the last value on screen. An unknown posted limit always shows the dash.
+ * instead of freezing the last value on screen. SpeedHold handles CAN/GPS freshness. The posted limit comes from the map.
  */
 internal fun drivingStatus(
     displaySpeed: Int?,
@@ -74,7 +74,7 @@ internal fun drivingStatus(
 ): DrivingStatus {
     val stale = lastFrameAtMs > 0L && (!usbCanLive || isUsbCanFrameStale(lastFrameAtMs, nowMs))
     return DrivingStatus(
-        speedText = if (stale || displaySpeed == null) STATUS_DASH else displaySpeed.toString(),
+        speedText = displaySpeed?.toString() ?: STATUS_DASH,
         limitText = speedLimit?.takeIf { it > 0 }?.toString() ?: STATUS_DASH,
         gearText = if (stale || gear.isNullOrBlank()) STATUS_DASH else gear,
         turnLeft = !stale && (turnLeft || hazard),
@@ -114,7 +114,7 @@ internal fun drivingStatusSnapshot(
     val status = telemetry.drivingStatus(speedLimit, nowMs)
     return DrivingStatusSnapshot(
         status = status,
-        overspeed = !status.stale && isOverspeeding(telemetry.displaySpeed, speedLimit),
+        overspeed = isOverspeeding(telemetry.displaySpeed, speedLimit),
     )
 }
 
@@ -146,7 +146,7 @@ internal fun DrivingStatusBar(
     val status = snapshot.status
     val overspeed = snapshot.overspeed
     val speedInk = when {
-        status.stale -> palette.inkDim
+        status.speedText == STATUS_DASH -> palette.inkDim
         overspeed -> palette.danger
         else -> palette.ink
     }
