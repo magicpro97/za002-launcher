@@ -402,19 +402,19 @@ class AddressTest {
             val log = AppLog(directory)
             assertEquals(
                 listOf(TOMTOM, VALHALLA),
-                speedLimitSources(goongKey = "", tomtomKey = "key", log = log).map { it.id },
+                speedLimitSources(goongKey = "", tomtomKey = "key", log = log, http = Http()).map { it.id },
             )
             assertEquals(
                 listOf(VALHALLA, GOONG),
-                speedLimitSources(goongKey = "key", tomtomKey = "", log = log).map { it.id },
+                speedLimitSources(goongKey = "key", tomtomKey = "", log = log, http = Http()).map { it.id },
             )
             assertEquals(
                 listOf(TOMTOM, VALHALLA, GOONG),
-                speedLimitSources(goongKey = "key", tomtomKey = "key", log = log).map { it.id },
+                speedLimitSources(goongKey = "key", tomtomKey = "key", log = log, http = Http()).map { it.id },
             )
             assertEquals(
                 listOf(VALHALLA),
-                speedLimitSources(goongKey = "", tomtomKey = "", log = log).map { it.id },
+                speedLimitSources(goongKey = "", tomtomKey = "", log = log, http = Http()).map { it.id },
             )
         } finally {
             directory.deleteRecursively()

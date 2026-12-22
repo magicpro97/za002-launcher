@@ -141,6 +141,7 @@ internal fun openVendorCanScreen(context: Context): String {
  */
 class CarSignals(
     context: Context,
+    private val a11y: CanAccessibilityBridge,
     /** Same file probe as [CarProbe]: a bind that never delivers must be visible off-device. */
     private val probe: (String) -> Unit = {},
 ) {
@@ -528,10 +529,10 @@ class CarSignals(
             null
         }
         if (fromMcu != null) mcuLayer("ok")
-        val fromA11yBat = CanAccessibilityBridge.battery.value
+        val fromA11yBat = a11y.battery.value
         _battery.value = fromSettings ?: fromMcu ?: fromA11yBat
         // Absorb any climate reading published by CanAccessibilityService on VF3 builds.
-        CanAccessibilityBridge.climate.value?.let { scraped ->
+        a11y.climate.value?.let { scraped ->
             val merged = _climate.value.mergeWith(scraped)
             if (merged != _climate.value) {
                 _climate.value = merged

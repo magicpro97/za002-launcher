@@ -8,12 +8,17 @@ import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * Process-local bridge carrying vehicle values scraped by [CanAccessibilityService] from AutoCan
  * or SystemUI surfaces on firmware builds where `XZM_VF3_Decoder` never pushes AIDL `AIR` frames.
+ * One Hilt `@Singleton`: the service publishes into it, [CarSignals] reads it.
  */
-internal object CanAccessibilityBridge {
+@Singleton
+class CanAccessibilityBridge @Inject constructor() {
     private val _climate = MutableStateFlow<ClimateState?>(null)
     val climate: StateFlow<ClimateState?> = _climate.asStateFlow()
 
@@ -85,7 +90,10 @@ internal fun parseAccessibilityCan(texts: List<String>): AccessibilityCanReading
  * `com.android.systemui` when AutoCan's VF3 decoder (`13811`) does not emit AIDL `AIR` frames.
  * Throttled to >= 300 ms and strictly read-only so 8–10h/day operation costs negligible CPU.
  */
+@AndroidEntryPoint
 class CanAccessibilityService : AccessibilityService() {
+
+    @Inject internal lateinit var bridge: CanAccessibilityBridge
 
     private var lastScanMs = 0L
 
@@ -106,7 +114,7 @@ class CanAccessibilityService : AccessibilityService() {
         }
         val reading = parseAccessibilityCan(texts)
         if (reading.climate != null || reading.battery != null) {
-            CanAccessibilityBridge.publish(reading.climate, reading.battery)
+            bridge.publish(reading.climate, reading.battery)
             this.applicationLog().writeProbe(
                 "can a11y pkg=$pkg climate=${reading.climate} bat=${reading.battery}",
             )

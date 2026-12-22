@@ -3,6 +3,8 @@ package com.magicpro97.za002launcher.di
 import android.content.Context
 import com.magicpro97.za002launcher.data.AddressProvider
 import com.magicpro97.za002launcher.data.AppLog
+import com.magicpro97.za002launcher.data.Http
+import com.magicpro97.za002launcher.CanAccessibilityBridge
 import com.magicpro97.za002launcher.CarProbe
 import com.magicpro97.za002launcher.CarSignals
 import com.magicpro97.za002launcher.MediaWatcher
@@ -76,8 +78,9 @@ object AppModule {
     @Singleton
     fun provideWeatherRepository(
         @ApplicationContext context: Context,
+        http: Http,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
-    ): WeatherRepository = DefaultWeatherRepository(context, ioDispatcher)
+    ): WeatherRepository = DefaultWeatherRepository(context, http, ioDispatcher)
 
     @Provides
     @Singleton
@@ -121,12 +124,14 @@ object AppModule {
     fun provideVehicleRuntimeFactory(
         @ApplicationContext context: Context,
         appLog: AppLog,
+        http: Http,
+        a11yBridge: CanAccessibilityBridge,
     ): VehicleRuntimeFactory = object : VehicleRuntimeFactory {
-        override fun createCarSignals(): CarSignals = CarSignals(context, appLog::writeProbe)
-        override fun createCarProbe(signals: CarSignals): CarProbe = CarProbe(context, appLog, signals)
+        override fun createCarSignals(): CarSignals = CarSignals(context, a11yBridge, appLog::writeProbe)
+        override fun createCarProbe(signals: CarSignals): CarProbe = CarProbe(context, appLog, http, signals)
         override fun createMediaWatcher(): MediaWatcher = MediaWatcher(context)
         override fun createAddressProvider(onToast: (String) -> Unit): AddressProvider =
-            AddressProvider(context, appLog, onToast)
+            AddressProvider(context, appLog, http, onToast)
         override fun gpsSpeedFlow(): Flow<Int> = context.gpsSpeed()
     }
 }

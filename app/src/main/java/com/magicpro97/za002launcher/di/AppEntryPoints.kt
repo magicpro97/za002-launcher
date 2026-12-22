@@ -3,6 +3,7 @@ package com.magicpro97.za002launcher.di
 import android.content.Context
 import com.magicpro97.za002launcher.AirScan
 import com.magicpro97.za002launcher.data.AppLog
+import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.ResourceManager
 import com.magicpro97.za002launcher.DiagnosticSsh
@@ -19,6 +20,7 @@ internal interface AppEntryPoints {
     fun diagnosticSsh(): DiagnosticSsh
     fun airScan(): AirScan
     fun appLog(): AppLog
+    fun http(): Http
 }
 
 internal fun Context.appEntryPoints(): AppEntryPoints =

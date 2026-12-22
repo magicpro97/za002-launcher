@@ -594,6 +594,7 @@ internal fun selectCarProps(dump: String?): List<String> = dump.orEmpty().lineSe
 class CarProbe(
     context: Context,
     private val appLog: AppLog,
+    private val http: Http,
     private val carSignals: CarSignals,
 ) {
 
@@ -840,16 +841,16 @@ class CarProbe(
         )
         scope.launch {
             log(appContext.netDiag())
-            log(appContext.netDiag2())
+            log(appContext.netDiag2(http))
             log(appContext.netInfo())
             log(netSettingsLine(appContext.netSettings()))
             val started = SystemClock.elapsedRealtime()
-            val reply = Http.call(APP_PROBE_URL, log = ::log)
+            val reply = http.call(APP_PROBE_URL, log = ::log)
             if (reply.failure != null) {
                 // The reason a card keeps its cache, in the log: no network, DNS, a 4xx, malformed JSON.
                 log(appHttpFailLine(IOException(reply.failure), APP_PROBE_URL))
                 log(appContext.netDiag())
-                log(appContext.netDiag2())
+                log(appContext.netDiag2(http))
             } else {
                 log(appHttpLine(reply.status, SystemClock.elapsedRealtime() - started))
             }
@@ -1240,7 +1241,7 @@ private fun tcpTo(host: String, port: Int): String = step {
  * 443 and 80, a ping (any app may exec it) and one HTTP HEAD over the default route.
  * Every step reports its own exception; nothing here throws to the caller. Blocking: call from IO.
  */
-internal suspend fun Context.netDiag2(): String {
+internal suspend fun Context.netDiag2(client: Http): String {
     val ifaces = runCatching {
         NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
             .filter { n -> runCatching { n.isUp }.getOrDefault(false) }
@@ -1289,7 +1290,7 @@ internal suspend fun Context.netDiag2(): String {
     }.getOrElse { "fail:${it.javaClass.simpleName}: ${it.message}" }
     // ponytail: HEAD on the default route only; a redirecting CDN answer is still an answer. The
     // engine has no per-request Network pin, so `netdiag2` reports what the route did, not a bind.
-    val head = Http.call("https://$NETDIAG_HOST/", method = HttpMethod.Head, timeoutMs = NETDIAG_TCP_MS.toLong())
+    val head = client.call("https://$NETDIAG_HOST/", method = HttpMethod.Head, timeoutMs = NETDIAG_TCP_MS.toLong())
     val http = head.failure ?: head.status.toString()
 
     return "netdiag2 interfaces=$ifaces active=$active caps=$capList " +
@@ -1302,14 +1303,14 @@ internal suspend fun Context.netDiag2(): String {
  * of them come back `EPERM` the ROM denies this uid every socket, which is the unit's own case.
  * Blocking: call from IO.
  */
-internal suspend fun Context.weatherTransports(log: (String) -> Unit) {
+internal suspend fun Context.weatherTransports(http: Http, log: (String) -> Unit) {
     val tcp443 = tcpTo("1.1.1.1", 443)
     val tcp80 = tcpTo("1.1.1.1", 80)
     val dns = step { InetAddress.getByName(NETDIAG_HOST) }
-    val http = Http.call("http://$NETDIAG_HOST/", method = HttpMethod.Head, timeoutMs = NETDIAG_TCP_MS.toLong())
+    val reply = http.call("http://$NETDIAG_HOST/", method = HttpMethod.Head, timeoutMs = NETDIAG_TCP_MS.toLong())
         .let { it.failure ?: "status=${it.status}" }
-    log(transportLine(tcp443, tcp80, dns, http))
-    if (allTransportsEperm(listOf(tcp443, tcp80, dns, http))) log("weather all-transports=eperm")
+    log(transportLine(tcp443, tcp80, dns, reply))
+    if (allTransportsEperm(listOf(tcp443, tcp80, dns, reply))) log("weather all-transports=eperm")
 }
 
 /** Settings a vendor ROM writes to keep one uid off the network. Read only, never written. */

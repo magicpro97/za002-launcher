@@ -27,6 +27,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+import javax.inject.Inject
+import javax.inject.Singleton
 
 internal data class TripSample(
     val elapsed: Long, val epoch: Long, val gear: String?, val speed: Int,
@@ -220,7 +222,9 @@ internal class TripStorage(private val logs: File, private val summaries: TripRe
     }
 }
 
-internal object TripLog {
+/** One Hilt `@Singleton`; [HomeViewModel][com.magicpro97.za002launcher.ui.HomeViewModel] gets it injected. */
+@Singleton
+internal class TripLog @Inject constructor() {
     fun start(ctx: Context, scope: CoroutineScope, health: StateFlow<VehicleHealthSnapshot>,
               tpms: TpmsRepository, diskLow: () -> Boolean): StateFlow<Boolean> {
         val active = MutableStateFlow(false)

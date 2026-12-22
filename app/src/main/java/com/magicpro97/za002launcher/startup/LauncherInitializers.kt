@@ -1,11 +1,11 @@
 package com.magicpro97.za002launcher.startup
 
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.di.applicationLog
 import android.content.Context
 import android.os.UserManager
 import androidx.startup.Initializer
 import com.magicpro97.za002launcher.data.AppLog
-import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.work.scheduleDailyHousekeeping
 import java.util.concurrent.Executors
 
@@ -39,7 +39,8 @@ class CrashLoggerInitializer : Initializer<AppLog> {
 class HttpClientInitializer : Initializer<Unit> {
 
     override fun create(context: Context) {
-        Http.install(context.applicationContext)
+        val appContext = context.applicationContext
+        appContext.appEntryPoints().http().install(appContext)
     }
 
     override fun dependencies(): List<Class<out Initializer<*>>> =

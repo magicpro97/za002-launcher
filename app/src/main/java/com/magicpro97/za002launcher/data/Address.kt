@@ -445,6 +445,7 @@ internal class AddressToastGate(private val intervalMs: Long = ADDRESS_TOAST_INT
 class AddressProvider(
     context: Context,
     private val appLog: AppLog,
+    private val http: Http,
     /** Shows one error line on the UI thread; the activity passes its own `Toast` helper. */
     private val onToast: (String) -> Unit = {},
 ) {
@@ -727,7 +728,7 @@ class AddressProvider(
     }
 
     private val speedSources by lazy {
-        speedLimitSources(BuildConfig.GOONG_APIKEY, BuildConfig.TOMTOM_APIKEY, appLog)
+        speedLimitSources(BuildConfig.GOONG_APIKEY, BuildConfig.TOMTOM_APIKEY, appLog, http)
     }
 
     /**
@@ -804,7 +805,7 @@ class AddressProvider(
             else -> "$NOMINATIM_ENDPOINT/reverse?format=jsonv2&lat=$lat&lon=$lon&zoom=18&addressdetails=1&accept-language=vi"
         }
         val started = SystemClock.elapsedRealtime()
-        val reply = Http.call(
+        val reply = http.call(
             url,
             headers = if (provider != VIETMAP) mapOf("User-Agent" to NOMINATIM_USER_AGENT) else emptyMap(),
             timeoutMs = timeout,

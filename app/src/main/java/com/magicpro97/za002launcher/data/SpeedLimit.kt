@@ -65,10 +65,11 @@ internal fun speedLimitSources(
     goongKey: String,
     tomtomKey: String,
     log: AppLog,
+    http: Http,
 ): List<SpeedLimitSource> = listOfNotNull(
-    tomtomKey.takeIf { it.isNotBlank() }?.let { TomTomSpeedLimit(it, log) },
-    ValhallaSpeedLimit(log),
-    goongKey.takeIf { it.isNotBlank() }?.let { GoongSpeedLimit(it, log) },
+    tomtomKey.takeIf { it.isNotBlank() }?.let { TomTomSpeedLimit(it, log, http) },
+    ValhallaSpeedLimit(log, http),
+    goongKey.takeIf { it.isNotBlank() }?.let { GoongSpeedLimit(it, log, http) },
 )
 
 /** A point `meters` away from the fix along `bearing` (0 = north, clockwise). */
@@ -177,8 +178,8 @@ internal fun goongErrorText(code: Int): String? = when {
 
 /** One HTTPS call with the 5 s speed-limit timeout. A body makes it a POST; the key travels in the
  * caller's URL and is never logged. */
-internal suspend fun httpCall(url: String, body: String? = null): HttpReply =
-    Http.call(url, body = body, timeoutMs = SPEED_LIMIT_TIMEOUT_MS.toLong())
+internal suspend fun httpCall(http: Http, url: String, body: String? = null): HttpReply =
+    http.call(url, body = body, timeoutMs = SPEED_LIMIT_TIMEOUT_MS.toLong())
 
 /**
  * Logs one attempt as `provider= status= latencyMs= maxspeed=` (plus the fix) and returns the parsed
@@ -217,6 +218,7 @@ internal fun logAttempt(
 internal class TomTomSpeedLimit(
     private val apiKey: String,
     private val log: AppLog,
+    private val http: Http,
 ) : SpeedLimitSource {
 
     override val id: String = TOMTOM
@@ -247,7 +249,7 @@ internal class TomTomSpeedLimit(
         )
         val url = "$TOMTOM_ENDPOINT?key=$apiKey&points=$points" +
             "&vehicleType=PassengerCar&measurementSystem=metric&fields=$fields"
-        val reply = httpCall(url)
+        val reply = httpCall(http, url)
         lastStatus = reply.status
         lastRetryAfterSec = reply.retryAfterSec
         return logAttempt(log, TOMTOM, lat, lon, started, reply, ::parseTomTomSpeedLimit)
@@ -260,7 +262,7 @@ internal class TomTomSpeedLimit(
  *
  * ponytail: public Valhalla instance is fair-use, self-host or TomTom key if rate-limited.
  */
-internal class ValhallaSpeedLimit(private val log: AppLog) : SpeedLimitSource {
+internal class ValhallaSpeedLimit(private val log: AppLog, private val http: Http) : SpeedLimitSource {
 
     override val id: String = VALHALLA
 
@@ -276,7 +278,7 @@ internal class ValhallaSpeedLimit(private val log: AppLog) : SpeedLimitSource {
         headingTrace: List<LatLng>,
     ): SpeedLimit? {
         val started = SystemClock.elapsedRealtime()
-        val reply = httpCall(VALHALLA_ENDPOINT, valhallaBody(traceShape(lat, lon, bearing, headingTrace)))
+        val reply = httpCall(http, VALHALLA_ENDPOINT, valhallaBody(traceShape(lat, lon, bearing, headingTrace)))
         lastStatus = reply.status
         lastRetryAfterSec = reply.retryAfterSec
         return logAttempt(
@@ -290,6 +292,7 @@ internal class ValhallaSpeedLimit(private val log: AppLog) : SpeedLimitSource {
 internal class GoongSpeedLimit(
     private val apiKey: String,
     private val log: AppLog,
+    private val http: Http,
 ) : SpeedLimitSource {
 
     override val id: String = GOONG
@@ -306,7 +309,7 @@ internal class GoongSpeedLimit(
         headingTrace: List<LatLng>,
     ): SpeedLimit? {
         val started = SystemClock.elapsedRealtime()
-        val reply = httpCall("$GOONG_ENDPOINT?lat=$lat&lon=$lon&api_key=$apiKey")
+        val reply = httpCall(http, "$GOONG_ENDPOINT?lat=$lat&lon=$lon&api_key=$apiKey")
         lastStatus = reply.status
         lastRetryAfterSec = reply.retryAfterSec
         return logAttempt(log, GOONG, lat, lon, started, reply, ::parseGoongSpeedLimit)

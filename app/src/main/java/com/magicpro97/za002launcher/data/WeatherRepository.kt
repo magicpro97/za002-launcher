@@ -84,6 +84,7 @@ private val Context.weatherDataStore: DataStore<Preferences> by preferencesDataS
 
 internal class DefaultWeatherRepository(
     context: Context,
+    private val http: Http,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : WeatherRepository {
 
@@ -134,7 +135,7 @@ internal class DefaultWeatherRepository(
             val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
                 "&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code"
             appContext.wantedNetwork(probe)
-            val reply = Http.call(url, log = probe)
+            val reply = http.call(url, log = probe)
             val body = reply.body?.takeIf { reply.status in 200..299 }
                 ?: error("http status=${reply.status} failure=${reply.failure}")
             val current = JSONObject(body).getJSONObject("current")
@@ -170,7 +171,7 @@ internal class DefaultWeatherRepository(
                         lastEpermChunk = chunk
                         probe(weatherOfflineLine(Process.myUid(), noGid))
                         if (!noGid) {
-                            appContext.weatherTransports(probe)
+                            appContext.weatherTransports(http, probe)
                             probe(appContext.netInfo())
                         }
                     }

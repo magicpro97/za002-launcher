@@ -117,6 +117,7 @@ class HomeViewModel @Inject internal constructor(
     private val screenToolsRepo: ScreenToolsRepository,
     private val healthRepo: VehicleHealthRepository,
     private val tpmsRepo: TpmsRepository,
+    private val tripLog: TripLog,
 ) : ViewModel() {
 
     private val _pendingPaneRestore = MutableStateFlow<Pair<ComponentName, PaneSlot>?>(null)
@@ -424,7 +425,7 @@ class HomeViewModel @Inject internal constructor(
     init {
         carSignals.start()
         val alerts = VehicleAlertMonitor(context, appLog)
-        val tripActive = TripLog.start(context, viewModelScope, _health, tpmsRepo) { alerts.diskLow }
+        val tripActive = tripLog.start(context, viewModelScope, _health, tpmsRepo) { alerts.diskLow }
         viewModelScope.launch(Dispatchers.IO) {
             combine(healthPanelVisible, tripActive) { visible, driving -> visible || driving }
                 .distinctUntilChanged()

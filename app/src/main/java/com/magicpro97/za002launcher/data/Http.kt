@@ -20,6 +20,12 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.Cache
 import java.io.File
 import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+
+private const val CONNECT_S = 8L
+private const val READ_S = 10L
+private const val REQUEST_MS = 12_000L
 
 /** One HTTP round trip's outcome. Never throws: a dead network is a status of 0 and a class name. */
 internal class HttpReply(
@@ -54,19 +60,18 @@ internal fun resolveHttpMethod(method: HttpMethod, body: String?): HttpMethod =
  *
  * ponytail: thin wrapper, no ContentNegotiation - five endpoints, JSON parsed by hand either way.
  * Add the plugin when there are DTOs to bind (>4 endpoints or response models), not before.
+ *
+ * One Hilt `@Singleton` per process; callers get it injected, there is no static path.
  */
-internal object Http {
-
-    private const val CONNECT_S = 8L
-    private const val READ_S = 10L
-    private const val REQUEST_MS = 12_000L
+@Singleton
+class Http @Inject constructor() {
 
     private var cacheDir: File? = null
     private var shared: HttpClient? = null
 
     /** Called once by the launcher before any call: the disk cache needs a directory. */
     @Synchronized
-    fun install(context: Context) {
+    internal fun install(context: Context) {
         val dir = File(context.applicationContext.cacheDir, "http")
         if (cacheDir == dir && shared != null) return
         shared?.close()
@@ -92,7 +97,7 @@ internal object Http {
      * No per-request socket pin here: the engine hides `Network.openConnection`, so the probe logs
      * the network it found (`net api`/`net req`) and the call goes over the default route.
      */
-    suspend fun call(
+    internal suspend fun call(
         url: String,
         body: String? = null,
         method: HttpMethod = HttpMethod.Get,
@@ -128,11 +133,11 @@ internal object Http {
     }
 
     /** The body of a 2xx, or null: the probe and the weather card want nothing else. */
-    suspend fun getText(url: String, log: (String) -> Unit = {}): String? =
+    internal suspend fun getText(url: String, log: (String) -> Unit = {}): String? =
         call(url, log = log).let { if (it.status in 200..299) it.body else null }
 
     /** [call] for callers that are not coroutines yet. Blocks the calling thread. */
-    fun callBlocking(
+    internal fun callBlocking(
         url: String,
         body: String? = null,
         headers: Map<String, String> = emptyMap(),
