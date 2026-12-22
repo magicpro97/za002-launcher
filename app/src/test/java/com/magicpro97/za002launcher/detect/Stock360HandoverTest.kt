@@ -6,7 +6,7 @@ import org.junit.Test
 class Stock360HandoverTest {
     @Test
     fun cancelledRequestCannotActivateWhenTheOldDeviceCloses() {
-        val gate = Stock360Handover
+        val gate = Stock360Handover()
         assertTrue(gate.acquireCamera())
         val first = checkNotNull(gate.begin())
         var acknowledgments = 0
@@ -34,7 +34,7 @@ class Stock360HandoverTest {
 
     @Test
     fun openingOrClosingCameraMustReleaseBeforeAcknowledgment() {
-        val gate = Stock360Handover
+        val gate = Stock360Handover()
         assertTrue(gate.acquireCamera())
         val token = checkNotNull(gate.begin())
         val trace = mutableListOf("yield")

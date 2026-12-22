@@ -11,7 +11,6 @@ import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import com.magicpro97.za002launcher.detect.gl.GlTargetId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -69,8 +68,8 @@ class StockReverseTest {
             val clock = "com.google.android.deskclock"
             shell("am start -W -a android.intent.action.SHOW_ALARMS")
             waitFor("Clock is foreground") { foregroundIs(clock) }
-            waitFor("Camera closes when another app first covers Home") { Stock360Handover.cameraIdle() }
-            val gl = CameraGlEngine.shared
+            waitFor("Camera closes when another app first covers Home") { context.appEntryPoints().stock360Handover().cameraIdle() }
+            val gl = context.appEntryPoints().cameraGlEngine()
             val beforeTurn = gl.presentedFrames(GlTargetId.SIDE_CAM)
             val beforeOverlay = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
             try {
@@ -113,7 +112,7 @@ class StockReverseTest {
 
             sendReverse(false)
             waitFor("MCU R exit closes 360 and releases Camera2") {
-                !CameraPreviewBridge.fullScreen360Open && Stock360Handover.cameraIdle() &&
+                !CameraPreviewBridge.fullScreen360Open && context.appEntryPoints().stock360Handover().cameraIdle() &&
                     DetectGate.source == AdasSource.CAMERA_YIELDED
             }
             assertTrue("Camera recovery does not take foreground", foregroundIs(settings))
@@ -151,7 +150,7 @@ class StockReverseTest {
 
     private fun assertCameraCadenceDuringDetectorStall() {
         val done = CountDownLatch(1)
-        val gl = CameraGlEngine.shared
+        val gl = context.appEntryPoints().cameraGlEngine()
         ScreenCaptureService.beforeCameraInferenceForTest = {
             ScreenCaptureService.beforeCameraInferenceForTest = null
             val start = SystemClock.elapsedRealtimeNanos()
@@ -184,7 +183,7 @@ class StockReverseTest {
         waitFor("Launcher opens fullscreen REAR 360") {
             CameraPreviewBridge.fullScreen360Open && CameraPreviewBridge.fullScreen360Angle == CameraViewAngle.REAR
         }
-        val gl = CameraGlEngine.shared
+        val gl = context.appEntryPoints().cameraGlEngine()
         val before = gl.presentedFrames(GlTargetId.FULL360)
         waitFor("Rear preview presents a fresh frame") { gl.presentedFrames(GlTargetId.FULL360) > before }
         assertTrue(LiveCanBus.reversing)

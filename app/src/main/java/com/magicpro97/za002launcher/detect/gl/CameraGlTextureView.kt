@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect.gl
 
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.di.applicationLog
 import android.content.Context
 import android.graphics.SurfaceTexture
@@ -25,12 +26,13 @@ import com.magicpro97.za002launcher.camera.CameraFreshnessWatchdog
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 
 internal class CameraTargetTextureView(
     context: Context,
     private val id: GlTargetId,
-    private val engine: CameraGlEngine = CameraGlEngine.shared,
+    val engine: CameraGlEngine = context.appEntryPoints().cameraGlEngine(),
     private val onSoftwareRendering: (() -> Unit)? = null,
 ) : TextureView(context), TextureView.SurfaceTextureListener {
     private var spec: GlRenderSpec? = null
@@ -134,7 +136,7 @@ internal fun CameraGlTextureView(
     id: GlTargetId,
     spec: GlRenderSpec,
     modifier: Modifier = Modifier,
-    engine: CameraGlEngine = CameraGlEngine.shared,
+    engine: CameraGlEngine = LocalContext.current.appEntryPoints().cameraGlEngine(),
     onFreshnessChanged: (CameraFreshness) -> Unit = {},
 ) {
     var view by remember { mutableStateOf<CameraTargetTextureView?>(null) }

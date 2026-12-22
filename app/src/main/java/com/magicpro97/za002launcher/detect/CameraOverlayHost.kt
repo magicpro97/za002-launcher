@@ -63,7 +63,6 @@ import androidx.core.graphics.withSave
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.domain.CarColor
 import com.magicpro97.za002launcher.LiveCanBus
-import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import com.magicpro97.za002launcher.detect.gl.RearFit
 import com.magicpro97.za002launcher.detect.gl.rearFit
 import kotlinx.coroutines.Dispatchers
@@ -856,7 +855,7 @@ internal class FullScreen360OverlayView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         rearHudJob = CoroutineScope(Dispatchers.Main.immediate).launch {
-            launch { CameraGlEngine.shared.fullSourceSize.collect { invalidate() } }
+            launch { cameraTexture.engine.fullSourceSize.collect { invalidate() } }
             launch { CameraPreviewBridge.verifiedReverseSteering.sample.collect { invalidate() } }
             launch { LiveCanBus.reverseChanges.collect { invalidate(); syncHomeButton() } }
         }
@@ -1150,7 +1149,7 @@ internal class FullScreen360OverlayView(
             reverseZoom = reversing && !editingRear,
         )
         renderSpec(spec)
-        val (sourceW, sourceH) = CameraGlEngine.shared.fullSourceSize.value
+        val (sourceW, sourceH) = cameraTexture.engine.fullSourceSize.value
         rearFit = spec.rearFit(sourceW, sourceH)
 
         val ctrlH = 64f * density

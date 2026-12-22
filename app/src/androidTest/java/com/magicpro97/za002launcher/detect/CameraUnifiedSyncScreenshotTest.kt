@@ -29,7 +29,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
-import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
+import com.magicpro97.za002launcher.di.appEntryPoints
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -57,7 +57,7 @@ class CameraUnifiedSyncScreenshotTest {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as MainActivity
 
-        val engine = CameraGlEngine.shared
+        val engine = context.appEntryPoints().cameraGlEngine()
         try {
             // Configure non-default CameraMap: swap FRONT↔RIGHT, +90° on FRONT/LEFT/REAR, flipX=true on FRONT/LEFT/REAR, zoom 1.5× on FRONT.
             runBlocking {
@@ -98,7 +98,7 @@ class CameraUnifiedSyncScreenshotTest {
                 context.stopService(Intent(context, ScreenCaptureService::class.java))
             }
             val cameraDeadline = SystemClock.elapsedRealtime() + 5_000L
-            while (CameraPreviewBridge.reconcileCamera != null || !Stock360Handover.cameraIdle()) {
+            while (CameraPreviewBridge.reconcileCamera != null || !context.appEntryPoints().stock360Handover().cameraIdle()) {
                 check(SystemClock.elapsedRealtime() < cameraDeadline) { "Camera owner did not release fixture input" }
                 SystemClock.sleep(25L)
             }

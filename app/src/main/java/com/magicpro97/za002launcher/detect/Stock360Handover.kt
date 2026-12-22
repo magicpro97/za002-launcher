@@ -1,7 +1,11 @@
 package com.magicpro97.za002launcher.detect
 
+import javax.inject.Inject
+import javax.inject.Singleton
+
 /** Camera ownership spans a submitted open through the matching device's onClosed. */
-internal object Stock360Handover {
+@Singleton
+internal class Stock360Handover @Inject constructor() {
     private var nextToken = 0L
     private var token: Long? = null
     private var active = false

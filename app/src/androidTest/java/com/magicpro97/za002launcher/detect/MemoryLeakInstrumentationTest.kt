@@ -32,7 +32,7 @@ import com.magicpro97.za002launcher.readSettingsInt
 import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
-import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.detect.gl.CameraTargetTextureView
 import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
 import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
@@ -57,7 +57,7 @@ import java.util.concurrent.TimeUnit
 class MemoryLeakInstrumentationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
-    private val engine = CameraGlEngine.shared
+    private val engine = context.appEntryPoints().cameraGlEngine()
     private val overlayTelemetry = MutableStateFlow(TelemetryState())
 
     @Test

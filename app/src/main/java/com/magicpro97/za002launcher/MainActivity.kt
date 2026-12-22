@@ -109,6 +109,8 @@ class MainActivity : AppCompatActivity() {
     @Inject internal lateinit var resourceManager: ResourceManager
     @Inject internal lateinit var diagnosticSsh: DiagnosticSsh
     @Inject lateinit var appGrid: AppGridRepository
+    @Inject internal lateinit var glEngine: dagger.Lazy<CameraGlEngine> // first use starts the GL thread, as the old `by lazy` did
+    @Inject internal lateinit var stock360: Stock360Handover
 
     private val viewModel: HomeViewModel by viewModels()
 
@@ -475,7 +477,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 applyCameraOverlayVisibility()
                 if (reversing) {
-                    val internal = viewModel.uiState.value.autoOpen360OnReverse && !Stock360Handover.blocked()
+                    val internal = viewModel.uiState.value.autoOpen360OnReverse && !stock360.blocked()
                     val route = if (internal) "internal" else "oem"
                     val probe = Runnable {
                         reverseProbe = null
@@ -683,7 +685,7 @@ class MainActivity : AppCompatActivity() {
             appLog.writeProbe(launcherWindowLine("resume-home", null))
         }
         LauncherWindow.setForeground(true)
-        CameraGlEngine.shared.setLauncherVisible(true)
+        glEngine.get().setLauncherVisible(true)
         appLog.writeProbe(launcherWindowLine("foreground", LauncherWindow.appPane))
         restoreActivePane = returningFromExternal && viewModel.paneUp
         schedulePaneRestore()
@@ -700,7 +702,7 @@ class MainActivity : AppCompatActivity() {
     internal fun checkHomeHealth(stalled: Boolean) {
         val now = SystemClock.uptimeMillis()
         if (isFinishing || isDestroyed || !LauncherWindow.visible || LiveCanBus.reversing ||
-            Stock360Handover.blocked() || now < nextRepair) return
+            stock360.blocked() || now < nextRepair) return
         val missing = CameraPreviewBridge.cameraDemand != CameraDemand.Idle &&
             CameraPreviewBridge.reconcileCamera == null
         val detached = cameraOverlayHost?.clearDetachedWindows() == true
@@ -717,7 +719,7 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(restorePaneRunnable)
         mainHandler.removeCallbacks(rehideSystemBarsRunnable)
         LauncherWindow.setForeground(false)
-        CameraGlEngine.shared.setLauncherVisible(false)
+        glEngine.get().setLauncherVisible(false)
         if (!stockLaunched) clearStockHandover()
         appLog.writeProbe(launcherWindowLine("hidden", LauncherWindow.appPane))
         if (CameraPreviewBridge.turnCameraTrial.value != null) setTurnCameraTrial(null)
@@ -735,7 +737,7 @@ class MainActivity : AppCompatActivity() {
             homePackage = packageName,
             reversing = LiveCanBus.reversing,
             fullScreen360Open = fullScreen360Open,
-            handover = Stock360Handover.blocked(),
+            handover = stock360.blocked(),
         )
         if (!offerHome) return
         val missingPermission = fullscreenHome.unavailableMessage()
@@ -794,7 +796,7 @@ class MainActivity : AppCompatActivity() {
         schedulePaneRestore()
         viewModel.onColumnTakenChanged(viewModel.paneUp && viewModel.activePaneSlot == PaneSlot.RIGHT)
         if (hasFocus) {
-            if (LauncherWindow.visible && Stock360Handover.returnToHome()) {
+            if (LauncherWindow.visible && stock360.returnToHome()) {
                 clearStockHandover()
                 applyCameraOverlayVisibility()
             }
@@ -1029,7 +1031,7 @@ class MainActivity : AppCompatActivity() {
         rightSignal: Boolean,
         hazard: Boolean,
     ) {
-        if (Stock360Handover.blocked()) return
+        if (stock360.blocked()) return
         val now = SystemClock.elapsedRealtime()
         val gear = if (LiveCanBus.reversing) "R" else viewModel.telemetry.value.gear
         val uiState = viewModel.uiState.value
@@ -1101,7 +1103,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openFullScreen360(angle: CameraViewAngle) {
-        if (LiveCanBus.reversing || Stock360Handover.blocked()) return
+        if (LiveCanBus.reversing || stock360.blocked()) return
         CameraPreviewBridge.setTurnCameraTrial(null)
         fullScreen360Open = true
         fullScreen360Angle = angle
@@ -1135,19 +1137,19 @@ class MainActivity : AppCompatActivity() {
     private fun launchStock360FromOverlay() = launchStock360AppFullScreen(null)
 
     private fun clearStockHandover() {
-        stockToken?.let { Stock360Handover.cancel(it) }
+        stockToken?.let { stock360.cancel(it) }
         stockToken = null
         stockLaunched = false
     }
 
     private fun launchStock360AppFullScreen(overrideComponent: ComponentName?) {
-        if (LiveCanBus.reversing || Stock360Handover.blocked()) return
+        if (LiveCanBus.reversing || stock360.blocked()) return
         val component = overrideComponent ?: appGrid.find360Component()
         if (component == null) {
             toast("Chưa cài camera 360 gốc")
             return
         }
-        val token = Stock360Handover.begin() ?: return
+        val token = stock360.begin() ?: return
         stockToken = token
         appLog.writeProbe("cam stock pending token=$token atNs=${SystemClock.elapsedRealtimeNanos()}")
         val expires = SystemClock.elapsedRealtime() + 1_000L
@@ -1179,7 +1181,7 @@ class MainActivity : AppCompatActivity() {
                     timeout.run()
                     return@postOnAnimation
                 }
-                if (!Stock360Handover.activate(token)) return@postOnAnimation
+                if (!stock360.activate(token)) return@postOnAnimation
                 appLog.writeProbe("cam stock active token=$token atNs=${SystemClock.elapsedRealtimeNanos()}")
                 mainHandler.removeCallbacks(timeout)
                 stockLaunched = true
@@ -1195,9 +1197,9 @@ class MainActivity : AppCompatActivity() {
                         .setAction(ScreenCaptureService.ACTION_YIELD_FOR_STOCK_360)
                         .putExtra(ScreenCaptureService.EXTRA_STOCK_TOKEN, token),
                 )
-            }.onSuccess { Stock360Handover.awaitIdle(token, ack) }
+            }.onSuccess { stock360.awaitIdle(token, ack) }
         } else {
-            Stock360Handover.awaitIdle(token, ack)
+            stock360.awaitIdle(token, ack)
         }
     }
 
@@ -1229,7 +1231,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyCameraOverlayVisibility() {
-        if (LiveCanBus.reversing || fullScreen360Open || Stock360Handover.blocked()) {
+        if (LiveCanBus.reversing || fullScreen360Open || stock360.blocked()) {
             fullscreenHome.dismiss("camera-priority")
         }
         CameraPreviewBridge.requestedSideOverlay = if (fullScreen360Open) SideCamOverlay.NONE else currentSideOverlay
@@ -1279,12 +1281,12 @@ class MainActivity : AppCompatActivity() {
             adasEnabled = DetectGate.enabled,
             cameraPermission = hasCameraPermission(),
             overlayVisible = (overlayShown && overlayRequested) || (LauncherWindow.visible && (overlayRequested || trial)),
-            stock = Stock360Handover.blocked(),
+            stock = stock360.blocked(),
             oemReverse = LiveCanBus.reversing && !internalReverse,
             internalReverse = internalReverse,
         )
         CameraPreviewBridge.cameraDemand = demand
-        if (Stock360Handover.blocked()) return
+        if (stock360.blocked()) return
         val reconcile = CameraPreviewBridge.reconcileCamera
         if (reconcile != null) {
             reconcile(demand)
@@ -1387,7 +1389,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun expandActivePane() {
         val active = viewModel.activePaneComponent ?: return
-        if (!viewModel.paneUp || LiveCanBus.reversing || fullScreen360Open || Stock360Handover.blocked()) return
+        if (!viewModel.paneUp || LiveCanBus.reversing || fullScreen360Open || stock360.blocked()) return
         val missingPermission = fullscreenHome.unavailableMessage()
         missingPermission?.let { toast(getString(it)) }
         val launchTimeMs = System.currentTimeMillis()
@@ -1400,7 +1402,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     internal fun returnFromExpandedApp(): Boolean {
-        if (LiveCanBus.reversing || fullScreen360Open || Stock360Handover.blocked()) return false
+        if (LiveCanBus.reversing || fullScreen360Open || stock360.blocked()) return false
         return try {
             startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             appLog.writeProbe("pane fullscreen-home return requested")

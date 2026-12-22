@@ -12,6 +12,7 @@ import android.view.WindowManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.detect.gl.CameraGlMath
 import com.magicpro97.za002launcher.detect.gl.CameraTargetTextureView
 import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
@@ -105,7 +106,7 @@ class CameraGlEngineInstrumentationTest {
     @Test
     fun realHardwareOverlaysRenderAndDetachForTwentyCycles() {
         grantOverlayPermission()
-        val engine = CameraGlEngine.shared
+        val engine = context.appEntryPoints().cameraGlEngine()
         val mosaic = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF369857.toInt()) }
         val input = checkNotNull(engine.prepareCameraInput(mosaic.width, mosaic.height))
         val initialErrors = engine.badSurfaceErrors

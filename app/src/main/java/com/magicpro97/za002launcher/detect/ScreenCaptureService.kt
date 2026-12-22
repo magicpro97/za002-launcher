@@ -21,7 +21,6 @@ import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.farCropForBand
 import com.magicpro97.za002launcher.di.applicationLog
-import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -307,7 +306,8 @@ class ScreenCaptureService : Service() {
     private var cameraLastDrainNs = 0L
     private var cameraMaxGapNs = 0L
     private var cameraDrainCount = 0L
-    private val glEngine by lazy { CameraGlEngine.shared }
+    private val glEngine by lazy { appEntryPoints().cameraGlEngine() }
+    private val stock360 by lazy { appEntryPoints().stock360Handover() }
     @Volatile private var cameraMode = false
     @Volatile private var previewOnlyMode = false
     @Volatile private var cameraOpening = false
@@ -632,7 +632,7 @@ class ScreenCaptureService : Service() {
         }
         if (intent.action == ACTION_YIELD_FOR_STOCK_360) {
             val token = intent.getLongExtra(EXTRA_STOCK_TOKEN, 0L)
-            if (Stock360Handover.isPending(token)) yieldCamera2Impl("stock-360")
+            if (stock360.isPending(token)) yieldCamera2Impl("stock-360")
             return START_NOT_STICKY
         }
         when (intent.action) {
@@ -679,14 +679,14 @@ class ScreenCaptureService : Service() {
     )
 
     private fun cameraWanted() = !cameraDestroying && cameraMode && !screenOff &&
-        !Stock360Handover.blocked() && CameraPreviewBridge.cameraDemand != CameraDemand.Idle
+        !stock360.blocked() && CameraPreviewBridge.cameraDemand != CameraDemand.Idle
 
     private val cameraRetryRunnable = Runnable { openCameraOnOwner("retry") }
 
     private fun reconcileCameraDemand(demand: CameraDemand) {
         if (cameraDestroying) return
         when {
-            demand == CameraDemand.Idle || screenOff || Stock360Handover.blocked() -> {
+            demand == CameraDemand.Idle || screenOff || stock360.blocked() -> {
                 if (cameraMode) yieldCamera2Impl("demand-idle")
             }
             else -> {
@@ -728,7 +728,7 @@ class ScreenCaptureService : Service() {
         forceRetry: Boolean = false,
         previewOnly: Boolean = false,
     ): Boolean {
-        if (Stock360Handover.blocked() || screenOff || CameraPreviewBridge.cameraDemand == CameraDemand.Idle) return true
+        if (stock360.blocked() || screenOff || CameraPreviewBridge.cameraDemand == CameraDemand.Idle) return true
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             log("cam start fail trigger=$trigger reason=no-permission")
             DetectGate.reportCameraError("no-permission")
@@ -846,7 +846,7 @@ class ScreenCaptureService : Service() {
         val csH = chosenSize?.second ?: first.height
         log("cam size=${csW}x${csH} tile=${tileW}x${tileH} mode=$modeTag")
 
-        if (!Stock360Handover.acquireCamera()) {
+        if (!stock360.acquireCamera()) {
             scheduleCameraRetry()
             return
         }
@@ -1095,7 +1095,7 @@ class ScreenCaptureService : Service() {
         if (!cameraLease) return
         cameraLease = false
         if (DetectionBus.ownsSession(detectionGeneration)) DetectGate.launcherHoldingCamera0 = false
-        Stock360Handover.releaseCamera()
+        stock360.releaseCamera()
     }
 
     private fun closeCameraPipeline() {

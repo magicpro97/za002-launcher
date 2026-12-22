@@ -4,6 +4,8 @@ import com.magicpro97.za002launcher.camera.CameraPresentation
 import com.magicpro97.za002launcher.camera.CameraSourceBranch
 import android.os.SystemClock
 import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
+import javax.inject.Singleton
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.SurfaceTexture
@@ -70,7 +72,8 @@ internal fun GlRenderSpec.rearFit(sourceW: Float, sourceH: Float): RearFit? {
     return CameraGlMath.rearFit(pixels, if (rotated) qh else qw, if (rotated) qw else qh, rearTrim, reverseZoom)
 }
 
-internal class CameraGlEngine {
+@Singleton
+internal class CameraGlEngine @Inject constructor() {
     private val _fullSourceSize = MutableStateFlow(1280f to 720f)
     val fullSourceSize = _fullSourceSize.asStateFlow()
 
@@ -784,6 +787,5 @@ internal class CameraGlEngine {
         private const val FRAME = 1
         private const val REDRAW = 2
         private const val TAG = "CameraGlEngine"
-        val shared by lazy { CameraGlEngine() }
     }
 }
