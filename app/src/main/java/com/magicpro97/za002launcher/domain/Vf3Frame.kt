@@ -1,0 +1,129 @@
+package com.magicpro97.za002launcher.domain
+
+/**
+ * Decoded frame from the VinFast VF3 internal USB-Serial CAN adapter (19200 8N1) used by the
+ * vendor TMAS launcher (`TMAS_T500_VF3_ODO_v1_5.apk`).
+ *
+ * Flat primitive-only data class (automatically stable under Compose Strong Skipping Mode).
+ */
+data class Vf3CanFrame(
+    val speedKmh: Int,
+    val gear: String?,
+    val parkingBrake: Boolean,
+    val doorMask: Int,
+    val trunkOpen: Boolean,
+    val seatbeltWarn: Boolean,
+    val climateFlow: Int?,
+    val fanLevel: Int?,
+    val acOn: Boolean,
+    val ready: Boolean,
+    val eco: Boolean,
+    val batteryPercent: Int?,
+    val rangeKm: Int?,
+    val powerPercent: Int?,
+    val turnLeft: Boolean,
+    val turnRight: Boolean,
+    val hazard: Boolean,
+    val highBeam: Boolean,
+    val lowBeam: Boolean,
+    val fogLight: Boolean,
+) {
+    /** True when any side door bit (`b6 & 0x0F`) is open. */
+    val doorOpen: Boolean get() = doorMask != 0
+
+    /** Left side door(s) open (bit 0 = front-left, bit 2 = rear-left). */
+    val leftDoorOpen: Boolean get() = (doorMask and 0x05) != 0
+
+    /** Right side door(s) open (bit 1 = front-right, bit 3 = rear-right). */
+    val rightDoorOpen: Boolean get() = (doorMask and 0x0A) != 0
+}
+
+internal const val VF3_USB_HEADER_BYTES = 3
+internal const val VF3_USB_MIN_PAYLOAD = 17
+internal const val VF3_USB_MIN_FRAME = VF3_USB_HEADER_BYTES + VF3_USB_MIN_PAYLOAD // 20 bytes
+
+internal val vf3Sync = byteArrayOf(0x2e, 0x03, 0x10)
+
+internal fun ByteArray.hasVf3Checksum(): Boolean =
+    (VF3_USB_HEADER_BYTES until VF3_USB_MIN_FRAME).sumOf { this[it].toInt() and 0xff } and 0xff == 0xec
+
+/**
+ * Pure, zero-allocation decoder for one VF3 USB-Serial CAN frame (`raw[0 until length]`).
+ *
+ * Matches `RendererActivity.receive()` + `MainFragment` byte offsets in `TMAS_T500_VF3_ODO_v1_5.apk`:
+ * strips the 3-byte frame prefix (`raw[0..2]`) and requires `> 16` payload bytes (`length >= 20`).
+ */
+internal fun parseVf3CanFrame(raw: ByteArray, length: Int = raw.size): Vf3CanFrame? {
+    if (length != VF3_USB_MIN_FRAME || raw.size < length ||
+        vf3Sync.indices.any { raw[it] != vf3Sync[it] } || !raw.hasVf3Checksum()
+    ) return null
+    val off = VF3_USB_HEADER_BYTES
+    val b0 = raw[off + 0].toInt() and 0xFF
+    val b1 = raw[off + 1].toInt() and 0xFF
+    val b2 = raw[off + 2].toInt() and 0xFF
+    val b6 = raw[off + 6].toInt() and 0xFF
+    val b8 = raw[off + 8].toInt() and 0xFF
+    val b9 = raw[off + 9].toInt() and 0xFF
+    val b10 = raw[off + 10].toInt() and 0xFF
+    val b11 = raw[off + 11].toInt() and 0xFF
+    val b12 = raw[off + 12].toInt() and 0xFF
+    val b13 = raw[off + 13].toInt() and 0xFF
+    val b14 = raw[off + 14].toInt() and 0xFF
+    val b15 = raw[off + 15].toInt() and 0xFF
+
+    val gear = when ((b0 ushr 4) and 0x0F) {
+        0 -> "P"
+        1 -> "R"
+        2 -> "N"
+        3 -> "D"
+        else -> null
+    }
+    val rawFan = b8 and 0x0F
+    val acOn = (b8 and 0x80) != 0
+    val climateFlow = b9.takeIf { it in 1..7 }
+    // VF3 CAN encodes fan speed as 1..4 (fresh air) or 8..5 (recirculation: 8=lv1 .. 5=lv4),
+    // and 0 / 9 when off. Some VF3 BCM states also report rawFan=5 with ac=false and flow=0
+    // when the climate panel is switched completely OFF; treat that as OFF as well.
+    val fanLevel = when {
+        rawFan == 0 || rawFan == 9 -> null
+        rawFan in 1..4 -> rawFan
+        rawFan == 5 && !acOn && climateFlow == null -> null
+        rawFan in 5..8 -> 9 - rawFan
+        else -> null
+    }
+    val rangeTenths = (b14 shl 8) or b13
+    val rangeKm = (rangeTenths / 10).takeIf { it in 0..999 }
+    val batteryPercent = b11.takeIf { it in 0..100 }
+    val driverUnbuckled = (b10 and 1) != 0
+    val passengerUnbuckled = (b10 and 2) != 0 && (b10 and 4) != 0
+
+    // Verified from TMAS_T500_VF3_ODO_v1_5.apk MainFragment.updateCAR(speed, phanhtay, gear)
+    // (classes10.dex 0x01638e..0x0163c8) and live VF3 driving capture:
+    // byte 6 bit 7 (0x80) is ACTIVE-LOW — 0 = parking brake engaged (red P), 1 = released.
+    return Vf3CanFrame(
+        speedKmh = b2,
+        gear = gear,
+        parkingBrake = (b6 and 0x80) == 0,
+        doorMask = b6 and 0x0F,
+        trunkOpen = (b6 and 0x10) != 0,
+        seatbeltWarn = driverUnbuckled || passengerUnbuckled,
+        climateFlow = climateFlow,
+        fanLevel = fanLevel,
+        acOn = acOn,
+        ready = (b8 and 0x20) != 0,
+        eco = (b8 and 0x10) != 0,
+        batteryPercent = batteryPercent,
+        rangeKm = rangeKm,
+        powerPercent = b15.takeIf { it in 0..100 },
+        // Verified against TMAS_T500_VF3_ODO_v1_5.apk (classes10.dex):
+        // RendererActivity.receive (0x01beac..0x01bf22) + MainFragment.updateLight (0x0165a2..0x01667c):
+        // b1 & 0x01 = left turn signal (viewXnTrai, active-high), b1 & 0x02 = right turn signal
+        // (viewXnPhai, active-high), b1 & 0x04 = hazard (blinks both), b12 & 0x04 || b1 & 0x08 = high beam.
+        turnLeft = (b1 and 1) != 0,
+        turnRight = (b1 and 2) != 0,
+        hazard = (b1 and 4) != 0,
+        highBeam = (b12 and 4) != 0 || (b1 and 8) != 0,
+        lowBeam = (b12 and 1) != 0,
+        fogLight = (b12 and 2) != 0,
+    )
+}

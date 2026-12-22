@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import com.magicpro97.za002launcher.activitycenter.TpmsDebugOverride
 import com.magicpro97.za002launcher.activitycenter.TripLog
 import com.magicpro97.za002launcher.data.BugSnapshot

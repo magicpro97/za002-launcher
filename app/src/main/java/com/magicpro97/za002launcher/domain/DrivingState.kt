@@ -5,6 +5,13 @@ enum class DrivingState { PARKED, IDLING, MOVING }
 /** Silence window (ms) after which USB CAN is considered stale so Settings/GPS fallbacks resume. */
 internal const val USB_CAN_STALE_TIMEOUT_MS = 5_000L
 
+/** Returns true when no USB CAN frame has arrived within [staleMs] of [nowMs]. */
+internal fun isUsbCanFrameStale(
+    lastFrameAtMs: Long,
+    nowMs: Long,
+    staleMs: Long = USB_CAN_STALE_TIMEOUT_MS,
+): Boolean = lastFrameAtMs > 0L && nowMs - lastFrameAtMs >= staleMs
+
 internal data class DrivingSample(
     val gear: String?,
     val speedKmh: Int,

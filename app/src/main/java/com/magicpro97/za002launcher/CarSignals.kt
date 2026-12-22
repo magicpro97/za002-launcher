@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver

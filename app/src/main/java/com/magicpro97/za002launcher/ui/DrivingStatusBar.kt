@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.domain.isUsbCanFrameStale
 import com.magicpro97.za002launcher.domain.adas.isOverspeeding
 import android.os.SystemClock
 import androidx.compose.foundation.background
@@ -31,7 +32,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.magicpro97.za002launcher.R
-import com.magicpro97.za002launcher.isUsbCanFrameStale
 
 /** Shown instead of a value when the telemetry source feeding the slot is unknown or stale. */
 internal const val STATUS_DASH = "–"

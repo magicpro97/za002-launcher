@@ -244,7 +244,7 @@ class MemoryLeakInstrumentationTest {
                     this[2] = 0x10
                     this[19] = 0xec.toByte()
                 }
-                val frame = checkNotNull(com.magicpro97.za002launcher.parseVf3CanFrame(bytes))
+                val frame = checkNotNull(com.magicpro97.za002launcher.domain.parseVf3CanFrame(bytes))
                 liveCanBus.updateDriving(frame, frame, now)
                 liveCanBus.updateParkedFrame("P", 0, now)
                 parkedHandler.postDelayed(this, 150)

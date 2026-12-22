@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import com.magicpro97.za002launcher.domain.SPEED_HOLD_MS
 import com.magicpro97.za002launcher.domain.SpeedHold
 import com.magicpro97.za002launcher.domain.CarSign
@@ -31,7 +32,6 @@ import com.magicpro97.za002launcher.PaneLaunchMode
 import com.magicpro97.za002launcher.PaneSlot
 import com.magicpro97.za002launcher.QuickLaunchSlot
 import com.magicpro97.za002launcher.R
-import com.magicpro97.za002launcher.Vf3CanFrame
 import com.magicpro97.za002launcher.afterFloatingLaunch
 import com.magicpro97.za002launcher.afterFullScreenTransition
 import com.magicpro97.za002launcher.isAutoRestoreBlockedPackage
