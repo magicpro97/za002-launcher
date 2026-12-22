@@ -1,5 +1,10 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.domain.CAR_MODELS
+import com.magicpro97.za002launcher.domain.CarColor
+import com.magicpro97.za002launcher.domain.CarModel
+import com.magicpro97.za002launcher.domain.CarSign
+import com.magicpro97.za002launcher.domain.DEFAULT_PLATE
 import android.content.ComponentName
 import android.net.Uri
 import androidx.compose.runtime.Immutable

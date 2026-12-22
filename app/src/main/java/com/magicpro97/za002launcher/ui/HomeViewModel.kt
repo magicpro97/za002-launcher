@@ -1,5 +1,8 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.domain.CarSign
+import com.magicpro97.za002launcher.domain.carColor
+import com.magicpro97.za002launcher.domain.carModel
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context

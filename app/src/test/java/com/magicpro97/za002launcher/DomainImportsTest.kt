@@ -51,4 +51,16 @@ class DomainImportsTest {
         }.map { it.relativeTo(data).invariantSeparatorsPath }
         assertTrue("Compose imports in data: $offenders", offenders.isEmpty())
     }
+
+    @Test
+    fun dataHasNoUiImports() {
+        val data = File(System.getProperty("user.dir"), "src/main/java/com/magicpro97/za002launcher/data")
+        val sources = data.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        assertTrue("No Kotlin sources found in $data", sources.isNotEmpty())
+        val uiImport = Regex("""^\s*import\s+com\.magicpro97\.za002launcher\.ui\.""")
+        val offenders = sources.filter { file ->
+            file.useLines { lines -> lines.any(uiImport::containsMatchIn) }
+        }.map { it.relativeTo(data).invariantSeparatorsPath }
+        assertTrue("ui imports in data: $offenders", offenders.isEmpty())
+    }
 }

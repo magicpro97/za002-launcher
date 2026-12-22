@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.domain.CarColor
 import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.domain.adas.formatAdasDiagnosticLine
 import android.content.ComponentName

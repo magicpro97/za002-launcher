@@ -1,5 +1,10 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.domain.CAR_MODELS
+import com.magicpro97.za002launcher.domain.CarColor
+import com.magicpro97.za002launcher.domain.DEFAULT_PLATE
+import com.magicpro97.za002launcher.domain.carModel
+import com.magicpro97.za002launcher.domain.clampBubble
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable

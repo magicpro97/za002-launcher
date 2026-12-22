@@ -1,5 +1,12 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.domain.CAR_BOX_W
+import com.magicpro97.za002launcher.domain.CarColor
+import com.magicpro97.za002launcher.domain.CarModel
+import com.magicpro97.za002launcher.domain.CarSign
+import com.magicpro97.za002launcher.domain.OVERLAY_SCALE
+import com.magicpro97.za002launcher.domain.PLATE_MAX
+import com.magicpro97.za002launcher.domain.sanitizePlate
 import com.magicpro97.za002launcher.domain.Home
 import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.domain.adas.AdasAlertKind

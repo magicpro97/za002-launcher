@@ -1,6 +1,6 @@
 package com.magicpro97.za002launcher
 
-import com.magicpro97.za002launcher.ui.carModel
+import com.magicpro97.za002launcher.domain.carModel
 import androidx.compose.runtime.Immutable
 import java.io.File
 

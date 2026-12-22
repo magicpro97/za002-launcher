@@ -1,5 +1,13 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.domain.CAR_MODELS
+import com.magicpro97.za002launcher.domain.CarColor
+import com.magicpro97.za002launcher.domain.DEFAULT_PLATE
+import com.magicpro97.za002launcher.domain.PLATE_MAX
+import com.magicpro97.za002launcher.domain.carColor
+import com.magicpro97.za002launcher.domain.carModel
+import com.magicpro97.za002launcher.domain.clampBubble
+import com.magicpro97.za002launcher.domain.sanitizePlate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull

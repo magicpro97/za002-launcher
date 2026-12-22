@@ -58,7 +58,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.withClip
 import androidx.core.graphics.withSave
 import com.magicpro97.za002launcher.data.AppLog
-import com.magicpro97.za002launcher.ui.CarColor
+import com.magicpro97.za002launcher.domain.CarColor
 import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import com.magicpro97.za002launcher.detect.gl.RearFit
@@ -66,6 +66,7 @@ import com.magicpro97.za002launcher.detect.gl.rearFit
 import kotlinx.coroutines.Dispatchers
 import com.magicpro97.za002launcher.domain.Home
 import com.magicpro97.za002launcher.ui.blue
+import com.magicpro97.za002launcher.ui.swatch
 import com.magicpro97.za002launcher.ui.launcherPalette
 import com.magicpro97.za002launcher.paneSlotBounds
 import com.magicpro97.za002launcher.ui.HomeUiState
