@@ -288,6 +288,13 @@ class FrameDetector internal constructor(
     internal var lastFisheyeSample: FisheyeSample? = null; private set
 
     /**
+     * LEFT / RIGHT / REAR boxes from the last [detect] call that passed the score but failed as
+     * LARGE (incl. the upright tile rule) or CURB: near-latch evidence for [Tracker.update], never
+     * tracks of their own. Always empty for FRONT.
+     */
+    internal var lastNearEvidence: List<Warning> = emptyList(); private set
+
+    /**
      * One frame in, warning rows out. Coordinates are in [frame] pixels.
      * When [farTileFrame] is provided (extracted directly from a high-resolution `>= 640×360`
      * camera quadrant), the far inference reads crisp native pixels instead of upscaling [frame].
@@ -358,6 +365,7 @@ class FrameDetector internal constructor(
         lastTopScore = afterNms.maxOfOrNull { it.confidence.toDouble() }?.toFloat() ?: 0f
         val fw = frame.width.toFloat(); val fh = frame.height.toFloat()
         lastFisheyeSample = null
+        val evidence = ArrayList<Warning>(0)
         lastMaxBoxAreaFrac = afterNms.maxOfOrNull { w ->
             (((w.right - w.left) * (w.bottom - w.top)) / (fw * fh)).toDouble()
         }?.toFloat() ?: 0f
@@ -372,8 +380,10 @@ class FrameDetector internal constructor(
                 else -> null
             }
             stats?.afterNms(reject, it)
+            if (side != SurroundSide.FRONT && (reject == BoxReject.LARGE || reject == BoxReject.CURB)) evidence += it
             reject == null
         }
+        lastNearEvidence = evidence
         lastFilteredCount = afterNms.size - kept.size
         return kept.map { warning ->
             if (frontLens == null || side != SurroundSide.FRONT || warning !in nearRows ||
