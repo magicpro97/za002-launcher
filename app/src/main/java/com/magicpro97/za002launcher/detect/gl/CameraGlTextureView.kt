@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect.gl
 
+import com.magicpro97.za002launcher.di.applicationLog
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.util.Log
@@ -18,7 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import com.magicpro97.za002launcher.AppLog
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.camera.CameraFreshness
 import com.magicpro97.za002launcher.camera.CameraFreshnessWatchdog
@@ -87,7 +87,7 @@ internal class CameraTargetTextureView(
         if (!isHardwareAccelerated) {
             val line = "ovl-gl target=$id hwAccel=false at attach"
             Log.w("CameraGlEngine", "carprobe $line")
-            AppLog.shared(context).writeProbe(line)
+            context.applicationLog().writeProbe(line)
             // Wait for the first traversal before rejecting a new WindowManager root.
             postOnAnimation {
                 if (isAttachedToWindow && !isHardwareAccelerated && !isAvailable) {

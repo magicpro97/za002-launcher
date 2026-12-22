@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.di.applicationLog
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
@@ -37,7 +38,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import com.magicpro97.za002launcher.AppLog
 import com.magicpro97.za002launcher.data.writePersistedAdasEnabled
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -230,7 +230,7 @@ class DetectTestActivity : ComponentActivity() {
 
     private fun log(text: String) {
         Log.i(TAG, text)
-        AppLog.shared(this).writeProbe(text)
+        this.applicationLog().writeProbe(text)
     }
 
     override fun onDestroy() {

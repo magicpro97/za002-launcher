@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.work
 
+import com.magicpro97.za002launcher.di.applicationLog
 import android.content.Context
 import android.util.Log
 import android.provider.MediaStore
@@ -13,7 +14,6 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.magicpro97.za002launcher.ADDRESS_CACHE_MAX_FILES
-import com.magicpro97.za002launcher.AppLog
 import com.magicpro97.za002launcher.LogMirror
 import com.magicpro97.za002launcher.LOG_RETENTION_MS
 import com.magicpro97.za002launcher.logExpired
@@ -128,7 +128,7 @@ class HousekeepingWorker(
         }.getOrNull()
         val results = listOfNotNull(logs, cache, records, screenshots)
         if (results.any { it.removed != 0 || !it.allowed } || results.size < 4) {
-            AppLog.shared(applicationContext).writeProbe(
+            applicationContext.applicationLog().writeProbe(
                 "housekeeping logs=$logs addressCache=$cache records=$records screenshots=$screenshots",
             )
         }

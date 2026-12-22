@@ -5,6 +5,9 @@ import com.magicpro97.za002launcher.work.pruneFiles
 
 import android.content.Context
 import android.util.Log
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -55,11 +58,19 @@ internal fun isUrgentMirrorLine(body: String): Boolean =
  * the only copy the owner can pull over ssh. A failed mirror is logcat-only, once per distinct
  * reason, so it can never append to the log it is copying.
  */
+@Singleton
 class AppLog private constructor(
     private val dir: File,
     private val executor: Executor?,
     private val mirror: ((name: String, file: File) -> String?)?,
 ) {
+    @Inject
+    constructor(@ApplicationContext context: Context) : this(
+        dir = File(context.filesDir, "logs"),
+        executor = Executors.newSingleThreadExecutor { r -> Thread(r, "applog-io").apply { isDaemon = true } },
+        mirror = LogMirror(context)::mirror,
+    )
+
     constructor(
         dir: File,
         mirror: ((name: String, file: File) -> String?)? = null,
@@ -170,17 +181,5 @@ class AppLog private constructor(
     companion object {
         internal const val MIRROR_COALESCE_MS = 8_000L
         internal const val MIRROR_COALESCE_LINES = 24
-
-        /** One log per process: two AppLogs appending to the same day file duplicated every line. */
-        @Volatile
-        private var shared: AppLog? = null
-
-        fun shared(context: Context): AppLog = shared ?: synchronized(this) {
-            shared ?: AppLog(
-                dir = File(context.applicationContext.filesDir, "logs"),
-                executor = Executors.newSingleThreadExecutor { r -> Thread(r, "applog-io").apply { isDaemon = true } },
-                mirror = LogMirror(context.applicationContext)::mirror,
-            ).also { shared = it }
-        }
     }
 }

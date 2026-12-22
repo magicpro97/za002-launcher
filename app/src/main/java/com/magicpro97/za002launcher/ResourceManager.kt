@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.di.applicationLog
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.os.Debug
@@ -67,7 +68,7 @@ internal object ResourceManager {
         val pending = AtomicBoolean()
         // Process lifetime. Never queue another probe behind an unresponsive main thread.
         CoroutineScope(Dispatchers.IO).launch {
-            val log = AppLog.shared(app)
+            val log = app.applicationLog()
             var posted = 0L
             var reported = false
             var nextSample = 0L

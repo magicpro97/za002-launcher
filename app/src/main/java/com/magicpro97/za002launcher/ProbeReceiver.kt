@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.di.applicationLog
 import android.app.ActivityOptions
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -24,7 +25,7 @@ import android.os.Bundle
 class ProbeReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
-        val log = AppLog.shared(context)
+        val log = context.applicationLog()
         val cmd = intent?.getStringExtra("cmd").orEmpty()
         log.writeProbe("probe cmd=$cmd")
         when (cmd) {
@@ -61,7 +62,7 @@ class ProbeReceiver : BroadcastReceiver() {
         val component = intent.component ?: return "probe pane no component $pkg"
         val bounds = paneBounds(context.resources.displayMetrics.density)
         val rect = "${bounds.left},${bounds.top},${bounds.right},${bounds.bottom}"
-        val log = AppLog.shared(context)
+        val log = context.applicationLog()
         val (mode, why) = paneMode(context, component)
         if (mode == null) {
             log.writeProbe(paneModeLine("fullscreen", why, bounds.left, bounds.top, bounds.right, bounds.bottom))

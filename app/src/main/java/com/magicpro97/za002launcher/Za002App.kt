@@ -13,6 +13,7 @@ import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import dagger.hilt.android.HiltAndroidApp
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.inject.Inject
 
 /**
  * Pure decision for when [Za002App.onTrimMemory] should evict expendable caches.
@@ -35,6 +36,8 @@ internal fun shouldTrimExpendableCaches(level: Int): Boolean =
 @HiltAndroidApp
 class Za002App : Application(), Configuration.Provider {
 
+    @Inject lateinit var appLog: AppLog
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setMinimumLoggingLevel(if (BuildConfig.DEBUG) Log.INFO else Log.WARN)
@@ -52,7 +55,7 @@ class Za002App : Application(), Configuration.Provider {
                     if (!intent.hasExtra("REVSTATUS")) return
                     val reverse = intent.getBooleanExtra("REVSTATUS", LiveCanBus.mcuReversing)
                     LiveCanBus.setMcuReverse(reverse)
-                    AppLog.shared(context).writeProbe("mcu rev=$reverse")
+                    appLog.writeProbe("mcu rev=$reverse")
                 }
             },
             IntentFilter(ACTION_MCU_REVSTATUS),
@@ -85,7 +88,7 @@ class Za002App : Application(), Configuration.Provider {
             } catch (_: Throwable) {
             }
         }
-        AppLog.shared(this).writeProbe("mem evict reason=$reason visible=${LauncherWindow.visible}")
+        appLog.writeProbe("mem evict reason=$reason visible=${LauncherWindow.visible}")
     }
 
     companion object {

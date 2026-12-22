@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.di.applicationLog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -44,7 +45,7 @@ class BootRestoreReceiver : BroadcastReceiver() {
             {
                 try {
                     appContext.scheduleDailyHousekeeping()
-                    AppLog.shared(appContext).writeProbe("boot action=$action unlocked=true")
+                    appContext.applicationLog().writeProbe("boot action=$action unlocked=true")
                     if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {
                         BootHomeGuard.onBootBroadcast(appContext, action)
                     }

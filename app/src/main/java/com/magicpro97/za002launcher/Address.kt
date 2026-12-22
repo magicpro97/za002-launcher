@@ -439,6 +439,7 @@ internal class AddressToastGate(private val intervalMs: Long = ADDRESS_TOAST_INT
  */
 class AddressProvider(
     context: Context,
+    private val appLog: AppLog,
     /** Shows one error line on the UI thread; the activity passes its own `Toast` helper. */
     private val onToast: (String) -> Unit = {},
 ) {
@@ -449,7 +450,6 @@ class AddressProvider(
     private val appContext = context.applicationContext
     private val cache = AddressCache(File(appContext.filesDir, "address-cache"))
     private val trimCallback: () -> Unit = { cache.clearMemory() }
-    private val appLog = AppLog.shared(appContext)
 
     init {
         Za002App.registerTrimCallback(trimCallback)

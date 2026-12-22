@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.startup
 
+import com.magicpro97.za002launcher.di.applicationLog
 import android.content.Context
 import android.os.UserManager
 import androidx.startup.Initializer
@@ -16,7 +17,7 @@ class CrashLoggerInitializer : Initializer<AppLog> {
 
     override fun create(context: Context): AppLog {
         val appContext = context.applicationContext
-        val appLog = AppLog.shared(appContext)
+        val appLog = appContext.applicationLog()
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {

@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.di.applicationLog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -352,7 +353,7 @@ internal object BootHomeGuard {
     private fun log(line: String) {
         val ctx = appContext ?: return
         try {
-            AppLog.shared(ctx).writeProbe(
+            ctx.applicationLog().writeProbe(
                 "$line elapsedRealtime=${SystemClock.elapsedRealtime()} boot_count=$bootCount " +
                     "focus=$focused foreground=${LauncherWindow.visible} owner=$cameraOwner R=${LiveCanBus.reversing}",
             )

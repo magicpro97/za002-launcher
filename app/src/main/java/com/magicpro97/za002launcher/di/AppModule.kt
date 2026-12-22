@@ -59,10 +59,6 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideAppLog(@ApplicationContext context: Context): AppLog = AppLog.shared(context)
-
-    @Provides
-    @Singleton
     fun provideCarPrefsRepository(
         @ApplicationContext context: Context,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
@@ -122,7 +118,7 @@ object AppModule {
         override fun createCarProbe(signals: CarSignals): CarProbe = CarProbe(context, appLog, signals)
         override fun createMediaWatcher(): MediaWatcher = MediaWatcher(context)
         override fun createAddressProvider(onToast: (String) -> Unit): AddressProvider =
-            AddressProvider(context, onToast)
+            AddressProvider(context, appLog, onToast)
         override fun gpsSpeedFlow(): Flow<Int> = context.gpsSpeed()
     }
 }

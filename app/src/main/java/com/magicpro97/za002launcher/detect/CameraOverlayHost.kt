@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.di.applicationLog
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -85,6 +86,7 @@ import kotlin.math.roundToInt
  * Each window draws its Canvas HUD above one hardware-accelerated camera TextureView.
  */
 internal class CameraOverlayHost(
+    private val appLog: AppLog,
     private val context: Context,
     private val scope: CoroutineScope,
     private val onDismissTurnSignal: () -> Unit,
@@ -105,7 +107,6 @@ internal class CameraOverlayHost(
 ) {
     private val wm: WindowManager? = context.getSystemService(WindowManager::class.java)
     private var isNight: Boolean = false
-    private val appLog = AppLog.shared(context)
     private val retry = CameraOverlayRetry()
     private var retryJob: Job? = null
     val overlayHardwareUnavailable get() = retry.hardwareUnavailable
@@ -1207,7 +1208,7 @@ internal class FullScreen360OverlayView(
             } else null
             if (fit != null && !rearLogWritten) {
                 rearLogWritten = true
-                AppLog.shared(context).writeProbe("cam rear-fit view=${width}x${height} density=$density slot=${cameraMap.slot(CameraViewAngle.REAR)} " +
+                context.applicationLog().writeProbe("cam rear-fit view=${width}x${height} density=$density slot=${cameraMap.slot(CameraViewAngle.REAR)} " +
                     "src=${fit.sourceWidth.toInt()}x${fit.sourceHeight.toInt()} renderedRect=${fit.renderedRearRect} scale=${fit.scale}")
             }
 

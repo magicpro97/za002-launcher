@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.di.applicationLog
 import android.content.Context
 import android.os.Process
 import java.io.File
@@ -16,7 +17,7 @@ internal object BugSnapshot {
     private const val LOGCAT_LIMIT = 512 * 1024
 
     fun write(ctx: Context, state: List<String>, reason: String): File {
-        val probe = AppLog.shared(ctx).currentFile
+        val probe = ctx.applicationLog().currentFile
         val logs = runCatching { logcat() }.getOrNull()
         return writeBundle(File("/sdcard/Download/za002-launcher/bugs"), File(ctx.filesDir, "bugs"),
             state, reason, probe, logs)

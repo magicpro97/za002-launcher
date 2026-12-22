@@ -51,7 +51,7 @@ internal class ReverseSteeringSession {
     }
 }
 
-internal class OemSteeringReceiver(context: Context) : AutoCloseable {
+internal class OemSteeringReceiver(context: Context, private val appLog: AppLog) : AutoCloseable {
     private val context = context.applicationContext
     private var registered = false
     private var lastLogMs: Long? = null
@@ -69,7 +69,7 @@ internal class OemSteeringReceiver(context: Context) : AutoCloseable {
             val previous = lastLogMs
             if (packet != null && (previous == null || now - previous >= 1_000)) {
                 lastLogMs = now
-                AppLog.shared(this@OemSteeringReceiver.context).writeProbe("steer rx rawAngle=${packet.rawAngle} speed=${packet.speed} gear=${if (reversing) "R" else LiveCanBus.gear}")
+                appLog.writeProbe("steer rx rawAngle=${packet.rawAngle} speed=${packet.speed} gear=${if (reversing) "R" else LiveCanBus.gear}")
             }
         }
     }
@@ -82,7 +82,7 @@ internal class OemSteeringReceiver(context: Context) : AutoCloseable {
                 null, ContextCompat.RECEIVER_EXPORTED,
             )
         }.onSuccess { registered = true }
-            .onFailure { AppLog.shared(this@OemSteeringReceiver.context).writeProbe("steer receiver registration failed: ${it.javaClass.simpleName}") }
+            .onFailure { appLog.writeProbe("steer receiver registration failed: ${it.javaClass.simpleName}") }
     }
 
     fun updateReverse(active: Boolean) = session.updateReverse(active, SystemClock.elapsedRealtime())

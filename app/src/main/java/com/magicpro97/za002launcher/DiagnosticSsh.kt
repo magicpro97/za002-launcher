@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.di.applicationLog
 import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
@@ -94,7 +95,7 @@ internal object DiagnosticSsh {
                         "download" to File("/sdcard/Download/za002-launcher"),
                         "pictures" to File("/sdcard/Pictures/ZA002-Screenshots"),
                     ), state = { state(ctx) }, snapshot = { BugSnapshot.write(ctx, it, "ssh") }) {
-                        AppLog.shared(ctx).writeProbe("ssh screenshot requested")
+                        ctx.applicationLog().writeProbe("ssh screenshot requested")
                         Log.i("DiagnosticSsh", "ssh screenshot requested")
                         requestScreenshot(ctx)
                     }
@@ -138,12 +139,12 @@ internal object DiagnosticSsh {
                     active = server
                     status.value = "On $fingerprint"
                     Log.i("DiagnosticSsh", "SSH 8022 $fingerprint")
-                    AppLog.shared(ctx).writeProbe("ssh 8022 $fingerprint")
+                    ctx.applicationLog().writeProbe("ssh 8022 $fingerprint")
                 } catch (e: Throwable) {
                     runCatching { server?.stop(true) }.onFailure { Log.w("DiagnosticSsh", "Close", it) }
                     status.value = "Error " + generateSequence(e) { it.cause }.last()
                     Log.e("DiagnosticSsh", "SSH 8022", e)
-                    AppLog.shared(ctx).writeProbe("ssh 8022 ${status.value}")
+                    ctx.applicationLog().writeProbe("ssh 8022 ${status.value}")
                 }
             }
         }

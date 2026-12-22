@@ -320,7 +320,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        oemSteeringReceiver = OemSteeringReceiver(this).also { it.start() }
+        oemSteeringReceiver = OemSteeringReceiver(this, appLog).also { it.start() }
         isNight = isNightConfig(resources.configuration)
         enableEdgeToEdge()
         applyStatusBar(statusBarOnly = false)
@@ -369,6 +369,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         cameraOverlayHost = CameraOverlayHost(
+            appLog = appLog,
             context = this,
             scope = lifecycleScope,
             onDismissTurnSignal = ::dismissTurnSignalOverlay,

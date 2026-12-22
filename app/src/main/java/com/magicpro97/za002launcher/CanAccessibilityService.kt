@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.di.applicationLog
 import android.accessibilityservice.AccessibilityService
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
@@ -106,7 +107,7 @@ class CanAccessibilityService : AccessibilityService() {
         val reading = parseAccessibilityCan(texts)
         if (reading.climate != null || reading.battery != null) {
             CanAccessibilityBridge.publish(reading.climate, reading.battery)
-            AppLog.shared(this).writeProbe(
+            this.applicationLog().writeProbe(
                 "can a11y pkg=$pkg climate=${reading.climate} bat=${reading.battery}",
             )
         }

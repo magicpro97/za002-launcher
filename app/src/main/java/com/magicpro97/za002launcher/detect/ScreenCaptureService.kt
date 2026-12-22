@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.di.applicationLog
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 
 import android.Manifest
@@ -44,7 +45,6 @@ import android.util.Range
 import android.view.View
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
-import com.magicpro97.za002launcher.AppLog
 import com.magicpro97.za002launcher.CAN_SPEED_KEY
 import com.magicpro97.za002launcher.CAN_SPEED_SHOW_KEY
 import com.magicpro97.za002launcher.LiveCanBus
@@ -262,7 +262,7 @@ class ScreenCaptureService : Service() {
     }
 
     /** The one process-wide probe log, so cap/detect lines land beside the launcher's lines once. */
-    private val appLog by lazy { AppLog.shared(this) }
+    private val appLog by lazy { this.applicationLog() }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var projection: MediaProjection? = null
