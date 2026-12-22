@@ -2,18 +2,24 @@ package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.activitycenter.TripLog
 import com.magicpro97.za002launcher.data.Http
+import com.magicpro97.za002launcher.detect.DetectionBus
+import com.magicpro97.za002launcher.detect.Frame
+import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.Stock360Handover
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
+import com.magicpro97.za002launcher.domain.adas.LaneDeparture
+import com.magicpro97.za002launcher.domain.adas.LaneDepartureSide
 import javax.inject.Singleton
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Rounds 15-16 moved static `object`s / companion singletons to Hilt. One instance per process is Hilt's job
+ * Rounds 15-17 moved static `object`s / companion singletons to Hilt. One instance per process is Hilt's job
  * (`@Singleton` in `SingletonComponent`); this pins the annotation and that the bridge state now
  * lives on the instance, not on a class.
  */
@@ -24,6 +30,7 @@ class HiltSingletonsTest {
         val types = listOf(
             Http::class.java, TripLog::class.java, CanAccessibilityBridge::class.java,
             Stock360Handover::class.java, CameraGlEngine::class.java,
+            DetectionBus::class.java, LauncherWindow::class.java,
         )
         for (type in types) {
             assertTrue("${type.simpleName} must be @Singleton", type.isAnnotationPresent(Singleton::class.java))
@@ -57,5 +64,47 @@ class HiltSingletonsTest {
         assertFalse(handover.blocked())
         assertFalse(handover.isPending(token))
         assertNotNull("free again after cancel", handover.begin())
+    }
+
+    @Test
+    fun detectionBusDropsStaleSessionsAndClearsOnBegin() {
+        val bus = DetectionBus()
+        val frame = Frame(null, emptyList(), emptyList(), null, 0)
+        val lane = LaneDeparture(LaneDepartureSide.LEFT, 123L)
+        val old = bus.beginSession()
+        val next = bus.beginSession()
+        assertEquals("generation increases", old + 1, next)
+        assertTrue(bus.ownsSession(next))
+        assertFalse(bus.ownsSession(old))
+
+        bus.publish(old, frame)
+        bus.publishLane(old, lane)
+        assertNull("stale session cannot publish a frame", bus.frames.value)
+        assertNull("stale session cannot publish a lane warning", bus.laneDeparture.value)
+
+        bus.publish(next, frame)
+        bus.publishLane(next, lane)
+        assertSame(frame, bus.frames.value)
+        assertSame(frame, bus.latest)
+        assertSame(lane, bus.laneDeparture.value)
+
+        bus.beginSession()
+        assertNull("beginSession resets the frame", bus.frames.value)
+        assertNull("beginSession resets the lane warning", bus.laneDeparture.value)
+        assertNull("state is per instance, not static", DetectionBus().latest)
+    }
+
+    @Test
+    fun launcherWindowForegroundUpdatesFlagAndFlow() {
+        val window = LauncherWindow()
+        assertNull(window.appPane)
+        assertNull(window.panePackage)
+        window.setForeground(false)
+        assertFalse(window.visible)
+        assertFalse(window.foreground.value)
+        window.setForeground(true)
+        assertTrue(window.visible)
+        assertTrue(window.foreground.value)
+        assertFalse("state is per instance, not static", LauncherWindow().visible)
     }
 }

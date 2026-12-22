@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.di.appEntryPoints
 import android.graphics.Bitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -17,31 +18,32 @@ import kotlin.concurrent.thread
 class DetectionOwnershipTest {
     @Test
     fun obsoleteGenerationCannotPublishOrClearASuccessorFrame() {
-        val old = DetectionBus.beginSession()
+        val detectionBus = InstrumentationRegistry.getInstrumentation().targetContext.appEntryPoints().detectionBus()
+        val old = detectionBus.beginSession()
         val released = CountDownLatch(1)
         val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
         val frame = Frame(bitmap, emptyList(), emptyList(), null, 0, 10f, null)
         val worker = thread {
             check(released.await(5, TimeUnit.SECONDS))
-            DetectionBus.publish(old, frame)
-            DetectionBus.publish(old, null)
-            DetectionBus.publishLane(old, null)
+            detectionBus.publish(old, frame)
+            detectionBus.publish(old, null)
+            detectionBus.publishLane(old, null)
         }
-        val next = DetectionBus.beginSession()
+        val next = detectionBus.beginSession()
         try {
-            DetectionBus.publish(next, frame)
+            detectionBus.publish(next, frame)
             val warning = LaneDeparture(LaneDepartureSide.LEFT, 123L)
-            DetectionBus.publishLane(next, warning)
+            detectionBus.publishLane(next, warning)
             released.countDown()
             worker.join(5_000)
             assertFalse(worker.isAlive)
-            assertSame(frame, DetectionBus.latest)
-            assertSame(warning, DetectionBus.laneDeparture.value)
+            assertSame(frame, detectionBus.latest)
+            assertSame(warning, detectionBus.laneDeparture.value)
         } finally {
             released.countDown()
             worker.join(5_000)
-            DetectionBus.publish(next, null)
-            DetectionBus.publishLane(next, null)
+            detectionBus.publish(next, null)
+            detectionBus.publishLane(next, null)
             bitmap.recycle()
         }
     }

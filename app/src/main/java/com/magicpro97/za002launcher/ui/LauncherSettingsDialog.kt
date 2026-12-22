@@ -94,7 +94,7 @@ import com.magicpro97.za002launcher.detect.QuadTileCalibration
 import com.magicpro97.za002launcher.detect.QuadTileField
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.CameraViewAngle
-import com.magicpro97.za002launcher.detect.DetectionBus
+import com.magicpro97.za002launcher.di.appEntryPoints
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.CancellationException
@@ -915,7 +915,7 @@ internal fun LauncherSettingsDialog(
 }
 
 /**
- * Compact live ADAS diagnostic line (isolated subscription to [DetectionBus.frames] so frame ticks
+ * Compact live ADAS diagnostic line (isolated subscription to `DetectionBus` frames so frame ticks
  * never recompose the rest of the Settings dialog).
  */
 @Composable
@@ -971,7 +971,8 @@ private fun AnrServiceSetting() {
 @Composable
 private fun AdasDiagnosticStatusLine(speedLimit: Int?) {
     val palette = LocalLauncherPalette.current
-    val frame by DetectionBus.frames.collectAsStateWithLifecycle()
+    val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
+    val frame by detectionBus.frames.collectAsStateWithLifecycle()
     val summary = formatAdasDiagnosticLine(frame, speedLimit)
     Text(
         text = summary,

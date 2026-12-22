@@ -28,7 +28,10 @@ import org.apache.sshd.server.command.AbstractCommandSupport
 import org.apache.sshd.server.forward.RejectAllForwardingFilter
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider
 
-internal class DiagnosticState @Inject constructor(@ApplicationContext private val ctx: Context) {
+internal class DiagnosticState @Inject constructor(
+    @ApplicationContext private val ctx: Context,
+    private val launcherWindow: LauncherWindow,
+) {
     fun read(status: String): List<String> = buildList {
         fun field(key: String, read: () -> Any?) {
             val value = runCatching { read() }.getOrNull() ?: "unavailable"
@@ -46,8 +49,8 @@ internal class DiagnosticState @Inject constructor(@ApplicationContext private v
         // Registered in ScreenCaptureService.onCreate and cleared in onDestroy,
         // including preview-only sessions where analysis is intentionally off.
         field("dvrAlive") { CameraPreviewBridge.reconcileCamera != null }
-        field("paneOpen") { LauncherWindow.appPane != null }
-        field("panePackage") { LauncherWindow.panePackage }
+        field("paneOpen") { launcherWindow.appPane != null }
+        field("panePackage") { launcherWindow.panePackage }
         field("ssh") { if (status.startsWith("On ")) "On" else "Off" }
     }
 }

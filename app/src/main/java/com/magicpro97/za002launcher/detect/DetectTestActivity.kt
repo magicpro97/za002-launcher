@@ -3,6 +3,7 @@ package com.magicpro97.za002launcher.detect
 import com.magicpro97.za002launcher.domain.adas.Scene
 import com.magicpro97.za002launcher.domain.adas.Tracker
 import com.magicpro97.za002launcher.domain.adas.farCropFor
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.di.applicationLog
 import android.app.Activity
 import android.content.Intent
@@ -33,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -59,6 +61,7 @@ import kotlin.math.roundToInt
 class DetectTestActivity : ComponentActivity() {
 
     private var overlay: View? = null
+    private val detectionBus by lazy { appEntryPoints().detectionBus() }
 
     private val consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
@@ -203,7 +206,7 @@ class DetectTestActivity : ComponentActivity() {
             }
             // A distinct still is not the next tick of a camera: the ghost of the previous photo would
             // be drawn at the previous photo's coordinates, over this one. Drop them for the proof.
-            DetectionBus.latest = Frame(bitmap, scene.tracks, emptyList(), lane, detectMs, farCropFor(speedKmh).distanceM)
+            detectionBus.latest = Frame(bitmap, scene.tracks, emptyList(), lane, detectMs, farCropFor(speedKmh).distanceM)
             // "pane" = draw in the launcher's own car pane instead of the screen overlay: leave the
             // overlay window off, then bring MainActivity up in this same process (bus survives).
             if (intent.getIntExtra(EXTRA_PANE, 0) != 0) return@Thread
@@ -274,7 +277,8 @@ private fun DetectScreen(proof: Boolean, onStart: () -> Unit, onStop: () -> Unit
         Box(Modifier.fillMaxSize().background(Color.Black))
         return
     }
-    val frame by DetectionBus.frames.collectAsStateWithLifecycle()
+    val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
+    val frame by detectionBus.frames.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = onStart) { Text("Bắt đầu nhận diện") }

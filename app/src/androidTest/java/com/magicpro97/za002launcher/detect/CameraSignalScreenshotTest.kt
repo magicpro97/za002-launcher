@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.di.appEntryPoints
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -32,6 +33,7 @@ class CameraSignalScreenshotTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("captureSignals") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        val detectionBus = context.appEntryPoints().detectionBus()
         val prefs = DefaultCarPrefsRepository(context)
         val before = runBlocking { prefs.preferences.first() }
         // The real TYPE_APPLICATION_OVERLAY path (not the in-activity fallback) needs the appop.
@@ -63,7 +65,7 @@ class CameraSignalScreenshotTest {
                     1L, config, width * 2, height * 2,
                 ),
             )
-            DetectionBus.latest = null
+            detectionBus.latest = null
             DetectGate.source = AdasSource.CAMERA
             DetectGate.live = true
             SystemClock.sleep(1000)

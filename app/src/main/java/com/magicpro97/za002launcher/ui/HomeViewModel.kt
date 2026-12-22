@@ -61,6 +61,7 @@ import com.magicpro97.za002launcher.data.Weather
 import com.magicpro97.za002launcher.data.WeatherRepository
 import com.magicpro97.za002launcher.data.shouldAttemptPaneRestore
 import com.magicpro97.za002launcher.detect.AdasViewMode
+import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
@@ -118,6 +119,7 @@ class HomeViewModel @Inject internal constructor(
     private val healthRepo: VehicleHealthRepository,
     private val tpmsRepo: TpmsRepository,
     private val tripLog: TripLog,
+    private val launcherWindow: LauncherWindow,
 ) : ViewModel() {
 
     private val _pendingPaneRestore = MutableStateFlow<Pair<ComponentName, PaneSlot>?>(null)
@@ -692,7 +694,7 @@ class HomeViewModel @Inject internal constructor(
         activePaneSlot = next.activeSlot
         activePaneComponent = if (next.isActive) effectiveComponent else null
         paneUp = next.isActive
-        com.magicpro97.za002launcher.detect.LauncherWindow.panePackage = activePaneComponent?.packageName
+        launcherWindow.panePackage = activePaneComponent?.packageName
         _columnTaken.value = next.columnTaken
         if (_targetPane.value != next.targetMode) {
             targetPaneTouched = true

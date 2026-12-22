@@ -7,6 +7,8 @@ import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.ResourceManager
 import com.magicpro97.za002launcher.DiagnosticSsh
+import com.magicpro97.za002launcher.detect.DetectionBus
+import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.Stock360Handover
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import dagger.hilt.EntryPoint
@@ -25,6 +27,8 @@ internal interface AppEntryPoints {
     fun http(): Http
     fun cameraGlEngine(): CameraGlEngine
     fun stock360Handover(): Stock360Handover
+    fun detectionBus(): DetectionBus
+    fun launcherWindow(): LauncherWindow
 }
 
 internal fun Context.appEntryPoints(): AppEntryPoints =

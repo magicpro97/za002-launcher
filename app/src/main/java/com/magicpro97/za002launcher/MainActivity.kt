@@ -70,6 +70,7 @@ import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.DrivingBubbleHost
+import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.ScreenCaptureService
 import com.magicpro97.za002launcher.detect.SideCamOverlay
@@ -111,6 +112,8 @@ class MainActivity : AppCompatActivity() {
     @Inject lateinit var appGrid: AppGridRepository
     @Inject internal lateinit var glEngine: dagger.Lazy<CameraGlEngine> // first use starts the GL thread, as the old `by lazy` did
     @Inject internal lateinit var stock360: Stock360Handover
+    @Inject lateinit var launcherWindow: LauncherWindow
+    @Inject lateinit var detectionBus: DetectionBus
 
     private val viewModel: HomeViewModel by viewModels()
 
@@ -168,13 +171,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun schedulePaneRestore() {
         mainHandler.removeCallbacks(restorePaneRunnable)
-        if (LauncherWindow.visible && hasWindowFocus() && !bootHomeGuard.observing.value) {
+        if (launcherWindow.visible && hasWindowFocus() && !bootHomeGuard.observing.value) {
             mainHandler.postDelayed(restorePaneRunnable, 400L)
         }
     }
 
     private val restorePaneRunnable = Runnable {
-        if (LiveCanBus.reversing || !hasWindowFocus() || !LauncherWindow.visible ||
+        if (LiveCanBus.reversing || !hasWindowFocus() || !launcherWindow.visible ||
             bootHomeGuard.observing.value
         ) return@Runnable
         val restoreActive = restoreActivePane
@@ -183,7 +186,7 @@ class MainActivity : AppCompatActivity() {
         val comp = viewModel.activePaneComponent
         val slot = viewModel.activePaneSlot
         if (!shouldRestoreFloatingPane(
-                launcherVisible = LauncherWindow.visible,
+                launcherVisible = launcherWindow.visible,
                 paneUp = viewModel.paneUp,
                 hasActiveTarget = comp != null && slot != null,
                 isDefaultHome = isDefaultHome(this),
@@ -214,7 +217,7 @@ class MainActivity : AppCompatActivity() {
     private val rehideSystemBarsRunnable = Runnable {
         val imeVisible = isImeVisible()
         if (shouldRehideSystemBars(
-                launcherVisible = LauncherWindow.visible,
+                launcherVisible = launcherWindow.visible,
                 hasWindowFocus = hasWindowFocus(),
                 imeVisible = imeVisible,
                 paneActive = viewModel.paneUp,
@@ -222,7 +225,7 @@ class MainActivity : AppCompatActivity() {
         ) {
             applyStatusBar(statusBarOnly = false)
         } else if (shouldHideStatusBarOnly(
-                launcherVisible = LauncherWindow.visible,
+                launcherVisible = launcherWindow.visible,
                 hasWindowFocus = hasWindowFocus(),
                 imeVisible = imeVisible,
             )
@@ -343,13 +346,13 @@ class MainActivity : AppCompatActivity() {
                 mainHandler.removeCallbacks(rehideSystemBarsRunnable)
             } else if (
                 shouldScheduleStatusBarRehide(
-                    launcherVisible = LauncherWindow.visible,
+                    launcherVisible = launcherWindow.visible,
                     hasWindowFocus = hasWindowFocus(),
                     imeVisible = false,
                     statusBarVisible = statusVisible,
                 ) || (
                     navVisible && shouldRehideSystemBars(
-                        launcherVisible = LauncherWindow.visible,
+                        launcherVisible = launcherWindow.visible,
                         hasWindowFocus = hasWindowFocus(),
                         imeVisible = false,
                         paneActive = viewModel.paneUp,
@@ -367,7 +370,7 @@ class MainActivity : AppCompatActivity() {
         window.decorView.setOnSystemUiVisibilityChangeListener { visibility ->
             val statusVisible = (visibility and View.SYSTEM_UI_FLAG_FULLSCREEN) == 0
             if (shouldScheduleStatusBarRehide(
-                    launcherVisible = LauncherWindow.visible,
+                    launcherVisible = launcherWindow.visible,
                     hasWindowFocus = hasWindowFocus(),
                     imeVisible = isImeVisible(),
                     statusBarVisible = statusVisible,
@@ -380,6 +383,7 @@ class MainActivity : AppCompatActivity() {
 
         cameraOverlayHost = CameraOverlayHost(
             appLog = appLog,
+            detectionBus = detectionBus,
             context = this,
             scope = lifecycleScope,
             onDismissTurnSignal = ::dismissTurnSignalOverlay,
@@ -407,6 +411,7 @@ class MainActivity : AppCompatActivity() {
 
         drivingBubbleHost = DrivingBubbleHost(
             context = this,
+            launcherWindow = launcherWindow,
             scope = lifecycleScope,
             sample = viewModel.drivingSample,
         )
@@ -470,7 +475,7 @@ class MainActivity : AppCompatActivity() {
                 if (reversing && !stockLaunched) clearStockHandover()
                 // Trigger the unified priority evaluation (handles full360 open/close via hold).
                 evaluateTurnSignalOverlay(lastTelemetryTurnLeft, lastTelemetryTurnRight, lastTelemetryHazard)
-                if (!reversing && wasReversing && LauncherWindow.visible) {
+                if (!reversing && wasReversing && launcherWindow.visible) {
                     // Reverse ended: restore pane that was hidden while fullscreen 360 was up.
                     restoreActivePane = true
                     schedulePaneRestore()
@@ -681,12 +686,12 @@ class MainActivity : AppCompatActivity() {
         val returningFromExternal = pausedByExternalApp
         pausedByExternalApp = false
         if (!viewModel.paneUp) {
-            LauncherWindow.appPane = null
+            launcherWindow.appPane = null
             appLog.writeProbe(launcherWindowLine("resume-home", null))
         }
-        LauncherWindow.setForeground(true)
+        launcherWindow.setForeground(true)
         glEngine.get().setLauncherVisible(true)
-        appLog.writeProbe(launcherWindowLine("foreground", LauncherWindow.appPane))
+        appLog.writeProbe(launcherWindowLine("foreground", launcherWindow.appPane))
         restoreActivePane = returningFromExternal && viewModel.paneUp
         schedulePaneRestore()
 
@@ -701,7 +706,7 @@ class MainActivity : AppCompatActivity() {
 
     internal fun checkHomeHealth(stalled: Boolean) {
         val now = SystemClock.uptimeMillis()
-        if (isFinishing || isDestroyed || !LauncherWindow.visible || LiveCanBus.reversing ||
+        if (isFinishing || isDestroyed || !launcherWindow.visible || LiveCanBus.reversing ||
             stock360.blocked() || now < nextRepair) return
         val missing = CameraPreviewBridge.cameraDemand != CameraDemand.Idle &&
             CameraPreviewBridge.reconcileCamera == null
@@ -718,10 +723,10 @@ class MainActivity : AppCompatActivity() {
         pausedByExternalApp = true
         mainHandler.removeCallbacks(restorePaneRunnable)
         mainHandler.removeCallbacks(rehideSystemBarsRunnable)
-        LauncherWindow.setForeground(false)
+        launcherWindow.setForeground(false)
         glEngine.get().setLauncherVisible(false)
         if (!stockLaunched) clearStockHandover()
-        appLog.writeProbe(launcherWindowLine("hidden", LauncherWindow.appPane))
+        appLog.writeProbe(launcherWindowLine("hidden", launcherWindow.appPane))
         if (CameraPreviewBridge.turnCameraTrial.value != null) setTurnCameraTrial(null)
         applyCameraOverlayVisibility()
         super.onPause()
@@ -796,23 +801,23 @@ class MainActivity : AppCompatActivity() {
         schedulePaneRestore()
         viewModel.onColumnTakenChanged(viewModel.paneUp && viewModel.activePaneSlot == PaneSlot.RIGHT)
         if (hasFocus) {
-            if (LauncherWindow.visible && stock360.returnToHome()) {
+            if (launcherWindow.visible && stock360.returnToHome()) {
                 clearStockHandover()
                 applyCameraOverlayVisibility()
             }
             // On ZA002 (`ro.auto.homefreeform=true`), tapping the launcher (e.g. ADAS toggle,
             // volume, or dismissing the MediaProjection consent dialog) brings focus back to
             // MainActivity while the floating pane window stays visible on top of Home.
-            // Keep `paneUp` and `LauncherWindow.appPane` intact until the user explicitly closes
+            // Keep `paneUp` and `launcherWindow.appPane` intact until the user explicitly closes
             // the pane (Rail.GRID) or switches away full-screen.
             val active = if (viewModel.paneUp) viewModel.paneRect else null
-            LauncherWindow.appPane = active?.let { Rect(it) }
+            launcherWindow.appPane = active?.let { Rect(it) }
             appLog.writeProbe(
-                launcherWindowLine(if (active != null) "focus-home-with-pane" else "focus-home", LauncherWindow.appPane),
+                launcherWindowLine(if (active != null) "focus-home-with-pane" else "focus-home", launcherWindow.appPane),
             )
             val imeVisible = isImeVisible()
             if (shouldRehideSystemBars(
-                    launcherVisible = LauncherWindow.visible,
+                    launcherVisible = launcherWindow.visible,
                     hasWindowFocus = true,
                     imeVisible = imeVisible,
                     paneActive = viewModel.paneUp,
@@ -820,7 +825,7 @@ class MainActivity : AppCompatActivity() {
             ) {
                 applyStatusBar(statusBarOnly = false)
             } else if (shouldHideStatusBarOnly(
-                    launcherVisible = LauncherWindow.visible,
+                    launcherVisible = launcherWindow.visible,
                     hasWindowFocus = true,
                     imeVisible = imeVisible,
                 )
@@ -833,8 +838,8 @@ class MainActivity : AppCompatActivity() {
             mainHandler.removeCallbacks(rehideSystemBarsRunnable)
             if (viewModel.paneUp) {
                 viewModel.paneRect?.let {
-                    LauncherWindow.appPane = Rect(it)
-                    appLog.writeProbe(launcherWindowLine("pane", LauncherWindow.appPane))
+                    launcherWindow.appPane = Rect(it)
+                    appLog.writeProbe(launcherWindowLine("pane", launcherWindow.appPane))
                 }
             }
         }
@@ -1175,7 +1180,7 @@ class MainActivity : AppCompatActivity() {
         mainHandler.postDelayed(timeout, (expires - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
         val ack: () -> Unit = {
             window.decorView.postOnAnimation {
-                if (stockToken != token || LiveCanBus.reversing || !LauncherWindow.visible) return@postOnAnimation
+                if (stockToken != token || LiveCanBus.reversing || !launcherWindow.visible) return@postOnAnimation
                 if (getSystemService(android.os.PowerManager::class.java)?.isInteractive != true) return@postOnAnimation
                 if (SystemClock.elapsedRealtime() >= expires) {
                     timeout.run()
@@ -1277,10 +1282,10 @@ class MainActivity : AppCompatActivity() {
         val internalReverse = LiveCanBus.reversing && viewModel.uiState.value.autoOpen360OnReverse
         val trial = CameraPreviewBridge.turnCameraTrial.value != null
         val demand = cameraDemand(
-            homeVisible = LauncherWindow.visible,
+            homeVisible = launcherWindow.visible,
             adasEnabled = DetectGate.enabled,
             cameraPermission = hasCameraPermission(),
-            overlayVisible = (overlayShown && overlayRequested) || (LauncherWindow.visible && (overlayRequested || trial)),
+            overlayVisible = (overlayShown && overlayRequested) || (launcherWindow.visible && (overlayRequested || trial)),
             stock = stock360.blocked(),
             oemReverse = LiveCanBus.reversing && !internalReverse,
             internalReverse = internalReverse,
@@ -1354,7 +1359,7 @@ class MainActivity : AppCompatActivity() {
         val wasPaneUp = viewModel.paneUp
         pipActive = false
         viewModel.paneRect = null
-        LauncherWindow.appPane = null
+        launcherWindow.appPane = null
         viewModel.onColumnTakenChanged(false)
         viewModel.onActivePaneChanged(null, null, persist = true)
         if (wasPaneUp && isDefaultHome(this)) {
@@ -1712,9 +1717,9 @@ class MainActivity : AppCompatActivity() {
         }
         pipActive = false
         viewModel.paneRect = Rect(bounds)
-        LauncherWindow.appPane = Rect(bounds)
+        launcherWindow.appPane = Rect(bounds)
         viewModel.onActivePaneChanged(slot, component, persist = true)
-        appLog.writeProbe(launcherWindowLine(route, LauncherWindow.appPane))
+        appLog.writeProbe(launcherWindowLine(route, launcherWindow.appPane))
     }
 
     private fun openFullScreen(
@@ -1738,7 +1743,7 @@ class MainActivity : AppCompatActivity() {
         if (outcome != "ok") return outcome
         pipActive = false
         viewModel.paneRect = null
-        LauncherWindow.appPane = null
+        launcherWindow.appPane = null
         viewModel.onColumnTakenChanged(false)
         viewModel.onActivePaneChanged(null, null, persist = clearPersistedPane)
         return outcome

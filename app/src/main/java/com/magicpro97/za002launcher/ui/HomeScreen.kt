@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -98,7 +99,7 @@ import com.magicpro97.za002launcher.data.BUBBLE_SIZE_DP
 import com.magicpro97.za002launcher.data.Weather
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraViewAngle
-import com.magicpro97.za002launcher.detect.DetectionBus
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.detect.FullScreen360OverlayView
 import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.domain.adas.WarnLevel
@@ -1004,7 +1005,8 @@ private fun SideCamComposeFallback(
 ) {
     val palette = launcherPalette(isSystemInDarkTheme())
     val config by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
-    val detect by DetectionBus.frames.collectAsStateWithLifecycle()
+    val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
+    val detect by detectionBus.frames.collectAsStateWithLifecycle()
     val xDp = if (side == SideCamOverlay.LEFT) Home.RAIL else (Home.RAIL + Home.GRID + Home.CAR)
     val risk = side.toSurroundSideOrNull()?.let { detect?.surround?.summaryFor(it) }
     val riskLevel = risk?.level ?: WarnLevel.NONE
@@ -1099,7 +1101,8 @@ private fun FullScreen360ComposeFallback(
     onHome: () -> Unit,
     onOpenStock360: () -> Unit,
 ) {
-    val detect by DetectionBus.frames.collectAsStateWithLifecycle()
+    val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
+    val detect by detectionBus.frames.collectAsStateWithLifecycle()
     val cameraSource by com.magicpro97.za002launcher.detect.DetectGate.sourceFlow.collectAsStateWithLifecycle()
     val quadConfig by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
     AndroidView(

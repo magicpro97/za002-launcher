@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.di.appEntryPoints
 import android.app.UiAutomation
 import android.content.Intent
 import android.graphics.Bitmap
@@ -31,6 +32,7 @@ class QuadTileScreenshotTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("captureQuadFixture") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        val detectionBus = context.appEntryPoints().detectionBus()
         val prefs = DefaultCarPrefsRepository(context)
         val before = runBlocking { prefs.preferences.first() }
         val full360 = InstrumentationRegistry.getArguments().getString("captureFull360") == "true"
@@ -59,7 +61,7 @@ class QuadTileScreenshotTest {
                     1L, config, width * 2, height * 2,
                 ),
             )
-            DetectionBus.latest = null
+            detectionBus.latest = null
             DetectGate.source = AdasSource.CAMERA
             DetectGate.live = true
             SystemClock.sleep(1500)

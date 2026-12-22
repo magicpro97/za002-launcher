@@ -41,6 +41,8 @@ class Za002App : Application(), Configuration.Provider {
     @Inject internal lateinit var bootHomeGuard: BootHomeGuard
     @Inject internal lateinit var resourceManager: ResourceManager
     @Inject internal lateinit var diagnosticSsh: DiagnosticSsh
+    @Inject lateinit var launcherWindow: LauncherWindow
+    @Inject lateinit var detectionBus: DetectionBus
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -83,8 +85,8 @@ class Za002App : Application(), Configuration.Provider {
     }
 
     private fun evictExpendableCaches(reason: String) {
-        if (!LauncherWindow.visible) {
-            DetectionBus.latest = null
+        if (!launcherWindow.visible) {
+            detectionBus.latest = null
         }
         trimCallbacks.forEach { callback ->
             try {
@@ -92,7 +94,7 @@ class Za002App : Application(), Configuration.Provider {
             } catch (_: Throwable) {
             }
         }
-        appLog.writeProbe("mem evict reason=$reason visible=${LauncherWindow.visible}")
+        appLog.writeProbe("mem evict reason=$reason visible=${launcherWindow.visible}")
     }
 
     companion object {

@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.di.appEntryPoints
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
@@ -26,6 +27,7 @@ class ScreenCaptureTeardownTest {
     fun destroyReleasesResourcesAcquiredByAnInFlightDetectTask() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        val detectionBus = context.appEntryPoints().detectionBus()
         val service = ScreenCaptureService()
         val attach = ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
             .apply { isAccessible = true }
@@ -60,7 +62,7 @@ class ScreenCaptureTeardownTest {
                     service.field("detector").set(service, activeDetector)
                     service.field("imageReader").set(service, reader)
                     service.field("farTileBitmap").set(service, bitmap)
-                    DetectionBus.latest = Frame(bitmap, emptyList(), emptyList(), null, 0)
+                    detectionBus.latest = Frame(bitmap, emptyList(), emptyList(), null, 0)
                 } catch (failure: Throwable) {
                     setupFailure = failure
                 }
@@ -76,7 +78,7 @@ class ScreenCaptureTeardownTest {
             assertThrows(IllegalStateException::class.java) { checkNotNull(interpreter).getInputTensor(0) }
             assertFalse("ImageReader surface is still valid", checkNotNull(surface).isValid)
             assertTrue("late bitmap was recycled", checkNotNull(bitmap).isRecycled)
-            assertNull("late publication was cleared after the last task", DetectionBus.latest)
+            assertNull("late publication was cleared after the last task", detectionBus.latest)
             assertFalse(service.field("screenReceiverRegistered").getBoolean(service))
         } finally {
             resume.countDown()
@@ -85,7 +87,7 @@ class ScreenCaptureTeardownTest {
             if (service.field("detector").get(service) != null) detector?.close()
             if (service.field("imageReader").get(service) != null) reader?.close()
             bitmap?.takeUnless(Bitmap::isRecycled)?.recycle()
-            DetectionBus.latest = null
+            detectionBus.latest = null
         }
     }
 

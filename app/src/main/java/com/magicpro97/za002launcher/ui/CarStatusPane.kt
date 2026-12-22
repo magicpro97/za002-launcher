@@ -132,7 +132,7 @@ import com.magicpro97.za002launcher.detect.QuadCameraConfig
 import com.magicpro97.za002launcher.detect.toSurroundSide
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
-import com.magicpro97.za002launcher.detect.DetectionBus
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.detect.Frame
 import com.magicpro97.za002launcher.detect.LANE_TOP_TAPER
 import com.magicpro97.za002launcher.domain.adas.LaneLevel
@@ -950,7 +950,7 @@ private class ArCropCache {
 /**
  * Live 30 fps front-camera AR viewport with 2×2 quad-camera GPU crop & 1-tap angle switcher.
  *
- * Does NOT collect [DetectionBus.frames] at the root so [TextureView], scrims, [SignRow], and
+ * Does NOT collect `DetectionBus` frames at the root so [TextureView], scrims, [SignRow], and
  * bottom controls NEVER recompose on per-frame detections; only [AdasArLiveOverlay] and
  * [AdasStatusPillLive] subscribe to live frames.
  */
@@ -1179,7 +1179,8 @@ internal fun CarCenteredQuadViewport(
     onOpenCamera360: ((CameraViewAngle) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val detect by DetectionBus.frames.collectAsStateWithLifecycle()
+    val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
+    val detect by detectionBus.frames.collectAsStateWithLifecycle()
     val speed by speedFlow.collectAsStateWithLifecycle(initialValue = null)
     val overspeedLatch = remember { OverspeedLatch() }
     val overspeed = overspeedLatch.update(speed, speedLimit)
@@ -1202,7 +1203,7 @@ internal fun CarCenteredQuadViewport(
     }
 
     val surround = detect?.surround ?: SurroundSnapshot()
-    val laneDeparture by DetectionBus.laneDeparture.collectAsStateWithLifecycle()
+    val laneDeparture by detectionBus.laneDeparture.collectAsStateWithLifecycle()
     val alert = remember(detect, speed, speedLimit, overspeed, laneDeparture) {
         selectEmergencyAlert(
             frame = detect,
@@ -1353,7 +1354,8 @@ private fun AdasArLiveOverlay(
     audioAlertEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val detect by DetectionBus.frames.collectAsStateWithLifecycle()
+    val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
+    val detect by detectionBus.frames.collectAsStateWithLifecycle()
     val speed by speedFlow.collectAsStateWithLifecycle(initialValue = null)
     val overspeedLatch = remember { OverspeedLatch() }
     val overspeed = overspeedLatch.update(speed, speedLimit)
@@ -1362,7 +1364,7 @@ private fun AdasArLiveOverlay(
     val placedPills = remember { List(4) { PlacedPill() } }
     val cropCache = remember { ArCropCache() }
 
-    val laneDeparture by DetectionBus.laneDeparture.collectAsStateWithLifecycle()
+    val laneDeparture by detectionBus.laneDeparture.collectAsStateWithLifecycle()
     val alert = remember(detect, speed, speedLimit, overspeed, laneDeparture) {
         selectEmergencyAlert(
             frame = detect,
@@ -1833,7 +1835,7 @@ private fun arClassShortLabel(c: ObjectClass): String = when (c) {
 }
 
 /**
- * Isolated composable subscribing to [DetectionBus.frames] for Simulation mode so high-frequency
+ * Isolated composable subscribing to `DetectionBus` frames for Simulation mode so high-frequency
  * detections only redraw this Canvas without recomposing the VF3 photo, top signs, or switcher.
  */
 @Composable
@@ -1846,12 +1848,13 @@ private fun DetectMapCanvas(
     audioAlertEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val detect by DetectionBus.frames.collectAsStateWithLifecycle()
+    val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
+    val detect by detectionBus.frames.collectAsStateWithLifecycle()
     val targetRangeM = displayMapRangeM(speedKmh, fallbackRangeM = detect?.rangeM ?: 24f)
     val scratchPath = remember { Path() }
     val textPaint = remember { createHudTextPaint() }
 
-    val laneDeparture by DetectionBus.laneDeparture.collectAsStateWithLifecycle()
+    val laneDeparture by detectionBus.laneDeparture.collectAsStateWithLifecycle()
     val alert = remember(detect, speedInt, speedLimit, overspeed, laneDeparture) {
         selectEmergencyAlert(
             frame = detect,
@@ -2215,7 +2218,8 @@ private fun AdasStatusPillLive(
     rangeSuffix: String?,
     modifier: Modifier = Modifier,
 ) {
-    val detect by DetectionBus.frames.collectAsStateWithLifecycle()
+    val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
+    val detect by detectionBus.frames.collectAsStateWithLifecycle()
     val source by DetectGate.sourceFlow.collectAsStateWithLifecycle()
     val errorReason by DetectGate.cameraErrorReasonFlow.collectAsStateWithLifecycle()
     AdasStatusPill(

@@ -3,6 +3,7 @@ package com.magicpro97.za002launcher.detect
 import android.content.Context
 import android.graphics.Canvas
 import com.magicpro97.za002launcher.LiveCanBus
+import com.magicpro97.za002launcher.di.appEntryPoints
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -58,7 +59,8 @@ object OverlayWindow {
         showSource: Boolean = false,
         trigger: String = "unknown",
     ): View? {
-        log(windowStateLine("add", trigger, LauncherWindow.visible, LauncherWindow.appPane))
+        val launcherWindow = context.appEntryPoints().launcherWindow()
+        log(windowStateLine("add", trigger, launcherWindow.visible, launcherWindow.appPane))
         val appContext = context.applicationContext
         val canDraw = Settings.canDrawOverlays(appContext)
         log("ovl perm=$canDraw")
@@ -82,20 +84,23 @@ object OverlayWindow {
     }
 
     fun remove(context: Context, view: View, log: (String) -> Unit, trigger: String = "unknown") {
-        log(windowStateLine("remove", trigger, LauncherWindow.visible, LauncherWindow.appPane))
+        val launcherWindow = context.appEntryPoints().launcherWindow()
+        log(windowStateLine("remove", trigger, launcherWindow.visible, launcherWindow.appPane))
         try { context.applicationContext.getSystemService(WindowManager::class.java).removeView(view) } catch (_: Throwable) {}
     }
 
     /** Draws the last [DetectionBus] frame in its own coordinates, scaled to the screen. */
     class SceneView(context: Context, private val showSource: Boolean = false) : View(context) {
         private val sourcePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        private val launcherWindow = context.appEntryPoints().launcherWindow()
+        private val detectionBus = context.appEntryPoints().detectionBus()
 
         override fun onDraw(canvas: Canvas) {
             if (LiveCanBus.reversing) return
             // Never draw full-screen overlay boxes over the launcher UI: on the launcher,
             // DetectMapCanvas renders ADAS strictly clipped inside the center car pane.
-            if (LauncherWindow.visible && !showSource) return
-            val f = DetectionBus.latest ?: return
+            if (launcherWindow.visible && !showSource) return
+            val f = detectionBus.latest ?: return
             val fw = f.frameWidth.coerceAtLeast(1)
             val fh = f.frameHeight.coerceAtLeast(1)
             val save = canvas.save()

@@ -83,6 +83,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlin.math.roundToInt
 
 /** Mirror is the screen at 1/5 scale; the detector stretches it to the model's own 320x320. */
@@ -128,7 +130,8 @@ fun detectIntervalMs(detectMs: Long): Long = (detectMs + 25L).coerceIn(100L, 280
  * cleared when the launcher gets it back. The service reads it as "a real app is on screen": with a
  * rect it captures and masks everything outside that rect, without one it skips as before.
  */
-object LauncherWindow {
+@Singleton
+class LauncherWindow @Inject constructor() {
     @Volatile var visible = false
 
     private val _foreground = MutableStateFlow(true)
@@ -191,7 +194,8 @@ data class Frame(
  * Newest detected frame, backed by a thread-safe [StateFlow] so updates emitted from the detect
  * [HandlerThread] reliably recompose Compose UI and invalidate the overlay window.
  */
-object DetectionBus {
+@Singleton
+class DetectionBus @Inject constructor() {
     private val _frames = MutableStateFlow<Frame?>(null)
     val frames: StateFlow<Frame?> = _frames.asStateFlow()
     private val _laneDeparture = MutableStateFlow<LaneDeparture?>(null)
@@ -308,6 +312,8 @@ class ScreenCaptureService : Service() {
     private var cameraDrainCount = 0L
     private val glEngine by lazy { appEntryPoints().cameraGlEngine() }
     private val stock360 by lazy { appEntryPoints().stock360Handover() }
+    private val detectionBus by lazy { appEntryPoints().detectionBus() }
+    private val launcherWindow by lazy { appEntryPoints().launcherWindow() }
     @Volatile private var cameraMode = false
     @Volatile private var previewOnlyMode = false
     @Volatile private var cameraOpening = false
@@ -518,7 +524,7 @@ class ScreenCaptureService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        detectionGeneration = DetectionBus.beginSession()
+        detectionGeneration = detectionBus.beginSession()
         thread = HandlerThread("detect").also { it.start() }
         handler = Handler(thread!!.looper)
         val heat = kotlinx.coroutines.flow.MutableStateFlow(ThermalTier.NORMAL)
@@ -535,8 +541,8 @@ class ScreenCaptureService : Service() {
                 DetectGate.thermalTier.value = tier
                 if (tier == ThermalTier.SUSPENDED) {
                     thermalPolicyGen++
-                    DetectionBus.publish(detectionGeneration, null)
-                    DetectionBus.publishLane(detectionGeneration, null)
+                    detectionBus.publish(detectionGeneration, null)
+                    detectionBus.publishLane(detectionGeneration, null)
                     handler.post {
                         resetSurroundState()
                         tracker.reset()
@@ -720,7 +726,7 @@ class ScreenCaptureService : Service() {
             reopenOnClose = false
             closeCameraPipeline()
         }
-        handler.post { resetSurroundState(); DetectionBus.publish(detectionGeneration, null) }
+        handler.post { resetSurroundState(); detectionBus.publish(detectionGeneration, null) }
     }
 
     private fun startCamera(
@@ -751,7 +757,7 @@ class ScreenCaptureService : Service() {
             if (cameraDestroying || generation != sourceGeneration) return@post
             stopProjectionPipeline()
             resetSurroundState()
-            DetectionBus.publish(detectionGeneration, null)
+            detectionBus.publish(detectionGeneration, null)
             handler.removeCallbacks(heartbeat)
             if (!previewOnlyMode) handler.postDelayed(heartbeat, DETECT_HEARTBEAT_MS)
         }
@@ -782,7 +788,7 @@ class ScreenCaptureService : Service() {
             try { proj.unregisterCallback(projCb) } catch (_: Throwable) {}
         }
         try { proj?.stop() } catch (_: Throwable) {}
-        DetectionBus.publish(detectionGeneration, null)
+        detectionBus.publish(detectionGeneration, null)
     }
 
     private fun removeProjectionOverlay(reason: String) {
@@ -1094,7 +1100,7 @@ class ScreenCaptureService : Service() {
     private fun releaseCameraLease() {
         if (!cameraLease) return
         cameraLease = false
-        if (DetectionBus.ownsSession(detectionGeneration)) DetectGate.launcherHoldingCamera0 = false
+        if (detectionBus.ownsSession(detectionGeneration)) DetectGate.launcherHoldingCamera0 = false
         stock360.releaseCamera()
     }
 
@@ -1108,7 +1114,7 @@ class ScreenCaptureService : Service() {
         cameraDevice = null
         cameraReader = null
         cameraFrames.clear()
-        if (DetectionBus.ownsSession(detectionGeneration)) {
+        if (detectionBus.ownsSession(detectionGeneration)) {
             DetectGate.previewActive = false
             glEngine.setCameraStreaming(false)
         }
@@ -1135,7 +1141,7 @@ class ScreenCaptureService : Service() {
         rangeSample = null
         synchronized(laneDepartureTracker) {
             laneDepartureTracker.reset()
-            DetectionBus.publishLane(detectionGeneration, null)
+            detectionBus.publishLane(detectionGeneration, null)
         }
         surroundScheduler.reset()
         sideSignatures.fill(0L)
@@ -1683,7 +1689,7 @@ class ScreenCaptureService : Service() {
     private fun publishFrame(frame: Frame, reverse: Boolean = false) {
         if (reverse && !reverseAnalysis()) return
         if (!cameraDestroying && (!cameraMode || (cameraWanted() && (!previewOnlyMode || reverse)))) {
-            if (DetectGate.thermalTier.value != ThermalTier.SUSPENDED) DetectionBus.publish(detectionGeneration, frame)
+            if (DetectGate.thermalTier.value != ThermalTier.SUSPENDED) detectionBus.publish(detectionGeneration, frame)
         }
     }
 
@@ -1779,7 +1785,7 @@ class ScreenCaptureService : Service() {
 
     private fun refreshLaneDeparture() = synchronized(laneDepartureTracker) {
         laneDepartureTracker.refresh(SystemClock.elapsedRealtime(), LiveCanBus.laneDriving.value, laneDepartureEnabled())
-        DetectionBus.publishLane(detectionGeneration, laneDepartureTracker.active)
+        detectionBus.publishLane(detectionGeneration, laneDepartureTracker.active)
     }
 
     private fun updateLaneDeparture(raw: LaneFit?, stable: LaneFit?, frameAt: Long, epoch: Long) {
@@ -1790,7 +1796,7 @@ class ScreenCaptureService : Service() {
             val offset = raw?.offset?.takeIf { stable != null && it * stable.offset > 0f }
             val event = laneDepartureTracker.sample(now, frameAt, offset, driving,
                 laneDepartureEnabled() && DetectGate.thermalTier.value != ThermalTier.SUSPENDED)
-            DetectionBus.publishLane(detectionGeneration, laneDepartureTracker.active)
+            detectionBus.publishLane(detectionGeneration, laneDepartureTracker.active)
             if (event != null) {
                 log("warn lane side=${event.side} off=$offset driving=$driving frameAtMs=$frameAt")
             }
@@ -1811,17 +1817,17 @@ class ScreenCaptureService : Service() {
                 return
             }
             // A real app window on screen is the only frame worth reading; the launcher alone is not.
-            val pane = LauncherWindow.appPane
-            if (LauncherWindow.visible && pane == null) {
+            val pane = launcherWindow.appPane
+            if (launcherWindow.visible && pane == null) {
                 skipped++
                 if (skipWhy != WHY_LAUNCHER) {
                     skipWhy = WHY_LAUNCHER
                     log("detect skip=$WHY_LAUNCHER")
                 }
                 // Let recent detections expire naturally instead of flash-wiping on launcher focus.
-                val prev = DetectionBus.latest
+                val prev = detectionBus.latest
                 if (prev != null && prev.capturedAtMs > 0L && now - prev.capturedAtMs > STALE_HOLD_MS) {
-                    DetectionBus.publish(detectionGeneration, null)
+                    detectionBus.publish(detectionGeneration, null)
                     overlay?.post { overlay?.invalidate() }
                 }
                 return
@@ -2102,8 +2108,8 @@ class ScreenCaptureService : Service() {
                 farTileBitmap?.recycle()
                 farTileBitmap = null
             } finally {
-                DetectionBus.publish(detectionGeneration, null)
-                DetectionBus.publishLane(detectionGeneration, null)
+                detectionBus.publish(detectionGeneration, null)
+                detectionBus.publishLane(detectionGeneration, null)
                 detectThread?.quitSafely()
             }
         }

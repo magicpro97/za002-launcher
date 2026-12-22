@@ -41,6 +41,7 @@ class CameraUnifiedSyncScreenshotTest {
     fun captureAllUnifiedSyncScreenshots() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        val detectionBus = context.appEntryPoints().detectionBus()
         val prefs = DefaultCarPrefsRepository(context)
         val before = runBlocking { prefs.preferences.first() }
         val ui = instrumentation.uiAutomation
@@ -114,7 +115,7 @@ class CameraUnifiedSyncScreenshotTest {
                     engine.setCameraStreaming(true)
                     DetectGate.source = AdasSource.CAMERA
                     DetectGate.live = true
-                    DetectionBus.latest = null
+                    detectionBus.latest = null
                     val canvas = surface.lockCanvas(null)
                     try {
                         canvas.drawBitmap(bitmap, 0f, 0f, null)
@@ -189,12 +190,12 @@ class CameraUnifiedSyncScreenshotTest {
                     val now = SystemClock.elapsedRealtime()
                     val box = Warning(ObjectClass.CAR, 0.95f, 90f, 68f, 200f, 101f, 4f, warnLevel(4f))
                     val rear = evaluateSideRisk(SurroundSide.REAR, listOf(Track(1, box, 0f, 0f, emptyList())), now)
-                    DetectionBus.latest = Frame(
+                    detectionBus.latest = Frame(
                         null, emptyList(), emptyList(), null, 0L, capturedAtMs = now,
                         surround = SurroundSnapshot(rear = rear),
                     )
                     capture(instrumentation, "sync-6c-reverse-portrait.png")
-                    DetectionBus.latest = null
+                    detectionBus.latest = null
                 } finally {
                     portrait.recycle()
                 }
@@ -241,7 +242,7 @@ class CameraUnifiedSyncScreenshotTest {
             SystemClock.sleep(400)
             engine.setCameraStreaming(false)
             engine.resetCameraInput()
-            DetectionBus.latest = null
+            detectionBus.latest = null
             instrumentation.runOnMainSync {
                 activity.finish()
                 CameraPreviewBridge.reconcileCamera = null

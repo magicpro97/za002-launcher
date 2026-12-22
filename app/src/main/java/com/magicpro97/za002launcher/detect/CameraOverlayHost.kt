@@ -92,6 +92,7 @@ import kotlin.math.roundToInt
  */
 internal class CameraOverlayHost(
     private val appLog: AppLog,
+    private val detectionBus: DetectionBus,
     private val context: Context,
     private val scope: CoroutineScope,
     private val onDismissTurnSignal: () -> Unit,
@@ -239,7 +240,7 @@ internal class CameraOverlayHost(
                 uiState.collect { sideView?.setSpeedLimit(it.speedLimit) }
             }
             launch {
-                DetectionBus.frames.collect { frame ->
+                detectionBus.frames.collect { frame ->
                     sideView?.updateDetection(frame)
                 }
             }
@@ -344,7 +345,7 @@ internal class CameraOverlayHost(
                 }
             }
             launch {
-                DetectionBus.frames.collect { frame ->
+                detectionBus.frames.collect { frame ->
                     full360View?.updateDetection(frame)
                 }
             }

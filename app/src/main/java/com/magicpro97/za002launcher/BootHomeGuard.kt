@@ -47,6 +47,7 @@ internal fun readStartupNavigatorEnabled(context: Context): Boolean = runCatchin
 internal class BootHomeGuard @Inject constructor(
     private val ioScope: CoroutineScope,
     private val appLog: AppLog,
+    private val launcherWindow: LauncherWindow,
 ) {
 
     private val lock = Any()
@@ -101,7 +102,7 @@ internal class BootHomeGuard @Inject constructor(
         val ctx = appContext ?: return@whenNotReversing
         val action = synchronized(lock) {
             controller.onCameraSettleTimer(
-                isLauncherForeground = LauncherWindow.visible,
+                isLauncherForeground = launcherWindow.visible,
                 isDefaultHome = isDefaultHome(ctx),
                 enabled = enabled,
                 nowMs = SystemClock.elapsedRealtime(),
@@ -114,7 +115,7 @@ internal class BootHomeGuard @Inject constructor(
         val ctx = appContext ?: return@whenNotReversing
         val action = synchronized(lock) {
             controller.onFallbackTimer(
-                isLauncherForeground = LauncherWindow.visible,
+                isLauncherForeground = launcherWindow.visible,
                 isDefaultHome = isDefaultHome(ctx),
                 enabled = enabled,
                 nowMs = SystemClock.elapsedRealtime(),
@@ -127,7 +128,7 @@ internal class BootHomeGuard @Inject constructor(
         val ctx = appContext ?: return@whenNotReversing
         val action = synchronized(lock) {
             controller.onRetryTimer(
-                isLauncherForeground = LauncherWindow.visible,
+                isLauncherForeground = launcherWindow.visible,
                 isDefaultHome = isDefaultHome(ctx),
                 enabled = enabled,
                 nowMs = SystemClock.elapsedRealtime(),
@@ -141,7 +142,7 @@ internal class BootHomeGuard @Inject constructor(
         override fun run() {
             val delay = bootDecisionDelayMs(
                 reversing = LiveCanBus.reversing,
-                visible = LauncherWindow.visible,
+                visible = launcherWindow.visible,
                 resumedForMs = SystemClock.elapsedRealtime() - resumedAt,
             )
             if (delay > 0) mainHandler.postDelayed(this, delay) else action()
@@ -363,7 +364,7 @@ internal class BootHomeGuard @Inject constructor(
         try {
             appLog.writeProbe(
                 "$line elapsedRealtime=${SystemClock.elapsedRealtime()} boot_count=$bootCount " +
-                    "focus=$focused foreground=${LauncherWindow.visible} owner=$cameraOwner R=${LiveCanBus.reversing}",
+                    "focus=$focused foreground=${launcherWindow.visible} owner=$cameraOwner R=${LiveCanBus.reversing}",
             )
         } catch (_: Throwable) {
         }

@@ -78,11 +78,12 @@ internal fun decideDrivingBubble(
 /**
  * Floating driving strip shown over another app while the launcher is paused. Reuses the existing
  * `TYPE_APPLICATION_OVERLAY` + `SYSTEM_ALERT_WINDOW` permission (same as the camera overlays).
- * Visible state is driven by the Activity foreground lifecycle ([LauncherWindow.foreground]) and
+ * Visible state is driven by the Activity foreground lifecycle ([LauncherWindow] `foreground`) and
  * reverse gear ([LiveCanBus.reverseChanges]); no polling.
  */
 internal class DrivingBubbleHost(
     private val context: Context,
+    private val launcherWindow: LauncherWindow,
     private val scope: CoroutineScope,
     private val sample: StateFlow<DrivingStatusSnapshot>,
 ) {
@@ -95,7 +96,7 @@ internal class DrivingBubbleHost(
 
     private val job = scope.launch {
         combine(
-            LauncherWindow.foreground,
+            launcherWindow.foreground,
             LiveCanBus.reverseChanges,
             dismissed,
         ) { foreground, reversing, isDismissed ->
