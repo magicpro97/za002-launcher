@@ -26,7 +26,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
-import com.magicpro97.za002launcher.AppLog
+import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.BuildConfig
 import com.magicpro97.za002launcher.LiveCanBus
 import kotlinx.coroutines.CoroutineDispatcher

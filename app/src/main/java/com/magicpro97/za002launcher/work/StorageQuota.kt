@@ -5,7 +5,7 @@ import android.content.ContentUris
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
-import com.magicpro97.za002launcher.LOG_RETENTION_MS
+import com.magicpro97.za002launcher.data.LOG_RETENTION_MS
 import java.io.File
 
 internal const val MIB = 1024L * 1024

@@ -69,9 +69,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.magicpro97.za002launcher.Home
-import com.magicpro97.za002launcher.LauncherPalette
-import com.magicpro97.za002launcher.LocalLauncherPalette
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.activitycenter.ActivityNotification
 import com.magicpro97.za002launcher.activitycenter.Battery12vLevel

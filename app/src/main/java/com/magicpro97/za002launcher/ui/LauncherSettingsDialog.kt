@@ -74,9 +74,6 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.AnrDismissService
-import com.magicpro97.za002launcher.CarColor
-import com.magicpro97.za002launcher.Home
-import com.magicpro97.za002launcher.LocalLauncherPalette
 import com.magicpro97.za002launcher.PaneLaunchMode
 import com.magicpro97.za002launcher.QuickLaunchSlot
 import com.magicpro97.za002launcher.R
@@ -95,7 +92,6 @@ import com.magicpro97.za002launcher.detect.QuadTileField
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectionBus
-import com.magicpro97.za002launcher.inkOn
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.CancellationException

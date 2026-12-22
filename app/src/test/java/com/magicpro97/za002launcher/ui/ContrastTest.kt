@@ -1,4 +1,4 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.ui
 
 import androidx.compose.ui.graphics.Color
 import com.magicpro97.za002launcher.detect.OverlayRenderer

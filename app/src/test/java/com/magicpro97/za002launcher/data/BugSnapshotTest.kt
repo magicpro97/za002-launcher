@@ -1,5 +1,6 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.data
 
+import com.magicpro97.za002launcher.BuildConfig
 import java.time.LocalDateTime
 import org.junit.Assert.*
 import org.junit.Rule

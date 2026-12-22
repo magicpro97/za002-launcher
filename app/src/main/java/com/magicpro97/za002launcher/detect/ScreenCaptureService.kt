@@ -15,7 +15,6 @@ import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.farCropForBand
 import com.magicpro97.za002launcher.di.applicationLog
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
-
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity

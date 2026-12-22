@@ -1,5 +1,6 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.data
 
+import com.magicpro97.za002launcher.CAR_LOG
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build

@@ -1,7 +1,7 @@
 package com.magicpro97.za002launcher.work
 
-import com.magicpro97.za002launcher.AddressCache
-import com.magicpro97.za002launcher.LOG_RETENTION_MS
+import com.magicpro97.za002launcher.data.AddressCache
+import com.magicpro97.za002launcher.data.LOG_RETENTION_MS
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals

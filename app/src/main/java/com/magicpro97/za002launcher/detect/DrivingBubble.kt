@@ -40,9 +40,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import com.magicpro97.za002launcher.LauncherPalette
+import com.magicpro97.za002launcher.ui.LauncherPalette
 import com.magicpro97.za002launcher.LiveCanBus
-import com.magicpro97.za002launcher.LocalLauncherPalette
+import com.magicpro97.za002launcher.ui.LocalLauncherPalette
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.ui.DrivingStatusBar
 import com.magicpro97.za002launcher.ui.DrivingStatusSnapshot

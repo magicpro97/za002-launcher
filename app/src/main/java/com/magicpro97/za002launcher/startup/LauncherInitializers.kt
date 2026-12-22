@@ -4,8 +4,8 @@ import com.magicpro97.za002launcher.di.applicationLog
 import android.content.Context
 import android.os.UserManager
 import androidx.startup.Initializer
-import com.magicpro97.za002launcher.AppLog
-import com.magicpro97.za002launcher.Http
+import com.magicpro97.za002launcher.data.AppLog
+import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.work.scheduleDailyHousekeeping
 import java.util.concurrent.Executors
 

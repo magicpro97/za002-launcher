@@ -1,5 +1,7 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.data
 
+import com.magicpro97.za002launcher.WeatherError
+import com.magicpro97.za002launcher.weatherError
 import android.content.Context
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp

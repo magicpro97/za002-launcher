@@ -15,10 +15,9 @@ import com.magicpro97.za002launcher.DrivingState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.magicpro97.za002launcher.AppLog
+import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.BuildConfig
-import com.magicpro97.za002launcher.CarSign
 import com.magicpro97.za002launcher.ClimateState
 import com.magicpro97.za002launcher.FloatingPaneState
 import com.magicpro97.za002launcher.ImportedModel
@@ -47,9 +46,6 @@ import com.magicpro97.za002launcher.activitycenter.TpmsSystemAction
 import com.magicpro97.za002launcher.activitycenter.VehicleHealthRepository
 import com.magicpro97.za002launcher.activitycenter.VehicleHealthSnapshot
 import com.magicpro97.za002launcher.activitycenter.WheelPosition
-import com.magicpro97.za002launcher.carColor
-import com.magicpro97.za002launcher.carDrawable
-import com.magicpro97.za002launcher.carModel
 import com.magicpro97.za002launcher.data.NightMode
 import com.magicpro97.za002launcher.data.isNightAt
 import com.magicpro97.za002launcher.data.AppEntry

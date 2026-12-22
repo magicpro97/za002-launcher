@@ -18,8 +18,8 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.magicpro97.za002launcher.Home
-import com.magicpro97.za002launcher.launcherChromePalette
+
+
 
 /** Names a pane for `uiautomator dump`, so the measured bounds can be checked against the spec. */
 internal fun Modifier.pane(name: String): Modifier = semantics { contentDescription = "pane:$name" }

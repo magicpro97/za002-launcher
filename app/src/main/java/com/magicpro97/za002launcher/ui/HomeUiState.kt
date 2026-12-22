@@ -3,13 +3,7 @@ package com.magicpro97.za002launcher.ui
 import android.content.ComponentName
 import android.net.Uri
 import androidx.compose.runtime.Immutable
-import com.magicpro97.za002launcher.CAR_MODELS
-import com.magicpro97.za002launcher.CarColor
-import com.magicpro97.za002launcher.CarModel
-import com.magicpro97.za002launcher.CarSign
 import com.magicpro97.za002launcher.ClimateState
-import com.magicpro97.za002launcher.DEFAULT_PLATE
-import com.magicpro97.za002launcher.Home
 import com.magicpro97.za002launcher.ImportedModel
 import com.magicpro97.za002launcher.NowPlaying
 import com.magicpro97.za002launcher.PaneLaunchMode

@@ -1,4 +1,4 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background

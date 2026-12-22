@@ -1,8 +1,8 @@
 package com.magicpro97.za002launcher.di
 
 import android.content.Context
-import com.magicpro97.za002launcher.AddressProvider
-import com.magicpro97.za002launcher.AppLog
+import com.magicpro97.za002launcher.data.AddressProvider
+import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.CarProbe
 import com.magicpro97.za002launcher.CarSignals
 import com.magicpro97.za002launcher.MediaWatcher

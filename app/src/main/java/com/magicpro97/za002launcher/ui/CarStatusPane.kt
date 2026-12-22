@@ -14,7 +14,6 @@ import com.magicpro97.za002launcher.detect.gl.CameraGlTextureView
 import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
 import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
 import com.magicpro97.za002launcher.detect.gl.GlTargetId
-
 import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -103,16 +102,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.withClip
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.magicpro97.za002launcher.CAR_BOX_W
-import com.magicpro97.za002launcher.CarColor
-import com.magicpro97.za002launcher.CarModel
-import com.magicpro97.za002launcher.CarSign
-import com.magicpro97.za002launcher.Home
-import com.magicpro97.za002launcher.IconChip
 import com.magicpro97.za002launcher.ImportedModel
-import com.magicpro97.za002launcher.LocalLauncherPalette
-import com.magicpro97.za002launcher.OVERLAY_SCALE
-import com.magicpro97.za002launcher.PLATE_MAX
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.detect.AdasViewMode
@@ -154,9 +144,6 @@ import com.magicpro97.za002launcher.detect.mapBlob
 import com.magicpro97.za002launcher.detect.mapLane
 import com.magicpro97.za002launcher.detect.minDisplayBlobDp
 import com.magicpro97.za002launcher.detect.normalizeQuadRotation
-import com.magicpro97.za002launcher.inkOn
-import com.magicpro97.za002launcher.p127Drawable
-import com.magicpro97.za002launcher.sanitizePlate
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map

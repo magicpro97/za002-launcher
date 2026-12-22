@@ -1,4 +1,4 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.data
 
 import android.os.SystemClock
 import org.json.JSONArray

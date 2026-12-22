@@ -2,7 +2,7 @@ package com.magicpro97.za002launcher.activitycenter
 
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.le.ScanSettings
-import com.magicpro97.za002launcher.AppLog
+import com.magicpro97.za002launcher.data.AppLog
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable

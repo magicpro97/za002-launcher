@@ -7,7 +7,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.magicpro97.za002launcher.LogMirror
+import com.magicpro97.za002launcher.data.LogMirror
 import java.io.File
 import java.util.UUID
 import org.junit.Assert.assertEquals

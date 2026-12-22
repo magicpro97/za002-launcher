@@ -39,15 +39,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.magicpro97.za002launcher.Home
-import com.magicpro97.za002launcher.LocalLauncherPalette
 import com.magicpro97.za002launcher.NowPlaying
 import com.magicpro97.za002launcher.PaneSlot
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.RightPaneHeaderState
 import com.magicpro97.za002launcher.calendarGridMetrics
 import com.magicpro97.za002launcher.data.Weather
-import com.magicpro97.za002launcher.inkOn
 import com.magicpro97.za002launcher.resolveRightPaneHeaderState
 import com.magicpro97.za002launcher.widgetHeights
 import java.time.LocalDate

@@ -1,5 +1,6 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.data
 
+import com.magicpro97.za002launcher.BuildConfig
 import com.magicpro97.za002launcher.di.applicationLog
 import android.content.Context
 import android.os.Process

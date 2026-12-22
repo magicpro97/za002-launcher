@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.data.AppLog
+import com.magicpro97.za002launcher.data.BugSnapshot
 import javax.inject.Inject
 import javax.inject.Singleton
 import dagger.hilt.android.qualifiers.ApplicationContext

@@ -9,7 +9,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import com.magicpro97.za002launcher.AppLog
+import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.USB_CAN_STALE_TIMEOUT_MS
 import com.magicpro97.za002launcher.activitycenter.VehicleAlerts.Alert

@@ -1,5 +1,9 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.data
 
+import com.magicpro97.za002launcher.R
+import com.magicpro97.za002launcher.SessionInfo
+import com.magicpro97.za002launcher.pickSession
+import com.magicpro97.za002launcher.ui.p127Drawable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals

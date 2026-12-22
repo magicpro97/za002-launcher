@@ -1,5 +1,6 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.R
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 

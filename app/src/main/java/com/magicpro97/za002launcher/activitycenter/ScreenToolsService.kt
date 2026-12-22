@@ -32,7 +32,7 @@ import java.io.FilterOutputStream
 import java.io.IOException
 import android.util.DisplayMetrics
 import android.view.WindowManager
-import com.magicpro97.za002launcher.AppLog
+import com.magicpro97.za002launcher.data.AppLog
 import dagger.hilt.android.AndroidEntryPoint
 import java.time.LocalDateTime
 import java.util.concurrent.atomic.AtomicBoolean

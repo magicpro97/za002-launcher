@@ -2,7 +2,7 @@ package com.magicpro97.za002launcher.di
 
 import android.content.Context
 import com.magicpro97.za002launcher.AirScan
-import com.magicpro97.za002launcher.AppLog
+import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.ResourceManager
 import com.magicpro97.za002launcher.DiagnosticSsh

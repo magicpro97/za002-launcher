@@ -1,8 +1,7 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.data
 
 import com.magicpro97.za002launcher.work.StorageQuota
 import com.magicpro97.za002launcher.work.pruneFiles
-
 import android.content.Context
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext

@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.ui.Home
+
 /**
  * Heights (dp) of the right column's three widget cards inside the `656 dp` region below
  * `RightPaneHeaderStrip` (`y = 64..720 dp`). Clock is always drawn; media and calendar are optional.

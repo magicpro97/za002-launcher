@@ -13,10 +13,10 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.magicpro97.za002launcher.ADDRESS_CACHE_MAX_FILES
-import com.magicpro97.za002launcher.LogMirror
-import com.magicpro97.za002launcher.LOG_RETENTION_MS
-import com.magicpro97.za002launcher.logExpired
+import com.magicpro97.za002launcher.data.ADDRESS_CACHE_MAX_FILES
+import com.magicpro97.za002launcher.data.LogMirror
+import com.magicpro97.za002launcher.data.LOG_RETENTION_MS
+import com.magicpro97.za002launcher.data.logExpired
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File

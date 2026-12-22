@@ -1,5 +1,10 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.data.LatLng
+import com.magicpro97.za002launcher.data.SpeedLimit
+import com.magicpro97.za002launcher.data.gridCell
+import com.magicpro97.za002launcher.data.metersBetween
+
 internal const val SPEED_LIMIT_LRU_PER_PROVIDER = 256
 
 internal class LocationRequestGate(private val minGapMs: Long, private val minDistanceM: Double) {

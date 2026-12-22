@@ -5,7 +5,7 @@ import android.graphics.Matrix
 import android.graphics.RectF
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.unit.IntRect
-import com.magicpro97.za002launcher.AppLog
+import com.magicpro97.za002launcher.data.AppLog
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

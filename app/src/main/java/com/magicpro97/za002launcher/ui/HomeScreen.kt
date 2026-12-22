@@ -9,7 +9,6 @@ import com.magicpro97.za002launcher.detect.gl.CameraGlTextureView
 import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
 import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
 import com.magicpro97.za002launcher.detect.gl.GlTargetId
-
 import android.media.AudioManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -80,23 +79,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.withClip
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.magicpro97.za002launcher.CAR_MODELS
-import com.magicpro97.za002launcher.CarColor
 import com.magicpro97.za002launcher.ClimateState
-import com.magicpro97.za002launcher.DEFAULT_PLATE
-import com.magicpro97.za002launcher.Home
-import com.magicpro97.za002launcher.LocalLauncherPalette
 import com.magicpro97.za002launcher.NowPlaying
 import com.magicpro97.za002launcher.PaneLaunchMode
 import com.magicpro97.za002launcher.PaneSlot
 import com.magicpro97.za002launcher.QuickAppsConfig
 import com.magicpro97.za002launcher.QuickLaunchSlot
 import com.magicpro97.za002launcher.R
-import com.magicpro97.za002launcher.Za002Theme
 import com.magicpro97.za002launcher.activitycenter.formatUnreadBadge
-import com.magicpro97.za002launcher.carDrawable
-import com.magicpro97.za002launcher.carModel
-import com.magicpro97.za002launcher.clampBubble
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.BUBBLE_SIZE_DP
 import com.magicpro97.za002launcher.data.Weather
@@ -106,8 +96,6 @@ import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.detect.FullScreen360OverlayView
 import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.detect.WarnLevel
-import com.magicpro97.za002launcher.inkOn
-import com.magicpro97.za002launcher.launcherPalette
 import com.magicpro97.za002launcher.isQuickSlotActive
 import com.magicpro97.za002launcher.resolveTileLaunchMode
 import kotlinx.coroutines.Dispatchers

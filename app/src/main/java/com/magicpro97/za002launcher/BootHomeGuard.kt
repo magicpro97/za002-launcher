@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.data.AppLog
 import javax.inject.Inject
 import javax.inject.Singleton
 import android.content.BroadcastReceiver
