@@ -1,5 +1,12 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.LIVE_MIN_HITS
+import com.magicpro97.za002launcher.domain.adas.ObjectClass
+import com.magicpro97.za002launcher.domain.adas.SurroundSide
+import com.magicpro97.za002launcher.domain.adas.Tracker
+import com.magicpro97.za002launcher.domain.adas.WarnLevel
+import com.magicpro97.za002launcher.domain.adas.Warning
+import com.magicpro97.za002launcher.domain.adas.inBlindSpot
 import org.junit.Assert.*
 import org.junit.Test
 

@@ -2129,7 +2129,11 @@ private fun AdasEmergencyBanner(
         AdasAlertKind.BLIND_SPOT_LEFT -> stringResource(R.string.adas_alert_blindspot_left, alert.distanceM ?: 0)
         AdasAlertKind.BLIND_SPOT_RIGHT -> stringResource(R.string.adas_alert_blindspot_right, alert.distanceM ?: 0)
         AdasAlertKind.REAR_WARNING -> stringResource(R.string.adas_alert_rear, alert.distanceM ?: 0)
-        AdasAlertKind.BLIND_SPOT -> stringResource(R.string.adas_alert_blindspot, alert.distanceM ?: 0)
+        AdasAlertKind.BLIND_SPOT -> when (alert.side) {
+            SurroundSide.LEFT -> stringResource(R.string.adas_alert_blindspot_left, alert.distanceM ?: 0)
+            SurroundSide.RIGHT -> stringResource(R.string.adas_alert_blindspot_right, alert.distanceM ?: 0)
+            else -> stringResource(R.string.adas_alert_blindspot, alert.distanceM ?: 0)
+        }
         AdasAlertKind.LANE_DEPARTURE -> stringResource(R.string.adas_alert_lane)
         AdasAlertKind.OVERSPEED -> stringResource(R.string.adas_alert_overspeed, alert.speedLimitKmh ?: 0)
     }

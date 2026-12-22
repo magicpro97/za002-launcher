@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.BSD_WARN_M
 import com.magicpro97.za002launcher.domain.adas.SideRiskSummary
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import com.magicpro97.za002launcher.domain.adas.SurroundSnapshot
@@ -24,8 +25,7 @@ internal fun CameraViewAngle.toSurroundSide(): SurroundSide = when (this) {
 /** Speed threshold (km/h) above which highway priority allocates >= 66% of ticks to [SurroundSide.FRONT]. */
 internal const val SURROUND_HIGHWAY_KMH = 70f
 
-/** Blind-spot distance thresholds for side cameras (`LEFT` / `RIGHT`). */
-internal const val BSD_WARN_M = 12f
+/** Critical blind-spot distance threshold for side cameras (`LEFT` / `RIGHT`). */
 internal const val BSD_CRITICAL_M = 4f
 
 /**

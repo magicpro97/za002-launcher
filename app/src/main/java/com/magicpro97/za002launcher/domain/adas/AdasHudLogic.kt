@@ -2,6 +2,8 @@ package com.magicpro97.za002launcher.domain.adas
 
 import kotlin.math.roundToInt
 
+internal const val BSD_WARN_M = 12f
+
 /** TTC threshold for forward COLLISION alert in [selectEmergencyAlert].
  * ponytail: 1.5 s is a deliberate choice (matches ISO 15623 FCW tier 2 / NHTSA 2.5–4 s zone top).
  * Note ORANGE_S=1.5 is the existing visual-warning threshold; this constant makes the ALERT gate
@@ -42,6 +44,7 @@ internal data class AdasEmergencyAlert(
     val distanceM: Int? = null,
     val speedLimitKmh: Int? = null,
     val laneEpisodeAtMs: Long? = null,
+    val side: SurroundSide? = null,
 )
 
 /**
@@ -99,8 +102,8 @@ internal fun formatAdasDiagnosticLine(frame: AdasFrame?, speedLimitKmh: Int?): S
  * 3. Surround Right Blind Spot escalated to `RED` (turn signal OR critical `<= 4 m`).
  * 4. Surround Rear hazard at `RED` (tailgating / close rear approach).
  * 5. Front-frame corner blind spot (`blind == true` and `level >= WarnLevel.ORANGE`).
- * 6. Lane departure (`LaneLevel.ORANGE`, `>= 30 km/h`, not signaling into the drift direction).
- * 7. Active overspeed (`currentSpeedKmh > speedLimitKmh`, works even when camera ADAS is off).
+ * 6. Vehicle present in a side camera (amber advisory).
+ * 7. Overspeed, then lane departure.
  * Pure function so unit tests pin alert precedence directly on the JVM.
  */
 internal fun selectEmergencyAlert(
@@ -143,11 +146,31 @@ internal fun selectEmergencyAlert(
             val dist = blindSpot.warning.distanceM.takeIf { it.isFinite() && it > 0f }?.roundToInt()
             return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT, dist)
         }
+        // A parallel vehicle can be centred in a side camera and have no TTC.
+        val left = surround.left.advisoryDistance()
+        val right = surround.right.advisoryDistance()
+        if (left != null && (right == null || left <= right)) {
+            return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT, left.roundToInt(), side = SurroundSide.LEFT)
+        }
+        if (right != null) {
+            return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT, right.roundToInt(), side = SurroundSide.RIGHT)
+        }
     }
     if (isOverspeeding(currentSpeedKmh, speedLimitKmh, wasOverspeeding)) {
         return AdasEmergencyAlert(AdasAlertKind.OVERSPEED, speedLimitKmh = speedLimitKmh)
     }
     return laneDeparture?.let { AdasEmergencyAlert(AdasAlertKind.LANE_DEPARTURE, laneEpisodeAtMs = it.episodeAtMs) }
+}
+
+private fun SideRiskSummary.advisoryDistance(): Float? {
+    if (level != WarnLevel.ORANGE) return null
+    var closest: Float? = null
+    for (track in topTracks) {
+        val w = track.warning
+        if (track.consecutiveMisses > 0 || w.objectClass == ObjectClass.PEDESTRIAN) continue
+        if (w.distanceM > 0f && w.distanceM <= (closest ?: BSD_WARN_M)) closest = w.distanceM
+    }
+    return closest
 }
 
 /**
