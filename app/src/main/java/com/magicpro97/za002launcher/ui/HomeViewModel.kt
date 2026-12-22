@@ -2,6 +2,10 @@ package com.magicpro97.za002launcher.ui
 
 import android.app.PendingIntent
 import android.content.ComponentName
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
+import com.magicpro97.za002launcher.activitycenter.TripLog
+import kotlinx.coroutines.flow.collectLatest
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.net.Uri
@@ -102,6 +106,7 @@ import javax.inject.Inject
  */
 @HiltViewModel
 class HomeViewModel @Inject constructor(
+    @ApplicationContext context: Context,
     private val appLog: AppLog,
     private val carPrefs: CarPrefsRepository,
     private val weatherRepo: WeatherRepository,
@@ -146,7 +151,7 @@ class HomeViewModel @Inject constructor(
     private var gpsJob: Job? = null
     private var speedExpiryJob: Job? = null
     private var weatherJob: Job? = null
-    private var healthPollJob: Job? = null
+    private val healthPanelVisible = MutableStateFlow(false)
     private var paneRestoreAttempted = false
     private var targetPaneTouched = false
 
@@ -416,6 +421,17 @@ class HomeViewModel @Inject constructor(
 
     init {
         carSignals.start()
+        val tripActive = TripLog.start(context, viewModelScope, _health, tpmsRepo)
+        viewModelScope.launch {
+            combine(healthPanelVisible, tripActive) { visible, driving -> visible || driving }
+                .distinctUntilChanged()
+                .collectLatest { needed ->
+                    while (needed && isActive) {
+                        _health.value = healthRepo.readSnapshot()
+                        delay(HEALTH_POLL_INTERVAL_MS)
+                    }
+                }
+        }
         carProbe?.start()
         refreshTiles()
         startClockTicker()
@@ -487,14 +503,14 @@ class HomeViewModel @Inject constructor(
         notificationRepo.refreshAccessState()
         tpmsRepo.refreshAvailability()
         if (_activityCenterOpen.value) {
-            startHealthPolling()
+            healthPanelVisible.value = true
         }
     }
 
     fun onForegroundStop() {
         media.stop()
         address.stop()
-        stopHealthPolling()
+        healthPanelVisible.value = false
         tpmsRepo.stopScan()
     }
 
@@ -504,13 +520,13 @@ class HomeViewModel @Inject constructor(
         notificationRepo.refreshAccessState()
         notificationRepo.markAllRead()
         tpmsRepo.refreshAvailability()
-        startHealthPolling()
+        healthPanelVisible.value = true
     }
 
     fun dismissActivityCenter() {
         if (!_activityCenterOpen.value) return
         _activityCenterOpen.value = false
-        stopHealthPolling()
+        healthPanelVisible.value = false
     }
 
     fun toggleNotificationAutoClear() {
@@ -609,21 +625,6 @@ class HomeViewModel @Inject constructor(
     fun swapTpmsWheels(a: WheelPosition, b: WheelPosition) {
         tpmsRepo.swapWheels(a, b)
         _events.tryEmit(HomeEvent.Toast("Đã đổi vị trí bánh ${a.code} ↔ ${b.code}"))
-    }
-
-    private fun startHealthPolling() {
-        healthPollJob?.cancel()
-        healthPollJob = viewModelScope.launch {
-            while (isActive) {
-                _health.value = healthRepo.readSnapshot()
-                delay(HEALTH_POLL_INTERVAL_MS)
-            }
-        }
-    }
-
-    private fun stopHealthPolling() {
-        healthPollJob?.cancel()
-        healthPollJob = null
     }
 
     fun onLocationPermissionsChanged(coarse: Boolean, fine: Boolean) {
@@ -1045,7 +1046,6 @@ class HomeViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        stopHealthPolling()
         tpmsRepo.close()
         gpsJob?.cancel()
         speedExpiryJob?.cancel()
