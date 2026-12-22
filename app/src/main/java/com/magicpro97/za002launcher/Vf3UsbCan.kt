@@ -20,6 +20,8 @@ import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import com.magicpro97.za002launcher.domain.DrivingSample
 import com.magicpro97.za002launcher.domain.USB_CAN_STALE_TIMEOUT_MS
+import com.magicpro97.za002launcher.domain.adas.NearField
+import com.magicpro97.za002launcher.domain.adas.NearFieldGate
 import kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -142,7 +144,19 @@ internal object LiveCanBus {
     @Volatile var leftSignal: Boolean = false
     @Volatile var rightSignal: Boolean = false
 
+    private val nearFieldGate = NearFieldGate()
+    private val _nearField = MutableStateFlow(NearField.NONE)
+
+    /** Debounced radar bytes b4 (front) / b5 (rear); layout unverified, see [NearField]. */
+    val nearField = _nearField.asStateFlow()
+
+    fun updateNearField(b4: Int, b5: Int, gear: String?, speedKmh: Int, nowMs: Long) {
+        _nearField.value = nearFieldGate.update(b4, b5, gear, speedKmh, nowMs)
+    }
+
     fun clear() {
+        nearFieldGate.reset()
+        _nearField.value = NearField.NONE
         _laneDriving.value = null
         _driving.value = null
         parkedFrameAtMs = 0L
@@ -872,6 +886,13 @@ class Vf3UsbCan(
             LiveCanBus.gear = parsed.gear
         }
         reverseCanLogBudget.transition(if (LiveCanBus.reversing) "R" else parsed.gear, buf, len)?.let(probe)
+        LiveCanBus.updateNearField(
+            buf[VF3_USB_HEADER_BYTES + 4].toInt() and 0xFF,
+            buf[VF3_USB_HEADER_BYTES + 5].toInt() and 0xFF,
+            if (LiveCanBus.reversing) "R" else parsed.gear,
+            maxOf(raw.speedKmh, parsed.speedKmh),
+            now,
+        )
         LiveCanBus.leftSignal = parsed.turnLeft && !parsed.hazard
         LiveCanBus.rightSignal = parsed.turnRight && !parsed.hazard
         val b6 = buf[VF3_USB_HEADER_BYTES + 6].toInt() and 0xFF

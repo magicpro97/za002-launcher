@@ -185,6 +185,7 @@
     <string name="adas_alert_blindspot">ĐIỂM MÙ · %1$dm</string>
     <string name="adas_alert_blindspot_left">ĐIỂM MÙ TRÁI · %1$dm</string>
     <string name="adas_alert_blindspot_right">ĐIỂM MÙ PHẢI · %1$dm</string>
+    <string name="adas_near_field">VẬT SÁT XE</string>
     <string name="adas_alert_rear">CẢNH BÁO PHÍA SAU · %1$dm</string>
     <string name="adas_alert_lane">LỆCH LÀN ĐƯỜNG</string>
     <string name="adas_alert_overspeed">VƯỢT TỐC ĐỘ (%1$d km/h)</string>

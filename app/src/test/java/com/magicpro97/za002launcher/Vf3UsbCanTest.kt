@@ -1,6 +1,12 @@
 package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.domain.DrivingState
+import com.magicpro97.za002launcher.domain.adas.NEAR_FIELD_CONFIRM_FRAMES
+import com.magicpro97.za002launcher.domain.adas.NEAR_FIELD_MAX_KMH
+import com.magicpro97.za002launcher.domain.adas.NEAR_FIELD_RELEASE_MS
+import com.magicpro97.za002launcher.domain.adas.NearField
+import com.magicpro97.za002launcher.domain.adas.NearFieldGate
+import com.magicpro97.za002launcher.domain.adas.radarSensorMask
 import com.magicpro97.za002launcher.domain.drivingState
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -314,5 +320,80 @@ class Vf3UsbCanTest {
         } finally {
             LiveCanBus.clear()
         }
+    }
+
+    @Test
+    fun radarBytesB4AndB5DecodeToFourSensorsWithoutChangingTheCanFrame() {
+        assertEquals(0, radarSensorMask(0x00))
+        // One 2-bit field per sensor: left, mid-left, mid-right, right.
+        assertEquals(0b0001, radarSensorMask(0x01))
+        assertEquals(0b0010, radarSensorMask(0x08))
+        assertEquals(0b0100, radarSensorMask(0x20))
+        assertEquals(0b1000, radarSensorMask(0x40))
+        // Value 3 is still just "obstacle"; every field set lights all four.
+        assertEquals(0b0001, radarSensorMask(0x03))
+        assertEquals(0b1111, radarSensorMask(0xFF))
+
+        // The radar bytes ride in the frame already read; the decoded CAN frame is unchanged by them.
+        val raw = frame(0 to (3 shl 4), 2 to 5, 4 to 0x0C, 5 to 0x40)
+        assertEquals(parseVf3CanFrame(frame(0 to (3 shl 4), 2 to 5)), parseVf3CanFrame(raw))
+        val gate = NearFieldGate()
+        var field = NearField.NONE
+        repeat(NEAR_FIELD_CONFIRM_FRAMES) { i ->
+            field = gate.update(
+                raw[VF3_USB_HEADER_BYTES + 4].toInt() and 0xFF,
+                raw[VF3_USB_HEADER_BYTES + 5].toInt() and 0xFF,
+                "D", 5, i * 90L,
+            )
+        }
+        assertEquals(NearField(front = 0b0010, rear = 0b1000), field)
+        assertTrue(field.frontNear && field.rearNear)
+    }
+
+    @Test
+    fun nearFieldConfirmsOnTheThirdFrameAndReleasesOneSecondAfterTheLastHit() {
+        assertEquals(3, NEAR_FIELD_CONFIRM_FRAMES)
+        assertEquals(1_000L, NEAR_FIELD_RELEASE_MS)
+        val gate = NearFieldGate()
+        assertEquals(NearField.NONE, gate.update(0x04, 0, "P", 0, 0))
+        assertEquals(NearField.NONE, gate.update(0x04, 0, "P", 0, 90))
+        // A gap resets the streak: two frames are never enough.
+        assertEquals(NearField.NONE, gate.update(0, 0, "P", 0, 180))
+        assertEquals(NearField.NONE, gate.update(0x04, 0, "P", 0, 270))
+        assertEquals(NearField.NONE, gate.update(0x04, 0, "P", 0, 360))
+        assertEquals(NearField(front = 0b0010), gate.update(0x04, 0, "P", 0, 450))
+        // Clear frames after the last hit at 450 ms: still shown until a full second has passed.
+        assertTrue(gate.update(0, 0, "P", 0, 540).frontNear)
+        assertTrue(gate.update(0, 0, "P", 0, 450 + NEAR_FIELD_RELEASE_MS - 1).frontNear)
+        assertEquals(NearField.NONE, gate.update(0, 0, "P", 0, 450 + NEAR_FIELD_RELEASE_MS))
+    }
+
+    @Test
+    fun nearFieldRunsOnlyInReverseParkOrDriveAtTenKmhOrLess() {
+        assertEquals(10f, NEAR_FIELD_MAX_KMH)
+        fun confirmed(gear: String?, speed: Int): NearField {
+            val gate = NearFieldGate()
+            var field = NearField.NONE
+            repeat(NEAR_FIELD_CONFIRM_FRAMES) { i -> field = gate.update(0, 0x01, gear, speed, i * 90L) }
+            return field
+        }
+        assertTrue(confirmed("R", 30).rearNear)
+        assertTrue(confirmed("P", 0).rearNear)
+        assertTrue(confirmed("D", 0).rearNear)
+        assertTrue(confirmed("D", 10).rearNear)
+        assertEquals(NearField.NONE, confirmed("D", 11))
+
+        // Speeding up past the gate drops a shown chip at once, without waiting for the release.
+        val gate = NearFieldGate()
+        repeat(NEAR_FIELD_CONFIRM_FRAMES) { i -> gate.update(0x40, 0, "D", 8, i * 90L) }
+        assertEquals(NearField.NONE, gate.update(0x40, 0, "D", 11, 300))
+        // LiveCanBus publishes the same debounced state and clears it with the rest of the telemetry.
+        try {
+            repeat(NEAR_FIELD_CONFIRM_FRAMES) { i -> LiveCanBus.updateNearField(0x40, 0, "R", 0, i * 90L) }
+            assertEquals(NearField(front = 0b1000), LiveCanBus.nearField.value)
+        } finally {
+            LiveCanBus.clear()
+        }
+        assertEquals(NearField.NONE, LiveCanBus.nearField.value)
     }
 }

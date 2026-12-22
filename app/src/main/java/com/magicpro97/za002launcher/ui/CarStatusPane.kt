@@ -112,6 +112,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.withClip
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.ImportedModel
+import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.detect.AdasViewMode
@@ -1203,6 +1204,7 @@ internal fun CarCenteredQuadViewport(
     }
 
     val surround = detect?.surround ?: SurroundSnapshot()
+    val nearField by LiveCanBus.nearField.collectAsStateWithLifecycle()
     val laneDeparture by detectionBus.laneDeparture.collectAsStateWithLifecycle()
     val alert = remember(detect, speed, speedLimit, overspeed, laneDeparture) {
         selectEmergencyAlert(
@@ -1279,6 +1281,7 @@ internal fun CarCenteredQuadViewport(
             QuadRegionBadge(
                 label = frontLabel,
                 summary = surround.summaryFor(SurroundSide.FRONT),
+                nearField = nearField.frontNear,
                 modifier = Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 6.dp),
             )
             QuadRegionBadge(
@@ -1294,6 +1297,7 @@ internal fun CarCenteredQuadViewport(
             QuadRegionBadge(
                 label = rearLabel,
                 summary = surround.summaryFor(SurroundSide.REAR),
+                nearField = nearField.rearNear,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
             )
         }
@@ -1314,10 +1318,16 @@ private fun QuadRegionBadge(
     label: String,
     summary: SideRiskSummary,
     modifier: Modifier = Modifier,
+    nearField: Boolean = false,
 ) {
     val distM = summary.closestRoundedM
-    val badgeText = if (distM != null && summary.level >= WarnLevel.YELLOW) "$label · ${distM}m" else label
-    val badgeBorder = when (summary.level) {
+    // CAN radar near-field: a red chip without a number, it never carries a distance.
+    val badgeText = when {
+        nearField -> "$label · ${stringResource(R.string.adas_near_field)}"
+        distM != null && summary.level >= WarnLevel.YELLOW -> "$label · ${distM}m"
+        else -> label
+    }
+    val badgeBorder = if (nearField) Home.red else when (summary.level) {
         WarnLevel.RED -> Home.red
         WarnLevel.ORANGE, WarnLevel.YELLOW -> LocalLauncherPalette.current.amber
         else -> Color(0x55FFFFFF)
