@@ -64,7 +64,8 @@ import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import com.magicpro97.za002launcher.detect.gl.RearFit
 import com.magicpro97.za002launcher.detect.gl.rearFit
 import kotlinx.coroutines.Dispatchers
-import com.magicpro97.za002launcher.ui.Home
+import com.magicpro97.za002launcher.domain.Home
+import com.magicpro97.za002launcher.ui.blue
 import com.magicpro97.za002launcher.ui.launcherPalette
 import com.magicpro97.za002launcher.paneSlotBounds
 import com.magicpro97.za002launcher.ui.HomeUiState

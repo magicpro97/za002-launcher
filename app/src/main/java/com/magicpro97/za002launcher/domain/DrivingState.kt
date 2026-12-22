@@ -1,8 +1,9 @@
 package com.magicpro97.za002launcher.domain
 
-import com.magicpro97.za002launcher.USB_CAN_STALE_TIMEOUT_MS
-
 enum class DrivingState { PARKED, IDLING, MOVING }
+
+/** Silence window (ms) after which USB CAN is considered stale so Settings/GPS fallbacks resume. */
+internal const val USB_CAN_STALE_TIMEOUT_MS = 5_000L
 
 internal data class DrivingSample(
     val gear: String?,

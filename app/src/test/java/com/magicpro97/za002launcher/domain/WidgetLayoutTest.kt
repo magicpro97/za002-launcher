@@ -1,6 +1,5 @@
 package com.magicpro97.za002launcher.domain
 
-import com.magicpro97.za002launcher.ui.Home
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

@@ -1,11 +1,12 @@
 package com.magicpro97.za002launcher.data
 
 import android.os.SystemClock
+import com.magicpro97.za002launcher.domain.LatLng
+import com.magicpro97.za002launcher.domain.SpeedLimit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.sin
 
 /** TomTom Snap to Roads: the default once the owner pastes a key (free tier 2,500 requests/month). */
@@ -25,12 +26,6 @@ internal const val GOONG = "goong"
 
 /** One speed-limit source's timeout: 5 s, so failing sources cannot stall a fix. */
 internal const val SPEED_LIMIT_TIMEOUT_MS = 5_000
-
-/** A fix, bare. Kept out of android.location so the shape helpers stay testable on the JVM. */
-internal data class LatLng(val lat: Double, val lon: Double)
-
-/** One posted limit in km/h, with the provider that answered. */
-internal data class SpeedLimit(val maxSpeed: Int, val source: String)
 
 /**
  * One source of posted limits. The chain stops at the first number, so the order decides cost:
@@ -81,13 +76,6 @@ internal fun offsetMeters(lat: Double, lon: Double, bearing: Double, meters: Dou
     val dLat = meters * cos(Math.toRadians(bearing)) / 111_320.0
     val dLon = meters * sin(Math.toRadians(bearing)) / (111_320.0 * cos(Math.toRadians(lat)))
     return LatLng(lat + dLat, lon + dLon)
-}
-
-/** Flat-earth distance in metres; fine at the few kilometres this decides on. */
-internal fun metersBetween(a: LatLng, b: LatLng): Double {
-    val dLat = (b.lat - a.lat) * 111_320.0
-    val dLon = (b.lon - a.lon) * 111_320.0 * cos(Math.toRadians(a.lat))
-    return hypot(dLat, dLon)
 }
 
 /**

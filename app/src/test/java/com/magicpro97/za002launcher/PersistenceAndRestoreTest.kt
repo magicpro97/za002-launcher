@@ -1,6 +1,6 @@
 package com.magicpro97.za002launcher
 
-import com.magicpro97.za002launcher.ui.Home
+import com.magicpro97.za002launcher.domain.Home
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import com.magicpro97.za002launcher.data.BUBBLE_SIZE_DP

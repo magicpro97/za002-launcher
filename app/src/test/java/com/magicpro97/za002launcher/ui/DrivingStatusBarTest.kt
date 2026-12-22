@@ -1,6 +1,6 @@
 package com.magicpro97.za002launcher.ui
 
-import com.magicpro97.za002launcher.USB_CAN_STALE_TIMEOUT_MS
+import com.magicpro97.za002launcher.domain.USB_CAN_STALE_TIMEOUT_MS
 import com.magicpro97.za002launcher.UsbCanStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

@@ -1,10 +1,7 @@
 package com.magicpro97.za002launcher.domain
 
-import com.magicpro97.za002launcher.data.LatLng
-import com.magicpro97.za002launcher.data.SpeedLimit
 import com.magicpro97.za002launcher.data.TOMTOM
 import com.magicpro97.za002launcher.data.VALHALLA
-import com.magicpro97.za002launcher.data.gridCell
 import com.magicpro97.za002launcher.data.resolveAddress
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals

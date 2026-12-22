@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.magicpro97.za002launcher.domain.Home
 import com.magicpro97.za002launcher.NowPlaying
 import com.magicpro97.za002launcher.PaneSlot
 import com.magicpro97.za002launcher.R

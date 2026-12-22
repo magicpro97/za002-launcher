@@ -1,6 +1,6 @@
 package com.magicpro97.za002launcher
 
-import com.magicpro97.za002launcher.ui.Home
+import com.magicpro97.za002launcher.domain.Home
 import com.magicpro97.za002launcher.ui.contrastOn
 import com.magicpro97.za002launcher.ui.inkOn
 import com.magicpro97.za002launcher.ui.launcherChromePalette

@@ -19,6 +19,7 @@ import com.hoho.android.usbserial.driver.UsbSerialDriver
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import com.magicpro97.za002launcher.domain.DrivingSample
+import com.magicpro97.za002launcher.domain.USB_CAN_STALE_TIMEOUT_MS
 import kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -170,9 +171,6 @@ internal const val VID_PROLIFIC = 1659   // 0x067B
 internal const val VID_CH340_IGNORE = 6790 // 0x1A86 (ignored by TMAS launcher)
 private const val CUSTOM_FTDI_VID = 4660 // 0x1234
 private const val CUSTOM_FTDI_PID = 43981 // 0xABCD
-
-/** Silence window (ms) after which USB CAN is considered stale so Settings/GPS fallbacks resume. */
-internal const val USB_CAN_STALE_TIMEOUT_MS = 5_000L
 
 
 /** Returns true when no USB CAN frame has arrived within [staleMs] of [nowMs]. */

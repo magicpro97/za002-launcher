@@ -1,6 +1,6 @@
 package com.magicpro97.za002launcher
 
-import com.magicpro97.za002launcher.ui.Home
+import com.magicpro97.za002launcher.domain.Home
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
 import android.graphics.Rect

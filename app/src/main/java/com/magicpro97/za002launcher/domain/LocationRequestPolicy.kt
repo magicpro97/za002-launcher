@@ -1,9 +1,5 @@
 package com.magicpro97.za002launcher.domain
 
-import com.magicpro97.za002launcher.data.LatLng
-import com.magicpro97.za002launcher.data.SpeedLimit
-import com.magicpro97.za002launcher.data.gridCell
-import com.magicpro97.za002launcher.data.metersBetween
 
 internal const val SPEED_LIMIT_LRU_PER_PROVIDER = 256
 

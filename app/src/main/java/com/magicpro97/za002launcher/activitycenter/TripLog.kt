@@ -11,7 +11,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.magicpro97.za002launcher.BuildConfig
 import com.magicpro97.za002launcher.LiveCanBus
-import com.magicpro97.za002launcher.USB_CAN_STALE_TIMEOUT_MS
+import com.magicpro97.za002launcher.domain.USB_CAN_STALE_TIMEOUT_MS
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay

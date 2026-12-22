@@ -11,7 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.LiveCanBus
-import com.magicpro97.za002launcher.USB_CAN_STALE_TIMEOUT_MS
+import com.magicpro97.za002launcher.domain.USB_CAN_STALE_TIMEOUT_MS
 import com.magicpro97.za002launcher.activitycenter.VehicleAlerts.Alert
 import com.magicpro97.za002launcher.activitycenter.VehicleAlerts.Id
 import kotlin.math.roundToInt

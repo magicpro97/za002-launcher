@@ -2,12 +2,16 @@ package com.magicpro97.za002launcher.data
 
 import com.magicpro97.za002launcher.BuildConfig
 import com.magicpro97.za002launcher.LiveCanBus
-import com.magicpro97.za002launcher.USB_CAN_STALE_TIMEOUT_MS
+import com.magicpro97.za002launcher.domain.USB_CAN_STALE_TIMEOUT_MS
 import com.magicpro97.za002launcher.Za002App
 import com.magicpro97.za002launcher.domain.GpsMotionFilter
 import com.magicpro97.za002launcher.domain.LocationRequestGate
 import com.magicpro97.za002launcher.domain.SpeedLimitCache
 import com.magicpro97.za002launcher.domain.speedLimitCell
+import com.magicpro97.za002launcher.domain.LatLng
+import com.magicpro97.za002launcher.domain.SpeedLimit
+import com.magicpro97.za002launcher.domain.gridCell
+import com.magicpro97.za002launcher.domain.metersBetween
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -42,7 +46,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
-import kotlin.math.floor
 
 internal const val ADDRESS_LOG = "Za002Address"
 
@@ -63,9 +66,6 @@ internal const val NOMINATIM = "nominatim"
 
 /** Cache namespace version so finer 55 m cells never read legacy 111 m poisoned disk entries. */
 private const val ADDRESS_CACHE_VERSION = "v2"
-
-/** One cache cell: 0.0005° ≈ 53 m at Đà Nẵng's longitude and 55 m of latitude (separates parallel urban roads). */
-internal const val ADDRESS_CELL_DEG = 0.0005
 
 /** Distance (m) beyond which a cached address is evicted if the new cell has not resolved yet. */
 internal const val ADDRESS_STALE_EVICT_M = 250.0
@@ -168,10 +168,6 @@ internal const val ADDRESS_BUDGET_MS = 6_000L
 
 /** At most one toast per distinct failure message per minute, so driving does not flash them. */
 internal const val ADDRESS_TOAST_INTERVAL_MS = 60_000L
-
-/** The cache cell a fix falls in. Pure, so the grid is pinned by a test instead of by driving. */
-internal fun gridCell(lat: Double, lon: Double): String =
-    "${floor(lat / ADDRESS_CELL_DEG).toInt()}_${floor(lon / ADDRESS_CELL_DEG).toInt()}"
 
 /** Maximum on-disk reverse-geocoding cache files kept in `filesDir/address-cache`. */
 internal const val ADDRESS_CACHE_MAX_FILES = 1_000
