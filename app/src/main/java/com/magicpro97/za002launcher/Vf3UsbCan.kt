@@ -18,6 +18,9 @@ import com.hoho.android.usbserial.driver.ProbeTable
 import com.hoho.android.usbserial.driver.UsbSerialDriver
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
+import kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +28,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.io.IOException
+
+internal fun vf3FrameFlow() =
+    MutableSharedFlow<Vf3CanFrame>(extraBufferCapacity = 8, onBufferOverflow = DROP_OLDEST)
 
 /**
  * Decoded frame from the VinFast VF3 internal USB-Serial CAN adapter (19200 8N1) used by the
@@ -428,6 +434,9 @@ class Vf3UsbCan(
     private val appContext = context.applicationContext
     @Volatile private var running = false
     @Volatile private var generation = 0L
+
+    private val _frames = vf3FrameFlow()
+    internal val frames = _frames.asSharedFlow()
 
     private val _frame = MutableStateFlow<Vf3CanFrame?>(null)
     val frame: StateFlow<Vf3CanFrame?> = _frame.asStateFlow()
@@ -847,6 +856,7 @@ class Vf3UsbCan(
 
     private fun emitDecoded(buf: ByteArray, len: Int) {
         val raw = parseVf3CanFrame(buf, len) ?: return
+        _frames.tryEmit(raw)
         val now = SystemClock.elapsedRealtime()
         totalFramesReceived++
         lastFrameAtMs = now

@@ -1,5 +1,11 @@
 package com.magicpro97.za002launcher
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -18,6 +24,24 @@ class Vf3UsbCanTest {
         }
         raw[19] = (0xec - (3..18).sumOf { raw[it].toInt() and 0xff }).toByte()
         return raw
+    }
+
+    @Test
+    fun slowCollectorKeepsNewestEightFramesInOrder() = runBlocking {
+        val frames = vf3FrameFlow()
+        val decoded = requireNotNull(parseVf3CanFrame(frame()))
+        val received = async(start = CoroutineStart.UNDISPATCHED) { frames.take(8).toList() }
+        // Keep the collector on this thread so it cannot drain the buffer during the burst.
+        for (speed in 1..10) assertTrue(frames.tryEmit(decoded.copy(speedKmh = speed)))
+        assertEquals((3..10).toList(), withTimeout(2_000) { received.await() }.map { it.speedKmh })
+    }
+
+    @Test
+    fun emissionWithoutCollectorsNeverBackpressuresSerialReader() {
+        val frames = vf3FrameFlow()
+        val decoded = requireNotNull(parseVf3CanFrame(frame()))
+        repeat(1_000) { assertTrue(frames.tryEmit(decoded)) }
+        assertTrue(frames.replayCache.isEmpty())
     }
 
     @Test
