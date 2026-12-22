@@ -2,7 +2,9 @@ package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.activitycenter.TripLog
 import com.magicpro97.za002launcher.data.Http
+import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
+import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.detect.Frame
 import com.magicpro97.za002launcher.detect.SideCamOverlay
@@ -22,7 +24,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Rounds 15-18 moved static `object`s / companion singletons to Hilt. One instance per process is Hilt's job
+ * Rounds 15-19 moved static `object`s / companion singletons to Hilt. One instance per process is Hilt's job
  * (`@Singleton` in `SingletonComponent`); this pins the annotation and that the bridge state now
  * lives on the instance, not on a class.
  */
@@ -34,6 +36,7 @@ class HiltSingletonsTest {
             Http::class.java, TripLog::class.java, CanAccessibilityBridge::class.java,
             Stock360Handover::class.java, CameraGlEngine::class.java,
             DetectionBus::class.java, LauncherWindow::class.java, CameraPreviewBridge::class.java,
+            DetectGate::class.java,
         )
         for (type in types) {
             assertTrue("${type.simpleName} must be @Singleton", type.isAnnotationPresent(Singleton::class.java))
@@ -133,5 +136,38 @@ class HiltSingletonsTest {
 
         bridge.setTurnCameraTrial(null)
         assertNull(bridge.turnCameraTrial.value)
+    }
+
+    @Test
+    fun detectGateKeepsFlagsAndSourceStateOnTheInstance() {
+        val gate = DetectGate()
+        assertFalse(gate.enabled)
+        assertFalse(gate.launcherHoldingCamera0)
+        assertEquals(AdasSource.NONE, gate.sourceFlow.value)
+
+        gate.enabled = true
+        gate.launcherHoldingCamera0 = true
+        assertTrue("mirror of adasEnabled", gate.enabled)
+        assertTrue(gate.launcherHoldingCamera0)
+
+        gate.live = true
+        gate.source = AdasSource.CAMERA
+        gate.previewActive = true
+        assertTrue(gate.liveFlow.value)
+        assertEquals(AdasSource.CAMERA, gate.sourceFlow.value)
+        assertTrue(gate.previewActiveFlow.value)
+
+        gate.reportCameraError("no-camera")
+        assertEquals(AdasSource.CAMERA_ERROR, gate.sourceFlow.value)
+        assertEquals("no-camera", gate.cameraErrorReasonFlow.value)
+        assertFalse(gate.previewActive)
+
+        gate.live = false
+        assertEquals("going offline resets the source", AdasSource.NONE, gate.source)
+        assertNull(gate.cameraErrorReason)
+
+        val other = DetectGate()
+        assertFalse("state is per instance, not static", other.enabled)
+        assertFalse(other.launcherHoldingCamera0)
     }
 }

@@ -8,6 +8,7 @@ import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.ResourceManager
 import com.magicpro97.za002launcher.DiagnosticSsh
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
+import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.Stock360Handover
@@ -31,6 +32,7 @@ internal interface AppEntryPoints {
     fun detectionBus(): DetectionBus
     fun launcherWindow(): LauncherWindow
     fun cameraPreviewBridge(): CameraPreviewBridge
+    fun detectGate(): DetectGate
 }
 
 internal fun Context.appEntryPoints(): AppEntryPoints =

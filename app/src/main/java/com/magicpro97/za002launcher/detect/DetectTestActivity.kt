@@ -62,14 +62,15 @@ class DetectTestActivity : ComponentActivity() {
 
     private var overlay: View? = null
     private val detectionBus by lazy { appEntryPoints().detectionBus() }
+    private val detectGate by lazy { appEntryPoints().detectGate() }
 
     private val consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
             // The projection grant is only usable inside this process; the standing choice is the
             // pref, so a later resume can restart without another Allow dialog.
-            DetectGate.consent = data
-            DetectGate.enabled = true
+            detectGate.consent = data
+            detectGate.enabled = true
             lifecycleScope.launch { applicationContext.writePersistedAdasEnabled(true) }
             log("cap consent granted trigger=test")
             ContextCompat.startForegroundService(
@@ -116,7 +117,7 @@ class DetectTestActivity : ComponentActivity() {
                         if (capture != null) consent.launch(capture) else log("cap no MediaProjectionManager")
                     },
                     onStop = {
-                        DetectGate.enabled = false
+                        detectGate.enabled = false
                         lifecycleScope.launch { applicationContext.writePersistedAdasEnabled(false) }
                         startService(
                             Intent(this, ScreenCaptureService::class.java)

@@ -130,7 +130,6 @@ import com.magicpro97.za002launcher.detect.unrotateNormalizedRect
 import com.magicpro97.za002launcher.detect.QuadCameraConfig
 import com.magicpro97.za002launcher.detect.toSurroundSide
 import com.magicpro97.za002launcher.detect.CameraViewAngle
-import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.detect.Frame
 import com.magicpro97.za002launcher.detect.LANE_TOP_TAPER
@@ -973,8 +972,9 @@ private fun AdasArViewport(
     onRetryCamera: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val source by DetectGate.sourceFlow.collectAsStateWithLifecycle()
-    val errorReason by DetectGate.cameraErrorReasonFlow.collectAsStateWithLifecycle()
+    val detectGate = LocalContext.current.appEntryPoints().detectGate()
+    val source by detectGate.sourceFlow.collectAsStateWithLifecycle()
+    val errorReason by detectGate.cameraErrorReasonFlow.collectAsStateWithLifecycle()
     val cameraPreviewBridge = LocalContext.current.appEntryPoints().cameraPreviewBridge()
     val cameraSize by cameraPreviewBridge.cameraSizeFlow.collectAsStateWithLifecycle()
     val quadConfig by cameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
@@ -2220,8 +2220,9 @@ private fun AdasStatusPillLive(
 ) {
     val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
     val detect by detectionBus.frames.collectAsStateWithLifecycle()
-    val source by DetectGate.sourceFlow.collectAsStateWithLifecycle()
-    val errorReason by DetectGate.cameraErrorReasonFlow.collectAsStateWithLifecycle()
+    val detectGate = LocalContext.current.appEntryPoints().detectGate()
+    val source by detectGate.sourceFlow.collectAsStateWithLifecycle()
+    val errorReason by detectGate.cameraErrorReasonFlow.collectAsStateWithLifecycle()
     AdasStatusPill(
         detect = detect,
         source = source,

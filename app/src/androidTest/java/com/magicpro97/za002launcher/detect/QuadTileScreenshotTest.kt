@@ -34,6 +34,7 @@ class QuadTileScreenshotTest {
         val context = instrumentation.targetContext
         val detectionBus = context.appEntryPoints().detectionBus()
         val cameraPreviewBridge = context.appEntryPoints().cameraPreviewBridge()
+        val detectGate = context.appEntryPoints().detectGate()
         val prefs = DefaultCarPrefsRepository(context)
         val before = runBlocking { prefs.preferences.first() }
         val full360 = InstrumentationRegistry.getArguments().getString("captureFull360") == "true"
@@ -63,8 +64,8 @@ class QuadTileScreenshotTest {
                 ),
             )
             detectionBus.latest = null
-            DetectGate.source = AdasSource.CAMERA
-            DetectGate.live = true
+            detectGate.source = AdasSource.CAMERA
+            detectGate.live = true
             SystemClock.sleep(1500)
             val screenshot = instrumentation.uiAutomation.takeScreenshot()
             assertNotNull(screenshot)

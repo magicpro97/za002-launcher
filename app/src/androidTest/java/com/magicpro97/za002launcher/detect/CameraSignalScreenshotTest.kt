@@ -35,6 +35,7 @@ class CameraSignalScreenshotTest {
         val context = instrumentation.targetContext
         val detectionBus = context.appEntryPoints().detectionBus()
         val cameraPreviewBridge = context.appEntryPoints().cameraPreviewBridge()
+        val detectGate = context.appEntryPoints().detectGate()
         val prefs = DefaultCarPrefsRepository(context)
         val before = runBlocking { prefs.preferences.first() }
         // The real TYPE_APPLICATION_OVERLAY path (not the in-activity fallback) needs the appop.
@@ -67,8 +68,8 @@ class CameraSignalScreenshotTest {
                 ),
             )
             detectionBus.latest = null
-            DetectGate.source = AdasSource.CAMERA
-            DetectGate.live = true
+            detectGate.source = AdasSource.CAMERA
+            detectGate.live = true
             SystemClock.sleep(1000)
 
             // 1. Hazard (both blinkers) → full-screen 4 Cam.
@@ -89,7 +90,7 @@ class CameraSignalScreenshotTest {
             capture(instrumentation, context, "signal-reverse-rear.png")
 
             // 3. Camera held by another app → explicit message, never black.
-            DetectGate.source = AdasSource.CAMERA_YIELDED
+            detectGate.source = AdasSource.CAMERA_YIELDED
             SystemClock.sleep(1500)
             capture(instrumentation, context, "signal-camera-busy.png")
         } finally {

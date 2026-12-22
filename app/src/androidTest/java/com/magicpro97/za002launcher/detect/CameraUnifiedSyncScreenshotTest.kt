@@ -43,6 +43,7 @@ class CameraUnifiedSyncScreenshotTest {
         val context = instrumentation.targetContext
         val detectionBus = context.appEntryPoints().detectionBus()
         val cameraPreviewBridge = context.appEntryPoints().cameraPreviewBridge()
+        val detectGate = context.appEntryPoints().detectGate()
         val prefs = DefaultCarPrefsRepository(context)
         val before = runBlocking { prefs.preferences.first() }
         val ui = instrumentation.uiAutomation
@@ -114,8 +115,8 @@ class CameraUnifiedSyncScreenshotTest {
                     engine.setCameraYielded(false)
                     engine.setScreenOff(false)
                     engine.setCameraStreaming(true)
-                    DetectGate.source = AdasSource.CAMERA
-                    DetectGate.live = true
+                    detectGate.source = AdasSource.CAMERA
+                    detectGate.live = true
                     detectionBus.latest = null
                     val canvas = surface.lockCanvas(null)
                     try {
@@ -229,7 +230,7 @@ class CameraUnifiedSyncScreenshotTest {
                 engine.setCameraYielded(false)
                 engine.setScreenOff(false)
                 engine.setCameraStreaming(false)
-                DetectGate.source = AdasSource.CAMERA
+                detectGate.source = AdasSource.CAMERA
                 assertTrue(engine.uploadFallbackMosaic(real))
                 capture(instrumentation, "sync-7-real-vf3-2piece.png")
             } finally {

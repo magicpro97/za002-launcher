@@ -238,7 +238,8 @@ internal class CameraPreviewBridge @Inject constructor() {
  * ([com.magicpro97.za002launcher.data.CarPrefsRepository]) and is mirrored here into [enabled]
  * so synchronous lifecycle hooks see the latest persisted state without touching SharedPreferences.
  */
-internal object DetectGate {
+@Singleton
+internal class DetectGate @Inject constructor() {
 
     @Volatile
     var consent: Intent? = null

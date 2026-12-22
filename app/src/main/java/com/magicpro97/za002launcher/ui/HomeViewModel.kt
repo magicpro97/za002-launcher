@@ -121,6 +121,7 @@ class HomeViewModel @Inject internal constructor(
     private val tripLog: TripLog,
     private val launcherWindow: LauncherWindow,
     private val cameraPreviewBridge: CameraPreviewBridge,
+    private val detectGate: DetectGate,
 ) : ViewModel() {
 
     private val _pendingPaneRestore = MutableStateFlow<Pair<ComponentName, PaneSlot>?>(null)
@@ -174,7 +175,7 @@ class HomeViewModel @Inject internal constructor(
 
     private val prefsFlow: StateFlow<CarPreferences> = carPrefs.preferences
         .onEach { prefs ->
-            DetectGate.enabled = prefs.adasEnabled
+            detectGate.enabled = prefs.adasEnabled
             cameraPreviewBridge.turnCameraDvrLayout = prefs.turnCameraDvrLayout
             bootHomeGuard.setEnabled(prefs.returnHomeAfterBootEnabled)
             cameraPreviewBridge.updateUserConfig(
@@ -273,7 +274,7 @@ class HomeViewModel @Inject internal constructor(
 
     private val chromeFlow = combine(
         _columnTaken,
-        DetectGate.liveFlow,
+        detectGate.liveFlow,
         _targetPane,
         _isDefaultHome,
         _activePane,
@@ -362,7 +363,7 @@ class HomeViewModel @Inject internal constructor(
         com.magicpro97.za002launcher.LiveCanBus.reverseChanges) { _, _, _ -> drivingStateNow() }
         .distinctUntilChanged()) { state, driving ->
             state.copy(drivingState = driving)
-        }.combine(com.magicpro97.za002launcher.detect.DetectGate.thermalTier) { state, tier ->
+        }.combine(detectGate.thermalTier) { state, tier ->
             state.copy(thermalTier = tier)
         }.stateIn(
         scope = viewModelScope,
@@ -756,7 +757,7 @@ class HomeViewModel @Inject internal constructor(
     }
 
     fun setAdasEnabled(enabled: Boolean) {
-        DetectGate.enabled = enabled
+        detectGate.enabled = enabled
         viewModelScope.launch { carPrefs.setAdasEnabled(enabled) }
     }
 

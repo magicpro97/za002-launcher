@@ -48,6 +48,7 @@ internal class BootHomeGuard @Inject constructor(
     private val ioScope: CoroutineScope,
     private val appLog: AppLog,
     private val launcherWindow: LauncherWindow,
+    private val detectGate: DetectGate,
 ) {
 
     private val lock = Any()
@@ -70,7 +71,7 @@ internal class BootHomeGuard @Inject constructor(
     internal val cameraAvailabilityCallback: CameraManager.AvailabilityCallback = object : CameraManager.AvailabilityCallback() {
         override fun onCameraUnavailable(cameraId: String) {
             if (cameraId != "0") return
-            val ownsCam = DetectGate.launcherHoldingCamera0
+            val ownsCam = detectGate.launcherHoldingCamera0
             val now = SystemClock.elapsedRealtime()
             val action = synchronized(lock) {
                 controller.onCameraUnavailable(cameraId, launcherOwnsCamera = ownsCam, nowMs = now)

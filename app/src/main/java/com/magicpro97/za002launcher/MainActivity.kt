@@ -115,6 +115,7 @@ class MainActivity : AppCompatActivity() {
     @Inject lateinit var launcherWindow: LauncherWindow
     @Inject lateinit var detectionBus: DetectionBus
     @Inject internal lateinit var cameraPreviewBridge: CameraPreviewBridge
+    @Inject internal lateinit var detectGate: DetectGate
 
     private val viewModel: HomeViewModel by viewModels()
 
@@ -315,7 +316,7 @@ class MainActivity : AppCompatActivity() {
     ) { result ->
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
-            DetectGate.consent = data
+            detectGate.consent = data
             viewModel.setAdasEnabled(true)
             appLog.writeProbe("cap consent granted trigger=home")
             startCapture("home")
@@ -386,6 +387,7 @@ class MainActivity : AppCompatActivity() {
             appLog = appLog,
             detectionBus = detectionBus,
             cameraPreviewBridge = cameraPreviewBridge,
+            detectGate = detectGate,
             context = this,
             scope = lifecycleScope,
             onDismissTurnSignal = ::dismissTurnSignalOverlay,
@@ -699,7 +701,7 @@ class MainActivity : AppCompatActivity() {
 
         applyCameraOverlayVisibility()
 
-        if (DetectGate.enabled && !hasCameraPermission() && DetectGate.consent != null && !DetectGate.live) {
+        if (detectGate.enabled && !hasCameraPermission() && detectGate.consent != null && !detectGate.live) {
             startCapture("resume")
         }
     }
@@ -1232,7 +1234,7 @@ class MainActivity : AppCompatActivity() {
     private fun confirmTurnCameraLayout(dvr: Boolean) {
         val trial = cameraPreviewBridge.turnCameraTrial.value ?: return
         if (LiveCanBus.reversing || trial.dvrLayout != dvr || fullScreen360Open || pausedByExternalApp ||
-            !isParkedForTurnCamera() || DetectGate.source != AdasSource.CAMERA
+            !isParkedForTurnCamera() || detectGate.source != AdasSource.CAMERA
         ) return
         viewModel.confirmTurnCameraLayout(trial)
     }
@@ -1285,7 +1287,7 @@ class MainActivity : AppCompatActivity() {
         val trial = cameraPreviewBridge.turnCameraTrial.value != null
         val demand = cameraDemand(
             homeVisible = launcherWindow.visible,
-            adasEnabled = DetectGate.enabled,
+            adasEnabled = detectGate.enabled,
             cameraPermission = hasCameraPermission(),
             overlayVisible = (overlayShown && overlayRequested) || (launcherWindow.visible && (overlayRequested || trial)),
             stock = stock360.blocked(),
@@ -1305,7 +1307,7 @@ class MainActivity : AppCompatActivity() {
                         .setAction(ScreenCaptureService.ACTION_RECONCILE_CAMERA),
                 )
             }.onFailure {
-                DetectGate.reportCameraError("foreground-start")
+                detectGate.reportCameraError("foreground-start")
                 appLog.writeProbe("cam demand start failed: ${it.javaClass.simpleName}")
             }
         }
@@ -1789,7 +1791,7 @@ class MainActivity : AppCompatActivity() {
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(component)
 
     private fun toggleAdas() {
-        if (DetectGate.enabled) {
+        if (detectGate.enabled) {
             viewModel.setAdasEnabled(false)
             applyCameraOverlayVisibility()
             if (hasCameraPermission()) {
@@ -1850,7 +1852,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestMediaProjectionConsent() {
-        if (DetectGate.consent != null) {
+        if (detectGate.consent != null) {
             viewModel.setAdasEnabled(true)
             startCapture("home")
             return
@@ -1867,7 +1869,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startCapture(trigger: String) {
         if (LiveCanBus.reversing) return
-        val data = DetectGate.consent ?: return
+        val data = detectGate.consent ?: return
         val started = runCatching {
             ContextCompat.startForegroundService(
                 this,

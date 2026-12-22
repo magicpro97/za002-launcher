@@ -1103,7 +1103,8 @@ private fun FullScreen360ComposeFallback(
 ) {
     val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
     val detect by detectionBus.frames.collectAsStateWithLifecycle()
-    val cameraSource by com.magicpro97.za002launcher.detect.DetectGate.sourceFlow.collectAsStateWithLifecycle()
+    val detectGate = LocalContext.current.appEntryPoints().detectGate()
+    val cameraSource by detectGate.sourceFlow.collectAsStateWithLifecycle()
     val cameraPreviewBridge = LocalContext.current.appEntryPoints().cameraPreviewBridge()
     val quadConfig by cameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
     AndroidView(

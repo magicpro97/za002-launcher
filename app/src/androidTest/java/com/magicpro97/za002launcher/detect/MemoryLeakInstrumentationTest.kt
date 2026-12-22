@@ -59,6 +59,7 @@ class MemoryLeakInstrumentationTest {
     private val context = instrumentation.targetContext
     private val engine = context.appEntryPoints().cameraGlEngine()
     private val cameraPreviewBridge = context.appEntryPoints().cameraPreviewBridge()
+    private val detectGate = context.appEntryPoints().detectGate()
     private val overlayTelemetry = MutableStateFlow(TelemetryState())
 
     @Test
@@ -231,8 +232,8 @@ class MemoryLeakInstrumentationTest {
         val watch = WatchedReferences()
         val previousGear = LiveCanBus.gear
         val previousMirroredGear = context.readSettingsInt(GEAR_KEY)
-        val originalLive = DetectGate.live
-        val originalSource = DetectGate.source
+        val originalLive = detectGate.live
+        val originalSource = detectGate.source
         val parkedHandler = Handler(Looper.getMainLooper())
         val parked = object : Runnable {
             override fun run() {
@@ -261,8 +262,8 @@ class MemoryLeakInstrumentationTest {
             }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 repeat(20) { cycle ->
-                    DetectGate.live = true
-                    DetectGate.source = AdasSource.CAMERA
+                    detectGate.live = true
+                    detectGate.source = AdasSource.CAMERA
                     await("AR viewport mounted", 5_000) { cameraPreviewBridge.arModeActive }
                     lateinit var telemetry: StateFlow<TelemetryState>
                     scenario.onActivity {
@@ -316,8 +317,8 @@ class MemoryLeakInstrumentationTest {
                 LiveCanBus.gear = previousGear
                 LiveCanBus.setMirroredGear(previousMirroredGear?.let(::gearText))
                 LiveCanBus.updateParkedFrame(null, 0, 0)
-                DetectGate.live = originalLive
-                DetectGate.source = originalSource
+                detectGate.live = originalLive
+                detectGate.source = originalSource
             }
             runBlocking {
                 prefs.setAdasViewMode(original.adasViewMode)

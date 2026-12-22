@@ -25,6 +25,7 @@ class StockReverseTest {
     private val context = instrumentation.targetContext
     private val guard by lazy { context.appEntryPoints().bootHomeGuard() }
     private val cameraPreviewBridge by lazy { context.appEntryPoints().cameraPreviewBridge() }
+    private val detectGate by lazy { context.appEntryPoints().detectGate() }
 
     @Test
     fun launcherOpensRear360OnRepeatedReverseWithLegacyPreferenceAndAnotherAppInFront() {
@@ -56,11 +57,11 @@ class StockReverseTest {
                 !cameraPreviewBridge.fullScreen360Open && cameraLive()
             }
             assertCameraCadenceDuringDetectorStall()
-            val heldCamera0 = DetectGate.launcherHoldingCamera0
+            val heldCamera0 = detectGate.launcherHoldingCamera0
             LiveCanBus.gear = "R" // USB alone must also open the launcher REAR view.
             assertRear360()
-            assertTrue("USB R keeps the running Camera2 pipeline", DetectGate.source == AdasSource.CAMERA)
-            assertEquals("USB R preserves Camera0 ownership", heldCamera0, DetectGate.launcherHoldingCamera0)
+            assertTrue("USB R keeps the running Camera2 pipeline", detectGate.source == AdasSource.CAMERA)
+            assertEquals("USB R preserves Camera0 ownership", heldCamera0, detectGate.launcherHoldingCamera0)
 
             LiveCanBus.gear = "D"
             waitFor("D closes auto-opened 360 and keeps Camera2 live") {
@@ -77,7 +78,7 @@ class StockReverseTest {
                 setLeftSignal(activity, true)
                 waitFor("Clock stays foreground with live turn signal preview") {
                     foregroundIs(clock) && cameraPreviewBridge.requestedSideOverlay == SideCamOverlay.LEFT &&
-                        gl.presentedFrames(GlTargetId.SIDE_CAM) > beforeTurn && !DetectGate.live
+                        gl.presentedFrames(GlTargetId.SIDE_CAM) > beforeTurn && !detectGate.live
                 }
                 val screenshot = "/sdcard/Pictures/za002-sync/external-clock-left.png"
                 shell("mkdir -p /sdcard/Pictures/za002-sync")
@@ -114,7 +115,7 @@ class StockReverseTest {
             sendReverse(false)
             waitFor("MCU R exit closes 360 and releases Camera2") {
                 !cameraPreviewBridge.fullScreen360Open && context.appEntryPoints().stock360Handover().cameraIdle() &&
-                    DetectGate.source == AdasSource.CAMERA_YIELDED
+                    detectGate.source == AdasSource.CAMERA_YIELDED
             }
             assertTrue("Camera recovery does not take foreground", foregroundIs(settings))
             shell("am start -W -n ${context.packageName}/.MainActivity")
@@ -191,7 +192,7 @@ class StockReverseTest {
         assertEquals(SideCamOverlay.NONE, cameraPreviewBridge.requestedSideOverlay)
     }
 
-    private fun cameraLive(): Boolean = DetectGate.live && DetectGate.source == AdasSource.CAMERA
+    private fun cameraLive(): Boolean = detectGate.live && detectGate.source == AdasSource.CAMERA
 
     private fun sendReverse(active: Boolean) {
         context.sendBroadcast(Intent(ACTION_MCU_REVSTATUS).setPackage(context.packageName).putExtra("REVSTATUS", active))
@@ -212,6 +213,6 @@ class StockReverseTest {
             if (condition()) return
             SystemClock.sleep(100)
         } while (SystemClock.elapsedRealtime() < deadline)
-        throw AssertionError("Timed out: $label; source=${DetectGate.source}")
+        throw AssertionError("Timed out: $label; source=${detectGate.source}")
     }
 }

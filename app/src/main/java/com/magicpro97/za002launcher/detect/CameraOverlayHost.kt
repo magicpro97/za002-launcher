@@ -95,6 +95,7 @@ internal class CameraOverlayHost(
     private val appLog: AppLog,
     private val detectionBus: DetectionBus,
     private val cameraPreviewBridge: CameraPreviewBridge,
+    private val detectGate: DetectGate,
     private val context: Context,
     private val scope: CoroutineScope,
     private val onDismissTurnSignal: () -> Unit,
@@ -352,7 +353,7 @@ internal class CameraOverlayHost(
                 }
             }
             launch {
-                DetectGate.sourceFlow.collect { source ->
+                detectGate.sourceFlow.collect { source ->
                     full360View?.updateCameraSource(source)
                 }
             }
