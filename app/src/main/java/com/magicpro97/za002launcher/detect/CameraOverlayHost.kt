@@ -1266,7 +1266,10 @@ internal class FullScreen360OverlayView(
                             val bb = (image?.top ?: (tmpRect.top + tx.offsetY)) + tr.bottom * sy
                             strokePaint.color = col
                             drawRoundRect(bl, bt, br, bb, 8f * hudDensity, 8f * hudDensity, strokePaint)
-                            val tag = "${tr.objectClass.displayName} ${tr.distanceM.roundToInt()}m"
+                            val metres = if (activeSide == SurroundSide.REAR && tr.fisheyeEstimate == null) {
+                                "?"
+                            } else "${tr.distanceM.roundToInt()}m"
+                            val tag = "${tr.objectClass.displayName} $metres"
                             val tw = textPaint.measureText(tag) + 14f * hudDensity
                             val th = 24f * hudDensity
                             fillPaint.color = col

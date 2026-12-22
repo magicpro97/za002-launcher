@@ -1589,7 +1589,10 @@ class ScreenCaptureService : Service() {
                     dimRearFrames++
                     dimRearBoxes += warnings.count { it.confidence < NEAR_THRESHOLD }
                 }
-                lastRearTracks = rearTracker.update(warnings, now, fw, nearEvidence).tracks
+                // Cap only the report. The tracker needs uncapped deltas for closing speed and TTC.
+                lastRearTracks = rearTracker.update(warnings, now, fw, nearEvidence).tracks.map { track ->
+                    track.copy(warning = track.warning.rearReport())
+                }
             }
         }
         sideUpdatedMs[sideIdx] = now

@@ -194,6 +194,8 @@ data class Warning(
     val farTile: Boolean = false,
     /** Unsmoothed box estimate for the last associated hit, for HIL diagnostics. */
     val rawDistanceM: Float = distanceM,
+    /** Detector height before toFrame clips the box against image edges. */
+    val boxHeightPx: Float = bottom - top,
 ) {
     val displayDistanceM: Float get() = distanceM
     val label: String

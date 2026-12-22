@@ -86,6 +86,7 @@ internal class DiagnosticState @Inject constructor(
         field("versionCode") { BuildConfig.VERSION_CODE }
         field("elapsedMs") { SystemClock.elapsedRealtime() }
         field("canAgeMs") { drivingLock.driving.value?.let { SystemClock.elapsedRealtime() - it.atMs } }
+        addAll(com.magicpro97.za002launcher.detect.RearRange.latest)
         field("gear") { liveCanBus.gear }
         field("speed") { usbSpeed.kmh.value }
         field("reversing") { liveCanBus.reversing }

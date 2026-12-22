@@ -415,7 +415,7 @@ class FrameDetector internal constructor(
         }.let { if (upright != null) it.dropSideDuplicates(upright) else it }
         lastNearEvidence = evidence
         lastFilteredCount = afterNms.size - kept.size
-        return kept.map { warning ->
+        val hits = kept.map { warning ->
             if (frontLens == null || side != SurroundSide.FRONT || warning !in nearRows ||
                 warning.objectClass !in FISHEYE_VEHICLE_CLASSES
             ) return@map warning.calibrated(side)
@@ -425,6 +425,10 @@ class FrameDetector internal constructor(
             }
             warning.calibrated(side, reading.estimate)
         }
+        if (side == SurroundSide.REAR) {
+            RearRange.record(android.os.SystemClock.elapsedRealtime(), cameraSlot, frame.width, frame.height, hits)
+        }
+        return hits
     }
 
     /** Run one tile: crop, letterbox, infer, map every box back into frame pixels. */
@@ -514,7 +518,7 @@ class FrameDetector internal constructor(
                 objectClass, confidence,
                 rect.left, rect.top, rect.right, rect.bottom,
                 distance, warnLevel(distance), modelScale = mappingRoi.scale(inputWidth),
-                farTile = farTile,
+                farTile = farTile, boxHeightPx = realHeight,
             )
         }
         return out
