@@ -26,6 +26,7 @@ import com.magicpro97.za002launcher.detect.AdasViewMode
 import com.magicpro97.za002launcher.detect.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraMap
 import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.detect.BodyLine
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.QuadTileCalibration
 import com.magicpro97.za002launcher.detect.CameraViewAngle
@@ -209,6 +210,8 @@ internal data class HomeActions(
     val onToggleTurnSignalCam: () -> Unit = {},
     val onTurnCameraTrial: (TurnCameraTrial?) -> Unit = {},
     val onConfirmTurnCameraLayout: (Boolean) -> Unit = {},
+    val onSetBodyLine: (CameraViewAngle, BodyLine?) -> Unit = { _, _ -> },
+    val onBodyPreview: (Boolean) -> Unit = {},
     val onSetQuadTileInset: (CameraQuadrant, QuadTileInset) -> Unit = { _, _ -> },
     val onUpdateQuadTileCalibration: (CameraViewAngle, (QuadTileCalibration) -> QuadTileCalibration) -> Unit = { _, _ -> },
     val onResetQuadTileCalibrations: () -> Unit = {},

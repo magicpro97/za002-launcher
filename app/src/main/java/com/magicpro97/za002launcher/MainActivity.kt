@@ -257,8 +257,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var bodyPreview = false
     private val turnCameraPermissionRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) toast(getString(R.string.turn_cam_permission_ready))
+        if (granted && bodyPreview) applyCameraOverlayVisibility()
+        else if (granted) toast(getString(R.string.turn_cam_permission_ready))
     }
 
     /** Pending ScreenTools MediaProjection action awaiting Android user consent. */
@@ -587,6 +589,12 @@ class MainActivity : AppCompatActivity() {
                     onToggleTurnSignalCam = viewModel::toggleTurnSignalCam,
                     onTurnCameraTrial = ::setTurnCameraTrial,
                     onConfirmTurnCameraLayout = ::confirmTurnCameraLayout,
+                    onSetBodyLine = viewModel::setBodyLine,
+                    onBodyPreview = { open ->
+                        bodyPreview = open
+                        if (open && !hasCameraPermission()) turnCameraPermissionRequest.launch(Manifest.permission.CAMERA)
+                        else applyCameraOverlayVisibility()
+                    },
                     onSetQuadTileInset = viewModel::setQuadTileInset,
                     onUpdateQuadTileCalibration = viewModel::updateQuadTileCalibration,
                     onResetQuadTileCalibrations = viewModel::resetQuadTileCalibrations,
@@ -1292,7 +1300,7 @@ class MainActivity : AppCompatActivity() {
             homeVisible = launcherWindow.visible,
             adasEnabled = detectGate.enabled,
             cameraPermission = hasCameraPermission(),
-            overlayVisible = (overlayShown && overlayRequested) || (launcherWindow.visible && (overlayRequested || trial)),
+            overlayVisible = (overlayShown && overlayRequested) || (launcherWindow.visible && (overlayRequested || trial || bodyPreview)),
             stock = stock360.blocked(),
             oemReverse = liveCanBus.reversing && !internalReverse,
             internalReverse = internalReverse,

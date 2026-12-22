@@ -128,6 +128,11 @@ internal fun LauncherSettingsDialog(
 
     var aligningQuad by remember { mutableStateOf(false) }
     var trimmingQuad by remember { mutableStateOf(false) }
+    var editingBody by remember { mutableStateOf(false) }
+    if (editingBody) {
+        BodyLineEditor(actions) { editingBody = false }
+        return
+    }
     if (aligningQuad) {
         QuadTileCalibrationEditor(state, telemetryFlow, actions) { aligningQuad = false }
         return
@@ -431,6 +436,9 @@ internal fun LauncherSettingsDialog(
                                 }
                                 TextButton(onClick = { trimmingQuad = true }, enabled = quadEnabled) {
                                     Text(stringResource(R.string.settings_cam_quad_trim))
+                                }
+                                TextButton(onClick = { editingBody = true }, enabled = quadEnabled) {
+                                    Text(stringResource(R.string.body_line))
                                 }
                             }
                             Row(

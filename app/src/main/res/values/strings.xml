@@ -148,6 +148,12 @@
     <string name="settings_cam_quad_reset">Mặc định ZA002</string>
     <string name="settings_cam_quad_insets">Căn chỉnh tinh</string>
     <string name="settings_cam_quad_fine_hint">Để căn chỉnh trực tiếp, mở Camera 360 → 4 Cam → Căn chỉnh khi xe đang đỗ.</string>
+    <string name="body_line">Vạch thân xe</string>
+    <string name="body_line_sample">Đang tắt · Vạch mẫu</string>
+    <string name="body_line_saved">Đang bật</string>
+    <string name="body_line_hint">Kéo từng chấm lên hoặc xuống theo mép thân xe. Bấm Lưu để bật cho camera này.</string>
+    <string name="body_line_warning">Kẻ quá cao có thể bỏ sót vật thật sát xe.</string>
+    <string name="body_line_off">Tắt</string>
     <string name="settings_cam_quad_trim">Cắt mép cam</string>
     <string name="settings_cam_quad_preview_hint">Bật ADAS để xem hình ảnh trực tiếp.</string>
     <string name="settings_cam_quad_scale">Thu phóng</string>
