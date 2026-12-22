@@ -1597,7 +1597,7 @@ private fun SshControl() {
     val context = LocalContext.current
     var show by remember { mutableStateOf(false) }
     val ssh = remember(context) { context.appEntryPoints().diagnosticSsh() }
-    val status by ssh.status
+    val status by ssh.status.collectAsStateWithLifecycle()
     TextButton(onClick = { show = true }) {
         Text("SSH 8022 · " + status.substringBefore(' '))
     }

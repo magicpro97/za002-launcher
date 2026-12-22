@@ -15,11 +15,13 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
-import androidx.compose.runtime.mutableStateOf
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import java.io.File
 import java.util.concurrent.Executors
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.apache.sshd.common.config.keys.KeyUtils
 import org.apache.sshd.common.file.nonefs.NoneFileSystemFactory
 import org.apache.sshd.server.SshServer
@@ -82,7 +84,8 @@ internal class DiagnosticSsh @Inject constructor(
         return enabled(ctx)
     }
 
-    val status = mutableStateOf("Off")
+    private val _status = MutableStateFlow("Off")
+    val status: StateFlow<String> = _status.asStateFlow()
     private val worker = Executors.newSingleThreadExecutor()
     private var active: SshServer? = null
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("ssh", Context.MODE_PRIVATE)
@@ -107,11 +110,11 @@ internal class DiagnosticSsh @Inject constructor(
             if (!enabled(ctx)) {
                 active?.stop(true)
                 active = null
-                status.value = "Off"
+                _status.value = "Off"
             } else if (active == null) {
                 var server: SshServer? = null
                 try {
-                    status.value = "Starting"
+                    _status.value = "Starting"
                     val diagnostics = SshDiagnostics(mapOf(
                         "logs" to File(ctx.filesDir, "logs"),
                         "download" to File("/sdcard/Download/za002-launcher"),
@@ -159,14 +162,14 @@ internal class DiagnosticSsh @Inject constructor(
                     }
                     server.start()
                     active = server
-                    status.value = "On $fingerprint"
+                    _status.value = "On $fingerprint"
                     Log.i("DiagnosticSsh", "SSH 8022 $fingerprint")
                     appLog.writeProbe("ssh 8022 $fingerprint")
                 } catch (e: Throwable) {
                     runCatching { server?.stop(true) }.onFailure { Log.w("DiagnosticSsh", "Close", it) }
-                    status.value = "Error " + generateSequence(e) { it.cause }.last()
+                    _status.value = "Error " + generateSequence(e) { it.cause }.last()
                     Log.e("DiagnosticSsh", "SSH 8022", e)
-                    appLog.writeProbe("ssh 8022 ${status.value}")
+                    appLog.writeProbe("ssh 8022 ${_status.value}")
                 }
             }
         }

@@ -16,6 +16,8 @@ import androidx.compose.runtime.Immutable
 import androidx.core.app.NotificationManagerCompat
 import com.magicpro97.za002launcher.activitycenter.ActivityCenterNotificationRepository
 import com.magicpro97.za002launcher.activitycenter.IncomingNotification
+import com.magicpro97.za002launcher.domain.SessionInfo
+import com.magicpro97.za002launcher.domain.pickSession
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -113,22 +115,6 @@ class MediaListener : NotificationListenerService() {
         const val MAX_LABEL_CACHE = 64
     }
 }
-
-/** One active session, flattened for [pickSession] so the choice is testable without Android. */
-internal class SessionInfo(
-    val id: Int,
-    val app: String,
-    val title: String?,
-    val playing: Boolean,
-    val lastActive: Long,
-)
-
-/**
- * Which session the card narrates: a playing one first (so a paused Spotify does not shadow the
- * radio that is actually sounding), otherwise the one that last moved. Null when there is none.
- */
-internal fun pickSession(sessions: List<SessionInfo>): SessionInfo? =
-    sessions.firstOrNull { it.playing } ?: sessions.maxByOrNull { it.lastActive }
 
 /** What the media card prints; a null [app]/[title] is drawn as a dash, never invented. */
 @Immutable
