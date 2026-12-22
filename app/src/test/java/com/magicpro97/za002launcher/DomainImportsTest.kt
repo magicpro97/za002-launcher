@@ -41,18 +41,14 @@ class DomainImportsTest {
     }
 
     @Test
-    fun dataHasNoComposeImportsOutsideAllowlist() {
+    fun dataHasNoComposeImports() {
         val data = File(System.getProperty("user.dir"), "src/main/java/com/magicpro97/za002launcher/data")
         val sources = data.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
         assertTrue("No Kotlin sources found in $data", sources.isNotEmpty())
         val composeImport = Regex("""^\s*import\s+androidx\.compose\.""")
         val offenders = sources.filter { file ->
             file.useLines { lines -> lines.any(composeImport::containsMatchIn) }
-        }.map { it.name }.toSortedSet()
-        // ponytail: known debt, Compose @Immutable models and AppEntry.iconBitmap: ImageBitmap; shrink this set, never grow it.
-        assertEquals(
-            sortedSetOf("AppGridRepository.kt", "CarPrefsRepository.kt", "WeatherRepository.kt"),
-            offenders,
-        )
+        }.map { it.relativeTo(data).invariantSeparatorsPath }
+        assertTrue("Compose imports in data: $offenders", offenders.isEmpty())
     }
 }

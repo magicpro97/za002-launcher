@@ -139,6 +139,13 @@ kotlin {
     }
 }
 
+// Stability reports (classes/composables .txt/.csv) under build/compose-reports; build output only.
+// compose-stability.conf keeps the data/ models stable without data/ importing Compose (@Immutable).
+composeCompiler {
+    reportsDestination = layout.buildDirectory.dir("compose-reports")
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf"))
+}
+
 // Hilt 2.61's Javac aggregation step bundles kotlin-metadata-jvm 2.3.x (max metadata 2.4.0);
 // force Kotlin 2.5.0's kotlin-metadata-jvm on every processor configuration so metadata 2.5.0 parses cleanly.
 configurations.configureEach {

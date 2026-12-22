@@ -7,7 +7,6 @@ import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
-import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
@@ -49,7 +48,6 @@ import java.util.TimeZone
 import kotlin.coroutines.resume
 
 /** The last Open-Meteo reading, already formatted the way the weather card prints it. */
-@Immutable
 data class Weather(
     val city: String,
     val sky: String,

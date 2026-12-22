@@ -6,9 +6,6 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
-import androidx.compose.runtime.Immutable
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import com.magicpro97.za002launcher.mainScreen
 import kotlinx.coroutines.CoroutineDispatcher
@@ -22,13 +19,12 @@ import java.util.Locale
  * on `Dispatchers.IO` so Compose never runs `Drawable.toBitmap()` on the main thread during
  * scrolling or recomposition).
  */
-@Immutable
 data class AppEntry(
     val packageName: String,
     val label: String,
     val component: ComponentName?,
     val icon: Drawable? = null,
-    val iconBitmap: ImageBitmap? = null,
+    val iconBitmap: Bitmap? = null,
 )
 
 interface AppGridRepository {
@@ -92,7 +88,7 @@ internal class DefaultAppGridRepository(
         val component = pm.getLaunchIntentForPackage(pkg)?.component
         val raw = component?.let { runCatching { pm.getApplicationIcon(pkg) }.getOrNull() }
         val bmp = raw?.toScaledIconBitmap()
-        return AppEntry(pkg, label, component, icon = null, iconBitmap = bmp?.asImageBitmap())
+        return AppEntry(pkg, label, component, icon = null, iconBitmap = bmp)
     }
 
     private fun installedApps(): List<AppEntry> {
@@ -114,7 +110,7 @@ internal class DefaultAppGridRepository(
                         label = info.loadLabel(pm).toString().ifBlank { info.packageName },
                         component = ComponentName(info.packageName, info.name),
                         icon = null,
-                        iconBitmap = bmp?.asImageBitmap(),
+                        iconBitmap = bmp,
                     ),
                     bitmap = bmp,
                 )

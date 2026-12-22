@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
-import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
@@ -73,7 +72,6 @@ import java.io.IOException
 import java.util.UUID
 
 /** Persisted user preferences for widgets, car pane, ADAS, and remembered floating apps. */
-@Immutable
 data class CarPreferences(
     val nightMode: NightMode = NightMode.AUTO,
     val showMedia: Boolean = true,

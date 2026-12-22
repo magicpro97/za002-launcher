@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -1540,7 +1541,7 @@ private fun QuickSlotConfigRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val bmp = iconEntry?.iconBitmap
+        val bmp = iconEntry?.iconBitmap?.let { remember(it) { it.asImageBitmap() } }
         if (bmp != null) {
             Image(
                 bitmap = bmp,
@@ -1717,7 +1718,7 @@ internal fun QuickAppPickerDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            val bmp = entry.iconBitmap
+                            val bmp = entry.iconBitmap?.let { remember(it) { it.asImageBitmap() } }
                             if (bmp != null) {
                                 Image(
                                     bitmap = bmp,

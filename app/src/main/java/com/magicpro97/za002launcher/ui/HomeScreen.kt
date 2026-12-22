@@ -356,7 +356,7 @@ private fun LeftRail(
             RailButton(
                 item = item,
                 active = active,
-                customIcon = customEntry?.iconBitmap,
+                customIcon = customEntry?.iconBitmap?.let { remember(it) { it.asImageBitmap() } },
                 customLabel = customEntry?.label,
                 highlightBg = if (active) palette.actionFill else Color.Transparent,
                 modifier = Modifier.at(14, Home.LEFT_RAIL_Y[index] - 32, 68, 64),
@@ -434,7 +434,7 @@ private fun RightRail(
         RailButton(
             item = Rail.RADIO,
             active = radioActive,
-            customIcon = customRadioEntry?.iconBitmap,
+            customIcon = customRadioEntry?.iconBitmap?.let { remember(it) { it.asImageBitmap() } },
             customLabel = customRadioEntry?.label,
             highlightBg = if (radioActive) palette.actionFill else Color.Transparent,
             modifier = Modifier.at(14, Home.RIGHT_RAIL_Y[4] - btnHalf, 68, btnH),
@@ -814,7 +814,7 @@ private fun AppCell(
             .padding(top = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        val bitmap = entry.iconBitmap ?: entry.icon?.let { icon ->
+        val bitmap = entry.iconBitmap?.let { remember(it) { it.asImageBitmap() } } ?: entry.icon?.let { icon ->
             key(icon) {
                 produceState<ImageBitmap?>(null, icon) {
                     value = withContext(Dispatchers.IO) {
