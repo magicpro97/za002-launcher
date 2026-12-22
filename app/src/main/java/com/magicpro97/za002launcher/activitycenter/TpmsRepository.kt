@@ -97,7 +97,7 @@ data class WheelReading(
 ) {
     val hasReading: Boolean get() = pressureBar != null
 
-    private val canAlert: Boolean get() = verifiedThisRun && !sensorId.isNullOrBlank() &&
+    internal val canAlert: Boolean get() = verifiedThisRun && !sensorId.isNullOrBlank() &&
         System.currentTimeMillis() - updatedAtMs in 0..120_000L
 
     val isAlert: Boolean

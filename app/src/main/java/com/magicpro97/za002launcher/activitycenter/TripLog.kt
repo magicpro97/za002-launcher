@@ -221,7 +221,8 @@ internal class TripStorage(private val logs: File, private val summaries: TripRe
 }
 
 internal object TripLog {
-    fun start(ctx: Context, scope: CoroutineScope, health: StateFlow<VehicleHealthSnapshot>, tpms: TpmsRepository): StateFlow<Boolean> {
+    fun start(ctx: Context, scope: CoroutineScope, health: StateFlow<VehicleHealthSnapshot>,
+              tpms: TpmsRepository, diskLow: () -> Boolean): StateFlow<Boolean> {
         val active = MutableStateFlow(false)
         scope.launch(Dispatchers.IO) {
             val sd = File("/sdcard")
@@ -247,8 +248,10 @@ internal object TripLog {
                         nextPrune = now + 600_000
                         storage.prune()
                     }
-                    completed?.let(storage::write)
-                    row?.let(storage::write)
+                    if (!diskLow()) {
+                        completed?.let(storage::write)
+                        row?.let(storage::write)
+                    }
                 } catch (error: IOException) {
                     Log.w("TripLog", "Trip storage unavailable", error)
                 } catch (error: RuntimeException) {

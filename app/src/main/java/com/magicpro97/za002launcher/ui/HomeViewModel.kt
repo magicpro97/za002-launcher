@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import com.magicpro97.za002launcher.activitycenter.TripLog
+import com.magicpro97.za002launcher.activitycenter.VehicleAlertMonitor
 import kotlinx.coroutines.flow.collectLatest
 import android.graphics.Bitmap
 import android.graphics.Rect
@@ -152,6 +153,7 @@ class HomeViewModel @Inject constructor(
     private var speedExpiryJob: Job? = null
     private var weatherJob: Job? = null
     private val healthPanelVisible = MutableStateFlow(false)
+    @Volatile private var foreground = false
     private var paneRestoreAttempted = false
     private var targetPaneTouched = false
 
@@ -421,14 +423,21 @@ class HomeViewModel @Inject constructor(
 
     init {
         carSignals.start()
-        val tripActive = TripLog.start(context, viewModelScope, _health, tpmsRepo)
-        viewModelScope.launch {
+        val alerts = VehicleAlertMonitor(context, appLog)
+        val tripActive = TripLog.start(context, viewModelScope, _health, tpmsRepo) { alerts.diskLow }
+        viewModelScope.launch(Dispatchers.IO) {
             combine(healthPanelVisible, tripActive) { visible, driving -> visible || driving }
                 .distinctUntilChanged()
                 .collectLatest { needed ->
-                    while (needed && isActive) {
-                        _health.value = healthRepo.readSnapshot()
-                        delay(HEALTH_POLL_INTERVAL_MS)
+                    try {
+                        while (needed && isActive) {
+                            val snapshot = healthRepo.readSnapshot()
+                            _health.value = snapshot
+                            alerts.poll(snapshot, tpmsRepo.state.value.wheels, foreground)
+                            delay(HEALTH_POLL_INTERVAL_MS)
+                        }
+                    } finally {
+                        alerts.stop()
                     }
                 }
         }
@@ -498,6 +507,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun onForegroundStart() {
+        foreground = true
         media.start()
         address.start()
         notificationRepo.refreshAccessState()
@@ -508,6 +518,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun onForegroundStop() {
+        foreground = false
         media.stop()
         address.stop()
         healthPanelVisible.value = false
