@@ -26,6 +26,8 @@ import com.magicpro97.za002launcher.domain.hasVf3Checksum
 import com.magicpro97.za002launcher.domain.isUsbCanFrameStale
 import com.magicpro97.za002launcher.domain.parseVf3CanFrame
 import com.magicpro97.za002launcher.domain.vf3Sync
+import com.magicpro97.za002launcher.domain.adas.NearField
+import com.magicpro97.za002launcher.domain.adas.NearFieldGate
 import kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -123,7 +125,19 @@ internal class LiveCanBus @Inject constructor() {
         reverseInputs.update { it.copy(mirroredGear = gear) }
     }
 
+    private val nearFieldGate = NearFieldGate()
+    private val _nearField = MutableStateFlow(NearField.NONE)
+
+    /** Debounced radar bytes b4 (front) / b5 (rear); layout unverified, see [NearField]. */
+    val nearField = _nearField.asStateFlow()
+
+    fun updateNearField(b4: Int, b5: Int, gear: String?, speedKmh: Int, nowMs: Long) {
+        _nearField.value = nearFieldGate.update(b4, b5, gear, speedKmh, nowMs)
+    }
+
     fun clear() {
+        nearFieldGate.reset()
+        _nearField.value = NearField.NONE
         _laneDriving.value = null
         _driving.value = null
         _parkedFrameAtMs.value = 0L
@@ -757,6 +771,13 @@ class Vf3UsbCan internal constructor(
             liveCanBus.gear = parsed.gear
         }
         reverseCanLogBudget.transition(if (liveCanBus.reversing) "R" else parsed.gear, buf, len)?.let(probe)
+        liveCanBus.updateNearField(
+            buf[VF3_USB_HEADER_BYTES + 4].toInt() and 0xFF,
+            buf[VF3_USB_HEADER_BYTES + 5].toInt() and 0xFF,
+            if (liveCanBus.reversing) "R" else parsed.gear,
+            maxOf(raw.speedKmh, parsed.speedKmh),
+            now,
+        )
         val b6 = buf[VF3_USB_HEADER_BYTES + 6].toInt() and 0xFF
         val b8 = buf[VF3_USB_HEADER_BYTES + 8].toInt() and 0xFF
         val b9 = buf[VF3_USB_HEADER_BYTES + 9].toInt() and 0xFF

@@ -1,6 +1,15 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.BoxReject
+import com.magicpro97.za002launcher.domain.adas.MAX_BOX_AREA_FRAC
 import com.magicpro97.za002launcher.domain.adas.MIN_OBJECT_PX
+import com.magicpro97.za002launcher.domain.adas.SIDE_DUPLICATE_CONTAIN
+import com.magicpro97.za002launcher.domain.adas.SIDE_TILE_LARGE_UP_MAX
+import com.magicpro97.za002launcher.domain.adas.SURROUND_HOLD_MS
+import com.magicpro97.za002launcher.domain.adas.SURROUND_MIN_CONF
+import com.magicpro97.za002launcher.domain.adas.SURROUND_MIN_HITS
+import com.magicpro97.za002launcher.domain.adas.Tracker
+import com.magicpro97.za002launcher.domain.adas.iou
 import com.magicpro97.za002launcher.domain.adas.ObjectClass
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import com.magicpro97.za002launcher.domain.adas.Track
@@ -177,5 +186,57 @@ class WarningFilterTest {
         stats.afterNms(null, w(133f, 35f, 209f, 83f).copy(confidence = 0.7f))
         stats.frame(false, 0)
         assertEquals("2/1 v70 2/2/2/1/1 kept=CAR70@133,35,76x48", stats.drain())
+    }
+
+    @Test
+    fun sideTileLargeUpAdmitsRealCarsUpToNinetyPercentOfTheTileAndKeepsTheFrameRule() {
+        assertEquals(0.90f, SIDE_TILE_LARGE_UP_MAX)
+        assertEquals(0.55f, MAX_BOX_AREA_FRAC)
+        val tile = uprightSideRoi(SurroundSide.LEFT, CameraSlot(2, 270), 320, 180)!!
+        assertEquals(180 * 108, tile.w * tile.h)
+        val area = (tile.w * tile.h).toFloat()
+        // Replay boxes on real cars ~2 m beside (17-08-05 LEFT f45: 56% tile, 17-48-57 LEFT f25: 71%):
+        // rejected at 0.55, admitted now, and clean under the unchanged frame-level checks.
+        for (car in listOf(w(31f, 15f, 176f, 90f), w(122f, 7f, 271f, 100f))) {
+            assertFalse(car.exceedsSideTile(tile))
+            assertEquals(null, car.boxReject(320f, 180f, SurroundSide.LEFT))
+        }
+        // Just under / over 0.90 of the tile (180 wide): 96 px tall = 0.889, 98 px tall = 0.907.
+        assertFalse(w(19f, 0f, 199f, 96f).exceedsSideTile(tile))
+        assertTrue(w(19f, 0f, 199f, 98f).exceedsSideTile(tile))
+        // The night ego-view artifact spills into the letterbox: 117% of the tile, still LARGE_UP.
+        assertTrue(w(19f, 0f, 199f, 126.7f).exceedsSideTile(tile))
+        // A 0.90-tile box is ~30% of the frame, so the frame rule alone would not catch it ...
+        assertEquals(0.30f, SIDE_TILE_LARGE_UP_MAX * area / (320f * 180f), 0.01f)
+        // ... and a box over 55% of the frame is still LARGE on any side.
+        assertEquals(BoxReject.LARGE, w(19f, 0f, 301f, 151f).boxReject(320f, 180f, SurroundSide.LEFT))
+    }
+
+    @Test
+    fun sideTileDropsTheOversizedCopyOfABoxItContainsButKeepsALoneLargeBox() {
+        assertEquals(0.60f, SIDE_DUPLICATE_CONTAIN)
+        val tile = uprightSideRoi(SurroundSide.LEFT, CameraSlot(2, 270), 320, 180)!!
+        // 17-08-05 LEFT f41: the SUV's normal box and a 0.90-tile copy around it (IoU ~0.31-0.40).
+        val normal = w(71f, 9f, 160f, 70f)
+        val copy = w(26f, 3f, 183f, 114f)
+        assertTrue(iou(normal, copy) < 0.5f)
+        assertEquals(listOf(normal), listOf(copy, normal).dropSideDuplicates(tile))
+        val tracker = Tracker(holdMs = SURROUND_HOLD_MS, minHits = SURROUND_MIN_HITS, minConfidence = SURROUND_MIN_CONF)
+        assertEquals(1, tracker.update(listOf(copy, normal).dropSideDuplicates(tile), nowMs = 0).tracks.size)
+
+        // 17-48-57 LEFT f25: a close car seen only as a large box keeps its box.
+        val lone = w(122f, 7f, 271f, 100f)
+        assertEquals(listOf(lone), listOf(lone).dropSideDuplicates(tile))
+
+        // A large box beside an unrelated box (covers 33% of it) or over another class: both stay.
+        val neighbour = w(150f, 20f, 230f, 60f)
+        val bigLeft = w(31f, 15f, 176f, 90f)
+        assertEquals(listOf(bigLeft, neighbour), listOf(bigLeft, neighbour).dropSideDuplicates(tile))
+        val rider = w(80f, 20f, 120f, 70f).copy(objectClass = ObjectClass.PEDESTRIAN)
+        assertEquals(listOf(bigLeft, rider), listOf(bigLeft, rider).dropSideDuplicates(tile))
+
+        // Under the old 0.55-tile size a box is never treated as a copy, even if it contains another.
+        val medium = w(70f, 10f, 160f, 90f)
+        assertEquals(listOf(medium, normal.copy(left = 80f, right = 150f)), listOf(medium, normal.copy(left = 80f, right = 150f)).dropSideDuplicates(tile))
     }
 }

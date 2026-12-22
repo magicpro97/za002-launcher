@@ -3,6 +3,8 @@ package com.magicpro97.za002launcher.detect
 import com.magicpro97.za002launcher.domain.adas.BoxReject
 import com.magicpro97.za002launcher.domain.adas.FarCrop
 import com.magicpro97.za002launcher.domain.adas.MAX_BOX_AREA_FRAC
+import com.magicpro97.za002launcher.domain.adas.SIDE_DUPLICATE_CONTAIN
+import com.magicpro97.za002launcher.domain.adas.SIDE_TILE_LARGE_UP_MAX
 import com.magicpro97.za002launcher.domain.adas.ObjectClass
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import com.magicpro97.za002launcher.domain.adas.Track
@@ -166,6 +168,28 @@ internal fun uprightSideRoi(side: SurroundSide, slot: CameraSlot?, w: Int, h: In
     return roi(w, h, 0.22f, 0.78f, 0f, 0.60f, NEAR_THRESHOLD)
 }
 
+/** LARGE_UP: the box covers more than [SIDE_TILE_LARGE_UP_MAX] of one upright side tile. */
+internal fun Warning.exceedsSideTile(tile: Roi): Boolean =
+    (right - left) * (bottom - top) > SIDE_TILE_LARGE_UP_MAX * tile.w * tile.h
+
+/**
+ * Side tiles only: drops a box over the old 0.55-tile limit when it covers a smaller same-class box
+ * by [SIDE_DUPLICATE_CONTAIN]; a large box with no such partner stays, it is how a close car shows.
+ */
+internal fun List<Warning>.dropSideDuplicates(tile: Roi): List<Warning> {
+    val bigArea = MAX_BOX_AREA_FRAC * tile.w * tile.h
+    return filterNot { big ->
+        val area = (big.right - big.left) * (big.bottom - big.top)
+        area > bigArea && any { small ->
+            val smallArea = (small.right - small.left) * (small.bottom - small.top)
+            small !== big && small.objectClass == big.objectClass && smallArea < area && smallArea > 0f &&
+                (minOf(big.right, small.right) - maxOf(big.left, small.left)).coerceAtLeast(0f) *
+                (minOf(big.bottom, small.bottom) - maxOf(big.top, small.top)).coerceAtLeast(0f) >=
+                SIDE_DUPLICATE_CONTAIN * smallArea
+        }
+    }
+}
+
 internal fun Roi.sideEnd(frameW: Int, right: Boolean): Roi {
     val inset = (frameW * SIDE_NEAR_X0).roundToInt()
     return copy(x = if (right) frameW - inset - w else inset)
@@ -288,6 +312,13 @@ class FrameDetector internal constructor(
     internal var lastFisheyeSample: FisheyeSample? = null; private set
 
     /**
+     * LEFT / RIGHT / REAR boxes from the last [detect] call that passed the score but failed as
+     * LARGE (incl. the upright tile rule) or CURB: near-latch evidence for [Tracker.update], never
+     * tracks of their own. Always empty for FRONT.
+     */
+    internal var lastNearEvidence: List<Warning> = emptyList(); private set
+
+    /**
      * One frame in, warning rows out. Coordinates are in [frame] pixels.
      * When [farTileFrame] is provided (extracted directly from a high-resolution `>= 640×360`
      * camera quadrant), the far inference reads crisp native pixels instead of upscaling [frame].
@@ -358,6 +389,7 @@ class FrameDetector internal constructor(
         lastTopScore = afterNms.maxOfOrNull { it.confidence.toDouble() }?.toFloat() ?: 0f
         val fw = frame.width.toFloat(); val fh = frame.height.toFloat()
         lastFisheyeSample = null
+        val evidence = ArrayList<Warning>(0)
         lastMaxBoxAreaFrac = afterNms.maxOfOrNull { w ->
             (((w.right - w.left) * (w.bottom - w.top)) / (fw * fh)).toDouble()
         }?.toFloat() ?: 0f
@@ -365,15 +397,16 @@ class FrameDetector internal constructor(
         val kept = afterNms.filter {
             // Partial objects on the far crop boundary have unreliable height and TTC.
             val reject = it.boxReject(fw, fh, side) ?: when {
-                upright != null && (it.right - it.left) * (it.bottom - it.top) >
-                    MAX_BOX_AREA_FRAC * upright.w * upright.h -> BoxReject.LARGE
+                upright != null && it.exceedsSideTile(upright) -> BoxReject.LARGE
                 far != null && it.farTile && (it.left <= far.x + 1 || it.top <= far.y + 1 ||
                     it.right >= far.x + far.w - 1 || it.bottom >= far.y + far.h - 1) -> BoxReject.EDGE
                 else -> null
             }
             stats?.afterNms(reject, it)
+            if (side != SurroundSide.FRONT && (reject == BoxReject.LARGE || reject == BoxReject.CURB)) evidence += it
             reject == null
-        }
+        }.let { if (upright != null) it.dropSideDuplicates(upright) else it }
+        lastNearEvidence = evidence
         lastFilteredCount = afterNms.size - kept.size
         return kept.map { warning ->
             if (frontLens == null || side != SurroundSide.FRONT || warning !in nearRows ||

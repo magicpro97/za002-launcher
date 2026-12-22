@@ -8,6 +8,8 @@ import com.magicpro97.za002launcher.domain.adas.INSTANT_CONFIRM_CONF
 import com.magicpro97.za002launcher.domain.adas.INSTANT_CONFIRM_M
 import com.magicpro97.za002launcher.domain.adas.LIVE_HOLD_MS
 import com.magicpro97.za002launcher.domain.adas.LIVE_MIN_HITS
+import com.magicpro97.za002launcher.domain.adas.NEAR_LATCH_M
+import com.magicpro97.za002launcher.domain.adas.NEAR_LATCH_MS
 import com.magicpro97.za002launcher.domain.adas.ObjectClass
 import com.magicpro97.za002launcher.domain.adas.SURROUND_HOLD_MS
 import com.magicpro97.za002launcher.domain.adas.SURROUND_MIN_CONF
@@ -302,5 +304,78 @@ class TrackerTest {
         val rematch = tracker.update(listOf(car.copy(left = 112f, right = 172f)), base + 1000L)
         assertEquals(1, rematch.tracks.size)
         assertEquals(0, rematch.tracks.single().consecutiveMisses)
+    }
+
+    private fun surround() = Tracker(
+        holdMs = SURROUND_HOLD_MS,
+        minHits = SURROUND_MIN_HITS,
+        minConfidence = SURROUND_MIN_CONF,
+    )
+
+    private fun side(distanceM: Float, shift: Float = 0f) =
+        Warning(ObjectClass.CAR, 0.6f, 70f + shift, 4f, 172f + shift, 73f, distanceM, WarnLevel.RED)
+
+    /** The 17-08-05 LEFT shape: a tile-wide LARGE_UP box swallowing the confirmed car. */
+    private val oversized = Warning(ObjectClass.CAR, 0.56f, 19f, 0f, 191f, 123f, 1.5f, WarnLevel.RED)
+
+    @Test
+    fun nearLatchKeepsAClosingConfirmedTrackAliveOnOversizedEvidenceThenLetsGo() {
+        assertEquals(3f, NEAR_LATCH_M)
+        assertEquals(3_000L, NEAR_LATCH_MS)
+        val tracker = surround()
+        tracker.update(listOf(side(2.9f)), nowMs = 0)
+        val seen = tracker.update(listOf(side(2.6f, shift = 2f)), nowMs = 400).tracks.single()
+        assertTrue("closing", seen.closingMps > 0f)
+
+        // SSD loses the car; only the oversized box remains, long past the 2.8 s hold.
+        val lastSeen = 400L
+        var t = lastSeen
+        while (t + 400 <= lastSeen + SURROUND_HOLD_MS + NEAR_LATCH_MS) {
+            t += 400
+            val held = tracker.update(emptyList(), t, evidence = listOf(oversized)).tracks.single()
+            assertEquals(seen.id, held.id)
+            // Evidence never moves the box or ages the track.
+            assertEquals(seen.warning.left, held.warning.left, 0.001f)
+            assertEquals(seen.warning.bottom, held.warning.bottom, 0.001f)
+            assertEquals(seen.warning.distanceM, held.warning.distanceM, 0.001f)
+            assertEquals(0, held.consecutiveMisses)
+        }
+        assertTrue("latched past the plain hold", t > lastSeen + SURROUND_HOLD_MS)
+        val released = tracker.update(emptyList(), lastSeen + SURROUND_HOLD_MS + NEAR_LATCH_MS + 1, evidence = listOf(oversized))
+        assertTrue(released.tracks.isEmpty())
+        assertEquals(1, released.ghosts.size)
+    }
+
+    @Test
+    fun nearLatchReleasesAsSoonAsTheEvidenceStopsPastTheHold() {
+        val tracker = surround()
+        tracker.update(listOf(side(2.9f)), nowMs = 0)
+        tracker.update(listOf(side(2.6f, shift = 2f)), nowMs = 400)
+        assertEquals(1, tracker.update(emptyList(), 400 + SURROUND_HOLD_MS + 500, evidence = listOf(oversized)).tracks.size)
+        assertTrue(tracker.update(emptyList(), 400 + SURROUND_HOLD_MS + 900).tracks.isEmpty())
+    }
+
+    @Test
+    fun oversizedEvidenceAloneNeverCreatesATrack() {
+        val tracker = surround()
+        repeat(5) { i ->
+            val scene = tracker.update(emptyList(), i * 400L, evidence = listOf(oversized))
+            assertTrue(scene.tracks.isEmpty())
+            assertTrue(scene.ghosts.isEmpty())
+        }
+        assertEquals(0, tracker.issuedIds)
+    }
+
+    @Test
+    fun nearLatchIgnoresTracksBeyondNearLatchMOrNotClosing() {
+        val far = surround()
+        far.update(listOf(side(6.5f)), nowMs = 0)
+        far.update(listOf(side(6f, shift = 2f)), nowMs = 400)
+        assertTrue(far.update(emptyList(), 400 + SURROUND_HOLD_MS + 100, evidence = listOf(oversized)).tracks.isEmpty())
+
+        val receding = surround()
+        receding.update(listOf(side(2.4f)), nowMs = 0)
+        receding.update(listOf(side(2.8f, shift = 2f)), nowMs = 400)
+        assertTrue(receding.update(emptyList(), 400 + SURROUND_HOLD_MS + 100, evidence = listOf(oversized)).tracks.isEmpty())
     }
 }

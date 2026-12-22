@@ -1537,6 +1537,7 @@ class ScreenCaptureService : Service() {
             config != cameraPreviewBridge.quadConfig || !cameraWanted() || reverse != reverseAnalysis()
         ) return
         val fw = bitmap.width.toFloat()
+        val nearEvidence = detector?.lastNearEvidence.orEmpty()
         when (side) {
             SurroundSide.FRONT -> {
                 // Pair the same hit before tracker smoothing. Keep one sample per heartbeat.
@@ -1576,17 +1577,17 @@ class ScreenCaptureService : Service() {
                 logWarnings(lastFrontScene)
             }
             SurroundSide.LEFT -> {
-                lastLeftTracks = leftTracker.update(warnings, now, fw).tracks
+                lastLeftTracks = leftTracker.update(warnings, now, fw, nearEvidence).tracks
             }
             SurroundSide.RIGHT -> {
-                lastRightTracks = rightTracker.update(warnings, now, fw).tracks
+                lastRightTracks = rightTracker.update(warnings, now, fw, nearEvidence).tracks
             }
             SurroundSide.REAR -> {
                 if (dimRear) {
                     dimRearFrames++
                     dimRearBoxes += warnings.count { it.confidence < NEAR_THRESHOLD }
                 }
-                lastRearTracks = rearTracker.update(warnings, now, fw).tracks
+                lastRearTracks = rearTracker.update(warnings, now, fw, nearEvidence).tracks
             }
         }
         sideUpdatedMs[sideIdx] = now

@@ -62,6 +62,19 @@ internal const val INSTANT_CONFIRM_M = 18f
  * (not 1) so a single-frame night glare still cannot confirm a track. */
 internal const val FAR_FAST_CONFIRM_CONF = 0.32f
 
+/**
+ * Near latch (docs/adas-near-range.md, option 1): a confirmed track at or under this distance whose
+ * object grew into a LARGE / LARGE_UP / CURB box is still there, just too big for the box filter.
+ * ponytail: 3 m chosen by the owner; box-fit distance already reads ~2 m for a car flank at 1 m.
+ */
+const val NEAR_LATCH_M = 3f
+
+/**
+ * How long past the normal hold a closing near track may live on rejected-box evidence alone.
+ * ponytail: 3 s chosen by the owner; bounded so an oversized artifact cannot pin an alert forever.
+ */
+const val NEAR_LATCH_MS = 3_000L
+
 /** One id this frame, with the velocity the direction arrow is drawn from (frame px / s). */
 data class Track(
     val id: Int,
@@ -142,7 +155,17 @@ class Tracker(
         lost.clear()
     }
 
-    fun update(warnings: List<Warning>, nowMs: Long, frameWidth: Float = 0f): Scene {
+    /**
+     * [evidence] holds boxes the geometry filter rejected as oversized (LARGE / LARGE_UP / CURB).
+     * They never create or move a track; they only keep a confirmed, closing track within
+     * [NEAR_LATCH_M] alive for up to [NEAR_LATCH_MS] past its hold while they still overlap it.
+     */
+    fun update(
+        warnings: List<Warning>,
+        nowMs: Long,
+        frameWidth: Float = 0f,
+        evidence: List<Warning> = emptyList(),
+    ): Scene {
         val matched = HashSet<Int>()
         val next = ArrayList<Live>(warnings.size)
         for (w in warnings) {
@@ -211,7 +234,12 @@ class Tracker(
             val l = live[i]
             val hold = if (l.warning.farTile) holdMs * 2 else holdMs
             val goneMs = nowMs - l.lastMs
-            if (goneMs <= hold) {
+            if (goneMs <= hold + NEAR_LATCH_MS && isNearLatched(l, evidence)) {
+                // The object is evidently still there: freeze box, misses and fade; no coasting.
+                l.lastTickMs = nowMs
+                l.hold = 1f
+                next += l
+            } else if (goneMs <= hold) {
                 val stepDt = ((nowMs - l.lastTickMs).coerceIn(0L, 400L)) / 1000f
                 if (stepDt > 0f && l.hits >= minHits) {
                     val dx = l.vx * stepDt * 0.35f
@@ -242,6 +270,16 @@ class Tracker(
             },
             ghosts = lost.map { Ghost(it.warning, ((it.deathMs - nowMs).toFloat() / ghostMs).coerceIn(0f, 1f)) },
         )
+    }
+
+    private fun isNearLatched(l: Live, evidence: List<Warning>): Boolean {
+        val w = l.warning
+        if (l.hits < minHits || l.consecutiveMisses >= ALERT_EXIT_MISSES) return false
+        if (!(w.distanceM <= NEAR_LATCH_M) || l.closing <= 0f) return false
+        return evidence.any { e ->
+            e.confidence >= minConfidence && (iou(e, w) >= iouThreshold ||
+                (centerX(w) in e.left..e.right && centerY(w) in e.top..e.bottom))
+        }
     }
 
     /** Predicts where a live box is likely to be at [nowMs] using its smoothed velocity. */
