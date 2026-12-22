@@ -1,6 +1,6 @@
 package com.magicpro97.za002launcher
 
-import com.magicpro97.za002launcher.di.applicationLog
+import com.magicpro97.za002launcher.di.appEntryPoints
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -39,15 +39,15 @@ class BootRestoreReceiver : BroadcastReceiver() {
         }.getOrDefault(true)
         if (!unlocked) return
 
-        if (action == Intent.ACTION_BOOT_COMPLETED) DiagnosticSsh.restore(appContext)
+        if (action == Intent.ACTION_BOOT_COMPLETED) appContext.appEntryPoints().diagnosticSsh().restore(appContext)
         val pending = goAsync()
         Thread(
             {
                 try {
                     appContext.scheduleDailyHousekeeping()
-                    appContext.applicationLog().writeProbe("boot action=$action unlocked=true")
+                    appContext.appEntryPoints().appLog().writeProbe("boot action=$action unlocked=true")
                     if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {
-                        BootHomeGuard.onBootBroadcast(appContext, action)
+                        appContext.appEntryPoints().bootHomeGuard().onBootBroadcast(appContext, action)
                     }
                 } finally {
                     pending.finish()

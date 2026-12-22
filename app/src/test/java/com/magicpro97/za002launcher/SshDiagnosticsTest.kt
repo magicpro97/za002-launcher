@@ -42,4 +42,18 @@ class SshDiagnosticsTest {
         assertEquals("screenshot requested\n", run("screenshot"))
         assertEquals(1, count)
     }
+
+    @Test fun snapshotReadsFreshStateAfterStateCommand() {
+        var gear = "P"
+        val file = tmp.newFile("snapshot")
+        val diag = SshDiagnostics(emptyMap(), { listOf("gear=$gear") }, {
+            file.apply { writeText(it.single()) }
+        }) { fail("unexpected screenshot") }
+        val out = ByteArrayOutputStream()
+        diag.execute("state", out)
+        gear = "R"
+        diag.execute("snapshot", out)
+        assertEquals("gear=P\n${file.absolutePath}\n", out.toString())
+        assertEquals("gear=R", file.readText())
+    }
 }

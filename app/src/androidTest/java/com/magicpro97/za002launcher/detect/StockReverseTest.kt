@@ -5,7 +5,7 @@ import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.magicpro97.za002launcher.ACTION_MCU_REVSTATUS
-import com.magicpro97.za002launcher.BootHomeGuard
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit
 class StockReverseTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+    private val guard by lazy { context.appEntryPoints().bootHomeGuard() }
 
     @Test
     fun launcherOpensRear360OnRepeatedReverseWithLegacyPreferenceAndAnotherAppInFront() {
@@ -104,11 +105,11 @@ class StockReverseTest {
             waitFor("Settings is foreground") { foregroundIs(settings) }
             sendReverse(true) // MCU R must override the still-D USB packet.
             assertRear360()
-            BootHomeGuard.onBootBroadcast(context, "stock-reverse-instrumentation")
+            guard.onBootBroadcast(context, "stock-reverse-instrumentation")
             SystemClock.sleep(4_500) // Cross the existing boot fallback deadline while still in R.
             assertTrue("Boot fallback leaves Settings in front during R", foregroundIs(settings))
             assertRear360()
-            BootHomeGuard.onUserOpenedApp() // End the synthetic boot window before resuming.
+            guard.onUserOpenedApp() // End the synthetic boot window before resuming.
 
             sendReverse(false)
             waitFor("MCU R exit closes 360 and releases Camera2") {
@@ -121,7 +122,7 @@ class StockReverseTest {
             assertTrue(runBlocking { prefs.preferences.first().replaceStock360Enabled })
         } finally {
             instrumentation.runOnMainSync { activity?.finish() }
-            BootHomeGuard.onUserOpenedApp()
+            guard.onUserOpenedApp()
             LiveCanBus.gear = null
             LiveCanBus.setMcuReverse(false)
             context.stopService(Intent(context, ScreenCaptureService::class.java))

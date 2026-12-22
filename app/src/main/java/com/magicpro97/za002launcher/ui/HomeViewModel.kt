@@ -106,9 +106,10 @@ import javax.inject.Inject
  * + GPS speed fallback, DataStore preferences, crash-loop-guarded pane restore, and weather loop.
  */
 @HiltViewModel
-class HomeViewModel @Inject constructor(
+class HomeViewModel @Inject internal constructor(
     @ApplicationContext context: Context,
     private val appLog: AppLog,
+    private val bootHomeGuard: BootHomeGuard,
     private val carPrefs: CarPrefsRepository,
     private val weatherRepo: WeatherRepository,
     private val appGrid: AppGridRepository,
@@ -172,7 +173,7 @@ class HomeViewModel @Inject constructor(
         .onEach { prefs ->
             DetectGate.enabled = prefs.adasEnabled
             CameraPreviewBridge.turnCameraDvrLayout = prefs.turnCameraDvrLayout
-            BootHomeGuard.setEnabled(prefs.returnHomeAfterBootEnabled)
+            bootHomeGuard.setEnabled(prefs.returnHomeAfterBootEnabled)
             CameraPreviewBridge.updateUserConfig(
                 feedMode = prefs.adasCameraFeedMode,
                 viewAngle = prefs.adasCameraAngle,
@@ -874,7 +875,7 @@ class HomeViewModel @Inject constructor(
 
     fun toggleReturnHomeAfterBoot() {
         val next = !prefsFlow.value.returnHomeAfterBootEnabled
-        BootHomeGuard.setEnabled(next)
+        bootHomeGuard.setEnabled(next)
         viewModelScope.launch { carPrefs.setReturnHomeAfterBootEnabled(next) }
     }
 

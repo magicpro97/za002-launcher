@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.di.appEntryPoints
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
@@ -20,13 +21,14 @@ import org.junit.runner.RunWith
 class BootHomeGuardTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+    private val guard by lazy { context.appEntryPoints().bootHomeGuard() }
 
     @Test
     fun accWaitsForLongExternalCameraSweep() {
         assumeTrue(android.os.Build.VERSION.SDK_INT == 29 && shell("getprop ro.kernel.qemu").trim() == "1")
         assumeTrue(isDefaultHome(context))
         val handler = Handler(Looper.getMainLooper())
-        val camera = BootHomeGuard.cameraAvailabilityCallback
+        val camera = guard.cameraAvailabilityCallback
         val busy = Runnable { camera.onCameraUnavailable("0") }
         val free = Runnable { camera.onCameraAvailable("0") }
         try {
@@ -37,22 +39,22 @@ class BootHomeGuardTest {
             context.sendBroadcast(
                 Intent(ACTION_MCU_ACC).setPackage(context.packageName).putExtra(EXTRA_ACC_STATUS, true),
             )
-            runBlocking { withTimeout(3000) { BootHomeGuard.observing.first { it } } }
+            runBlocking { withTimeout(3000) { guard.observing.first { it } } }
             val start = SystemClock.uptimeMillis()
             handler.postAtTime(busy, start + 3950)
             handler.postAtTime(free, start + 51_000)
             for (offset in listOf(5500L, 36_000L, 50_500L)) {
                 SystemClock.sleep((start + offset - SystemClock.uptimeMillis()).coerceAtLeast(0))
-                assertTrue("guard expired at $offset", BootHomeGuard.observing.value)
+                assertTrue("guard expired at $offset", guard.observing.value)
                 assertTrue("interrupted AVM at $offset", focused("com.android.settings"))
             }
-            runBlocking { withTimeout(8000) { BootHomeGuard.observing.first { !it } } }
+            runBlocking { withTimeout(8000) { guard.observing.first { !it } } }
             assertTrue(SystemClock.uptimeMillis() - start >= 51_350)
             assertTrue("HOME did not regain focus", focused(context.packageName))
         } finally {
             handler.removeCallbacks(busy)
             handler.removeCallbacks(free)
-            instrumentation.runOnMainSync { BootHomeGuard.onUserOpenedApp() }
+            instrumentation.runOnMainSync { guard.onUserOpenedApp() }
         }
     }
 

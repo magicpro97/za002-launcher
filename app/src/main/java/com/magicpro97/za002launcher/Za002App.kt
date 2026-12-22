@@ -37,6 +37,9 @@ internal fun shouldTrimExpendableCaches(level: Int): Boolean =
 class Za002App : Application(), Configuration.Provider {
 
     @Inject lateinit var appLog: AppLog
+    @Inject internal lateinit var bootHomeGuard: BootHomeGuard
+    @Inject internal lateinit var resourceManager: ResourceManager
+    @Inject internal lateinit var diagnosticSsh: DiagnosticSsh
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -45,7 +48,7 @@ class Za002App : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        DiagnosticSsh.restore(this)
+        diagnosticSsh.restore(this)
         LiveCanBus.setMirroredGear(readSettingsInt(GEAR_KEY)?.let(::gearText))
         ContextCompat.registerReceiver(
             this,
@@ -61,20 +64,20 @@ class Za002App : Application(), Configuration.Provider {
             IntentFilter(ACTION_MCU_REVSTATUS),
             ContextCompat.RECEIVER_EXPORTED,
         )
-        BootHomeGuard.install(this)
-        ResourceManager.start(this)
+        bootHomeGuard.install(this)
+        resourceManager.start(this)
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        ResourceManager.trim(level)
+        resourceManager.trim(level)
         if (!shouldTrimExpendableCaches(level)) return
         evictExpendableCaches("trim-$level")
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
-        ResourceManager.trim(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+        resourceManager.trim(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
         evictExpendableCaches("low-memory")
     }
 

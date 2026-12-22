@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher
 
-import com.magicpro97.za002launcher.di.applicationLog
+import javax.inject.Inject
+import javax.inject.Singleton
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -15,8 +16,6 @@ import com.magicpro97.za002launcher.data.readPersistedReturnHomeAfterBootEnabled
 import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -38,11 +37,14 @@ internal fun readStartupNavigatorEnabled(context: Context): Boolean = runCatchin
  * - Pulls `CATEGORY_HOME` safely inside `try/catch (Throwable)` and logs every state transition
  *   as `boot-guard ...` into [AppLog].
  */
-internal object BootHomeGuard {
+@Singleton
+internal class BootHomeGuard @Inject constructor(
+    private val ioScope: CoroutineScope,
+    private val appLog: AppLog,
+) {
 
     private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val controller = BootHomeGuardController()
 
     @Volatile private var appContext: Context? = null
@@ -351,9 +353,9 @@ internal object BootHomeGuard {
     }
 
     private fun log(line: String) {
-        val ctx = appContext ?: return
+        if (appContext == null) return
         try {
-            ctx.applicationLog().writeProbe(
+            appLog.writeProbe(
                 "$line elapsedRealtime=${SystemClock.elapsedRealtime()} boot_count=$bootCount " +
                     "focus=$focused foreground=${LauncherWindow.visible} owner=$cameraOwner R=${LiveCanBus.reversing}",
             )

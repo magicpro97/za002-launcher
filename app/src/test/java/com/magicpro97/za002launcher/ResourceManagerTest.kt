@@ -40,4 +40,24 @@ class ResourceManagerTest {
         assertEquals(SUSPENDED, at(100))
         assertEquals(SUSPENDED, at(512, true))
     }
+
+    @Test fun simultaneousStartsLaunchOneJob() {
+        val monitor = ResourceMonitor()
+        val barrier = java.util.concurrent.CyclicBarrier(4)
+        val launches = java.util.concurrent.atomic.AtomicInteger()
+        val job = Job()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            List(4) {
+                pool.submit {
+                    barrier.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    monitor.startOnce { launches.incrementAndGet(); job }
+                }
+            }.forEach { it.get(10, java.util.concurrent.TimeUnit.SECONDS) }
+            assertEquals(1, launches.get())
+        } finally {
+            job.cancel()
+            pool.shutdownNow()
+        }
+    }
 }

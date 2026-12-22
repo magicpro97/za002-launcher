@@ -1,6 +1,8 @@
 package com.magicpro97.za002launcher
 
-import com.magicpro97.za002launcher.di.applicationLog
+import javax.inject.Inject
+import javax.inject.Singleton
+import dagger.hilt.android.qualifiers.ApplicationContext
 import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
@@ -20,7 +22,35 @@ import org.apache.sshd.server.command.AbstractCommandSupport
 import org.apache.sshd.server.forward.RejectAllForwardingFilter
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider
 
-internal object DiagnosticSsh {
+internal class DiagnosticState @Inject constructor(@ApplicationContext private val ctx: Context) {
+    fun read(status: String): List<String> = buildList {
+        fun field(key: String, read: () -> Any?) {
+            val value = runCatching { read() }.getOrNull() ?: "unavailable"
+            add("$key=$value")
+        }
+        field("versionCode") { BuildConfig.VERSION_CODE }
+        field("elapsedMs") { SystemClock.elapsedRealtime() }
+        field("canAgeMs") { LiveCanBus.driving.value?.let { SystemClock.elapsedRealtime() - it.atMs } }
+        field("gear") { LiveCanBus.gear }
+        field("speed") { LiveCanBus.speedKmh }
+        field("reversing") { LiveCanBus.reversing }
+        field("screenOn") { ctx.getSystemService(PowerManager::class.java)?.isInteractive }
+        field("freeSdcardMb") { File("/sdcard").usableSpace / 1048576 }
+        field("freeDataMb") { ctx.filesDir.usableSpace / 1048576 }
+        // Registered in ScreenCaptureService.onCreate and cleared in onDestroy,
+        // including preview-only sessions where analysis is intentionally off.
+        field("dvrAlive") { CameraPreviewBridge.reconcileCamera != null }
+        field("paneOpen") { LauncherWindow.appPane != null }
+        field("panePackage") { LauncherWindow.panePackage }
+        field("ssh") { if (status.startsWith("On ")) "On" else "Off" }
+    }
+}
+
+@Singleton
+internal class DiagnosticSsh @Inject constructor(
+    private val appLog: AppLog,
+    private val stateProvider: DiagnosticState,
+) {
     private var pending: String? = null
 
     @Synchronized
@@ -56,27 +86,7 @@ internal object DiagnosticSsh {
         restore(ctx)
     }
 
-    fun state(ctx: Context): List<String> = buildList {
-        fun field(key: String, read: () -> Any?) {
-            val value = runCatching { read() }.getOrNull() ?: "unavailable"
-            add("$key=$value")
-        }
-        field("versionCode") { BuildConfig.VERSION_CODE }
-        field("elapsedMs") { SystemClock.elapsedRealtime() }
-        field("canAgeMs") { LiveCanBus.driving.value?.let { SystemClock.elapsedRealtime() - it.atMs } }
-        field("gear") { LiveCanBus.gear }
-        field("speed") { LiveCanBus.speedKmh }
-        field("reversing") { LiveCanBus.reversing }
-        field("screenOn") { ctx.getSystemService(PowerManager::class.java)?.isInteractive }
-        field("freeSdcardMb") { File("/sdcard").usableSpace / 1048576 }
-        field("freeDataMb") { ctx.filesDir.usableSpace / 1048576 }
-        // Registered in ScreenCaptureService.onCreate and cleared in onDestroy,
-        // including preview-only sessions where analysis is intentionally off.
-        field("dvrAlive") { CameraPreviewBridge.reconcileCamera != null }
-        field("paneOpen") { LauncherWindow.appPane != null }
-        field("panePackage") { LauncherWindow.panePackage }
-        field("ssh") { if (status.value.startsWith("On ")) "On" else "Off" }
-    }
+    fun state() = stateProvider.read(status.value)
 
     fun restore(context: Context) {
         val ctx = context.applicationContext
@@ -94,8 +104,8 @@ internal object DiagnosticSsh {
                         "logs" to File(ctx.filesDir, "logs"),
                         "download" to File("/sdcard/Download/za002-launcher"),
                         "pictures" to File("/sdcard/Pictures/ZA002-Screenshots"),
-                    ), state = { state(ctx) }, snapshot = { BugSnapshot.write(ctx, it, "ssh") }) {
-                        ctx.applicationLog().writeProbe("ssh screenshot requested")
+                    ), state = ::state, snapshot = { BugSnapshot.write(ctx, it, "ssh") }) {
+                        appLog.writeProbe("ssh screenshot requested")
                         Log.i("DiagnosticSsh", "ssh screenshot requested")
                         requestScreenshot(ctx)
                     }
@@ -139,12 +149,12 @@ internal object DiagnosticSsh {
                     active = server
                     status.value = "On $fingerprint"
                     Log.i("DiagnosticSsh", "SSH 8022 $fingerprint")
-                    ctx.applicationLog().writeProbe("ssh 8022 $fingerprint")
+                    appLog.writeProbe("ssh 8022 $fingerprint")
                 } catch (e: Throwable) {
                     runCatching { server?.stop(true) }.onFailure { Log.w("DiagnosticSsh", "Close", it) }
                     status.value = "Error " + generateSequence(e) { it.cause }.last()
                     Log.e("DiagnosticSsh", "SSH 8022", e)
-                    ctx.applicationLog().writeProbe("ssh 8022 ${status.value}")
+                    appLog.writeProbe("ssh 8022 ${status.value}")
                 }
             }
         }

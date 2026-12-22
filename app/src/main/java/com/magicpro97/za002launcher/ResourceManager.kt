@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher
 
-import com.magicpro97.za002launcher.di.applicationLog
+import javax.inject.Inject
+import javax.inject.Singleton
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.os.Debug
@@ -10,7 +11,7 @@ import android.os.SystemClock
 import com.magicpro97.za002launcher.thermal.ThermalAdasPolicy
 import com.magicpro97.za002launcher.thermal.ThermalTier
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -44,7 +45,11 @@ internal class ResourceMonitor {
     }
 }
 
-internal object ResourceManager {
+@Singleton
+internal class ResourceManager @Inject constructor(
+    private val scope: CoroutineScope,
+    private val log: AppLog,
+) {
     private val monitor = ResourceMonitor()
     private val policy = ThermalAdasPolicy()
     private var sampled = ThermalTier.NORMAL
@@ -67,12 +72,11 @@ internal object ResourceManager {
         val main = Handler(Looper.getMainLooper())
         val pending = AtomicBoolean()
         // Process lifetime. Never queue another probe behind an unresponsive main thread.
-        CoroutineScope(Dispatchers.IO).launch {
-            val log = app.applicationLog()
+        scope.launch {
             var posted = 0L
             var reported = false
             var nextSample = 0L
-            while (true) {
+            while (isActive) {
                 val now = SystemClock.uptimeMillis()
                 if (pending.compareAndSet(false, true)) {
                     posted = now

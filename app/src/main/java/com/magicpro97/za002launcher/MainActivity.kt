@@ -100,6 +100,9 @@ import javax.inject.Inject
 class MainActivity : AppCompatActivity() {
 
     @Inject lateinit var appLog: AppLog
+    @Inject internal lateinit var bootHomeGuard: BootHomeGuard
+    @Inject internal lateinit var resourceManager: ResourceManager
+    @Inject internal lateinit var diagnosticSsh: DiagnosticSsh
     @Inject lateinit var appGrid: AppGridRepository
 
     private val viewModel: HomeViewModel by viewModels()
@@ -158,14 +161,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun schedulePaneRestore() {
         mainHandler.removeCallbacks(restorePaneRunnable)
-        if (LauncherWindow.visible && hasWindowFocus() && !BootHomeGuard.observing.value) {
+        if (LauncherWindow.visible && hasWindowFocus() && !bootHomeGuard.observing.value) {
             mainHandler.postDelayed(restorePaneRunnable, 400L)
         }
     }
 
     private val restorePaneRunnable = Runnable {
         if (LiveCanBus.reversing || !hasWindowFocus() || !LauncherWindow.visible ||
-            BootHomeGuard.observing.value
+            bootHomeGuard.observing.value
         ) return@Runnable
         val restoreActive = restoreActivePane
         restoreActivePane = false
@@ -441,7 +444,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 launch { viewModel.pendingPaneRestore.collect { schedulePaneRestore() } }
-                BootHomeGuard.observing.collect { schedulePaneRestore() }
+                bootHomeGuard.observing.collect { schedulePaneRestore() }
             }
         }
         // Cold-start / post-reboot ADAS auto-resume once DataStore emits persisted `adasEnabled=true`.
@@ -653,11 +656,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (DiagnosticSsh.consume(this, intent)) {
+        if (diagnosticSsh.consume(this, intent)) {
             appLog.writeProbe("ssh triggerQuickScreenshot")
             triggerQuickScreenshot()
         }
-        ResourceManager.resumed = java.lang.ref.WeakReference(this)
+        resourceManager.resumed = java.lang.ref.WeakReference(this)
         fullscreenHome.dismiss("home-resume")
         if (!isImeVisible()) {
             applyStatusBar(statusBarOnly = viewModel.paneUp)
@@ -666,7 +669,7 @@ class MainActivity : AppCompatActivity() {
         viewModel.onStartupNavigatorChanged(readStartupNavigatorEnabled(this))
         syncLocationPermissions()
         syncHomeRole()
-        BootHomeGuard.onLauncherResumed()
+        bootHomeGuard.onLauncherResumed()
         viewModel.reconnectUsbCan(forcePermissionPrompt = false)
         val returningFromExternal = pausedByExternalApp
         pausedByExternalApp = false
@@ -704,7 +707,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        if (ResourceManager.resumed.get() === this) ResourceManager.resumed.clear()
+        if (resourceManager.resumed.get() === this) resourceManager.resumed.clear()
         pausedByExternalApp = true
         mainHandler.removeCallbacks(restorePaneRunnable)
         mainHandler.removeCallbacks(rehideSystemBarsRunnable)
@@ -782,7 +785,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        BootHomeGuard.onFocusChanged(hasFocus)
+        bootHomeGuard.onFocusChanged(hasFocus)
         schedulePaneRestore()
         viewModel.onColumnTakenChanged(viewModel.paneUp && viewModel.activePaneSlot == PaneSlot.RIGHT)
         if (hasFocus) {
@@ -1308,7 +1311,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openSystemSettings() {
-        BootHomeGuard.onUserOpenedApp()
+        bootHomeGuard.onUserOpenedApp()
         try {
             startActivity(Intent(Settings.ACTION_SETTINGS))
         } catch (_: ActivityNotFoundException) {
@@ -1318,7 +1321,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Opens vendor head-unit Car Settings (`com.hcn.autosetting`) strictly in Full-Screen mode. */
     private fun openCarSettings() {
-        BootHomeGuard.onUserOpenedApp()
+        bootHomeGuard.onUserOpenedApp()
         val info = appGrid.mainActivity(CAR_SETTINGS_PACKAGE)
         val component = info?.let { ComponentName(it.packageName, it.name) }
             ?: packageManager.getLaunchIntentForPackage(CAR_SETTINGS_PACKAGE)?.component
@@ -1446,7 +1449,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openAppDetailsSettingsForTpms() {
-        BootHomeGuard.onUserOpenedApp()
+        bootHomeGuard.onUserOpenedApp()
         toast(getString(R.string.ac_tpms_perm_settings_toast))
         try {
             startActivity(
@@ -1461,7 +1464,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openLocationSettings() {
-        BootHomeGuard.onUserOpenedApp()
+        bootHomeGuard.onUserOpenedApp()
         try {
             startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
         } catch (_: ActivityNotFoundException) {
@@ -1471,7 +1474,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("MissingPermission")
     private fun requestEnableBluetooth() {
-        BootHomeGuard.onUserOpenedApp()
+        bootHomeGuard.onUserOpenedApp()
         val launched = runCatching {
             bluetoothEnableRequest.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
             true
@@ -1544,7 +1547,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val message = withContext(Dispatchers.IO) {
                 runCatching {
-                    BugSnapshot.write(ctx, DiagnosticSsh.state(ctx), "activity_center").absolutePath
+                    BugSnapshot.write(ctx, diagnosticSsh.state(), "activity_center").absolutePath
                 }.getOrDefault(ctx.getString(R.string.ac_bug_failed))
             }
             Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
@@ -1608,7 +1611,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openTimeSettings() {
-        BootHomeGuard.onUserOpenedApp()
+        bootHomeGuard.onUserOpenedApp()
         try {
             startActivity(Intent(Settings.ACTION_DATE_SETTINGS))
         } catch (_: ActivityNotFoundException) {
@@ -1674,7 +1677,7 @@ class MainActivity : AppCompatActivity() {
     ) {
         if (LiveCanBus.reversing) return
         if (userInitiated) {
-            BootHomeGuard.onUserOpenedApp()
+            bootHomeGuard.onUserOpenedApp()
         }
         val extraFull = viewModel.uiState.value.quickApps.extraFullscreenPackages()
         if (isAlwaysFullscreenPackage(component.packageName, extraFull)) {
@@ -1719,7 +1722,7 @@ class MainActivity : AppCompatActivity() {
             launchStock360AppFullScreen(component)
             return "handover"
         }
-        BootHomeGuard.onUserOpenedApp()
+        bootHomeGuard.onUserOpenedApp()
         mainHandler.removeCallbacks(restorePaneRunnable)
         mainHandler.removeCallbacks(rehideSystemBarsRunnable)
         appLog.writeProbe(paneFallbackLine("$from $why"))

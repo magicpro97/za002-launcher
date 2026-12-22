@@ -27,7 +27,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.magicpro97.za002launcher.DiagnosticSsh
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.HERMES
 import com.magicpro97.za002launcher.sshFingerprint
 import androidx.compose.material3.AlertDialog
@@ -1599,19 +1599,20 @@ private fun TpmsQuickAssignDialog(
 private fun SshControl() {
     val context = LocalContext.current
     var show by remember { mutableStateOf(false) }
-    val status by DiagnosticSsh.status
+    val ssh = remember(context) { context.appEntryPoints().diagnosticSsh() }
+    val status by ssh.status
     TextButton(onClick = { show = true }) {
         Text("SSH 8022 · " + status.substringBefore(' '))
     }
     if (!show) return
-    val enabled = DiagnosticSsh.enabled(context)
+    val enabled = ssh.enabled(context)
     AlertDialog(
         onDismissRequest = { show = false },
         title = { Text("SSH 8022 · $status") },
         text = { Text("Hermes · ${sshFingerprint(HERMES)}\n\nRead diagnostic state, logs, Download/za002-launcher and Pictures/ZA002-Screenshots. Request a bug snapshot or Quick Screenshot. Available on all networks after restart.") },
         confirmButton = {
             TextButton(onClick = {
-                DiagnosticSsh.setEnabled(context, !enabled)
+                ssh.setEnabled(context, !enabled)
                 show = false
             }) { Text(if (enabled) "Disable" else "Trust Hermes and enable") }
         },

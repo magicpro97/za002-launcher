@@ -52,7 +52,7 @@ import com.magicpro97.za002launcher.data.readPersistedAdasEnabled
 import com.magicpro97.za002launcher.data.readPersistedQuadCameraPrefs
 import com.magicpro97.za002launcher.readSettingsInt
 import com.magicpro97.za002launcher.resolveCanSpeed
-import com.magicpro97.za002launcher.ResourceManager
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.thermal.AndroidThermalMonitor
 import com.magicpro97.za002launcher.thermal.ThermalTier
 import com.magicpro97.za002launcher.thermal.inferenceGapMs
@@ -262,6 +262,7 @@ class ScreenCaptureService : Service() {
     }
 
     /** The one process-wide probe log, so cap/detect lines land beside the launcher's lines once. */
+    private val resourceManager by lazy { appEntryPoints().resourceManager() }
     private val appLog by lazy { this.applicationLog() }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -504,11 +505,11 @@ class ScreenCaptureService : Service() {
             heat.value = it
         }, ::log).also { it.start(serviceScope) }
         serviceScope.launch {
-            kotlinx.coroutines.flow.combine(heat, ResourceManager.pressure) { temperature, memory ->
+            kotlinx.coroutines.flow.combine(heat, resourceManager.pressure) { temperature, memory ->
                 maxOf(temperature, memory)
             }.collect { tier ->
                 if (tier == DetectGate.thermalTier.value) return@collect
-                log("resource effective=$tier heat=${heat.value} memory=${ResourceManager.pressure.value}")
+                log("resource effective=$tier heat=${heat.value} memory=${resourceManager.pressure.value}")
                 overlay?.invalidate()
                 DetectGate.thermalTier.value = tier
                 if (tier == ThermalTier.SUSPENDED) {
