@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -24,14 +25,16 @@ import androidx.core.location.LocationListenerCompat
 import com.hcn.autocan.aidl.IAirCallBack
 import com.hcn.autocan.aidl.IAirCtrlServices
 import com.hcn.autocan.hiworld.gm.air.AIR
+import com.magicpro97.za002launcher.data.listenerFlow
 import com.magicpro97.za002launcher.domain.DrivingState
+import com.magicpro97.za002launcher.domain.displaySpeed
 import com.magicpro97.za002launcher.domain.drivingState
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.util.Locale
 
@@ -377,10 +380,8 @@ class CarSignals internal constructor(
         }
         fieldRank.clear()
         mcuLayerLogged = false
-        liveCanBus.speedKmh = null
+        liveCanBus.updateMotion(null, leftSignal = false, rightSignal = false)
         liveCanBus.gear = null
-        liveCanBus.leftSignal = false
-        liveCanBus.rightSignal = false
         _climate.value = ClimateState()
         _battery.value = null
         _canSpeed.value = null
@@ -624,46 +625,25 @@ internal fun Context.readBatteryPercent(): Int? = try {
     null
 }
 
-/**
- * The stock card's own conversion, BaseCarStatusCard.setSpeed: m/s to km/h truncated to int, then
- * mph when `preferred_speed_unit` is not 0, then the `speed_correction_value` percentage.
- */
-internal fun Context.speedFrom(metersPerSecond: Float): Int {
-    var speed = (metersPerSecond * 3.6f).toInt()
-    if ((readSettingsInt(SPEED_UNIT) ?: 0) != 0) {
-        speed = (speed * 0.6213711f).toInt()
-    }
-    val correction = readSettingsInt(SPEED_CORRECTION) ?: 0
-    val adjusted = if (correction == 0) speed else (speed * (1f + correction / 100f)).toInt()
-    return adjusted.coerceAtLeast(0)
-}
+/** The stock card's own conversion ([displaySpeed]) with the unit and correction read from Settings.System. */
+internal fun Context.speedFrom(metersPerSecond: Float): Int =
+    displaySpeed(metersPerSecond, (readSettingsInt(SPEED_UNIT) ?: 0) != 0, readSettingsInt(SPEED_CORRECTION) ?: 0)
 
-/** GPS at 1 Hz with the stock card's 0.1 m minimum distance. Caller already holds fine location. */
-internal fun Context.gpsSpeed(): Flow<Int> = callbackFlow {
+/**
+ * GPS at 1 Hz with the stock card's 0.1 m minimum distance. Caller already holds fine location;
+ * a revoked one throws SecurityException inside [listenerFlow], which completes the flow empty.
+ */
+@SuppressLint("MissingPermission")
+internal fun Context.gpsSpeed(): Flow<Int> {
     val appCtx = applicationContext
-    val manager = appCtx.getSystemService(LocationManager::class.java)
-    if (manager == null) {
-        close()
-        return@callbackFlow
-    }
+    val manager = appCtx.getSystemService(LocationManager::class.java) ?: return emptyFlow()
     // Cache unit & correction settings once per stream instead of 2 Settings.System IPC reads/sec.
     val useMph = (appCtx.readSettingsInt(SPEED_UNIT) ?: 0) != 0
     val correction = appCtx.readSettingsInt(SPEED_CORRECTION) ?: 0
-    // LocationListenerCompat implements API-29 abstract callbacks (onStatusChanged/ProviderEnabled/Disabled).
-    val listener = LocationListenerCompat { location ->
-        var speed = (location.speed * 3.6f).toInt()
-        if (useMph) speed = (speed * 0.6213711f).toInt()
-        val adjusted = if (correction == 0) speed else (speed * (1f + correction / 100f)).toInt()
-        trySend(adjusted.coerceAtLeast(0))
-    }
-    try {
+    return listenerFlow<Location> { sink ->
+        // LocationListenerCompat implements API-29 abstract callbacks (onStatusChanged/ProviderEnabled/Disabled).
+        val listener = LocationListenerCompat { sink(it) }
         manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0.1f, listener, Looper.getMainLooper())
-    } catch (e: SecurityException) {
-        close()
-        return@callbackFlow
-    } catch (e: IllegalArgumentException) {
-        close()
-        return@callbackFlow
-    }
-    awaitClose { manager.removeUpdates(listener) }
+        ({ manager.removeUpdates(listener) })
+    }.map { displaySpeed(it.speed, useMph, correction) }
 }

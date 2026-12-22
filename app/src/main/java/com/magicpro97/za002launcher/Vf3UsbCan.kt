@@ -104,11 +104,11 @@ internal class LiveCanBus @Inject constructor() {
         )
     }
 
-    @Volatile var parkedFrameAtMs: Long = 0L
-        private set
+    private val _parkedFrameAtMs = MutableStateFlow(0L)
+    val parkedFrameAtMs: StateFlow<Long> = _parkedFrameAtMs.asStateFlow()
 
     fun updateParkedFrame(gear: String?, speedKmh: Int, nowMs: Long) {
-        parkedFrameAtMs = if (gear == "P" && speedKmh == 0) nowMs else 0L
+        _parkedFrameAtMs.value = if (gear == "P" && speedKmh == 0) nowMs else 0L
     }
 
     private val _driving = MutableStateFlow<DrivingSample?>(null)
@@ -124,7 +124,19 @@ internal class LiveCanBus @Inject constructor() {
         )
     }
 
-    @Volatile var speedKmh: Int? = null
+    private val _speedKmh = MutableStateFlow<Int?>(null)
+    val speedKmh: StateFlow<Int?> = _speedKmh.asStateFlow()
+    private val _leftSignal = MutableStateFlow(false)
+    val leftSignal: StateFlow<Boolean> = _leftSignal.asStateFlow()
+    private val _rightSignal = MutableStateFlow(false)
+    val rightSignal: StateFlow<Boolean> = _rightSignal.asStateFlow()
+
+    fun updateMotion(speedKmh: Int?, leftSignal: Boolean, rightSignal: Boolean) {
+        _speedKmh.value = speedKmh
+        _leftSignal.value = leftSignal
+        _rightSignal.value = rightSignal
+    }
+
     private val reverseInputs = MutableStateFlow(ReverseInputs())
     val reversing: Boolean get() = reverseInputs.value.active
     val mcuReversing: Boolean get() = reverseInputs.value.mcuReverse
@@ -142,17 +154,13 @@ internal class LiveCanBus @Inject constructor() {
     fun setMirroredGear(gear: String?) {
         reverseInputs.update { it.copy(mirroredGear = gear) }
     }
-    @Volatile var leftSignal: Boolean = false
-    @Volatile var rightSignal: Boolean = false
 
     fun clear() {
         _laneDriving.value = null
         _driving.value = null
-        parkedFrameAtMs = 0L
-        speedKmh = null
+        _parkedFrameAtMs.value = 0L
+        updateMotion(null, leftSignal = false, rightSignal = false)
         gear = null
-        leftSignal = false
-        rightSignal = false
     }
 }
 
@@ -871,13 +879,15 @@ class Vf3UsbCan internal constructor(
         val parsed = filtered ?: return
         liveCanBus.updateParkedFrame(parsed.gear.takeIf { raw.gear == it }, maxOf(raw.speedKmh, parsed.speedKmh), now)
         liveCanBus.updateLaneDriving(parsed, now)
-        liveCanBus.speedKmh = parsed.speedKmh
+        liveCanBus.updateMotion(
+            parsed.speedKmh,
+            leftSignal = parsed.turnLeft && !parsed.hazard,
+            rightSignal = parsed.turnRight && !parsed.hazard,
+        )
         if (raw.gear != "R" && (liveCanBus.gear != "R" || previousRawGear == raw.gear)) {
             liveCanBus.gear = parsed.gear
         }
         reverseCanLogBudget.transition(if (liveCanBus.reversing) "R" else parsed.gear, buf, len)?.let(probe)
-        liveCanBus.leftSignal = parsed.turnLeft && !parsed.hazard
-        liveCanBus.rightSignal = parsed.turnRight && !parsed.hazard
         val b6 = buf[VF3_USB_HEADER_BYTES + 6].toInt() and 0xFF
         val b8 = buf[VF3_USB_HEADER_BYTES + 8].toInt() and 0xFF
         val b9 = buf[VF3_USB_HEADER_BYTES + 9].toInt() and 0xFF

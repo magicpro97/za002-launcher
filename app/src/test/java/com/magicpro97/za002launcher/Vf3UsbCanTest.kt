@@ -4,9 +4,13 @@ import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.domain.drivingState
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -315,5 +319,27 @@ class Vf3UsbCanTest {
         } finally {
             liveCanBus.clear()
         }
+    }
+
+    @Test
+    fun liveCanBusMotionFlowsKeepLatestAndStopWithTheCollector() = runTest(UnconfinedTestDispatcher()) {
+        val bus = LiveCanBus()
+        val speeds = mutableListOf<Int?>()
+        val job = launch { bus.speedKmh.collect { speeds += it } }
+        bus.updateMotion(10, leftSignal = true, rightSignal = false)
+        bus.updateMotion(10, leftSignal = true, rightSignal = false)
+        bus.updateMotion(25, leftSignal = false, rightSignal = true)
+        assertEquals("duplicates conflate, order kept", listOf(null, 10, 25), speeds)
+        assertEquals(25, bus.speedKmh.value)
+        assertFalse(bus.leftSignal.value)
+        assertTrue(bus.rightSignal.value)
+        assertEquals("a late collector starts from the latest value", 25, bus.speedKmh.first())
+        bus.clear()
+        assertEquals(listOf(null, 10, 25, null), speeds)
+        assertFalse(bus.rightSignal.value)
+        job.cancel()
+        bus.updateMotion(40, leftSignal = false, rightSignal = false)
+        assertTrue(job.isCancelled)
+        assertEquals("a cancelled collector receives nothing more", listOf(null, 10, 25, null), speeds)
     }
 }

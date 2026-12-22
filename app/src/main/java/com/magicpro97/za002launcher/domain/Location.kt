@@ -23,3 +23,14 @@ internal const val ADDRESS_CELL_DEG = 0.0005
 /** The cache cell a fix falls in. Pure, so the grid is pinned by a test instead of by driving. */
 internal fun gridCell(lat: Double, lon: Double): String =
     "${floor(lat / ADDRESS_CELL_DEG).toInt()}_${floor(lon / ADDRESS_CELL_DEG).toInt()}"
+
+/**
+ * The stock card's own conversion, BaseCarStatusCard.setSpeed: m/s to km/h truncated to int, then
+ * mph when [mph], then the [correctionPercent] (`speed_correction_value`), never below 0.
+ */
+internal fun displaySpeed(metersPerSecond: Float, mph: Boolean, correctionPercent: Int): Int {
+    var speed = (metersPerSecond * 3.6f).toInt()
+    if (mph) speed = (speed * 0.6213711f).toInt()
+    val adjusted = if (correctionPercent == 0) speed else (speed * (1f + correctionPercent / 100f)).toInt()
+    return adjusted.coerceAtLeast(0)
+}

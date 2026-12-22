@@ -194,9 +194,9 @@ class HiltSingletonsTest {
         assertFalse(runBlocking { bus.reverseChanges.first() })
 
         bus.updateParkedFrame("P", 0, 100L)
-        assertEquals(100L, bus.parkedFrameAtMs)
+        assertEquals(100L, bus.parkedFrameAtMs.value)
         bus.updateParkedFrame("P", 3, 120L)
-        assertEquals(0L, bus.parkedFrameAtMs)
+        assertEquals(0L, bus.parkedFrameAtMs.value)
 
         val frame = Vf3CanFrame(
             speedKmh = 4, gear = "D", parkingBrake = false, doorMask = 0, trunkOpen = false,
@@ -209,20 +209,19 @@ class HiltSingletonsTest {
         assertEquals(4, bus.driving.value?.speedKmh)
         bus.updateLaneDriving(frame, 200L)
         assertTrue(checkNotNull(bus.laneDriving.value).left)
-        bus.speedKmh = 4
-        bus.leftSignal = true
+        bus.updateMotion(4, leftSignal = true, rightSignal = false)
 
         val other = LiveCanBus()
         assertNull("state is per instance, not static", other.gear)
-        assertNull(other.speedKmh)
+        assertNull(other.speedKmh.value)
 
         bus.clear()
         assertNull(bus.driving.value)
         assertNull(bus.laneDriving.value)
         assertNull(bus.gear)
-        assertNull(bus.speedKmh)
-        assertFalse(bus.leftSignal)
-        assertEquals(0L, bus.parkedFrameAtMs)
+        assertNull(bus.speedKmh.value)
+        assertFalse(bus.leftSignal.value)
+        assertEquals(0L, bus.parkedFrameAtMs.value)
         assertTrue("clear keeps the Settings mirror, as before", bus.reversing)
     }
 }

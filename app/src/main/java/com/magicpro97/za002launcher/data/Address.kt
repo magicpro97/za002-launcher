@@ -33,9 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -492,8 +490,8 @@ class AddressProvider internal constructor(
     /** The posted limit, null while no source has a number — the pane draws no limit at all. */
     val speedLimit: StateFlow<Int?> = _speedLimit.asStateFlow()
 
-    private fun LocationManager.addressFixes(): Flow<Location> = callbackFlow {
-        val listener = LocationListenerCompat { trySend(it) }
+    private fun LocationManager.addressFixes(): Flow<Location> = listenerFlow { sink ->
+        val listener = LocationListenerCompat { sink(it) }
         fun register(provider: String, timeMs: Long, distanceM: Float): Boolean {
             if (!runCatching { isProviderEnabled(provider) }.getOrDefault(false)) return false
             return try {
@@ -509,11 +507,7 @@ class AddressProvider internal constructor(
         }
         val gps = register(LocationManager.GPS_PROVIDER, GPS_UPDATE_MIN_TIME_MS, GPS_UPDATE_MIN_DIST_M)
         val network = register(LocationManager.NETWORK_PROVIDER, NET_UPDATE_MIN_TIME_MS, NET_UPDATE_MIN_DIST_M)
-        if (!gps && !network) {
-            close()
-            return@callbackFlow
-        }
-        awaitClose { removeUpdates(listener) }
+        if (gps || network) ({ removeUpdates(listener) }) else null
     }
 
     fun start() {

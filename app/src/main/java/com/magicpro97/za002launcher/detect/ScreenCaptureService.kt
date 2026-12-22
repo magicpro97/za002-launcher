@@ -1274,7 +1274,7 @@ class ScreenCaptureService : Service() {
             val reverse = reverseAnalysis()
             if (!reverse && (previewOnlyMode || liveCanBus.reversing || shouldPauseSurroundInference(gear, screenOff))) return
 
-            val liveSpeed = liveCanBus.speedKmh
+            val liveSpeed = liveCanBus.speedKmh.value
             val minGapMs = if (reverse) REVERSE_INTERVAL_MS else if (liveSpeed != null && liveSpeed == 0) {
                 if (zeroSpeedSinceMs == 0L) zeroSpeedSinceMs = now
                 if (now - zeroSpeedSinceMs >= IDLE_ZERO_SPEED_DELAY_MS) {
@@ -1324,8 +1324,8 @@ class ScreenCaptureService : Service() {
                     readSettingsInt(CAN_SPEED_KEY),
                     readSettingsInt(CAN_SPEED_SHOW_KEY),
                 )?.toFloat()
-            val leftSig = liveCanBus.leftSignal
-            val rightSig = liveCanBus.rightSignal
+            val leftSig = liveCanBus.leftSignal.value
+            val rightSig = liveCanBus.rightSignal.value
             val signalBits = (if (leftSig) 1 else 0) or (if (rightSig) 2 else 0)
             val signalChanged = signalBits != lastSignalBits
             lastSignalBits = signalBits
@@ -1883,7 +1883,7 @@ class ScreenCaptureService : Service() {
 
         val started = SystemClock.elapsedRealtime()
         // Prefer live VF3 USB-CAN speed; fall back to AutoCan Settings.System (ignoring static 0).
-        val speedKmh = liveCanBus.speedKmh?.toFloat()
+        val speedKmh = liveCanBus.speedKmh.value?.toFloat()
             ?: resolveCanSpeed(
                 readSettingsInt(CAN_SPEED_KEY),
                 readSettingsInt(CAN_SPEED_SHOW_KEY),

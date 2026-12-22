@@ -43,7 +43,7 @@ internal class DiagnosticState @Inject constructor(
         field("elapsedMs") { SystemClock.elapsedRealtime() }
         field("canAgeMs") { liveCanBus.driving.value?.let { SystemClock.elapsedRealtime() - it.atMs } }
         field("gear") { liveCanBus.gear }
-        field("speed") { liveCanBus.speedKmh }
+        field("speed") { liveCanBus.speedKmh.value }
         field("reversing") { liveCanBus.reversing }
         field("screenOn") { ctx.getSystemService(PowerManager::class.java)?.isInteractive }
         field("freeSdcardMb") { File("/sdcard").usableSpace / 1048576 }
