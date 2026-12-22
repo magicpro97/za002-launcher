@@ -61,6 +61,7 @@ internal class DiagnosticState @Inject constructor(
 internal class DiagnosticSsh @Inject constructor(
     private val appLog: AppLog,
     private val stateProvider: DiagnosticState,
+    private val bugSnapshot: BugSnapshot,
 ) {
     private var pending: String? = null
 
@@ -115,7 +116,7 @@ internal class DiagnosticSsh @Inject constructor(
                         "logs" to File(ctx.filesDir, "logs"),
                         "download" to File("/sdcard/Download/za002-launcher"),
                         "pictures" to File("/sdcard/Pictures/ZA002-Screenshots"),
-                    ), state = ::state, snapshot = { BugSnapshot.write(ctx, it, "ssh") }) {
+                    ), state = ::state, snapshot = { bugSnapshot.write(ctx, it, "ssh") }) {
                         appLog.writeProbe("ssh screenshot requested")
                         Log.i("DiagnosticSsh", "ssh screenshot requested")
                         requestScreenshot(ctx)

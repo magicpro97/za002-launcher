@@ -565,6 +565,34 @@ class TpmsRepositoryTest {
         }
     }
 
+    @Test
+    fun debugOverrideReplacesStateOnlyWhileSetOnTheInjectedInstance() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val debugOverride = TpmsDebugOverride()
+        val repo = DefaultTpmsRepository(
+            hardware = FakeTpmsHardwareBridge(bluetoothEnabled = false),
+            persistence = InMemoryTpmsPersistence(),
+            appLog = AppLog(tempFolder.newFolder("logs-debug-override")),
+            ioDispatcher = dispatcher,
+            debugOverride = debugOverride,
+        )
+        try {
+            runCurrent()
+            assertEquals(TpmsAvailability.BLUETOOTH_OFF, repo.state.value.availability)
+            val seeded = TpmsUiState(availability = TpmsAvailability.READY, rawBleDeviceCount = 6)
+            debugOverride.state = seeded
+            assertNull("state is per instance", TpmsDebugOverride().state)
+            repo.setUnit(TpmsPressureUnit.PSI)
+            assertEquals(seeded, repo.state.value)
+            debugOverride.state = null
+            repo.setUnit(TpmsPressureUnit.BAR)
+            assertEquals(TpmsAvailability.BLUETOOTH_OFF, repo.state.value.availability)
+            assertEquals(TpmsPressureUnit.BAR, repo.state.value.unit)
+        } finally {
+            repo.close()
+        }
+    }
+
     private class FakeTpmsHardwareBridge(
         override var sdkInt: Int = 29,
         var bleFeature: Boolean = true,

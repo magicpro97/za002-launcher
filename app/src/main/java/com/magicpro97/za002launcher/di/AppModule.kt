@@ -15,6 +15,7 @@ import com.magicpro97.za002launcher.activitycenter.DefaultScreenToolsRepository
 import com.magicpro97.za002launcher.activitycenter.DefaultTpmsRepository
 import com.magicpro97.za002launcher.activitycenter.DefaultVehicleHealthRepository
 import com.magicpro97.za002launcher.activitycenter.ScreenToolsRepository
+import com.magicpro97.za002launcher.activitycenter.TpmsDebugOverride
 import com.magicpro97.za002launcher.activitycenter.TpmsRepository
 import com.magicpro97.za002launcher.activitycenter.VehicleHealthRepository
 import com.magicpro97.za002launcher.data.AppGridRepository
@@ -117,9 +118,10 @@ object AppModule {
         @ApplicationContext context: Context,
         appLog: AppLog,
         liveCanBus: LiveCanBus,
+        debugOverride: TpmsDebugOverride,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
     ): TpmsRepository =
-        DefaultTpmsRepository(context, appLog, liveCanBus, ioDispatcher)
+        DefaultTpmsRepository(context, appLog, liveCanBus, debugOverride, ioDispatcher)
 
     @Provides
     @Singleton

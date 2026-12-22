@@ -63,6 +63,7 @@ class DetectTestActivity : ComponentActivity() {
     private var overlay: View? = null
     private val detectionBus by lazy { appEntryPoints().detectionBus() }
     private val detectGate by lazy { appEntryPoints().detectGate() }
+    private val overlayWindow by lazy { appEntryPoints().overlayWindow() }
 
     private val consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
@@ -213,7 +214,7 @@ class DetectTestActivity : ComponentActivity() {
             if (intent.getIntExtra(EXTRA_PANE, 0) != 0) return@Thread
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                overlay = OverlayWindow.add(this, ::log, showSource = true, trigger = "proof")
+                overlay = overlayWindow.add(this, ::log, showSource = true, trigger = "proof")
                 overlay?.postInvalidate()
             }
         }.start()
@@ -241,7 +242,7 @@ class DetectTestActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        overlay?.let { OverlayWindow.remove(this, it, ::log, "test-activity") }
+        overlay?.let { overlayWindow.remove(this, it, ::log, "test-activity") }
         overlay = null
         super.onDestroy()
     }

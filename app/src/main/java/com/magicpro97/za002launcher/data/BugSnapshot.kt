@@ -10,12 +10,15 @@ import java.nio.file.Files
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import javax.inject.Inject
+import javax.inject.Singleton
 
-internal object BugSnapshot {
+@Singleton
+internal class BugSnapshot @Inject constructor() {
     private val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US)
     private val bundleName = Regex("[0-9]{8}-[0-9]{6}")
     private val files = setOf("state.txt", "probe.txt", "logcat.txt", "meta.txt")
-    private const val LOGCAT_LIMIT = 512 * 1024
+    private val LOGCAT_LIMIT = 512 * 1024
 
     fun write(ctx: Context, state: List<String>, reason: String): File {
         val probe = ctx.applicationLog().currentFile

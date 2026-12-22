@@ -316,6 +316,7 @@ class ScreenCaptureService : Service() {
     private val cameraPreviewBridge by lazy { appEntryPoints().cameraPreviewBridge() }
     private val detectGate by lazy { appEntryPoints().detectGate() }
     private val liveCanBus by lazy { appEntryPoints().liveCanBus() }
+    private val overlayWindow by lazy { appEntryPoints().overlayWindow() }
     @Volatile private var cameraMode = false
     @Volatile private var previewOnlyMode = false
     @Volatile private var cameraOpening = false
@@ -560,7 +561,7 @@ class ScreenCaptureService : Service() {
                     overlay?.isAttachedToWindow != true && android.provider.Settings.canDrawOverlays(this@ScreenCaptureService)
                 ) {
                     removeProjectionOverlay("detached")
-                    overlay = OverlayWindow.add(this@ScreenCaptureService, ::log, trigger = "watchdog")
+                    overlay = overlayWindow.add(this@ScreenCaptureService, ::log, trigger = "watchdog")
                 }
             }
         }
@@ -796,7 +797,7 @@ class ScreenCaptureService : Service() {
     private fun removeProjectionOverlay(reason: String) {
         val view = overlay ?: return
         overlay = null
-        OverlayWindow.remove(applicationContext, view, ::log, reason)
+        overlayWindow.remove(applicationContext, view, ::log, reason)
     }
 
     @SuppressLint("MissingPermission")
@@ -1709,7 +1710,7 @@ class ScreenCaptureService : Service() {
         cameraFallbackSeq = 0L
         detectGate.live = true
         detectGate.source = AdasSource.SCREEN
-        overlay = OverlayWindow.add(this, ::log, trigger = trigger)
+        overlay = overlayWindow.add(this, ::log, trigger = trigger)
         val metrics = resources.displayMetrics
         val densityDpi = metrics.densityDpi
         val widthPx = metrics.widthPixels

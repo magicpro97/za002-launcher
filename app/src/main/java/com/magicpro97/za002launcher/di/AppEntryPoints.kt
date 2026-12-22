@@ -8,6 +8,8 @@ import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.ResourceManager
 import com.magicpro97.za002launcher.DiagnosticSsh
 import com.magicpro97.za002launcher.LiveCanBus
+import com.magicpro97.za002launcher.activitycenter.TpmsDebugOverride
+import com.magicpro97.za002launcher.detect.OverlayWindow
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.DetectionBus
@@ -35,6 +37,8 @@ internal interface AppEntryPoints {
     fun cameraPreviewBridge(): CameraPreviewBridge
     fun detectGate(): DetectGate
     fun liveCanBus(): LiveCanBus
+    fun overlayWindow(): OverlayWindow
+    fun tpmsDebugOverride(): TpmsDebugOverride
 }
 
 internal fun Context.appEntryPoints(): AppEntryPoints =

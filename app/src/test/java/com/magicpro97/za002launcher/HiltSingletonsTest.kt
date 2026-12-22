@@ -1,6 +1,8 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.activitycenter.TpmsDebugOverride
 import com.magicpro97.za002launcher.activitycenter.TripLog
+import com.magicpro97.za002launcher.data.BugSnapshot
 import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
@@ -10,6 +12,7 @@ import com.magicpro97.za002launcher.detect.Frame
 import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
 import com.magicpro97.za002launcher.detect.LauncherWindow
+import com.magicpro97.za002launcher.detect.OverlayWindow
 import com.magicpro97.za002launcher.detect.Stock360Handover
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import com.magicpro97.za002launcher.domain.adas.LaneDeparture
@@ -26,7 +29,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Rounds 15-20 moved static `object`s / companion singletons to Hilt. One instance per process is Hilt's job
+ * Rounds 15-21 moved static `object`s / companion singletons to Hilt. One instance per process is Hilt's job
  * (`@Singleton` in `SingletonComponent`); this pins the annotation and that the bridge state now
  * lives on the instance, not on a class.
  */
@@ -39,6 +42,7 @@ class HiltSingletonsTest {
             Stock360Handover::class.java, CameraGlEngine::class.java,
             DetectionBus::class.java, LauncherWindow::class.java, CameraPreviewBridge::class.java,
             DetectGate::class.java, LiveCanBus::class.java,
+            BugSnapshot::class.java, TpmsDebugOverride::class.java, OverlayWindow::class.java,
         )
         for (type in types) {
             assertTrue("${type.simpleName} must be @Singleton", type.isAnnotationPresent(Singleton::class.java))

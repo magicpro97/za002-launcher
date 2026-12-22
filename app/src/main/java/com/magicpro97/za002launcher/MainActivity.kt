@@ -117,6 +117,7 @@ class MainActivity : AppCompatActivity() {
     @Inject internal lateinit var cameraPreviewBridge: CameraPreviewBridge
     @Inject internal lateinit var detectGate: DetectGate
     @Inject internal lateinit var liveCanBus: LiveCanBus
+    @Inject internal lateinit var bugSnapshot: BugSnapshot
 
     private val viewModel: HomeViewModel by viewModels()
 
@@ -1565,7 +1566,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val message = withContext(Dispatchers.IO) {
                 runCatching {
-                    BugSnapshot.write(ctx, diagnosticSsh.state(), "activity_center").absolutePath
+                    bugSnapshot.write(ctx, diagnosticSsh.state(), "activity_center").absolutePath
                 }.getOrDefault(ctx.getString(R.string.ac_bug_failed))
             }
             Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()

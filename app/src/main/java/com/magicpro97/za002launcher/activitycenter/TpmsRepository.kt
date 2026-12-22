@@ -53,6 +53,8 @@ import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlin.coroutines.resume
 
 internal const val TPMS_DISCOVERY_SCAN_SECONDS = 30
@@ -175,7 +177,8 @@ internal fun defaultWheelMap(): Map<WheelPosition, WheelReading> =
  * Debug-only visual test hook for emulator UI screenshot verification.
  * Always ignored in release builds (`BuildConfig.DEBUG == false`).
  */
-internal object TpmsDebugOverride {
+@Singleton
+internal class TpmsDebugOverride @Inject constructor() {
     @Volatile var state: TpmsUiState? = null
 }
 
@@ -681,12 +684,14 @@ internal class DefaultTpmsRepository internal constructor(
     private val elapsedMs: () -> Long = { SystemClock.elapsedRealtime() },
     private val gearProvider: () -> String? = { null },
     private val captureDirectory: java.io.File? = null,
+    private val debugOverride: TpmsDebugOverride? = null,
 ) : TpmsRepository {
 
     constructor(
         context: Context,
         appLog: AppLog,
         liveCanBus: LiveCanBus,
+        debugOverride: TpmsDebugOverride,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) : this(
         hardware = AndroidTpmsHardwareBridge(context.applicationContext),
@@ -695,6 +700,7 @@ internal class DefaultTpmsRepository internal constructor(
         appLog = appLog,
         ioDispatcher = ioDispatcher,
         gearProvider = { liveCanBus.gear },
+        debugOverride = debugOverride,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -1431,7 +1437,7 @@ internal class DefaultTpmsRepository internal constructor(
     ) {
         if (closed) return
         if (BuildConfig.DEBUG) {
-            TpmsDebugOverride.state?.let {
+            debugOverride?.state?.let {
                 _state.value = it
                 return
             }

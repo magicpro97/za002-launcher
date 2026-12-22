@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.data.NightMode
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.ui.HomeViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -30,6 +31,7 @@ class TpmsScreenshotTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val ui = instrumentation.uiAutomation
+        val debugOverride = context.appEntryPoints().tpmsDebugOverride()
 
         ui.executeShellCommand("pm grant ${context.packageName} android.permission.ACCESS_FINE_LOCATION").close()
         ui.executeShellCommand("pm grant ${context.packageName} android.permission.ACCESS_COARSE_LOCATION").close()
@@ -40,7 +42,7 @@ class TpmsScreenshotTest {
         ui.executeShellCommand("mkdir -p ${outDir.absolutePath}").close()
 
         // 1) Seed BLUETOOTH_OFF state before launching MainActivity
-        TpmsDebugOverride.state = TpmsUiState(
+        debugOverride.state = TpmsUiState(
             unit = TpmsPressureUnit.BAR,
             availability = TpmsAvailability.BLUETOOTH_OFF,
             scanning = false,
@@ -109,7 +111,7 @@ class TpmsScreenshotTest {
                     ),
                 )
             }
-            TpmsDebugOverride.state = TpmsUiState(
+            debugOverride.state = TpmsUiState(
                 unit = TpmsPressureUnit.BAR,
                 availability = TpmsAvailability.READY,
                 scanning = true,
@@ -155,7 +157,7 @@ class TpmsScreenshotTest {
                         capturePath = File(context.cacheDir, "tpms_raw_v2-fixture.jsonl").absolutePath,
                     ),
                 )) {
-                    TpmsDebugOverride.state = state
+                    debugOverride.state = state
                     instrumentation.runOnMainSync { vm.onForegroundStart() }
                     instrumentation.waitForIdleSync()
                     SystemClock.sleep(600)
@@ -171,7 +173,7 @@ class TpmsScreenshotTest {
             }
             instrumentation.runOnMainSync { vm.setNightMode(NightMode.AUTO) }
         } finally {
-            TpmsDebugOverride.state = null
+            debugOverride.state = null
             instrumentation.runOnMainSync { activity.finish() }
         }
     }

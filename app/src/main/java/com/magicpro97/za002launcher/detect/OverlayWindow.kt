@@ -10,6 +10,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.provider.Settings
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * One line for the window itself: who asked for it, whether the launcher is on screen and which
@@ -44,7 +46,8 @@ internal const val ADAS_OVERLAY_WINDOW_FLAGS: Int =
  * the launcher's Compose tree because that tree is not on screen while the stock 360 view is - the
  * owner saw the camera image and no lane line at all.
  */
-object OverlayWindow {
+@Singleton
+class OverlayWindow @Inject constructor() {
 
     /**
      * Adds the overlay when the owner granted it. [log] gets `win overlay=add`, `ovl perm=` and
