@@ -610,6 +610,7 @@ class ScreenCaptureService : Service() {
                     viewAngle = quadPrefs.viewAngle,
                     surroundEnabled = quadPrefs.surroundEnabled,
                     cameraMap = quadPrefs.cameraMap,
+                    bodyLines = quadPrefs.bodyLines,
                 )
                 val hasCam = ContextCompat.checkSelfPermission(
                     this@ScreenCaptureService,
@@ -1420,6 +1421,8 @@ class ScreenCaptureService : Service() {
 
             runSurroundCameraInference(
                 side = side,
+                bodyLine = if (quadConfig.feedMode == CameraFeedMode.QUAD_2X2)
+                    quadConfig.bodyLines[side.toCameraViewAngle()] else null,
                 bitmap = bitmap,
                 luma = gray,
                 speedKmh = speedKmh,
@@ -1473,6 +1476,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun runSurroundCameraInference(
+        bodyLine: BodyLine?,
         side: SurroundSide,
         bitmap: Bitmap,
         luma: IntArray,
@@ -1526,6 +1530,7 @@ class ScreenCaptureService : Service() {
             farTileRoi = farTileRoi,
             rearLowLight = dimRear,
             cameraSlot = config.cameraMap.slot(side.toCameraViewAngle()),
+            bodyLine = bodyLine,
             fisheyeRange = frontRange,
             frontLens = rangeLens,
             useDefaultFisheyePose = useRangePose,

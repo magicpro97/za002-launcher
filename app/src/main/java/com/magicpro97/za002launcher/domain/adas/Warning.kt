@@ -56,7 +56,7 @@ internal const val REAR_CURB_FP_MIN_AREA_FRAC = 0.15f
 internal const val REAR_CURB_FP_MIN_BOTTOM_FRAC = 0.70f
 internal const val REAR_CURB_FP_SIDE_CX_MARGIN = 0.38f
 
-internal enum class BoxReject { SMALL, LARGE, EDGE, CURB }
+internal enum class BoxReject { SMALL, LARGE, EDGE, CURB, BODY }
 
 /**
  * Returns true when this Warning is a geometrically plausible detection.

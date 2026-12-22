@@ -156,7 +156,7 @@ class WarningFilterTest {
         stats.afterNms(large.boxReject(320f, 144f, SurroundSide.LEFT), large)
         val person = w(210f, 36f, 310f, 108f).copy(objectClass = ObjectClass.PEDESTRIAN, confidence = 0.91f)
         stats.afterNms(person.boxReject(320f, 144f, SurroundSide.LEFT), person)
-        assertEquals("1/0 v76 2/2/2/2/1 drop=0/1/0/0 reject=LARGE:TRUCK76@0,0,258x100 kept=PEDESTRIAN91@210,36,100x72", stats.drain())
+        assertEquals("1/0 v76 2/2/2/2/1 drop=0/1/0/0/0 reject=LARGE:TRUCK76@0,0,258x100 kept=PEDESTRIAN91@210,36,100x72", stats.drain())
         val held = Track(7, person, 0f, 0f, emptyList(), consecutiveMisses = 1)
         assertEquals("- live=1:#7m1=PEDESTRIAN91@210,36,100x72", stats.drain(listOf(held)))
         assertEquals("-", stats.drain())

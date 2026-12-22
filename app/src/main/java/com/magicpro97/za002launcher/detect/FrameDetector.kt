@@ -336,6 +336,7 @@ class FrameDetector internal constructor(
         useDefaultFisheyePose: Boolean = false,
         stats: DetectionStats? = null,
         cameraSlot: CameraSlot? = null,
+        bodyLine: BodyLine? = null,
     ): List<Warning> {
         val rows = ArrayList<Warning>(8)
         var far: Roi? = null
@@ -363,7 +364,7 @@ class FrameDetector internal constructor(
         }
         val upright = uprightSideRoi(side, cameraSlot, frame.width, frame.height)
         val near = upright ?: nearRoi(frame.width, frame.height, side)
-        val nearRows = detectTile(frame, near, stats, side == SurroundSide.REAR && rearLowLight)
+        var nearRows = detectTile(frame, near, stats, side == SurroundSide.REAR && rearLowLight)
         rows += nearRows
         ranTiles++
         if (upright != null) {
@@ -375,6 +376,12 @@ class FrameDetector internal constructor(
         lastTiles = ranTiles
         lastIncludedFar = far != null
         stats?.frame(lastIncludedFar, rows.size)
+        if (bodyLine != null) {
+            rows.removeAll { box ->
+                box.onBody(bodyLine, frame.width, frame.height).also { if (it) stats?.bodyReject(box) }
+            }
+            nearRows = nearRows.filter { it in rows }
+        }
         // Low IoU is common for a zoomed fragment inside a complete near vehicle.
         // Suppress just that fragment, leaving other objects in the far tile visible.
         if (far != null && nearRows.isNotEmpty()) {
@@ -584,6 +591,11 @@ internal class DetectionStats(private val observer: ((Warning, BoxReject?) -> Un
     private var rejection: BoxReject? = null
     private var bestKept: Warning? = null
 
+    fun bodyReject(box: Warning) {
+        observer?.invoke(box, BoxReject.BODY)
+        rejects[BoxReject.BODY.ordinal]++
+    }
+
     fun afterNms(reason: BoxReject?, box: Warning) {
         observer?.invoke(box, reason)
         raw++
@@ -611,7 +623,7 @@ internal class DetectionStats(private val observer: ((Warning, BoxReject?) -> Un
         }
         if (frames == 0) return "-$snapshot"
         // frames/far, peak car or truck %, finite outputs / supported candidates / score pass / NMS / kept.
-        val result = "$frames/$far v${(vehiclePeak * 100).toInt()} $outputs/$candidates/$passed/$raw/${raw - rejects.sum()}" +
+        val result = "$frames/$far v${(vehiclePeak * 100).toInt()} $outputs/$candidates/$passed/$raw/${raw - rejects.sum() + rejects[BoxReject.BODY.ordinal]}" +
             (if (rejects.any { it > 0 }) " drop=" + rejects.joinToString("/") else "") +
             (bestRejectedVehicle?.let { " reject=$rejection:${it.summary()}" } ?: "") +
             (bestKept?.let { " kept=${it.summary()}" } ?: "") + snapshot

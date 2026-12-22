@@ -43,6 +43,7 @@ internal data class QuadCameraConfig(
     val cameraMap: CameraMap = CameraMap.DEFAULT,
     val viewAngle: CameraViewAngle = CameraViewAngle.FRONT,
     val surroundEnabled: Boolean = true,
+    val bodyLines: Map<CameraViewAngle, BodyLine> = emptyMap(),
 ) {
     fun effectiveQuadOrder(): List<Int> = cameraMap.order()
 
@@ -221,8 +222,9 @@ internal class CameraPreviewBridge @Inject constructor() {
         viewAngle: CameraViewAngle,
         surroundEnabled: Boolean,
         cameraMap: CameraMap,
+        bodyLines: Map<CameraViewAngle, BodyLine> = emptyMap(),
     ) {
-        _quadConfig.value = QuadCameraConfig(feedMode, cameraMap, viewAngle, surroundEnabled)
+        _quadConfig.value = QuadCameraConfig(feedMode, cameraMap, viewAngle, surroundEnabled, bodyLines)
     }
 
     @Volatile internal var cameraDemand = CameraDemand.Idle

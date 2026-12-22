@@ -37,6 +37,7 @@ import com.magicpro97.za002launcher.detect.CameraMap
 import com.magicpro97.za002launcher.detect.CameraQuadrant
 import com.magicpro97.za002launcher.detect.QuadTileCalibration
 import com.magicpro97.za002launcher.detect.QuadTileField
+import com.magicpro97.za002launcher.detect.BodyLine
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.encodeQuadFlips
@@ -93,6 +94,7 @@ data class CarPreferences(
     val adasAudioAlert: Boolean = true,
     val adasCameraFeedMode: CameraFeedMode = CameraFeedMode.QUAD_2X2,
     val cameraMap: CameraMap = CameraMap.DEFAULT,
+    val bodyLines: Map<CameraViewAngle, BodyLine> = emptyMap(),
     val quadTileInsets: Map<CameraQuadrant, QuadTileInset> = emptyMap(),
     val quadTileCalibrations: Map<CameraViewAngle, QuadTileCalibration> = QuadTileCalibration.defaults,
     val adasCameraAngle: CameraViewAngle = CameraViewAngle.FRONT,
@@ -123,6 +125,7 @@ internal fun MutablePreferences.putRearCameraTrim(trim: RearCameraTrim) {
 internal data class PersistedQuadCameraPrefs(
     val feedMode: CameraFeedMode = CameraFeedMode.QUAD_2X2,
     val cameraMap: CameraMap = CameraMap.DEFAULT,
+    val bodyLines: Map<CameraViewAngle, BodyLine> = emptyMap(),
     val viewAngle: CameraViewAngle = CameraViewAngle.FRONT,
     val surroundEnabled: Boolean = true,
 )
@@ -185,6 +188,7 @@ interface CarPrefsRepository {
     suspend fun setAdasViewMode(mode: AdasViewMode)
     suspend fun setAdasAudioAlert(enabled: Boolean)
     suspend fun setAdasCameraFeedMode(mode: CameraFeedMode)
+    suspend fun setBodyLine(angle: CameraViewAngle, line: BodyLine?)
     suspend fun setQuadTileInset(quadrant: CameraQuadrant, inset: QuadTileInset)
     suspend fun updateQuadTileCalibration(angle: CameraViewAngle, update: (QuadTileCalibration) -> QuadTileCalibration)
     suspend fun resetQuadTileCalibrations()
@@ -257,10 +261,21 @@ internal fun parseCameraViewAngle(raw: String?): CameraViewAngle = when (raw) {
     else -> CameraViewAngle.FRONT
 }
 
+private val bodyKeys = BodyLine.samples.keys.associateWith { stringPreferencesKey("adas_body_line_${it.name}") }
+
+internal fun Preferences.readBodyLines() = bodyKeys.mapNotNull { (angle, key) ->
+    this[key]?.let(BodyLine::decode)?.let { angle to it }
+}.toMap()
+
+internal fun MutablePreferences.writeBodyLine(angle: CameraViewAngle, line: BodyLine?) {
+    val key = bodyKeys.getValue(angle)
+    if (line == null) remove(key) else this[key] = line.encode()
+}
+
 private val cameraStringPrefs = mapOf<Preferences.Key<String>, (String) -> Boolean>(
     KEY_ADAS_CAMERA_FEED_MODE_SHARED to { value -> CameraFeedMode.entries.any { it.name == value } },
     KEY_ADAS_CAMERA_ANGLE_SHARED to { value -> CameraViewAngle.entries.any { it.name == value } },
-)
+) + bodyKeys.values.associateWith { { value: String -> BodyLine.decode(value) != null } }
 
 private val mapKeys = listOf(
     KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED,
@@ -585,6 +600,7 @@ internal suspend fun Context.readPersistedQuadCameraPrefs(): PersistedQuadCamera
         PersistedQuadCameraPrefs(
             feedMode = parseCameraFeedMode(p[KEY_ADAS_CAMERA_FEED_MODE_SHARED]),
             cameraMap = p.readCameraMap(),
+            bodyLines = p.readBodyLines(),
             viewAngle = parseCameraViewAngle(p[KEY_ADAS_CAMERA_ANGLE_SHARED]),
             surroundEnabled = p[KEY_ADAS_SURROUND_ENABLED_SHARED] ?: true,
         )
@@ -642,6 +658,7 @@ internal class DefaultCarPrefsRepository(
                 adasAudioAlert = p[KEY_ADAS_AUDIO_ALERT] ?: true,
                 adasCameraFeedMode = parseCameraFeedMode(p[KEY_ADAS_CAMERA_FEED_MODE_SHARED]),
                 cameraMap = p.readCameraMap(),
+                bodyLines = p.readBodyLines(),
                 rearTrim = p.readRearCameraTrim(),
                 quadTileInsets = p.readQuadTileInsets(),
                 quadTileCalibrations = p.readQuadTileCalibrations(),
@@ -713,6 +730,10 @@ internal class DefaultCarPrefsRepository(
 
     override suspend fun setAdasCameraFeedMode(mode: CameraFeedMode) {
         dataStore.edit { it[KEY_ADAS_CAMERA_FEED_MODE_SHARED] = mode.name }
+    }
+
+    override suspend fun setBodyLine(angle: CameraViewAngle, line: BodyLine?) {
+        dataStore.edit { it.writeBodyLine(angle, line) }
     }
 
     override suspend fun setQuadTileInset(quadrant: CameraQuadrant, inset: QuadTileInset) {

@@ -67,6 +67,7 @@ import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
 import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
 import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.detect.BodyLine
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.QuadTileCalibration
 import com.magicpro97.za002launcher.detect.CameraViewAngle
@@ -184,6 +185,7 @@ class HomeViewModel @Inject internal constructor(
                 viewAngle = prefs.adasCameraAngle,
                 surroundEnabled = prefs.adasSurroundEnabled,
                 cameraMap = prefs.cameraMap,
+                bodyLines = prefs.bodyLines,
             )
         }
         .stateIn(
@@ -773,6 +775,10 @@ class HomeViewModel @Inject internal constructor(
 
     fun setAdasCameraFeedMode(mode: CameraFeedMode) {
         editWhileParked { carPrefs.setAdasCameraFeedMode(mode) }
+    }
+
+    fun setBodyLine(angle: CameraViewAngle, line: BodyLine?) {
+        editWhileParked { carPrefs.setBodyLine(angle, line) }
     }
 
     fun setQuadTileInset(quadrant: CameraQuadrant, inset: QuadTileInset) {
