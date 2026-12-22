@@ -6,11 +6,35 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 
 /** Guards the address cache grid, the address miss rule, the speed line and the session pick. */
 class AddressTest {
+
+    @Test
+    fun diskWriteReleasesMemoryLookupLock() {
+        val root = Files.createTempDirectory("address-lock").toFile()
+        try {
+            lateinit var cache: AddressCache
+            var lockedDuringIo: Boolean? = null
+            val cells = object : File(root, "cells") {
+                override fun mkdirs(): Boolean {
+                    lockedDuringIo = Thread.holdsLock(cache)
+                    return super.mkdirs()
+                }
+            }
+            cache = AddressCache(cells)
+            cache.put("cell", "Da Nang")
+            assertEquals(false, lockedDuringIo)
+            assertEquals("Da Nang", cache.getMemory("cell"))
+            cache.clearMemory()
+            assertEquals("Da Nang", cache.get("cell"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 
     @Test
     fun fixesWithinOneCellShareACacheKeyAndParallelRoadsStayDistinct() {

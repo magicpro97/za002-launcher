@@ -202,11 +202,11 @@ internal class AddressCache(private val dir: File) {
         return hit.address
     }
 
-    @Synchronized
     fun put(key: String, address: String) {
-        memory[key] = Cached(address, System.currentTimeMillis())
         runCatching {
             synchronized(StorageQuota.ADDRESS) {
+                // Serialize writers, but release the main-thread lookup lock before disk I/O.
+                synchronized(this) { memory[key] = Cached(address, System.currentTimeMillis()) }
                 dir.mkdirs()
                 val file = File(dir, "$key.txt")
                 val bytes = address.toByteArray()
