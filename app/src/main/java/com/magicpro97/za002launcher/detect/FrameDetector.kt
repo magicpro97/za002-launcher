@@ -2,7 +2,7 @@ package com.magicpro97.za002launcher.detect
 
 import com.magicpro97.za002launcher.domain.adas.BoxReject
 import com.magicpro97.za002launcher.domain.adas.FarCrop
-import com.magicpro97.za002launcher.domain.adas.MAX_BOX_AREA_FRAC
+import com.magicpro97.za002launcher.domain.adas.SIDE_TILE_LARGE_UP_MAX
 import com.magicpro97.za002launcher.domain.adas.ObjectClass
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import com.magicpro97.za002launcher.domain.adas.Track
@@ -165,6 +165,10 @@ internal fun uprightSideRoi(side: SurroundSide, slot: CameraSlot?, w: Int, h: In
     if (!known) return null
     return roi(w, h, 0.22f, 0.78f, 0f, 0.60f, NEAR_THRESHOLD)
 }
+
+/** LARGE_UP: the box covers more than [SIDE_TILE_LARGE_UP_MAX] of one upright side tile. */
+internal fun Warning.exceedsSideTile(tile: Roi): Boolean =
+    (right - left) * (bottom - top) > SIDE_TILE_LARGE_UP_MAX * tile.w * tile.h
 
 internal fun Roi.sideEnd(frameW: Int, right: Boolean): Roi {
     val inset = (frameW * SIDE_NEAR_X0).roundToInt()
@@ -373,8 +377,7 @@ class FrameDetector internal constructor(
         val kept = afterNms.filter {
             // Partial objects on the far crop boundary have unreliable height and TTC.
             val reject = it.boxReject(fw, fh, side) ?: when {
-                upright != null && (it.right - it.left) * (it.bottom - it.top) >
-                    MAX_BOX_AREA_FRAC * upright.w * upright.h -> BoxReject.LARGE
+                upright != null && it.exceedsSideTile(upright) -> BoxReject.LARGE
                 far != null && it.farTile && (it.left <= far.x + 1 || it.top <= far.y + 1 ||
                     it.right >= far.x + far.w - 1 || it.bottom >= far.y + far.h - 1) -> BoxReject.EDGE
                 else -> null

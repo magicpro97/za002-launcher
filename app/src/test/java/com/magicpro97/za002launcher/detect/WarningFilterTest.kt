@@ -1,6 +1,9 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.BoxReject
+import com.magicpro97.za002launcher.domain.adas.MAX_BOX_AREA_FRAC
 import com.magicpro97.za002launcher.domain.adas.MIN_OBJECT_PX
+import com.magicpro97.za002launcher.domain.adas.SIDE_TILE_LARGE_UP_MAX
 import com.magicpro97.za002launcher.domain.adas.ObjectClass
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import com.magicpro97.za002launcher.domain.adas.Track
@@ -177,5 +180,29 @@ class WarningFilterTest {
         stats.afterNms(null, w(133f, 35f, 209f, 83f).copy(confidence = 0.7f))
         stats.frame(false, 0)
         assertEquals("2/1 v70 2/2/2/1/1 kept=CAR70@133,35,76x48", stats.drain())
+    }
+
+    @Test
+    fun sideTileLargeUpAdmitsRealCarsUpToNinetyPercentOfTheTileAndKeepsTheFrameRule() {
+        assertEquals(0.90f, SIDE_TILE_LARGE_UP_MAX)
+        assertEquals(0.55f, MAX_BOX_AREA_FRAC)
+        val tile = uprightSideRoi(SurroundSide.LEFT, CameraSlot(2, 270), 320, 180)!!
+        assertEquals(180 * 108, tile.w * tile.h)
+        val area = (tile.w * tile.h).toFloat()
+        // Replay boxes on real cars ~2 m beside (17-08-05 LEFT f45: 56% tile, 17-48-57 LEFT f25: 71%):
+        // rejected at 0.55, admitted now, and clean under the unchanged frame-level checks.
+        for (car in listOf(w(31f, 15f, 176f, 90f), w(122f, 7f, 271f, 100f))) {
+            assertFalse(car.exceedsSideTile(tile))
+            assertEquals(null, car.boxReject(320f, 180f, SurroundSide.LEFT))
+        }
+        // Just under / over 0.90 of the tile (180 wide): 96 px tall = 0.889, 98 px tall = 0.907.
+        assertFalse(w(19f, 0f, 199f, 96f).exceedsSideTile(tile))
+        assertTrue(w(19f, 0f, 199f, 98f).exceedsSideTile(tile))
+        // The night ego-view artifact spills into the letterbox: 117% of the tile, still LARGE_UP.
+        assertTrue(w(19f, 0f, 199f, 126.7f).exceedsSideTile(tile))
+        // A 0.90-tile box is ~30% of the frame, so the frame rule alone would not catch it ...
+        assertEquals(0.30f, SIDE_TILE_LARGE_UP_MAX * area / (320f * 180f), 0.01f)
+        // ... and a box over 55% of the frame is still LARGE on any side.
+        assertEquals(BoxReject.LARGE, w(19f, 0f, 301f, 151f).boxReject(320f, 180f, SurroundSide.LEFT))
     }
 }

@@ -23,6 +23,16 @@ const val RED_S = 1f
 internal const val MAX_BOX_AREA_FRAC = 0.55f
 
 /**
+ * LARGE_UP: maximum fraction of ONE upright LEFT/RIGHT side tile (180x108 of the 320x180 frame)
+ * a box may cover. 0.55 rejected a car flank beside the car from ~1.9 m (docs/adas-near-range.md).
+ * On six DVR clips 1,345 of 1,350 LARGE_UP boxes (kerb, grass, road, ego body; median 117% of the
+ * tile, spilling into the letterbox) still exceed 0.90, and the 5 that pass are real cars ~2 m away.
+ * The frame-level [MAX_BOX_AREA_FRAC] still applies on top (0.90 tile is ~30% of the frame).
+ * ponytail: 0.90 fixed from that replay; retune once taped 0.5/1/1.5 m side clips exist.
+ */
+internal const val SIDE_TILE_LARGE_UP_MAX = 0.90f
+
+/**
  * Edge tolerance: a box hugging 3+ frame edges within this fraction is a full-frame artifact.
  * SSD anchors never produce legitimate objects touching all four walls simultaneously.
  */
