@@ -11,7 +11,6 @@ import com.magicpro97.za002launcher.work.pruneFiles
 import android.content.Context
 import android.location.Geocoder
 import android.location.Location
-import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Handler
 import android.os.Looper
@@ -23,6 +22,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -463,8 +465,7 @@ class AddressProvider(
     private val locationFilter = LocationQualityFilter()
     private val geocoderAvailable: Boolean by lazy { runCatching { Geocoder.isPresent() }.getOrDefault(false) }
     private var lastRequestAt = 0L
-    private var gpsListener: LocationListener? = null
-    private var netListener: LocationListener? = null
+    private var locationJob: Job? = null
     private var lookupJob: Job? = null
     private var speedLimitJob: Job? = null
     @Volatile private var lastCell: String? = null
@@ -486,49 +487,35 @@ class AddressProvider(
     /** The posted limit, null while no source has a number — the pane draws no limit at all. */
     val speedLimit: StateFlow<Int?> = _speedLimit.asStateFlow()
 
-    fun start() {
-        if (gpsListener != null || netListener != null) return
-        val manager = appContext.getSystemService(LocationManager::class.java) ?: return
-        val hasGps = runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
-        val hasNet = runCatching { manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
-
-        if (hasGps) {
-            val l = LocationListenerCompat { location -> onFix(location) }
-            gpsListener = try {
-                manager.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER,
-                    GPS_UPDATE_MIN_TIME_MS,
-                    GPS_UPDATE_MIN_DIST_M,
-                    l,
-                    Looper.getMainLooper(),
-                )
-                l
+    private fun LocationManager.addressFixes(): Flow<Location> = callbackFlow {
+        val listener = LocationListenerCompat { trySend(it) }
+        fun register(provider: String, timeMs: Long, distanceM: Float): Boolean {
+            if (!runCatching { isProviderEnabled(provider) }.getOrDefault(false)) return false
+            return try {
+                requestLocationUpdates(provider, timeMs, distanceM, listener, Looper.getMainLooper())
+                true
             } catch (e: SecurityException) {
-                Log.w(ADDRESS_LOG, "location updates refused on gps")
-                null
+                Log.w(ADDRESS_LOG, "location updates refused on $provider")
+                false
             } catch (e: IllegalArgumentException) {
-                Log.w(ADDRESS_LOG, "location provider unavailable: gps")
-                null
+                Log.w(ADDRESS_LOG, "location provider unavailable: $provider")
+                false
             }
         }
-        if (hasNet) {
-            val l = LocationListenerCompat { location -> onFix(location) }
-            netListener = try {
-                manager.requestLocationUpdates(
-                    LocationManager.NETWORK_PROVIDER,
-                    NET_UPDATE_MIN_TIME_MS,
-                    NET_UPDATE_MIN_DIST_M,
-                    l,
-                    Looper.getMainLooper(),
-                )
-                l
-            } catch (e: SecurityException) {
-                Log.w(ADDRESS_LOG, "location updates refused on network")
-                null
-            } catch (e: IllegalArgumentException) {
-                Log.w(ADDRESS_LOG, "location provider unavailable: network")
-                null
-            }
+        val gps = register(LocationManager.GPS_PROVIDER, GPS_UPDATE_MIN_TIME_MS, GPS_UPDATE_MIN_DIST_M)
+        val network = register(LocationManager.NETWORK_PROVIDER, NET_UPDATE_MIN_TIME_MS, NET_UPDATE_MIN_DIST_M)
+        if (!gps && !network) {
+            close()
+            return@callbackFlow
+        }
+        awaitClose { removeUpdates(listener) }
+    }
+
+    fun start() {
+        if (locationJob?.isActive == true) return
+        val manager = appContext.getSystemService(LocationManager::class.java) ?: return
+        locationJob = scope.launch(Dispatchers.Main.immediate) {
+            manager.addressFixes().collect(::onFix)
         }
 
         // Seed only from a fresh, accurate last-known fix (strictly preferring GPS over Network).
@@ -567,11 +554,8 @@ class AddressProvider(
     }
 
     fun stop() {
-        val manager = appContext.getSystemService(LocationManager::class.java)
-        gpsListener?.let { manager?.removeUpdates(it) }
-        netListener?.let { manager?.removeUpdates(it) }
-        gpsListener = null
-        netListener = null
+        locationJob?.cancel()
+        locationJob = null
     }
 
     /** Release coroutines, trim callback, and pending UI callbacks when the owning ViewModel clears. */
