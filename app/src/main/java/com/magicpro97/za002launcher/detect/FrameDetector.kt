@@ -2,6 +2,8 @@ package com.magicpro97.za002launcher.detect
 
 import com.magicpro97.za002launcher.domain.adas.BoxReject
 import com.magicpro97.za002launcher.domain.adas.FarCrop
+import com.magicpro97.za002launcher.domain.adas.MAX_BOX_AREA_FRAC
+import com.magicpro97.za002launcher.domain.adas.SIDE_DUPLICATE_CONTAIN
 import com.magicpro97.za002launcher.domain.adas.SIDE_TILE_LARGE_UP_MAX
 import com.magicpro97.za002launcher.domain.adas.ObjectClass
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
@@ -169,6 +171,24 @@ internal fun uprightSideRoi(side: SurroundSide, slot: CameraSlot?, w: Int, h: In
 /** LARGE_UP: the box covers more than [SIDE_TILE_LARGE_UP_MAX] of one upright side tile. */
 internal fun Warning.exceedsSideTile(tile: Roi): Boolean =
     (right - left) * (bottom - top) > SIDE_TILE_LARGE_UP_MAX * tile.w * tile.h
+
+/**
+ * Side tiles only: drops a box over the old 0.55-tile limit when it covers a smaller same-class box
+ * by [SIDE_DUPLICATE_CONTAIN]; a large box with no such partner stays, it is how a close car shows.
+ */
+internal fun List<Warning>.dropSideDuplicates(tile: Roi): List<Warning> {
+    val bigArea = MAX_BOX_AREA_FRAC * tile.w * tile.h
+    return filterNot { big ->
+        val area = (big.right - big.left) * (big.bottom - big.top)
+        area > bigArea && any { small ->
+            val smallArea = (small.right - small.left) * (small.bottom - small.top)
+            small !== big && small.objectClass == big.objectClass && smallArea < area && smallArea > 0f &&
+                (minOf(big.right, small.right) - maxOf(big.left, small.left)).coerceAtLeast(0f) *
+                (minOf(big.bottom, small.bottom) - maxOf(big.top, small.top)).coerceAtLeast(0f) >=
+                SIDE_DUPLICATE_CONTAIN * smallArea
+        }
+    }
+}
 
 internal fun Roi.sideEnd(frameW: Int, right: Boolean): Roi {
     val inset = (frameW * SIDE_NEAR_X0).roundToInt()
@@ -385,7 +405,7 @@ class FrameDetector internal constructor(
             stats?.afterNms(reject, it)
             if (side != SurroundSide.FRONT && (reject == BoxReject.LARGE || reject == BoxReject.CURB)) evidence += it
             reject == null
-        }
+        }.let { if (upright != null) it.dropSideDuplicates(upright) else it }
         lastNearEvidence = evidence
         lastFilteredCount = afterNms.size - kept.size
         return kept.map { warning ->

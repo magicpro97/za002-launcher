@@ -33,6 +33,14 @@ internal const val MAX_BOX_AREA_FRAC = 0.55f
 internal const val SIDE_TILE_LARGE_UP_MAX = 0.90f
 
 /**
+ * A side-tile box over the old 0.55-tile limit that covers at least this share of a smaller
+ * same-class box is the same vehicle seen twice (17-08-05 LEFT SUV: IoU ~0.40 < NMS 0.5, cover
+ * 0.98-1.0), so the oversized copy is dropped and the normal box keeps the track.
+ * ponytail: 0.60 chosen with margin under the 0.87-1.0 replay covers; retune with real side clips.
+ */
+internal const val SIDE_DUPLICATE_CONTAIN = 0.60f
+
+/**
  * Edge tolerance: a box hugging 3+ frame edges within this fraction is a full-frame artifact.
  * SSD anchors never produce legitimate objects touching all four walls simultaneously.
  */

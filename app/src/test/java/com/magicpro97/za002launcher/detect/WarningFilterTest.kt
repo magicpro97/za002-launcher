@@ -3,7 +3,13 @@ package com.magicpro97.za002launcher.detect
 import com.magicpro97.za002launcher.domain.adas.BoxReject
 import com.magicpro97.za002launcher.domain.adas.MAX_BOX_AREA_FRAC
 import com.magicpro97.za002launcher.domain.adas.MIN_OBJECT_PX
+import com.magicpro97.za002launcher.domain.adas.SIDE_DUPLICATE_CONTAIN
 import com.magicpro97.za002launcher.domain.adas.SIDE_TILE_LARGE_UP_MAX
+import com.magicpro97.za002launcher.domain.adas.SURROUND_HOLD_MS
+import com.magicpro97.za002launcher.domain.adas.SURROUND_MIN_CONF
+import com.magicpro97.za002launcher.domain.adas.SURROUND_MIN_HITS
+import com.magicpro97.za002launcher.domain.adas.Tracker
+import com.magicpro97.za002launcher.domain.adas.iou
 import com.magicpro97.za002launcher.domain.adas.ObjectClass
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import com.magicpro97.za002launcher.domain.adas.Track
@@ -204,5 +210,33 @@ class WarningFilterTest {
         assertEquals(0.30f, SIDE_TILE_LARGE_UP_MAX * area / (320f * 180f), 0.01f)
         // ... and a box over 55% of the frame is still LARGE on any side.
         assertEquals(BoxReject.LARGE, w(19f, 0f, 301f, 151f).boxReject(320f, 180f, SurroundSide.LEFT))
+    }
+
+    @Test
+    fun sideTileDropsTheOversizedCopyOfABoxItContainsButKeepsALoneLargeBox() {
+        assertEquals(0.60f, SIDE_DUPLICATE_CONTAIN)
+        val tile = uprightSideRoi(SurroundSide.LEFT, CameraSlot(2, 270), 320, 180)!!
+        // 17-08-05 LEFT f41: the SUV's normal box and a 0.90-tile copy around it (IoU ~0.31-0.40).
+        val normal = w(71f, 9f, 160f, 70f)
+        val copy = w(26f, 3f, 183f, 114f)
+        assertTrue(iou(normal, copy) < 0.5f)
+        assertEquals(listOf(normal), listOf(copy, normal).dropSideDuplicates(tile))
+        val tracker = Tracker(holdMs = SURROUND_HOLD_MS, minHits = SURROUND_MIN_HITS, minConfidence = SURROUND_MIN_CONF)
+        assertEquals(1, tracker.update(listOf(copy, normal).dropSideDuplicates(tile), nowMs = 0).tracks.size)
+
+        // 17-48-57 LEFT f25: a close car seen only as a large box keeps its box.
+        val lone = w(122f, 7f, 271f, 100f)
+        assertEquals(listOf(lone), listOf(lone).dropSideDuplicates(tile))
+
+        // A large box beside an unrelated box (covers 33% of it) or over another class: both stay.
+        val neighbour = w(150f, 20f, 230f, 60f)
+        val bigLeft = w(31f, 15f, 176f, 90f)
+        assertEquals(listOf(bigLeft, neighbour), listOf(bigLeft, neighbour).dropSideDuplicates(tile))
+        val rider = w(80f, 20f, 120f, 70f).copy(objectClass = ObjectClass.PEDESTRIAN)
+        assertEquals(listOf(bigLeft, rider), listOf(bigLeft, rider).dropSideDuplicates(tile))
+
+        // Under the old 0.55-tile size a box is never treated as a copy, even if it contains another.
+        val medium = w(70f, 10f, 160f, 90f)
+        assertEquals(listOf(medium, normal.copy(left = 80f, right = 150f)), listOf(medium, normal.copy(left = 80f, right = 150f)).dropSideDuplicates(tile))
     }
 }
