@@ -96,6 +96,9 @@ internal fun Warning.boxReject(frameW: Float, frameH: Float, side: SurroundSide)
     return null
 }
 
+/** REAR has no measured calibration yet, so only a fisheye/CSV reading may be shown as metres. */
+fun Warning.unmeasuredOn(side: SurroundSide): Boolean = side == SurroundSide.REAR && fisheyeEstimate == null
+
 /** Pinhole depth: `distance = f * real_height / box_height_px`. Infinity when the box is empty. */
 fun distanceMeters(
     boxHeightPx: Float,

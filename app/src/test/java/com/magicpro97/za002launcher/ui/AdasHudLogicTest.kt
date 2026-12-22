@@ -361,7 +361,8 @@ class AdasHudLogicTest {
         )
         val rearAlert = selectEmergencyAlert(frameRearRed)
         assertEquals(AdasAlertKind.REAR_WARNING, rearAlert?.kind)
-        assertEquals(4, rearAlert?.distanceM)
+        // Uncalibrated REAR still alerts but must not present a numeric distance as measured.
+        assertNull(rearAlert?.distanceM)
 
         // Rate limiter immediately escalates from LANE_DEPARTURE to escalated BLIND_SPOT_LEFT.
         val limiter = AdasAlertRateLimiter(collisionCooldownMs = 1_800L, warningCooldownMs = 2_500L)
