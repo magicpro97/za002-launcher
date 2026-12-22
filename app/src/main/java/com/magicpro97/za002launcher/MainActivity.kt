@@ -84,6 +84,7 @@ import com.magicpro97.za002launcher.ui.HomeViewModel
 import com.magicpro97.za002launcher.ui.Rail
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -114,6 +115,7 @@ class MainActivity : AppCompatActivity() {
     /** Prevents re-dispatching CATEGORY_HOME in a loop if the ROM ignores it. */
     private var homeRedirectAttempted = false
 
+    private var policyJob: Job? = null
     /** Remember once if non-system install is denied writing global policy_control. */
     private var policyControlDenied = false
 
@@ -891,7 +893,7 @@ class MainActivity : AppCompatActivity() {
         @Suppress("DEPRECATION")
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !isNight
+            isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = !isNight
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             if (statusBarOnly) {
@@ -908,18 +910,20 @@ class MainActivity : AppCompatActivity() {
                 LEGACY_FULL_IMMERSIVE_FLAGS
             }
         }
-        if (!policyControlDenied) {
-            try {
-                // Keep top System Status Bar hidden across Home and focused floating freeform apps
-                // (Maps/YouTube/Chrome/Tailscale), while scoping navigation hiding strictly to this
-                // launcher package so IME keyboards in third-party apps are NEVER disturbed.
+        if (!policyControlDenied && policyJob?.isActive != true) {
+            policyJob = lifecycleScope.launch {
                 val policy = resolveStatusBarPolicyControl(packageName)
-                if (Settings.Global.getString(contentResolver, POLICY_CONTROL) != policy) {
-                    Settings.Global.putString(contentResolver, POLICY_CONTROL, policy)
+                policyControlDenied = withContext(Dispatchers.IO) {
+                    try {
+                        if (Settings.Global.getString(contentResolver, POLICY_CONTROL) != policy) {
+                            Settings.Global.putString(contentResolver, POLICY_CONTROL, policy)
+                        }
+                        false
+                    } catch (_: RuntimeException) {
+                        // Non-system installs may lack permission. Avoid retrying on every focus.
+                        true
+                    }
                 }
-            } catch (_: Throwable) {
-                // Non-system installs cannot write global policy_control; do not retry IPC on every focus.
-                policyControlDenied = true
             }
         }
         @Suppress("DEPRECATION")

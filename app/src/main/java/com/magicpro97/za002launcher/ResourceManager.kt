@@ -10,6 +10,7 @@ import com.magicpro97.za002launcher.thermal.ThermalAdasPolicy
 import com.magicpro97.za002launcher.thermal.ThermalTier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
@@ -32,7 +33,18 @@ internal fun trimPressure(level: Int): ThermalTier = when (level) {
     else -> ThermalTier.NORMAL // UI_HIDDEN alone says nothing about free RAM.
 }
 
+internal class ResourceMonitor {
+    private var job: Job? = null
+
+    @Synchronized
+    fun startOnce(launchMonitor: () -> Job?) {
+        if (job?.isCompleted == false) return
+        job = launchMonitor()
+    }
+}
+
 internal object ResourceManager {
+    private val monitor = ResourceMonitor()
     private val policy = ThermalAdasPolicy()
     private var sampled = ThermalTier.NORMAL
     val pressure = kotlinx.coroutines.flow.MutableStateFlow(ThermalTier.NORMAL)
@@ -49,8 +61,8 @@ internal object ResourceManager {
         pressure.value = policy.update(maxOf(trim, sampled), SystemClock.elapsedRealtime())
     }
 
-    fun start(app: Za002App) {
-        val manager = app.getSystemService(ActivityManager::class.java) ?: return
+    fun start(app: Za002App) = monitor.startOnce {
+        val manager = app.getSystemService(ActivityManager::class.java) ?: return@startOnce null
         val main = Handler(Looper.getMainLooper())
         val pending = AtomicBoolean()
         // Process lifetime. Never queue another probe behind an unresponsive main thread.

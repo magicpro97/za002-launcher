@@ -43,7 +43,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -108,6 +110,8 @@ import com.magicpro97.za002launcher.inkOn
 import com.magicpro97.za002launcher.launcherPalette
 import com.magicpro97.za002launcher.isQuickSlotActive
 import com.magicpro97.za002launcher.resolveTileLaunchMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.time.LocalDate
@@ -820,8 +824,14 @@ private fun AppCell(
             .padding(top = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        val bitmap = entry.iconBitmap ?: remember(entry) {
-            entry.icon?.let { runCatching { it.toBitmap().asImageBitmap() }.getOrNull() }
+        val bitmap = entry.iconBitmap ?: entry.icon?.let { icon ->
+            key(icon) {
+                produceState<ImageBitmap?>(null, icon) {
+                    value = withContext(Dispatchers.IO) {
+                        runCatching { icon.toBitmap().asImageBitmap() }.getOrNull()
+                    }
+                }.value
+            }
         }
         if (bitmap != null) {
             Image(bitmap, entry.label, Modifier.size(Home.ICON.dp))

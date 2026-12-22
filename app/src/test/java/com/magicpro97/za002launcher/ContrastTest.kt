@@ -17,6 +17,19 @@ class ContrastTest {
 
     private class Pair(val what: String, val fg: Color, val bg: Color, val min: Double)
 
+    private val labelPairs = listOf(
+        LauncherPalette::onCard to LauncherPalette::appCard,
+        LauncherPalette::onAccent to LauncherPalette::actionFill,
+        LauncherPalette::onDanger to LauncherPalette::danger,
+    )
+
+    @Test
+    fun everyOnColourHasAContrastPair() {
+        val tokens = LauncherPalette::class.java.declaredFields.map { it.name }
+            .filter { it.matches(Regex("on[A-Z].*")) }.toSet()
+        assertEquals(tokens, labelPairs.map { it.first.name }.toSet())
+    }
+
     private val text = 4.5
     private val large = 3.0
 
@@ -29,16 +42,17 @@ class ContrastTest {
             val mode = if (night) "NIGHT" else "DAY"
             val pairs = listOf(
                 Pair("Primary / home", p.ink, p.background, 7.0),
-                Pair("Primary / app card", p.onCard, p.appCard, 7.0),
                 Pair("Primary / panel", p.ink, p.panel, 7.0),
                 Pair("Secondary / home", p.inkDim, p.background, text),
                 Pair("Secondary / panel", p.inkDim, p.panel, text),
-                Pair("Action label / selected fill", p.onAccent, p.actionFill, text),
                 Pair("Warning border / home", p.amber, p.background, large),
                 Pair("Warning border / banner", p.amber, p.panel, large),
                 Pair("Danger border / home", p.danger, p.background, large),
                 Pair("Danger border / banner", p.danger, p.panel, large),
-            )
+            ) + labelPairs.map { (ink, fill) ->
+                Pair("${ink.name} / ${fill.name}", ink.get(p), fill.get(p),
+                    if (ink == LauncherPalette::onCard) 7.0 else text)
+            }
             for (pair in pairs) {
                 val ratio = pair.fg.contrastOn(pair.bg)
                 println(String.format(

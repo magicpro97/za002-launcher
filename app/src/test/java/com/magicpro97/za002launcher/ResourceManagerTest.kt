@@ -1,10 +1,22 @@
 package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.thermal.ThermalTier.*
+import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ResourceManagerTest {
+    @Test fun repeatedStartsShareOneMonitorUntilCompletion() {
+        val monitor = ResourceMonitor()
+        val jobs = mutableListOf<kotlinx.coroutines.CompletableJob>()
+        repeat(2) { monitor.startOnce { Job().also(jobs::add) } }
+        assertEquals(1, jobs.size)
+        jobs.single().complete()
+        monitor.startOnce { Job().also(jobs::add) }
+        assertEquals(2, jobs.size)
+        jobs.last().cancel()
+    }
+
     @Test fun trimDoesNotConfuseHiddenWithLowRam() {
         assertEquals(NORMAL, trimPressure(20))
         assertEquals(NORMAL, trimPressure(5))
