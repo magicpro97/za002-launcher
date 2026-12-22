@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -32,7 +33,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.detect.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraMap
-import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
@@ -41,6 +41,7 @@ import com.magicpro97.za002launcher.detect.gl.CameraGlTextureView
 import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
 import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
 import com.magicpro97.za002launcher.detect.gl.GlTargetId
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.domain.DrivingState
 import kotlinx.coroutines.delay
 
@@ -52,8 +53,9 @@ internal fun TurnCameraCalibrationDialog(
     onDismiss: () -> Unit,
 ) {
     var parked by remember { mutableStateOf(isParkedForTurnCamera()) }
-    val trial by CameraPreviewBridge.turnCameraTrial.collectAsStateWithLifecycle()
-    val config by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
+    val cameraPreviewBridge = LocalContext.current.appEntryPoints().cameraPreviewBridge()
+    val trial by cameraPreviewBridge.turnCameraTrial.collectAsStateWithLifecycle()
+    val config by cameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
     val map = config.cameraMap
     val left = map.slot(CameraViewAngle.LEFT)
     val right = map.slot(CameraViewAngle.RIGHT)
@@ -70,7 +72,7 @@ internal fun TurnCameraCalibrationDialog(
     val quad = config.feedMode == CameraFeedMode.QUAD_2X2
     val drivingParked = drivingState == com.magicpro97.za002launcher.domain.DrivingState.PARKED
     val allowed = quad && drivingParked && parked && telemetry.gear == "P" &&
-        !telemetry.turnLeft && !telemetry.turnRight && !telemetry.hazard && !CameraPreviewBridge.fullScreen360Open
+        !telemetry.turnLeft && !telemetry.turnRight && !telemetry.hazard && !cameraPreviewBridge.fullScreen360Open
     val active = trial?.takeIf { allowed }
 
     fun trialMap(side: SideCamOverlay): CameraMap = if (side == SideCamOverlay.LEFT) {

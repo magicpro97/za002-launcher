@@ -88,7 +88,6 @@ import com.magicpro97.za002launcher.defaultAppNameForQuickSlot
 import com.magicpro97.za002launcher.defaultPackagesForQuickSlot
 import com.magicpro97.za002launcher.detect.AdasViewMode
 import com.magicpro97.za002launcher.detect.CameraFeedMode
-import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraQuadrant
 import com.magicpro97.za002launcher.detect.QuadTileCalibration
 import com.magicpro97.za002launcher.detect.QuadTileField
@@ -423,7 +422,8 @@ internal fun LauncherSettingsDialog(
                                 )
                             }
 
-                            val quadConfig by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
+                            val cameraPreviewBridge = LocalContext.current.appEntryPoints().cameraPreviewBridge()
+                            val quadConfig by cameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
                             val frontSlot = quadConfig.cameraMap.slot(CameraViewAngle.FRONT)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(onClick = { aligningQuad = true }, enabled = quadEnabled) {
@@ -1206,12 +1206,13 @@ private fun QuadTileCalibrationEditor(
     onClose: () -> Unit,
 ) {
     val palette = LocalLauncherPalette.current
-    val config by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
+    val cameraPreviewBridge = LocalContext.current.appEntryPoints().cameraPreviewBridge()
+    val config by cameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
     val noSpeed = remember { flowOf<Int?>(null) }
     var expanded by remember { mutableStateOf<CameraViewAngle?>(null) }
     DisposableEffect(Unit) {
-        CameraPreviewBridge.quadCalibrationPreviewOpen = true
-        onDispose { CameraPreviewBridge.quadCalibrationPreviewOpen = false }
+        cameraPreviewBridge.quadCalibrationPreviewOpen = true
+        onDispose { cameraPreviewBridge.quadCalibrationPreviewOpen = false }
     }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -1363,7 +1364,8 @@ private fun QuadTileInsetEditor(
     onClose: () -> Unit,
 ) {
     val palette = LocalLauncherPalette.current
-    val config by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
+    val cameraPreviewBridge = LocalContext.current.appEntryPoints().cameraPreviewBridge()
+    val config by cameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
     var quadrant by remember { mutableStateOf(CameraQuadrant.TOP_LEFT) }
     val inset = insets[quadrant] ?: QuadTileInset.NONE
     Box(Modifier.fillMaxSize()) {

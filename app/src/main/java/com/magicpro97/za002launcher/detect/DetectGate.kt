@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /** Which input pipeline currently feeds [DetectionBus]. */
 enum class AdasSource {
@@ -114,8 +116,8 @@ internal data class SideCamPreviewFrame(
     val calibration: TurnCameraTrial? = null,
     val dvrLayout: Boolean = false,
 ) {
-    fun bitmapFor(expected: SideCamOverlay): Bitmap? =
-        bitmap.takeIf { calibration == null && dvrLayout == CameraPreviewBridge.turnCameraDvrLayout &&
+    fun bitmapFor(expected: SideCamOverlay, turnCameraDvrLayout: Boolean): Bitmap? =
+        bitmap.takeIf { calibration == null && dvrLayout == turnCameraDvrLayout &&
             side == expected.toSurroundSideOrNull() && !it.isRecycled }
 }
 
@@ -135,7 +137,8 @@ internal fun isParkedForTurnCamera(): Boolean =
 /**
  * Shares active Camera2 dimensions, canonical routing, and preview requests with the service and UI.
  */
-internal object CameraPreviewBridge {
+@Singleton
+internal class CameraPreviewBridge @Inject constructor() {
     // Only samples from a verified hardware path may feed the driver-facing guide.
     val verifiedReverseSteering = com.magicpro97.za002launcher.ReverseSteeringSession()
 

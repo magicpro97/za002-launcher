@@ -114,6 +114,7 @@ class MainActivity : AppCompatActivity() {
     @Inject internal lateinit var stock360: Stock360Handover
     @Inject lateinit var launcherWindow: LauncherWindow
     @Inject lateinit var detectionBus: DetectionBus
+    @Inject internal lateinit var cameraPreviewBridge: CameraPreviewBridge
 
     private val viewModel: HomeViewModel by viewModels()
 
@@ -333,7 +334,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        oemSteeringReceiver = OemSteeringReceiver(this, appLog).also { it.start() }
+        oemSteeringReceiver = OemSteeringReceiver(this, appLog, cameraPreviewBridge.verifiedReverseSteering).also { it.start() }
         isNight = isNightConfig(resources.configuration)
         enableEdgeToEdge()
         applyStatusBar(statusBarOnly = false)
@@ -384,6 +385,7 @@ class MainActivity : AppCompatActivity() {
         cameraOverlayHost = CameraOverlayHost(
             appLog = appLog,
             detectionBus = detectionBus,
+            cameraPreviewBridge = cameraPreviewBridge,
             context = this,
             scope = lifecycleScope,
             onDismissTurnSignal = ::dismissTurnSignalOverlay,
@@ -469,9 +471,9 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             var wasReversing = false
             LiveCanBus.reverseChanges.collect { reversing ->
-                if (reversing) CameraPreviewBridge.reverseDraw = null
+                if (reversing) cameraPreviewBridge.reverseDraw = null
                 oemSteeringReceiver.updateReverse(reversing)
-                CameraPreviewBridge.verifiedReverseSteering.updateReverse(reversing, android.os.SystemClock.elapsedRealtime())
+                cameraPreviewBridge.verifiedReverseSteering.updateReverse(reversing, android.os.SystemClock.elapsedRealtime())
                 if (reversing && !stockLaunched) clearStockHandover()
                 // Trigger the unified priority evaluation (handles full360 open/close via hold).
                 evaluateTurnSignalOverlay(lastTelemetryTurnLeft, lastTelemetryTurnRight, lastTelemetryHazard)
@@ -486,9 +488,9 @@ class MainActivity : AppCompatActivity() {
                     val route = if (internal) "internal" else "oem"
                     val probe = Runnable {
                         reverseProbe = null
-                        val draw = CameraPreviewBridge.reverseDraw ?: "target=none rearFit=false guides=false"
-                        val angle = CameraPreviewBridge.verifiedReverseSteering.sample.value != null
-                        appLog.writeProbe("cam reverse route=$route $draw rawAngle=$angle demand=${CameraPreviewBridge.cameraDemand}")
+                        val draw = cameraPreviewBridge.reverseDraw ?: "target=none rearFit=false guides=false"
+                        val angle = cameraPreviewBridge.verifiedReverseSteering.sample.value != null
+                        appLog.writeProbe("cam reverse route=$route $draw rawAngle=$angle demand=${cameraPreviewBridge.cameraDemand}")
                     }
                     mainHandler.postDelayed(probe, 750L)
                     reverseProbe = probe
@@ -505,7 +507,7 @@ class MainActivity : AppCompatActivity() {
                 lastTelemetryTurnLeft = t.turnLeft
                 lastTelemetryTurnRight = t.turnRight
                 lastTelemetryHazard = t.hazard
-                if (CameraPreviewBridge.turnCameraTrial.value != null &&
+                if (cameraPreviewBridge.turnCameraTrial.value != null &&
                     (!isParkedForTurnCamera() || t.gear != "P" || t.turnLeft || t.turnRight || t.hazard)
                 ) {
                     setTurnCameraTrial(null)
@@ -708,8 +710,8 @@ class MainActivity : AppCompatActivity() {
         val now = SystemClock.uptimeMillis()
         if (isFinishing || isDestroyed || !launcherWindow.visible || LiveCanBus.reversing ||
             stock360.blocked() || now < nextRepair) return
-        val missing = CameraPreviewBridge.cameraDemand != CameraDemand.Idle &&
-            CameraPreviewBridge.reconcileCamera == null
+        val missing = cameraPreviewBridge.cameraDemand != CameraDemand.Idle &&
+            cameraPreviewBridge.reconcileCamera == null
         val detached = cameraOverlayHost?.clearDetachedWindows() == true
         if (!missing && !stalled && !detached) return
         nextRepair = now + 30_000
@@ -727,7 +729,7 @@ class MainActivity : AppCompatActivity() {
         glEngine.get().setLauncherVisible(false)
         if (!stockLaunched) clearStockHandover()
         appLog.writeProbe(launcherWindowLine("hidden", launcherWindow.appPane))
-        if (CameraPreviewBridge.turnCameraTrial.value != null) setTurnCameraTrial(null)
+        if (cameraPreviewBridge.turnCameraTrial.value != null) setTurnCameraTrial(null)
         applyCameraOverlayVisibility()
         super.onPause()
     }
@@ -757,18 +759,18 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         fullscreenHome.dismiss("destroy")
         oemSteeringReceiver.close()
-        CameraPreviewBridge.verifiedReverseSteering.updateReverse(false, android.os.SystemClock.elapsedRealtime())
+        cameraPreviewBridge.verifiedReverseSteering.updateReverse(false, android.os.SystemClock.elapsedRealtime())
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView, null)
         @Suppress("DEPRECATION")
         window.decorView.setOnSystemUiVisibilityChangeListener(null)
         mainHandler.removeCallbacksAndMessages(null)
-        CameraPreviewBridge.requestedSideOverlay = SideCamOverlay.NONE
-        CameraPreviewBridge.setTurnCameraTrial(null)
-        CameraPreviewBridge.fullScreen360Open = false
+        cameraPreviewBridge.requestedSideOverlay = SideCamOverlay.NONE
+        cameraPreviewBridge.setTurnCameraTrial(null)
+        cameraPreviewBridge.fullScreen360Open = false
         fullScreen360AutoOpened = false
         if (!stockLaunched) clearStockHandover()
-        CameraPreviewBridge.cameraDemand = CameraDemand.Idle
-        CameraPreviewBridge.reconcileCamera?.invoke(CameraDemand.Idle)
+        cameraPreviewBridge.cameraDemand = CameraDemand.Idle
+        cameraPreviewBridge.reconcileCamera?.invoke(CameraDemand.Idle)
         cameraOverlayHost?.destroy()
         cameraOverlayHost = null
         drivingBubbleHost?.destroy()
@@ -1073,7 +1075,7 @@ class MainActivity : AppCompatActivity() {
             fullScreen360Open = true
             fullScreen360Angle = requested360
             currentSideOverlay = SideCamOverlay.NONE
-            CameraPreviewBridge.setTurnCameraTrial(null)
+            cameraPreviewBridge.setTurnCameraTrial(null)
             mainHandler.removeCallbacks(turnSignalExpiryRunnable)
             applyCameraOverlayVisibility()
         } else if (requested360 == null && fullScreen360AutoOpened && fullScreen360Open) {
@@ -1109,7 +1111,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openFullScreen360(angle: CameraViewAngle) {
         if (LiveCanBus.reversing || stock360.blocked()) return
-        CameraPreviewBridge.setTurnCameraTrial(null)
+        cameraPreviewBridge.setTurnCameraTrial(null)
         fullScreen360Open = true
         fullScreen360Angle = angle
         fullScreen360AutoOpened = false  // manual open — vendor suppression doesn't apply
@@ -1123,7 +1125,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun selectFullScreen360Angle(angle: CameraViewAngle) {
         fullScreen360Angle = angle
-        CameraPreviewBridge.fullScreen360Angle = angle
+        cameraPreviewBridge.fullScreen360Angle = angle
         applyCameraOverlayVisibility()
     }
 
@@ -1163,7 +1165,7 @@ class MainActivity : AppCompatActivity() {
         fullScreen360Open = false
         fullScreen360AutoOpened = false
         currentSideOverlay = SideCamOverlay.NONE
-        CameraPreviewBridge.setTurnCameraTrial(null)
+        cameraPreviewBridge.setTurnCameraTrial(null)
         mainHandler.removeCallbacks(restorePaneRunnable)
         applyCameraOverlayVisibility()
 
@@ -1195,7 +1197,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        if (CameraPreviewBridge.reconcileCamera != null) {
+        if (cameraPreviewBridge.reconcileCamera != null) {
             runCatching {
                 startService(
                     Intent(this, ScreenCaptureService::class.java)
@@ -1209,13 +1211,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setTurnCameraTrial(trial: TurnCameraTrial?) {
-        if (trial == null && CameraPreviewBridge.turnCameraTrial.value == null) return
+        if (trial == null && cameraPreviewBridge.turnCameraTrial.value == null) return
         if (trial != null) {
             val t = viewModel.telemetry.value
             if (viewModel.drivingStateNow() != DrivingState.PARKED || LiveCanBus.reversing ||
                 pausedByExternalApp || !isParkedForTurnCamera() || t.gear != "P" ||
                 t.turnLeft || t.turnRight || t.hazard || fullScreen360Open ||
-                currentSideOverlay != SideCamOverlay.NONE || CameraPreviewBridge.quadConfig.feedMode != CameraFeedMode.QUAD_2X2
+                currentSideOverlay != SideCamOverlay.NONE || cameraPreviewBridge.quadConfig.feedMode != CameraFeedMode.QUAD_2X2
             ) return
             if (!hasCameraPermission()) {
                 // Do not use the ADAS permission callback: it would enable detection.
@@ -1223,12 +1225,12 @@ class MainActivity : AppCompatActivity() {
                 return
             }
         }
-        CameraPreviewBridge.setTurnCameraTrial(trial)
+        cameraPreviewBridge.setTurnCameraTrial(trial)
         applyCameraOverlayVisibility()
     }
 
     private fun confirmTurnCameraLayout(dvr: Boolean) {
-        val trial = CameraPreviewBridge.turnCameraTrial.value ?: return
+        val trial = cameraPreviewBridge.turnCameraTrial.value ?: return
         if (LiveCanBus.reversing || trial.dvrLayout != dvr || fullScreen360Open || pausedByExternalApp ||
             !isParkedForTurnCamera() || DetectGate.source != AdasSource.CAMERA
         ) return
@@ -1239,9 +1241,9 @@ class MainActivity : AppCompatActivity() {
         if (LiveCanBus.reversing || fullScreen360Open || stock360.blocked()) {
             fullscreenHome.dismiss("camera-priority")
         }
-        CameraPreviewBridge.requestedSideOverlay = if (fullScreen360Open) SideCamOverlay.NONE else currentSideOverlay
-        CameraPreviewBridge.fullScreen360Open = fullScreen360Open
-        CameraPreviewBridge.fullScreen360Angle = fullScreen360Angle
+        cameraPreviewBridge.requestedSideOverlay = if (fullScreen360Open) SideCamOverlay.NONE else currentSideOverlay
+        cameraPreviewBridge.fullScreen360Open = fullScreen360Open
+        cameraPreviewBridge.fullScreen360Angle = fullScreen360Angle
 
         val host = cameraOverlayHost
         val hasOverlayPerm = host?.canDrawOverlays() == true
@@ -1280,7 +1282,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val internalReverse = LiveCanBus.reversing && viewModel.uiState.value.autoOpen360OnReverse
-        val trial = CameraPreviewBridge.turnCameraTrial.value != null
+        val trial = cameraPreviewBridge.turnCameraTrial.value != null
         val demand = cameraDemand(
             homeVisible = launcherWindow.visible,
             adasEnabled = DetectGate.enabled,
@@ -1290,9 +1292,9 @@ class MainActivity : AppCompatActivity() {
             oemReverse = LiveCanBus.reversing && !internalReverse,
             internalReverse = internalReverse,
         )
-        CameraPreviewBridge.cameraDemand = demand
+        cameraPreviewBridge.cameraDemand = demand
         if (stock360.blocked()) return
-        val reconcile = CameraPreviewBridge.reconcileCamera
+        val reconcile = cameraPreviewBridge.reconcileCamera
         if (reconcile != null) {
             reconcile(demand)
         } else if (demand != CameraDemand.Idle) {

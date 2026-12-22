@@ -97,7 +97,6 @@ import com.magicpro97.za002launcher.activitycenter.formatUnreadBadge
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.BUBBLE_SIZE_DP
 import com.magicpro97.za002launcher.data.Weather
-import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.detect.FullScreen360OverlayView
@@ -1004,7 +1003,8 @@ private fun SideCamComposeFallback(
     onExpand360: (CameraViewAngle) -> Unit,
 ) {
     val palette = launcherPalette(isSystemInDarkTheme())
-    val config by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
+    val cameraPreviewBridge = LocalContext.current.appEntryPoints().cameraPreviewBridge()
+    val config by cameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
     val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
     val detect by detectionBus.frames.collectAsStateWithLifecycle()
     val xDp = if (side == SideCamOverlay.LEFT) Home.RAIL else (Home.RAIL + Home.GRID + Home.CAR)
@@ -1104,7 +1104,8 @@ private fun FullScreen360ComposeFallback(
     val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
     val detect by detectionBus.frames.collectAsStateWithLifecycle()
     val cameraSource by com.magicpro97.za002launcher.detect.DetectGate.sourceFlow.collectAsStateWithLifecycle()
-    val quadConfig by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
+    val cameraPreviewBridge = LocalContext.current.appEntryPoints().cameraPreviewBridge()
+    val quadConfig by cameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
     AndroidView(
         factory = { ctx ->
             FullScreen360OverlayView(

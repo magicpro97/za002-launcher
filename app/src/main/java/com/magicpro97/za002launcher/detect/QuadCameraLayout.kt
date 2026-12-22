@@ -660,27 +660,29 @@ private val camMapLoadedOnce = AtomicBoolean(false)
  * Reads `ivi_camera_map.txt` at most once per process session on `Dispatchers.IO` strictly for
  * diagnostic logging to [AppLog].
  *
- * IMPORTANT: Never overrides [CameraPreviewBridge.quadConfig] from `ivi_camera_map.txt`. On ZA002,
+ * IMPORTANT: Never overrides the `quadConfig` of [bridge] from `ivi_camera_map.txt`. On ZA002,
  * `ivi_camera_map.txt` lists native AHD port numbers (`0:1:2:3`) for `libicaravm_jni.so`, which do
  * NOT match the Camera2 mosaic positions in [CameraMap.DEFAULT].
  */
 internal suspend fun loadIviCameraMapOnce(
     appLog: AppLog,
+    bridge: CameraPreviewBridge,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     if (!camMapLoadedOnce.compareAndSet(false, true)) return
-    logIviCameraMapDiagnostics(appLog, ioDispatcher)
+    logIviCameraMapDiagnostics(appLog, bridge, ioDispatcher)
 }
 
-/** Diagnostic-only `ivi_camera_map.txt` probe; never mutates [CameraPreviewBridge.quadConfig]. */
+/** Diagnostic-only `ivi_camera_map.txt` probe; never mutates the `quadConfig` of [bridge]. */
 internal suspend fun logIviCameraMapDiagnostics(
     appLog: AppLog,
+    bridge: CameraPreviewBridge,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     chipProvider: () -> String = { readSystemPropertySafe(AVM_CHIP_PROP) },
     paths: Array<String> = IVI_CAMERA_MAP_PATHS,
 ): IviCameraMapResult {
     val result = readIviCameraMap(ioDispatcher, chipProvider, paths)
-    val map = CameraPreviewBridge.quadConfig.cameraMap
+    val map = bridge.quadConfig.cameraMap
     appLog.writeProbe(
         "cam map chip=${result.chip.ifEmpty { "none" }} source=${result.source} " +
             "paths=[${result.pathStatuses.joinToString(",")}] " +

@@ -120,6 +120,7 @@ class HomeViewModel @Inject internal constructor(
     private val tpmsRepo: TpmsRepository,
     private val tripLog: TripLog,
     private val launcherWindow: LauncherWindow,
+    private val cameraPreviewBridge: CameraPreviewBridge,
 ) : ViewModel() {
 
     private val _pendingPaneRestore = MutableStateFlow<Pair<ComponentName, PaneSlot>?>(null)
@@ -174,9 +175,9 @@ class HomeViewModel @Inject internal constructor(
     private val prefsFlow: StateFlow<CarPreferences> = carPrefs.preferences
         .onEach { prefs ->
             DetectGate.enabled = prefs.adasEnabled
-            CameraPreviewBridge.turnCameraDvrLayout = prefs.turnCameraDvrLayout
+            cameraPreviewBridge.turnCameraDvrLayout = prefs.turnCameraDvrLayout
             bootHomeGuard.setEnabled(prefs.returnHomeAfterBootEnabled)
-            CameraPreviewBridge.updateUserConfig(
+            cameraPreviewBridge.updateUserConfig(
                 feedMode = prefs.adasCameraFeedMode,
                 viewAngle = prefs.adasCameraAngle,
                 surroundEnabled = prefs.adasSurroundEnabled,
@@ -461,7 +462,7 @@ class HomeViewModel @Inject internal constructor(
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
-            loadIviCameraMapOnce(appLog)
+            loadIviCameraMapOnce(appLog, cameraPreviewBridge)
         }
         viewModelScope.launch {
             _weather.value = weatherRepo.cachedWeather()
@@ -800,7 +801,7 @@ class HomeViewModel @Inject internal constructor(
 
     fun setQuadAngleQuadrant(angle: CameraViewAngle, position: CameraQuadrant) {
         if (angle == CameraViewAngle.ALL_4) return
-        val targetAngle = CameraPreviewBridge.quadConfig.cameraMap.angleOf(position.index)
+        val targetAngle = cameraPreviewBridge.quadConfig.cameraMap.angleOf(position.index)
         if (targetAngle == angle) return
         swapCameraSlots(angle, targetAngle)
     }
@@ -854,8 +855,8 @@ class HomeViewModel @Inject internal constructor(
         if (!isParkedForTurnCamera()) return
         viewModelScope.launch {
             carPrefs.confirmTurnCameraLayout(trial.dvrLayout) {
-                isParkedForTurnCamera() && !CameraPreviewBridge.fullScreen360Open &&
-                    CameraPreviewBridge.turnCameraTrial.value === trial
+                isParkedForTurnCamera() && !cameraPreviewBridge.fullScreen360Open &&
+                    cameraPreviewBridge.turnCameraTrial.value === trial
             }
         }
     }

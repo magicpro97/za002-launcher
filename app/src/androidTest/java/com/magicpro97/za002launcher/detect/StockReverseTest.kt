@@ -24,6 +24,7 @@ class StockReverseTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val guard by lazy { context.appEntryPoints().bootHomeGuard() }
+    private val cameraPreviewBridge by lazy { context.appEntryPoints().cameraPreviewBridge() }
 
     @Test
     fun launcherOpensRear360OnRepeatedReverseWithLegacyPreferenceAndAnotherAppInFront() {
@@ -52,7 +53,7 @@ class StockReverseTest {
 
             sendReverse(false)
             waitFor("Initial R exit closes 360 and starts Camera2") {
-                !CameraPreviewBridge.fullScreen360Open && cameraLive()
+                !cameraPreviewBridge.fullScreen360Open && cameraLive()
             }
             assertCameraCadenceDuringDetectorStall()
             val heldCamera0 = DetectGate.launcherHoldingCamera0
@@ -63,7 +64,7 @@ class StockReverseTest {
 
             LiveCanBus.gear = "D"
             waitFor("D closes auto-opened 360 and keeps Camera2 live") {
-                !CameraPreviewBridge.fullScreen360Open && cameraLive()
+                !cameraPreviewBridge.fullScreen360Open && cameraLive()
             }
             val clock = "com.google.android.deskclock"
             shell("am start -W -a android.intent.action.SHOW_ALARMS")
@@ -75,7 +76,7 @@ class StockReverseTest {
             try {
                 setLeftSignal(activity, true)
                 waitFor("Clock stays foreground with live turn signal preview") {
-                    foregroundIs(clock) && CameraPreviewBridge.requestedSideOverlay == SideCamOverlay.LEFT &&
+                    foregroundIs(clock) && cameraPreviewBridge.requestedSideOverlay == SideCamOverlay.LEFT &&
                         gl.presentedFrames(GlTargetId.SIDE_CAM) > beforeTurn && !DetectGate.live
                 }
                 val screenshot = "/sdcard/Pictures/za002-sync/external-clock-left.png"
@@ -112,7 +113,7 @@ class StockReverseTest {
 
             sendReverse(false)
             waitFor("MCU R exit closes 360 and releases Camera2") {
-                !CameraPreviewBridge.fullScreen360Open && context.appEntryPoints().stock360Handover().cameraIdle() &&
+                !cameraPreviewBridge.fullScreen360Open && context.appEntryPoints().stock360Handover().cameraIdle() &&
                     DetectGate.source == AdasSource.CAMERA_YIELDED
             }
             assertTrue("Camera recovery does not take foreground", foregroundIs(settings))
@@ -181,13 +182,13 @@ class StockReverseTest {
 
     private fun assertRear360() {
         waitFor("Launcher opens fullscreen REAR 360") {
-            CameraPreviewBridge.fullScreen360Open && CameraPreviewBridge.fullScreen360Angle == CameraViewAngle.REAR
+            cameraPreviewBridge.fullScreen360Open && cameraPreviewBridge.fullScreen360Angle == CameraViewAngle.REAR
         }
         val gl = context.appEntryPoints().cameraGlEngine()
         val before = gl.presentedFrames(GlTargetId.FULL360)
         waitFor("Rear preview presents a fresh frame") { gl.presentedFrames(GlTargetId.FULL360) > before }
         assertTrue(LiveCanBus.reversing)
-        assertEquals(SideCamOverlay.NONE, CameraPreviewBridge.requestedSideOverlay)
+        assertEquals(SideCamOverlay.NONE, cameraPreviewBridge.requestedSideOverlay)
     }
 
     private fun cameraLive(): Boolean = DetectGate.live && DetectGate.source == AdasSource.CAMERA

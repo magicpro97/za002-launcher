@@ -77,24 +77,18 @@ class TurnCameraGeometryTest {
             images.forEachIndexed { row, pixels ->
                 val bitmap = Bitmap.createBitmap(pixels, tile, tile, Bitmap.Config.ARGB_8888)
                 val frame = SideCamPreviewFrame(side, bitmap, row.toLong(), dvrLayout = row == 1)
-                val oldLayout = CameraPreviewBridge.turnCameraDvrLayout
-                try {
-                    CameraPreviewBridge.turnCameraDvrLayout = !frame.dvrLayout
-                    assertNull(frame.bitmapFor(overlay))
-                    CameraPreviewBridge.turnCameraDvrLayout = frame.dvrLayout
-                    assertSame(bitmap, frame.bitmapFor(overlay))
-                    assertNull(frame.copy(calibration = TurnCameraTrial(overlay, frame.dvrLayout)).bitmapFor(overlay))
-                    assertNull(frame.bitmapFor(if (column == 0) SideCamOverlay.RIGHT else SideCamOverlay.LEFT))
-                } finally {
-                    CameraPreviewBridge.turnCameraDvrLayout = oldLayout
-                }
+                val layout = frame.dvrLayout
+                assertNull(frame.bitmapFor(overlay, !layout))
+                assertSame(bitmap, frame.bitmapFor(overlay, layout))
+                assertNull(frame.copy(calibration = TurnCameraTrial(overlay, layout)).bitmapFor(overlay, layout))
+                assertNull(frame.bitmapFor(if (column == 0) SideCamOverlay.RIGHT else SideCamOverlay.LEFT, layout))
                 val x = (column * tile).toFloat()
                 val y = (row * (tile + 28)).toFloat()
                 val source = listOf("Modeled live / current", "Modeled live / DVR")[row]
                 canvas.drawText("$overlay: $source", x + 5, y + 21, label)
                 canvas.drawBitmap(bitmap, x, y + 28, null)
                 bitmap.recycle()
-                assertNull(frame.bitmapFor(overlay))
+                assertNull(frame.bitmapFor(overlay, frame.dvrLayout))
             }
         }
         if (evidence != null) File(dir, "turncam-calibration-emulator.png").outputStream().use {

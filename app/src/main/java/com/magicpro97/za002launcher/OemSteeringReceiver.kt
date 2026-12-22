@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
-import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
@@ -52,12 +51,14 @@ internal class ReverseSteeringSession {
     }
 }
 
-internal class OemSteeringReceiver(context: Context, private val appLog: AppLog) : AutoCloseable {
+internal class OemSteeringReceiver(
+    context: Context,
+    private val appLog: AppLog,
+    private val session: ReverseSteeringSession,
+) : AutoCloseable {
     private val context = context.applicationContext
     private var registered = false
     private var lastLogMs: Long? = null
-
-    private val session = CameraPreviewBridge.verifiedReverseSteering
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {

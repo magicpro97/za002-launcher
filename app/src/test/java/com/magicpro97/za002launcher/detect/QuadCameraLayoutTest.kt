@@ -247,7 +247,8 @@ class QuadCameraLayoutTest {
             val appLog = AppLog(logsDir)
 
             // Ensure default user config (no custom override).
-            CameraPreviewBridge.updateUserConfig(
+            val bridge = CameraPreviewBridge()
+            bridge.updateUserConfig(
                 feedMode = CameraFeedMode.QUAD_2X2,
                 viewAngle = CameraViewAngle.FRONT,
                 surroundEnabled = true,
@@ -256,17 +257,18 @@ class QuadCameraLayoutTest {
 
             val diag = logIviCameraMapDiagnostics(
                 appLog = appLog,
+                bridge = bridge,
                 chipProvider = { "NVP6158C" },
                 paths = arrayOf(mapFile.absolutePath),
             )
             // Diagnostic parser still reports the file's port order for troubleshooting...
             assertArrayEquals(intArrayOf(0, 1, 2, 3), diag.order)
             // ...but CameraPreviewBridge MUST keep ZA002's verified [0, 3, 2, 1] untouched!
-            assertEquals(listOf(0, 3, 2, 1), CameraPreviewBridge.quadConfig.effectiveQuadOrder())
-            assertEquals(NormalizedRoi.QUAD_TOP_LEFT, CameraPreviewBridge.quadConfig.roiFor(SurroundSide.FRONT))
-            assertEquals(NormalizedRoi.QUAD_BOTTOM_RIGHT, CameraPreviewBridge.quadConfig.roiFor(SurroundSide.REAR))
-            assertEquals(NormalizedRoi.QUAD_BOTTOM_LEFT, CameraPreviewBridge.quadConfig.roiFor(SurroundSide.LEFT))
-            assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, CameraPreviewBridge.quadConfig.roiFor(SurroundSide.RIGHT))
+            assertEquals(listOf(0, 3, 2, 1), bridge.quadConfig.effectiveQuadOrder())
+            assertEquals(NormalizedRoi.QUAD_TOP_LEFT, bridge.quadConfig.roiFor(SurroundSide.FRONT))
+            assertEquals(NormalizedRoi.QUAD_BOTTOM_RIGHT, bridge.quadConfig.roiFor(SurroundSide.REAR))
+            assertEquals(NormalizedRoi.QUAD_BOTTOM_LEFT, bridge.quadConfig.roiFor(SurroundSide.LEFT))
+            assertEquals(NormalizedRoi.QUAD_TOP_RIGHT, bridge.quadConfig.roiFor(SurroundSide.RIGHT))
 
             val logged = logsDir.listFiles().orEmpty().joinToString("\n") { it.readText() }
             assertTrue("expected diagnostic hw_diag=0:1:2:3 in log: $logged", logged.contains("hw_diag=0:1:2:3"))

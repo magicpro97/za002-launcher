@@ -31,6 +31,7 @@ import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider
 internal class DiagnosticState @Inject constructor(
     @ApplicationContext private val ctx: Context,
     private val launcherWindow: LauncherWindow,
+    private val cameraPreviewBridge: CameraPreviewBridge,
 ) {
     fun read(status: String): List<String> = buildList {
         fun field(key: String, read: () -> Any?) {
@@ -48,7 +49,7 @@ internal class DiagnosticState @Inject constructor(
         field("freeDataMb") { ctx.filesDir.usableSpace / 1048576 }
         // Registered in ScreenCaptureService.onCreate and cleared in onDestroy,
         // including preview-only sessions where analysis is intentionally off.
-        field("dvrAlive") { CameraPreviewBridge.reconcileCamera != null }
+        field("dvrAlive") { cameraPreviewBridge.reconcileCamera != null }
         field("paneOpen") { launcherWindow.appPane != null }
         field("panePackage") { launcherWindow.panePackage }
         field("ssh") { if (status.startsWith("On ")) "On" else "Off" }

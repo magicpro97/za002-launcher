@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.di.applicationLog
 import android.annotation.SuppressLint
 import android.content.Context
@@ -93,6 +94,7 @@ import kotlin.math.roundToInt
 internal class CameraOverlayHost(
     private val appLog: AppLog,
     private val detectionBus: DetectionBus,
+    private val cameraPreviewBridge: CameraPreviewBridge,
     private val context: Context,
     private val scope: CoroutineScope,
     private val onDismissTurnSignal: () -> Unit,
@@ -234,7 +236,7 @@ internal class CameraOverlayHost(
         sideCollectorJob?.cancel()
         sideCollectorJob = scope.launch {
             launch {
-                CameraPreviewBridge.quadConfigFlow.collect { sideView?.invalidate() }
+                cameraPreviewBridge.quadConfigFlow.collect { sideView?.invalidate() }
             }
             launch {
                 uiState.collect { sideView?.setSpeedLimit(it.speedLimit) }
@@ -322,7 +324,7 @@ internal class CameraOverlayHost(
         if (!addWindow(manager, view, params, GlTargetId.FULL360)) return false
 
         view.updateCalibration(uiState.value.quadTileCalibrations, uiState.value.quadTileInsets)
-        view.updateCameraMap(CameraPreviewBridge.quadConfig.cameraMap)
+        view.updateCameraMap(cameraPreviewBridge.quadConfig.cameraMap)
         view.updateCarColor(uiState.value.carColor)
         view.updateDrivingState(uiState.value.drivingState)
         view.updateRearTrim(uiState.value.rearTrim)
@@ -340,7 +342,7 @@ internal class CameraOverlayHost(
                 }
             }
             launch {
-                CameraPreviewBridge.quadConfigFlow.collect { cfg ->
+                cameraPreviewBridge.quadConfigFlow.collect { cfg ->
                     full360View?.updateCameraMap(cfg.cameraMap)
                 }
             }
@@ -448,6 +450,7 @@ internal abstract class CameraHudLayout(
     private val telemetryFlow: StateFlow<TelemetryState>,
     onSoftwareRendering: (() -> Unit)?,
 ) : FrameLayout(context) {
+    protected val cameraPreviewBridge = context.appEntryPoints().cameraPreviewBridge()
     val cameraTexture = CameraTargetTextureView(context, id, onSoftwareRendering = onSoftwareRendering)
     private var currentSpec: GlRenderSpec? = null
     private var overlayLifecycle: OverlayLifecycleOwner? = null
@@ -542,12 +545,12 @@ internal abstract class CameraHudLayout(
     protected abstract fun drawHud(canvas: Canvas)
 }
 
-private class CameraHudSource(angle: CameraViewAngle, width: Float, height: Float) {
-    private val config = CameraPreviewBridge.quadConfig
+private class CameraHudSource(bridge: CameraPreviewBridge, angle: CameraViewAngle, width: Float, height: Float) {
+    private val config = bridge.quadConfig
     private val mapping = config.previewMapping(angle)
     private val sideways = mapping.rotation == 90 || mapping.rotation == 270
-    private val rawW = CameraPreviewBridge.cameraWidth * mapping.roi.width
-    private val rawH = CameraPreviewBridge.cameraHeight * mapping.roi.height
+    private val rawW = bridge.cameraWidth * mapping.roi.width
+    private val rawH = bridge.cameraHeight * mapping.roi.height
     val widthPx = if (sideways) rawH else rawW
     val heightPx = if (sideways) rawW else rawH
     val crop = CameraGlMath.computeSingleCamViewportTransform(angle, widthPx, heightPx, width, height)
@@ -676,13 +679,13 @@ internal class SideCamOverlayView(
         val vidTop = headerH
         val vidH = (h - vidTop).coerceAtLeast(1f)
         val sideAngle = side.toCameraViewAngleOrNull() ?: CameraViewAngle.LEFT
-        val config = CameraPreviewBridge.quadConfig
+        val config = cameraPreviewBridge.quadConfig
         renderSpec(GlRenderSpec(
             GlLayoutMode.SINGLE, config.feedMode, config.cameraMap, sideAngle,
             primaryRectPx = RegionRect(0f, vidTop, w, h),
             cornerRadiusPx = corner, bgArgb = 0x00000000, placeholderArgb = bgArgb,
         ))
-        val source = CameraHudSource(sideAngle, w, vidH)
+        val source = CameraHudSource(cameraPreviewBridge, sideAngle, w, vidH)
         val tx = source.crop
         run {
             canvas.withClip(0f, vidTop, w, h) {
@@ -857,7 +860,7 @@ internal class FullScreen360OverlayView(
         super.onAttachedToWindow()
         rearHudJob = CoroutineScope(Dispatchers.Main.immediate).launch {
             launch { cameraTexture.engine.fullSourceSize.collect { invalidate() } }
-            launch { CameraPreviewBridge.verifiedReverseSteering.sample.collect { invalidate() } }
+            launch { cameraPreviewBridge.verifiedReverseSteering.sample.collect { invalidate() } }
             launch { LiveCanBus.reverseChanges.collect { invalidate(); syncHomeButton() } }
         }
     }
@@ -982,7 +985,7 @@ internal class FullScreen360OverlayView(
     private val resetRect = RectF()
     private val doneRect = RectF()
     private val tabRects = Array(5) { RectF() }
-    private var cameraMap: CameraMap = CameraPreviewBridge.quadConfig.cameraMap
+    private var cameraMap: CameraMap = cameraPreviewBridge.quadConfig.cameraMap
     private var calibrations = QuadTileCalibration.defaults
     private var insets = emptyMap<CameraQuadrant, QuadTileInset>()
     private val pending = mutableMapOf<CameraViewAngle, QuadTileCalibration>()
@@ -1140,7 +1143,7 @@ internal class FullScreen360OverlayView(
                 calibrating -> GlLayoutMode.QUAD_TWO_PIECE_CALIB
                 else -> GlLayoutMode.QUAD_TWO_PIECE_VIEW
             },
-            CameraPreviewBridge.quadConfig.feedMode, cameraMap, activeAngle,
+            cameraPreviewBridge.quadConfig.feedMode, cameraMap, activeAngle,
             insets = insets, calibrations = activeCalibrations,
             calibrateMiniQuad = calibrating && !editingRear, selectedCalibAngle = selected, swapSrcAngle = selectedTile?.takeIf { swapTarget != null },
             swapDstAngle = swapTarget, placeholderArgb = panelArgb, bgArgb = bgArgb,
@@ -1226,7 +1229,7 @@ internal class FullScreen360OverlayView(
                 val hudDensity = if (reversing) this@FullScreen360OverlayView.density else density.toFloat()
 
                 if (cameraSource == AdasSource.CAMERA || cameraTexture.isAvailable && latestDetect != null) {
-                    val source = CameraHudSource(activeAngle, tmpRect.width(), tmpRect.height())
+                    val source = CameraHudSource(cameraPreviewBridge, activeAngle, tmpRect.width(), tmpRect.height())
                     val tx = source.crop
                     val image = fit?.imageRect
                     if (image != null) {
@@ -1685,13 +1688,13 @@ internal class FullScreen360OverlayView(
             drawRearParkingGuides(canvas, fit)
         }
         if (LiveCanBus.reversing) {
-            CameraPreviewBridge.reverseDraw = "target=FULL360 rearFit=${fit != null} guides=${fit != null && enabled} freshness=$cameraFreshness"
+            cameraPreviewBridge.reverseDraw = "target=FULL360 rearFit=${fit != null} guides=${fit != null && enabled} freshness=$cameraFreshness"
         }
     }
 
     private fun drawRearParkingGuides(canvas: Canvas, fit: RearFit) {
         val image = fit.imageRect
-        val rawAngle = CameraPreviewBridge.verifiedReverseSteering.sample.value?.packet?.rawAngle
+        val rawAngle = cameraPreviewBridge.verifiedReverseSteering.sample.value?.packet?.rawAngle
             ?.takeIf { LiveCanBus.reversing }
         val paths = ReverseGuidelineMath.guides(image, rawAngle)
         val guideDensity = density

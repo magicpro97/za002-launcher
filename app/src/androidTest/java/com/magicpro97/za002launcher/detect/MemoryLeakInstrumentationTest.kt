@@ -58,6 +58,7 @@ class MemoryLeakInstrumentationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val engine = context.appEntryPoints().cameraGlEngine()
+    private val cameraPreviewBridge = context.appEntryPoints().cameraPreviewBridge()
     private val overlayTelemetry = MutableStateFlow(TelemetryState())
 
     @Test
@@ -262,7 +263,7 @@ class MemoryLeakInstrumentationTest {
                 repeat(20) { cycle ->
                     DetectGate.live = true
                     DetectGate.source = AdasSource.CAMERA
-                    await("AR viewport mounted", 5_000) { CameraPreviewBridge.arModeActive }
+                    await("AR viewport mounted", 5_000) { cameraPreviewBridge.arModeActive }
                     lateinit var telemetry: StateFlow<TelemetryState>
                     scenario.onActivity {
                         watch.add("activity-$cycle", it)
@@ -277,22 +278,22 @@ class MemoryLeakInstrumentationTest {
                     click(context.getString(R.string.turn_cam_calibration))
                     val side = if (cycle % 2 == 0) R.string.turn_cam_left else R.string.turn_cam_right
                     click(context.getString(side))
-                    await("active calibration trial", 5_000) { CameraPreviewBridge.turnCameraTrial.value != null }
+                    await("active calibration trial", 5_000) { cameraPreviewBridge.turnCameraTrial.value != null }
                     watchWindow("calibration-$cycle", watch, expectPreview = true)
                     click(context.getString(R.string.turn_cam_close))
-                    await("trial reset (cycle $cycle)", 5_000) { CameraPreviewBridge.turnCameraTrial.value == null }
+                    await("trial reset (cycle $cycle)", 5_000) { cameraPreviewBridge.turnCameraTrial.value == null }
                     click(context.getString(R.string.action_close))
                     runBlocking {
                         prefs.setAdasViewMode(AdasViewMode.SIMULATION)
-                        await("simulation disposed the AR viewport", 5_000) { !CameraPreviewBridge.arModeActive }
+                        await("simulation disposed the AR viewport", 5_000) { !cameraPreviewBridge.arModeActive }
                         prefs.setAdasCameraFeedMode(CameraFeedMode.SINGLE_FULL)
                         withTimeout(5_000) {
-                            CameraPreviewBridge.quadConfigFlow.first { it.feedMode == CameraFeedMode.SINGLE_FULL }
+                            cameraPreviewBridge.quadConfigFlow.first { it.feedMode == CameraFeedMode.SINGLE_FULL }
                         }
                         prefs.setAdasViewMode(AdasViewMode.AR)
                         prefs.setAdasCameraFeedMode(CameraFeedMode.QUAD_2X2)
                         withTimeout(5_000) {
-                            CameraPreviewBridge.quadConfigFlow.first { it.feedMode == CameraFeedMode.QUAD_2X2 }
+                            cameraPreviewBridge.quadConfigFlow.first { it.feedMode == CameraFeedMode.QUAD_2X2 }
                         }
                     }
                     scenario.recreate()
@@ -301,8 +302,8 @@ class MemoryLeakInstrumentationTest {
             }
             instrumentation.waitForIdleSync()
             engine.drain()
-            assertNull(CameraPreviewBridge.turnCameraTrial.value)
-            assertFalse(CameraPreviewBridge.arModeActive)
+            assertNull(cameraPreviewBridge.turnCameraTrial.value)
+            assertFalse(cameraPreviewBridge.arModeActive)
             watch.assertCleared()
         } finally {
             if (previousMirroredGear == null) {

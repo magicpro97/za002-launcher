@@ -118,7 +118,6 @@ import com.magicpro97.za002launcher.detect.AdasViewMode
 import com.magicpro97.za002launcher.detect.BLOB_FAR_SCALE
 import com.magicpro97.za002launcher.detect.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraMapping
-import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.CameraQuadrant
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.QuadTileCalibration
@@ -976,13 +975,14 @@ private fun AdasArViewport(
 ) {
     val source by DetectGate.sourceFlow.collectAsStateWithLifecycle()
     val errorReason by DetectGate.cameraErrorReasonFlow.collectAsStateWithLifecycle()
-    val cameraSize by CameraPreviewBridge.cameraSizeFlow.collectAsStateWithLifecycle()
-    val quadConfig by CameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
+    val cameraPreviewBridge = LocalContext.current.appEntryPoints().cameraPreviewBridge()
+    val cameraSize by cameraPreviewBridge.cameraSizeFlow.collectAsStateWithLifecycle()
+    val quadConfig by cameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
     val viewMapping = quadConfig.previewMapping(cameraAngle)
     val shape = RoundedCornerShape(16.dp)
     DisposableEffect(Unit) {
-        CameraPreviewBridge.arModeActive = true
-        onDispose { CameraPreviewBridge.arModeActive = false }
+        cameraPreviewBridge.arModeActive = true
+        onDispose { cameraPreviewBridge.arModeActive = false }
     }
 
     val textureVisible = source != AdasSource.CAMERA_YIELDED && source != AdasSource.CAMERA_ERROR

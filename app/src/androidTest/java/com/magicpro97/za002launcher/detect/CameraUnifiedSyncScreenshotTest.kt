@@ -42,6 +42,7 @@ class CameraUnifiedSyncScreenshotTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val detectionBus = context.appEntryPoints().detectionBus()
+        val cameraPreviewBridge = context.appEntryPoints().cameraPreviewBridge()
         val prefs = DefaultCarPrefsRepository(context)
         val before = runBlocking { prefs.preferences.first() }
         val ui = instrumentation.uiAutomation
@@ -80,7 +81,7 @@ class CameraUnifiedSyncScreenshotTest {
                 prefs.updateQuadTileCalibration(CameraViewAngle.FRONT) { QuadTileCalibration(scale = 1.5f) }
             }
 
-            // Wait for HomeViewModel to propagate the new CameraMap to CameraPreviewBridge.
+            // Wait for HomeViewModel to propagate the new CameraMap to the CameraPreviewBridge singleton.
             val targetMap = CameraMap.DEFAULT
                 .withSwap(CameraViewAngle.FRONT, CameraViewAngle.RIGHT)
                 .withRotationStep(CameraViewAngle.FRONT, +90)
@@ -92,19 +93,19 @@ class CameraUnifiedSyncScreenshotTest {
 
             runBlocking {
                 withTimeout(5_000L) {
-                    CameraPreviewBridge.quadConfigFlow.first { it.cameraMap == targetMap }
+                    cameraPreviewBridge.quadConfigFlow.first { it.cameraMap == targetMap }
                 }
             }
             instrumentation.runOnMainSync {
                 context.stopService(Intent(context, ScreenCaptureService::class.java))
             }
             val cameraDeadline = SystemClock.elapsedRealtime() + 5_000L
-            while (CameraPreviewBridge.reconcileCamera != null || !context.appEntryPoints().stock360Handover().cameraIdle()) {
+            while (cameraPreviewBridge.reconcileCamera != null || !context.appEntryPoints().stock360Handover().cameraIdle()) {
                 check(SystemClock.elapsedRealtime() < cameraDeadline) { "Camera owner did not release fixture input" }
                 SystemClock.sleep(25L)
             }
             // The fixture supplies frames to the shared GL input. Keep Camera2 from attaching to it.
-            instrumentation.runOnMainSync { CameraPreviewBridge.reconcileCamera = {} }
+            instrumentation.runOnMainSync { cameraPreviewBridge.reconcileCamera = {} }
 
             val synthetic = buildSyntheticQuad(1280, 720, targetMap)
             try {
@@ -136,7 +137,7 @@ class CameraUnifiedSyncScreenshotTest {
                 for ((angle, name) in homeShots) {
                     runBlocking {
                         prefs.setAdasCameraAngle(angle)
-                        withTimeout(5_000L) { CameraPreviewBridge.quadConfigFlow.first { it.viewAngle == angle } }
+                        withTimeout(5_000L) { cameraPreviewBridge.quadConfigFlow.first { it.viewAngle == angle } }
                     }
                     capture(instrumentation, name)
                 }
@@ -167,20 +168,20 @@ class CameraUnifiedSyncScreenshotTest {
                 instrumentation.runOnMainSync {
                     // Positive OEM steering bends the guides toward screen left on VF3.
                     val packet = checkNotNull(SteeringPacket.parse("""{"angle":320,"speed":0}"""))
-                    CameraPreviewBridge.verifiedReverseSteering.accept(packet, SystemClock.elapsedRealtime())
+                    cameraPreviewBridge.verifiedReverseSteering.accept(packet, SystemClock.elapsedRealtime())
                 }
                 feedOes()
                 capture(instrumentation, "sync-6b-reverse-ackermann.png")
 
                 // The default rear orientation is portrait. Verify the full tile and both side bars.
                 instrumentation.runOnMainSync {
-                    CameraPreviewBridge.verifiedReverseSteering.accept(null, SystemClock.elapsedRealtime())
+                    cameraPreviewBridge.verifiedReverseSteering.accept(null, SystemClock.elapsedRealtime())
                 }
                 val portraitMap = targetMap.withRotationStep(CameraViewAngle.REAR, -90)
                 runBlocking {
                     prefs.rotateCamera(CameraViewAngle.REAR, -90)
                     withTimeout(5_000L) {
-                        CameraPreviewBridge.quadConfigFlow.first { it.cameraMap == portraitMap }
+                        cameraPreviewBridge.quadConfigFlow.first { it.cameraMap == portraitMap }
                     }
                 }
                 val portrait = buildSyntheticQuad(1280, 720, portraitMap)
@@ -222,7 +223,7 @@ class CameraUnifiedSyncScreenshotTest {
                         val slot = surroundMap.slot(angle)
                         prefs.setCameraSlot(angle, slot.quadrant, slot.rotationDeg)
                     }
-                    withTimeout(5_000L) { CameraPreviewBridge.quadConfigFlow.first { it.cameraMap == surroundMap } }
+                    withTimeout(5_000L) { cameraPreviewBridge.quadConfigFlow.first { it.cameraMap == surroundMap } }
                 }
                 openFull360(activity, CameraViewAngle.ALL_4)
                 engine.setCameraYielded(false)
@@ -245,7 +246,7 @@ class CameraUnifiedSyncScreenshotTest {
             detectionBus.latest = null
             instrumentation.runOnMainSync {
                 activity.finish()
-                CameraPreviewBridge.reconcileCamera = null
+                cameraPreviewBridge.reconcileCamera = null
             }
             runBlocking {
                 prefs.setAdasViewMode(before.adasViewMode)

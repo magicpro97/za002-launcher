@@ -2,8 +2,11 @@ package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.activitycenter.TripLog
 import com.magicpro97.za002launcher.data.Http
+import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.detect.Frame
+import com.magicpro97.za002launcher.detect.SideCamOverlay
+import com.magicpro97.za002launcher.detect.TurnCameraTrial
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.Stock360Handover
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
@@ -19,7 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Rounds 15-17 moved static `object`s / companion singletons to Hilt. One instance per process is Hilt's job
+ * Rounds 15-18 moved static `object`s / companion singletons to Hilt. One instance per process is Hilt's job
  * (`@Singleton` in `SingletonComponent`); this pins the annotation and that the bridge state now
  * lives on the instance, not on a class.
  */
@@ -30,7 +33,7 @@ class HiltSingletonsTest {
         val types = listOf(
             Http::class.java, TripLog::class.java, CanAccessibilityBridge::class.java,
             Stock360Handover::class.java, CameraGlEngine::class.java,
-            DetectionBus::class.java, LauncherWindow::class.java,
+            DetectionBus::class.java, LauncherWindow::class.java, CameraPreviewBridge::class.java,
         )
         for (type in types) {
             assertTrue("${type.simpleName} must be @Singleton", type.isAnnotationPresent(Singleton::class.java))
@@ -106,5 +109,29 @@ class HiltSingletonsTest {
         assertTrue(window.visible)
         assertTrue(window.foreground.value)
         assertFalse("state is per instance, not static", LauncherWindow().visible)
+    }
+
+    @Test
+    fun cameraPreviewBridgeKeepsRequestsAndTrialOnTheInstance() {
+        val bridge = CameraPreviewBridge()
+        assertEquals(SideCamOverlay.NONE, bridge.requestedSideOverlay)
+        assertFalse(bridge.fullScreen360Open)
+        assertNull(bridge.turnCameraTrial.value)
+
+        bridge.requestedSideOverlay = SideCamOverlay.LEFT
+        bridge.fullScreen360Open = true
+        val trial = TurnCameraTrial(SideCamOverlay.LEFT)
+        bridge.setTurnCameraTrial(trial)
+        assertEquals(SideCamOverlay.LEFT, bridge.requestedSideOverlay)
+        assertTrue(bridge.fullScreen360Open)
+        assertSame(trial, bridge.turnCameraTrial.value)
+
+        val other = CameraPreviewBridge()
+        assertEquals("state is per instance, not static", SideCamOverlay.NONE, other.requestedSideOverlay)
+        assertFalse(other.fullScreen360Open)
+        assertNull(other.turnCameraTrial.value)
+
+        bridge.setTurnCameraTrial(null)
+        assertNull(bridge.turnCameraTrial.value)
     }
 }

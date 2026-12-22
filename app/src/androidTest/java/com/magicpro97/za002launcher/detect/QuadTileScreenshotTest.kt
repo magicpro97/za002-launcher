@@ -33,6 +33,7 @@ class QuadTileScreenshotTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val detectionBus = context.appEntryPoints().detectionBus()
+        val cameraPreviewBridge = context.appEntryPoints().cameraPreviewBridge()
         val prefs = DefaultCarPrefsRepository(context)
         val before = runBlocking { prefs.preferences.first() }
         val full360 = InstrumentationRegistry.getArguments().getString("captureFull360") == "true"
@@ -49,10 +50,10 @@ class QuadTileScreenshotTest {
             SystemClock.sleep(1500)
             instrumentation.runOnMainSync { context.stopService(Intent(context, ScreenCaptureService::class.java)) }
             SystemClock.sleep(1500)
-            val config = CameraPreviewBridge.quadConfig
+            val config = cameraPreviewBridge.quadConfig
             val width = 480
             val height = 320
-            CameraPreviewBridge.publishSurroundPreview(
+            cameraPreviewBridge.publishSurroundPreview(
                 QuadSurroundPreview(
                     grid(width, height, Color.rgb(50, 85, 145)),
                     grid(width, height, Color.rgb(142, 97, 55)),

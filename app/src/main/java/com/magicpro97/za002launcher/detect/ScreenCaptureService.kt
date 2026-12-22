@@ -314,6 +314,7 @@ class ScreenCaptureService : Service() {
     private val stock360 by lazy { appEntryPoints().stock360Handover() }
     private val detectionBus by lazy { appEntryPoints().detectionBus() }
     private val launcherWindow by lazy { appEntryPoints().launcherWindow() }
+    private val cameraPreviewBridge by lazy { appEntryPoints().cameraPreviewBridge() }
     @Volatile private var cameraMode = false
     @Volatile private var previewOnlyMode = false
     @Volatile private var cameraOpening = false
@@ -424,7 +425,7 @@ class ScreenCaptureService : Service() {
                 Intent.ACTION_SCREEN_ON -> {
                     screenOff = false
                     glEngine.setScreenOff(false)
-                    reconcileCameraDemand(CameraPreviewBridge.cameraDemand)
+                    reconcileCameraDemand(cameraPreviewBridge.cameraDemand)
                 }
             }
         }
@@ -459,7 +460,7 @@ class ScreenCaptureService : Service() {
     private val heartbeat = object : Runnable {
         override fun run() {
             val avg = if (msCount > 0) msSum / msCount else 0L
-            val surr = CameraPreviewBridge.quadConfig.let {
+            val surr = cameraPreviewBridge.quadConfig.let {
                 it.surroundEnabled && it.feedMode == CameraFeedMode.QUAD_2X2
             }
             val range = rangeSample?.let {
@@ -472,7 +473,7 @@ class ScreenCaptureService : Service() {
                     "laneFits=$primaryLaneFits/$faintLaneFits/$missedLaneFits dimRear=$dimRearFrames/$dimRearBoxes",
             )
             if (lastSrc == "cam" && surr) {
-                val map = CameraPreviewBridge.quadConfig.cameraMap
+                val map = cameraPreviewBridge.quadConfig.cameraMap
                 log("ssd " + SurroundSide.entries.joinToString(" ") { side ->
                     val slot = map.slot(side.toCameraViewAngle())
                     val flips = (if (slot.flipX) "x" else "") + (if (slot.flipY) "y" else "")
@@ -570,7 +571,7 @@ class ScreenCaptureService : Service() {
         screenReceiverRegistered = true
         cameraThread = HandlerThread("camera2").also { it.start() }
         cameraHandler = Handler(cameraThread.looper)
-        CameraPreviewBridge.reconcileCamera = ::reconcileCameraDemand
+        cameraPreviewBridge.reconcileCamera = ::reconcileCameraDemand
         screenOff = getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
         glEngine.setScreenOff(screenOff)
         serviceScope.launch {
@@ -602,7 +603,7 @@ class ScreenCaptureService : Service() {
                 val enabled = applicationContext.readPersistedAdasEnabled()
                 DetectGate.enabled = enabled
                 val quadPrefs = applicationContext.readPersistedQuadCameraPrefs()
-                CameraPreviewBridge.updateUserConfig(
+                cameraPreviewBridge.updateUserConfig(
                     feedMode = quadPrefs.feedMode,
                     viewAngle = quadPrefs.viewAngle,
                     surroundEnabled = quadPrefs.surroundEnabled,
@@ -612,7 +613,7 @@ class ScreenCaptureService : Service() {
                     this@ScreenCaptureService,
                     Manifest.permission.CAMERA,
                 ) == PackageManager.PERMISSION_GRANTED
-                if (enabled && hasCam && !cameraDestroying && CameraPreviewBridge.cameraDemand == CameraDemand.FullAdas) {
+                if (enabled && hasCam && !cameraDestroying && cameraPreviewBridge.cameraDemand == CameraDemand.FullAdas) {
                     log("cam sticky-restart restoring enabled=true")
                     if (!startCamera("sticky-restart")) {
                         DetectGate.live = false
@@ -644,7 +645,7 @@ class ScreenCaptureService : Service() {
         when (intent.action) {
             ACTION_RECONCILE_CAMERA, ACTION_START_CAMERA, ACTION_START_CAMERA_PREVIEW_ONLY, ACTION_RETRY_CAMERA -> {
                 startCameraForeground()
-                val demand = CameraPreviewBridge.cameraDemand
+                val demand = cameraPreviewBridge.cameraDemand
                 if (intent.action == ACTION_RETRY_CAMERA && demand == CameraDemand.FullAdas) {
                     startCamera(trigger, forceRetry = true)
                 } else {
@@ -653,7 +654,7 @@ class ScreenCaptureService : Service() {
                 return if (demand == CameraDemand.FullAdas) START_STICKY else START_NOT_STICKY
             }
             ACTION_RELEASE_PREVIEW_ONLY -> {
-                reconcileCameraDemand(CameraPreviewBridge.cameraDemand)
+                reconcileCameraDemand(cameraPreviewBridge.cameraDemand)
                 return START_NOT_STICKY
             }
         }
@@ -680,12 +681,12 @@ class ScreenCaptureService : Service() {
     }
 
     private fun reverseAnalysis() = reverseAnalysisEnabled(
-        LiveCanBus.reversing, CameraPreviewBridge.fullScreen360Open,
-        CameraPreviewBridge.fullScreen360Angle, CameraPreviewBridge.quadConfig.feedMode,
+        LiveCanBus.reversing, cameraPreviewBridge.fullScreen360Open,
+        cameraPreviewBridge.fullScreen360Angle, cameraPreviewBridge.quadConfig.feedMode,
     )
 
     private fun cameraWanted() = !cameraDestroying && cameraMode && !screenOff &&
-        !stock360.blocked() && CameraPreviewBridge.cameraDemand != CameraDemand.Idle
+        !stock360.blocked() && cameraPreviewBridge.cameraDemand != CameraDemand.Idle
 
     private val cameraRetryRunnable = Runnable { openCameraOnOwner("retry") }
 
@@ -734,7 +735,7 @@ class ScreenCaptureService : Service() {
         forceRetry: Boolean = false,
         previewOnly: Boolean = false,
     ): Boolean {
-        if (stock360.blocked() || screenOff || CameraPreviewBridge.cameraDemand == CameraDemand.Idle) return true
+        if (stock360.blocked() || screenOff || cameraPreviewBridge.cameraDemand == CameraDemand.Idle) return true
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             log("cam start fail trigger=$trigger reason=no-permission")
             DetectGate.reportCameraError("no-permission")
@@ -752,7 +753,7 @@ class ScreenCaptureService : Service() {
         cameraFallbackSeq = 0L
         DetectGate.setAnalysisLive(!previewOnly)
         if (!alreadyCamera) DetectGate.source = AdasSource.CAMERA_OPENING
-        serviceScope.launch(Dispatchers.IO) { loadIviCameraMapOnce(appLog) }
+        serviceScope.launch(Dispatchers.IO) { loadIviCameraMapOnce(appLog, cameraPreviewBridge) }
         handler.post {
             if (cameraDestroying || generation != sourceGeneration) return@post
             stopProjectionPipeline()
@@ -835,7 +836,7 @@ class ScreenCaptureService : Service() {
             val map = characteristics?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             map?.getOutputSizes(ImageFormat.YUV_420_888)?.map { it.width to it.height }.orEmpty()
         }.getOrDefault(emptyList())
-        val feedMode = CameraPreviewBridge.quadConfig.feedMode
+        val feedMode = cameraPreviewBridge.quadConfig.feedMode
         val displayW = resources.displayMetrics.widthPixels
         val displayH = resources.displayMetrics.heightPixels
         val (chosenSize, tileW, tileH) = pickCameraCaptureSizeForDisplayMode(yuvSizes, feedMode, displayW, displayH)
@@ -989,7 +990,7 @@ class ScreenCaptureService : Service() {
                 it.setOnImageAvailableListener({ r -> drainCamera(r) }, cameraHandler)
             }
         }
-        CameraPreviewBridge.updateCameraSize(attempt.width, attempt.height)
+        cameraPreviewBridge.updateCameraSize(attempt.width, attempt.height)
         val surfaceLabel = if (preview != null) "dual" else "single"
 
         try {
@@ -1243,7 +1244,7 @@ class ScreenCaptureService : Service() {
                     frame.epoch = cameraFrameEpoch
                     frame.sequence = ++cameraFallbackSeq
                     frame.generation = cameraOpenGeneration
-                    frame.config = CameraPreviewBridge.quadConfig
+                    frame.config = cameraPreviewBridge.quadConfig
                     val planes = image.planes
                     frame.planes.forEachIndexed { index, plane -> plane.copy(planes[index]) }
                 } finally {
@@ -1259,7 +1260,7 @@ class ScreenCaptureService : Service() {
 
     private fun onCameraFrame(image: CopiedCameraFrame) {
         if (!cameraWanted() || image.epoch != cameraFrameEpoch || image.generation != cameraOpenGeneration ||
-            image.config != CameraPreviewBridge.quadConfig) return
+            image.config != cameraPreviewBridge.quadConfig) return
         try {
             val gear = LiveCanBus.gear
             val now = SystemClock.elapsedRealtime()
@@ -1531,7 +1532,7 @@ class ScreenCaptureService : Service() {
 
         if (epoch != cameraFrameEpoch || policyGen != thermalPolicyGen ||
             DetectGate.thermalTier.value == ThermalTier.SUSPENDED ||
-            config != CameraPreviewBridge.quadConfig || !cameraWanted() || reverse != reverseAnalysis()
+            config != cameraPreviewBridge.quadConfig || !cameraWanted() || reverse != reverseAnalysis()
         ) return
         val fw = bitmap.width.toFloat()
         when (side) {
@@ -2078,7 +2079,7 @@ class ScreenCaptureService : Service() {
         thermalMonitor?.close()
         DetectGate.thermalTier.value = ThermalTier.NORMAL
         serviceScope.cancel()
-        CameraPreviewBridge.reconcileCamera = null
+        cameraPreviewBridge.reconcileCamera = null
         if (screenReceiverRegistered) {
             runCatching { unregisterReceiver(screenReceiver) }
             screenReceiverRegistered = false
