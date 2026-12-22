@@ -1,5 +1,9 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.FisheyeEstimate
+import com.magicpro97.za002launcher.domain.adas.ObjectClass
+import com.magicpro97.za002launcher.domain.adas.SurroundSide
+import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.calibrated
 import com.magicpro97.za002launcher.domain.adas.distanceMeters

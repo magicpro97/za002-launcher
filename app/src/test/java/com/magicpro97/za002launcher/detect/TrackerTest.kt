@@ -8,11 +8,13 @@ import com.magicpro97.za002launcher.domain.adas.INSTANT_CONFIRM_CONF
 import com.magicpro97.za002launcher.domain.adas.INSTANT_CONFIRM_M
 import com.magicpro97.za002launcher.domain.adas.LIVE_HOLD_MS
 import com.magicpro97.za002launcher.domain.adas.LIVE_MIN_HITS
+import com.magicpro97.za002launcher.domain.adas.ObjectClass
 import com.magicpro97.za002launcher.domain.adas.SURROUND_HOLD_MS
 import com.magicpro97.za002launcher.domain.adas.SURROUND_MIN_CONF
 import com.magicpro97.za002launcher.domain.adas.SURROUND_MIN_HITS
 import com.magicpro97.za002launcher.domain.adas.TRAIL_LEN
 import com.magicpro97.za002launcher.domain.adas.Tracker
+import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.iou
 import org.junit.Assert.assertEquals

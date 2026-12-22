@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.ObjectClass
+
 internal const val REAR_LOW_LIGHT_SCORE = 0.36f
 
 /** Sample the upper centre of the upright tile; the dark fisheye rim and bumper are not ambient light. */

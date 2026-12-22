@@ -3,7 +3,7 @@ package com.magicpro97.za002launcher.ui
 import com.magicpro97.za002launcher.domain.Home
 import androidx.compose.ui.graphics.Color
 import com.magicpro97.za002launcher.detect.OverlayRenderer
-import com.magicpro97.za002launcher.detect.WarnLevel
+import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue

@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.LaneLevel
 import kotlin.math.abs
 
 /**
@@ -34,9 +35,6 @@ const val LANE_MAX_WIDTH = 1.1f
 /** Offset ladder in half-widths: inside 0.15 green, inside 0.4 yellow, beyond orange. */
 const val LANE_GREEN_OFFSET = 0.15f
 const val LANE_YELLOW_OFFSET = 0.40f
-
-/** Colour ladder of the lane overlay, independent of the warning ladder. */
-enum class LaneLevel { GREEN, YELLOW, ORANGE }
 
 /**
  * Both lane edges as straight fits `x = slope * y + intercept`, kept in frame pixels so the pane

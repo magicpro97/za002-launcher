@@ -1,22 +1,17 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.SideRiskSummary
+import com.magicpro97.za002launcher.domain.adas.SurroundSide
+import com.magicpro97.za002launcher.domain.adas.SurroundSnapshot
 import com.magicpro97.za002launcher.domain.adas.Track
-import androidx.compose.runtime.Immutable
+import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import kotlin.math.roundToInt
 
-/** One of the 4 physical camera directions in a 2×2 quad-mosaic automotive feed. */
-enum class SurroundSide {
-    FRONT,
-    LEFT,
-    RIGHT,
-    REAR;
-
-    fun toCameraViewAngle(): CameraViewAngle = when (this) {
-        FRONT -> CameraViewAngle.FRONT
-        LEFT -> CameraViewAngle.LEFT
-        RIGHT -> CameraViewAngle.RIGHT
-        REAR -> CameraViewAngle.REAR
-    }
+fun SurroundSide.toCameraViewAngle(): CameraViewAngle = when (this) {
+    SurroundSide.FRONT -> CameraViewAngle.FRONT
+    SurroundSide.LEFT -> CameraViewAngle.LEFT
+    SurroundSide.RIGHT -> CameraViewAngle.RIGHT
+    SurroundSide.REAR -> CameraViewAngle.REAR
 }
 
 internal fun CameraViewAngle.toSurroundSide(): SurroundSide = when (this) {
@@ -32,45 +27,6 @@ internal const val SURROUND_HIGHWAY_KMH = 70f
 /** Blind-spot distance thresholds for side cameras (`LEFT` / `RIGHT`). */
 internal const val BSD_WARN_M = 12f
 internal const val BSD_CRITICAL_M = 4f
-
-/**
- * Pre-computed, immutable risk summary for one camera side, produced on the `detect` HandlerThread
- * so Compose UI reads it with zero sorting and zero heap allocations per draw frame.
- */
-@Immutable
-data class SideRiskSummary(
-    val side: SurroundSide,
-    val level: WarnLevel = WarnLevel.NONE,
-    val closestDistanceM: Float = Float.POSITIVE_INFINITY,
-    val topTracks: List<Track> = emptyList(),
-    val updatedAtMs: Long = 0L,
-    val objectCount: Int = topTracks.size,
-) {
-    val closestRoundedM: Int?
-        get() = closestDistanceM.takeIf { it.isFinite() && it > 0f }?.roundToInt()
-}
-
-/**
- * Immutable 4-way Surround ADAS snapshot embedded inside [Frame] and published via [DetectionBus].
- */
-@Immutable
-data class SurroundSnapshot(
-    val front: SideRiskSummary = SideRiskSummary(SurroundSide.FRONT),
-    val left: SideRiskSummary = SideRiskSummary(SurroundSide.LEFT),
-    val right: SideRiskSummary = SideRiskSummary(SurroundSide.RIGHT),
-    val rear: SideRiskSummary = SideRiskSummary(SurroundSide.REAR),
-    val highestRiskSide: SurroundSide? = null,
-    val highestRiskLevel: WarnLevel = WarnLevel.NONE,
-    val leftSignalActive: Boolean = false,
-    val rightSignalActive: Boolean = false,
-) {
-    fun summaryFor(side: SurroundSide): SideRiskSummary = when (side) {
-        SurroundSide.FRONT -> front
-        SurroundSide.LEFT -> left
-        SurroundSide.RIGHT -> right
-        SurroundSide.REAR -> rear
-    }
-}
 
 /**
  * Priority time-sliced 4-way ADAS scheduler designed for thermal safety on UIS8581A (8–10 h/day):

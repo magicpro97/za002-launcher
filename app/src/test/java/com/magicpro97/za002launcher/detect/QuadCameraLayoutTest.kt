@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher.detect
 
 import com.magicpro97.za002launcher.data.AppLog
+import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals

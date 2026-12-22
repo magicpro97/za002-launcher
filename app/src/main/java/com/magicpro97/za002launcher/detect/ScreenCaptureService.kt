@@ -1,16 +1,23 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.AdasFrame
 import com.magicpro97.za002launcher.domain.adas.FarCrop
 import com.magicpro97.za002launcher.domain.adas.Ghost
 import com.magicpro97.za002launcher.domain.adas.LIVE_HOLD_MS
 import com.magicpro97.za002launcher.domain.adas.LIVE_MIN_HITS
+import com.magicpro97.za002launcher.domain.adas.LaneDeparture
+import com.magicpro97.za002launcher.domain.adas.LaneLevel
 import com.magicpro97.za002launcher.domain.adas.SURROUND_HOLD_MS
 import com.magicpro97.za002launcher.domain.adas.SURROUND_MIN_CONF
 import com.magicpro97.za002launcher.domain.adas.SURROUND_MIN_HITS
 import com.magicpro97.za002launcher.domain.adas.Scene
+import com.magicpro97.za002launcher.domain.adas.SideRiskSummary
 import com.magicpro97.za002launcher.domain.adas.SpeedBand
+import com.magicpro97.za002launcher.domain.adas.SurroundSide
+import com.magicpro97.za002launcher.domain.adas.SurroundSnapshot
 import com.magicpro97.za002launcher.domain.adas.Track
 import com.magicpro97.za002launcher.domain.adas.Tracker
+import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.farCropForBand
 import com.magicpro97.za002launcher.di.applicationLog
@@ -147,10 +154,10 @@ object LauncherWindow {
  */
 data class Frame(
     val bitmap: Bitmap?,
-    val tracks: List<Track>,
+    override val tracks: List<Track>,
     val ghosts: List<Ghost>,
     val lane: LaneFit?,
-    val detectMs: Long,
+    override val detectMs: Long,
     /** The far tile's band, metres: the map's depth scale, so it is the one the boxes came from. */
     val rangeM: Float = 55f,
     /** Screen-px bounds [bitmap] was cropped from when capturing a pane; null for full-screen. */
@@ -161,20 +168,22 @@ data class Frame(
     val frameWidth: Int = bitmap?.width ?: CAMERA_DETECT_W,
     val frameHeight: Int = bitmap?.height ?: CAMERA_DETECT_H,
     /** Raw detection count after NMS but before isValidBox filter (see FrameDetector.lastRawCount). */
-    val rawBoxCount: Int = 0,
+    override val rawBoxCount: Int = 0,
     /** Number of boxes rejected by isValidBox filter in this frame. */
-    val filteredBoxCount: Int = 0,
+    override val filteredBoxCount: Int = 0,
     /** Largest box-to-frame area fraction among raw NMS detections (0..1). */
-    val maxBoxAreaFrac: Float = 0f,
+    override val maxBoxAreaFrac: Float = 0f,
     /** Top raw detection score after NMS (0..1). */
-    val topScore: Float = 0f,
+    override val topScore: Float = 0f,
     /** Pre-sorted top-4 highest-risk tracks for zero-allocation AR HUD rendering. */
     val arTracks: List<Track> = tracks
         .sortedWith(compareByDescending<Track> { it.warning.level.ordinal }.thenBy { it.warning.distanceM })
         .take(4),
     /** Pre-computed 4-way Surround ADAS snapshot (0 sorting/allocations on Compose UI thread). */
-    val surround: SurroundSnapshot = SurroundSnapshot(),
-) {
+    override val surround: SurroundSnapshot = SurroundSnapshot(),
+) : AdasFrame {
+    override val laneLevel: LaneLevel? get() = lane?.level
+    override val laneHasPair: Boolean? get() = lane?.hasPair
     val warnings: List<Warning> get() = tracks.map { it.warning }
     val scene: Scene get() = Scene(tracks, ghosts)
 }

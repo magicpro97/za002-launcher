@@ -3,6 +3,8 @@ package com.magicpro97.za002launcher.detect
 import com.magicpro97.za002launcher.domain.adas.BoxReject
 import com.magicpro97.za002launcher.domain.adas.FarCrop
 import com.magicpro97.za002launcher.domain.adas.MAX_BOX_AREA_FRAC
+import com.magicpro97.za002launcher.domain.adas.ObjectClass
+import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import com.magicpro97.za002launcher.domain.adas.Track
 import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.boxReject
@@ -25,9 +27,6 @@ import kotlin.math.roundToInt
 
 /** SSD MobileNet V1 300 int8: COCO 90-class head, 300x300 uint8 input, 4.2 MB. */
 const val MODEL_ASSET = "ssd-mobilenet-v1-300-int8.tflite"
-
-/** SSD300's smallest default box is 0.07 of the input: ~21 px (Liu et al., ECCV 2016, §3.4). */
-const val MIN_OBJECT_PX = 21f
 
 /** Confidences tuned for wide-angle AHD fisheye cameras & Vietnamese motorcycles/traffic.
  * ponytail: 0.5 / 0.28 are deliberate choices, not model defaults. Lowering these (e.g. → 0.32)

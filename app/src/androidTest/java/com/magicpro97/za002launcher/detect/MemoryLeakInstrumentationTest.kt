@@ -23,6 +23,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.magicpro97.za002launcher.Vf3UsbCan
 import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.GEAR_KEY
+import com.magicpro97.za002launcher.domain.adas.SideRiskSummary
+import com.magicpro97.za002launcher.domain.adas.SurroundSide
+import com.magicpro97.za002launcher.domain.adas.SurroundSnapshot
+import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.gearText
 import com.magicpro97.za002launcher.readSettingsInt
 import com.magicpro97.za002launcher.MainActivity

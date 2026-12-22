@@ -3,6 +3,7 @@ package com.magicpro97.za002launcher.detect
 import android.view.WindowManager
 import com.magicpro97.za002launcher.domain.Home
 import com.magicpro97.za002launcher.PaneSlot
+import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import com.magicpro97.za002launcher.paneSlotEdges
 import kotlin.math.roundToInt
 

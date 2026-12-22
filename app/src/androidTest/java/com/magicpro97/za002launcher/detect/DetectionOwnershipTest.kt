@@ -3,6 +3,8 @@ package com.magicpro97.za002launcher.detect
 import android.graphics.Bitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.magicpro97.za002launcher.domain.adas.LaneDeparture
+import com.magicpro97.za002launcher.domain.adas.LaneDepartureSide
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith

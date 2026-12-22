@@ -1,7 +1,6 @@
 package com.magicpro97.za002launcher
 
 import java.io.File
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -25,19 +24,11 @@ class DomainImportsTest {
         assertTrue("No Kotlin sources found in $domain", sources.isNotEmpty())
         // Any project import outside domain: data.*, ui.*, a root-package class (no dot), or another package.
         val projectImport = Regex("""^\s*import\s+com\.magicpro97\.za002launcher\.(?!domain\.)(\S+)""")
-        val imports = sources.flatMap { file ->
+        val violations = sources.flatMap { file ->
             val path = file.relativeTo(domain).invariantSeparatorsPath
             file.useLines { lines -> lines.mapNotNull { projectImport.find(it)?.groupValues?.get(1) }.map { path to it }.toList() }
         }
-        // ponytail: known debt since round 8, domain/adas reads detect.* types; shrink this set, never grow it.
-        val (adasDetect, violations) = imports.partition { (path, target) ->
-            path.startsWith("adas/") && target.startsWith("detect.")
-        }
         assertTrue("domain imports another layer: $violations", violations.isEmpty())
-        assertEquals(
-            sortedSetOf("adas/AdasHudLogic.kt", "adas/Tracker.kt", "adas/Warning.kt"),
-            adasDetect.map { it.first }.toSortedSet(),
-        )
     }
 
     @Test

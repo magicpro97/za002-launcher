@@ -101,7 +101,7 @@ import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.detect.FullScreen360OverlayView
 import com.magicpro97.za002launcher.detect.SideCamOverlay
-import com.magicpro97.za002launcher.detect.WarnLevel
+import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.isQuickSlotActive
 import com.magicpro97.za002launcher.resolveTileLaunchMode

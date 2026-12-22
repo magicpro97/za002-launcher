@@ -1,9 +1,5 @@
 package com.magicpro97.za002launcher.domain.adas
 
-import com.magicpro97.za002launcher.detect.Frame
-import com.magicpro97.za002launcher.detect.LaneDeparture
-import com.magicpro97.za002launcher.detect.LaneLevel
-import com.magicpro97.za002launcher.detect.WarnLevel
 import kotlin.math.roundToInt
 
 /** TTC threshold for forward COLLISION alert in [selectEmergencyAlert].
@@ -73,7 +69,7 @@ internal fun isOverspeeding(
  * `AI: 180ms · T:2 L:1 R:0 S:1 · Làn:OK · Giới hạn:50`
  * Extended line 2: `Box: 3→1 (-2 lọc) · score:0.47 · maxArea:12%`
  */
-internal fun formatAdasDiagnosticLine(frame: Frame?, speedLimitKmh: Int?): String {
+internal fun formatAdasDiagnosticLine(frame: AdasFrame?, speedLimitKmh: Int?): String {
     val limitText = speedLimitKmh?.toString() ?: "–"
     if (frame == null) {
         return "AI: – · T:0 L:0 R:0 S:0 · Làn:– · Giới hạn:$limitText\nBox: – (chưa có frame)"
@@ -82,7 +78,7 @@ internal fun formatAdasDiagnosticLine(frame: Frame?, speedLimitKmh: Int?): Strin
     val l = frame.surround.left.objectCount
     val r = frame.surround.right.objectCount
     val s = frame.surround.rear.objectCount
-    val laneText = if (frame.lane?.hasPair == false) "1 mép" else when (frame.lane?.level) {
+    val laneText = if (frame.laneHasPair == false) "1 mép" else when (frame.laneLevel) {
         LaneLevel.GREEN -> "OK"
         LaneLevel.YELLOW -> "Lệch nhẹ"
         LaneLevel.ORANGE -> "LỆCH"
@@ -108,7 +104,7 @@ internal fun formatAdasDiagnosticLine(frame: Frame?, speedLimitKmh: Int?): Strin
  * Pure function so unit tests pin alert precedence directly on the JVM.
  */
 internal fun selectEmergencyAlert(
-    frame: Frame?,
+    frame: AdasFrame?,
     currentSpeedKmh: Int? = null,
     speedLimitKmh: Int? = null,
     wasOverspeeding: Boolean = false,

@@ -1,16 +1,12 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.FisheyeEstimate
 import com.magicpro97.za002launcher.domain.adas.Warning
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
-
-/** Near-field estimate from the VF3 DVR study. Sigma is an engineering uncertainty, in metres. */
-data class FisheyeEstimate(val metres: Float, val sigmaM: Float, val source: Source) {
-    enum class Source { HYBRID, GROUND, ANGULAR, CSV }
-}
 
 internal enum class FisheyeValidity { VALID, CLIPPED, OUT_OF_RANGE, DISAGREEMENT }
 
