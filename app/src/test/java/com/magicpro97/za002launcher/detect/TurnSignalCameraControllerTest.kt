@@ -13,20 +13,21 @@ class TurnSignalCameraControllerTest {
 
     @Test
     fun calibrationRequiresFreshStationaryParkFrame() {
+        val liveCanBus = LiveCanBus()
         try {
-            LiveCanBus.clear()
-            assertFalse(canCalibrateTurnCamera(LiveCanBus.parkedFrameAtMs, 100L))
-            LiveCanBus.updateParkedFrame("P", 0, 100L)
-            assertTrue(canCalibrateTurnCamera(LiveCanBus.parkedFrameAtMs, 1_100L))
-            assertFalse(canCalibrateTurnCamera(LiveCanBus.parkedFrameAtMs, 1_101L))
-            assertFalse(canCalibrateTurnCamera(LiveCanBus.parkedFrameAtMs, 99L))
+            liveCanBus.clear()
+            assertFalse(canCalibrateTurnCamera(liveCanBus.parkedFrameAtMs, 100L))
+            liveCanBus.updateParkedFrame("P", 0, 100L)
+            assertTrue(canCalibrateTurnCamera(liveCanBus.parkedFrameAtMs, 1_100L))
+            assertFalse(canCalibrateTurnCamera(liveCanBus.parkedFrameAtMs, 1_101L))
+            assertFalse(canCalibrateTurnCamera(liveCanBus.parkedFrameAtMs, 99L))
             for ((gear, speed) in listOf("R" to 0, "D" to 0, "P" to 1, null to 0)) {
-                LiveCanBus.updateParkedFrame("P", 0, 100L)
-                LiveCanBus.updateParkedFrame(gear, speed, 101L)
-                assertFalse(canCalibrateTurnCamera(LiveCanBus.parkedFrameAtMs, 101L))
+                liveCanBus.updateParkedFrame("P", 0, 100L)
+                liveCanBus.updateParkedFrame(gear, speed, 101L)
+                assertFalse(canCalibrateTurnCamera(liveCanBus.parkedFrameAtMs, 101L))
             }
         } finally {
-            LiveCanBus.clear()
+            liveCanBus.clear()
         }
     }
 

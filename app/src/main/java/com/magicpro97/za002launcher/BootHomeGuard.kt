@@ -49,6 +49,7 @@ internal class BootHomeGuard @Inject constructor(
     private val appLog: AppLog,
     private val launcherWindow: LauncherWindow,
     private val detectGate: DetectGate,
+    private val liveCanBus: LiveCanBus,
 ) {
 
     private val lock = Any()
@@ -142,7 +143,7 @@ internal class BootHomeGuard @Inject constructor(
     private fun whenNotReversing(action: () -> Unit): Runnable = object : Runnable {
         override fun run() {
             val delay = bootDecisionDelayMs(
-                reversing = LiveCanBus.reversing,
+                reversing = liveCanBus.reversing,
                 visible = launcherWindow.visible,
                 resumedForMs = SystemClock.elapsedRealtime() - resumedAt,
             )
@@ -308,7 +309,7 @@ internal class BootHomeGuard @Inject constructor(
     private fun pullHome(reason: String) {
         val ctx = appContext ?: return
         // CAN input can change off the main thread while PackageManager resolves HOME.
-        if (LiveCanBus.reversing || controller.externalCameraActive || !cameraCallbackRegistered) {
+        if (liveCanBus.reversing || controller.externalCameraActive || !cameraCallbackRegistered) {
             log("boot-guard skipped reason=unsafe-at-dispatch")
             return
         }
@@ -365,7 +366,7 @@ internal class BootHomeGuard @Inject constructor(
         try {
             appLog.writeProbe(
                 "$line elapsedRealtime=${SystemClock.elapsedRealtime()} boot_count=$bootCount " +
-                    "focus=$focused foreground=${launcherWindow.visible} owner=$cameraOwner R=${LiveCanBus.reversing}",
+                    "focus=$focused foreground=${launcherWindow.visible} owner=$cameraOwner R=${liveCanBus.reversing}",
             )
         } catch (_: Throwable) {
         }

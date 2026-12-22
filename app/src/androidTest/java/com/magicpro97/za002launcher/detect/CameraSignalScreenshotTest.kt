@@ -9,7 +9,6 @@ import android.graphics.Paint
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
 import kotlinx.coroutines.flow.first
@@ -36,6 +35,7 @@ class CameraSignalScreenshotTest {
         val detectionBus = context.appEntryPoints().detectionBus()
         val cameraPreviewBridge = context.appEntryPoints().cameraPreviewBridge()
         val detectGate = context.appEntryPoints().detectGate()
+        val liveCanBus = context.appEntryPoints().liveCanBus()
         val prefs = DefaultCarPrefsRepository(context)
         val before = runBlocking { prefs.preferences.first() }
         // The real TYPE_APPLICATION_OVERLAY path (not the in-activity fallback) needs the appop.
@@ -83,8 +83,8 @@ class CameraSignalScreenshotTest {
             signal(activity, left = false, right = false, hazard = false)
             SystemClock.sleep(2000)
             instrumentation.runOnMainSync {
-                LiveCanBus.gear = "R"
-                LiveCanBus.setMcuReverse(true)
+                liveCanBus.gear = "R"
+                liveCanBus.setMcuReverse(true)
             }
             SystemClock.sleep(2500)
             capture(instrumentation, context, "signal-reverse-rear.png")
@@ -95,8 +95,8 @@ class CameraSignalScreenshotTest {
             capture(instrumentation, context, "signal-camera-busy.png")
         } finally {
             instrumentation.runOnMainSync {
-                LiveCanBus.setMcuReverse(false)
-                LiveCanBus.gear = "P"
+                liveCanBus.setMcuReverse(false)
+                liveCanBus.gear = "P"
             }
             SystemClock.sleep(500)
             instrumentation.runOnMainSync { activity.finish() }

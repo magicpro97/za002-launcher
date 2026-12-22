@@ -55,6 +55,7 @@ internal class OemSteeringReceiver(
     context: Context,
     private val appLog: AppLog,
     private val session: ReverseSteeringSession,
+    private val liveCanBus: LiveCanBus,
 ) : AutoCloseable {
     private val context = context.applicationContext
     private var registered = false
@@ -65,13 +66,13 @@ internal class OemSteeringReceiver(
             if (intent.action != ACTION || isInitialStickyBroadcast) return
             val now = SystemClock.elapsedRealtime()
             val packet = SteeringPacket.parse(runCatching { intent.getStringExtra(EXTRA) }.getOrNull())
-            val reversing = LiveCanBus.reversing
+            val reversing = liveCanBus.reversing
             session.updateReverse(reversing, now)
             session.accept(packet, now)
             val previous = lastLogMs
             if (packet != null && (previous == null || now - previous >= 1_000)) {
                 lastLogMs = now
-                appLog.writeProbe("steer rx rawAngle=${packet.rawAngle} speed=${packet.speed} gear=${if (reversing) "R" else LiveCanBus.gear}")
+                appLog.writeProbe("steer rx rawAngle=${packet.rawAngle} speed=${packet.speed} gear=${if (reversing) "R" else liveCanBus.gear}")
             }
         }
     }

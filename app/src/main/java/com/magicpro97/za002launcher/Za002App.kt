@@ -43,6 +43,7 @@ class Za002App : Application(), Configuration.Provider {
     @Inject internal lateinit var diagnosticSsh: DiagnosticSsh
     @Inject lateinit var launcherWindow: LauncherWindow
     @Inject lateinit var detectionBus: DetectionBus
+    @Inject internal lateinit var liveCanBus: LiveCanBus
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -52,15 +53,15 @@ class Za002App : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         diagnosticSsh.restore(this)
-        LiveCanBus.setMirroredGear(readSettingsInt(GEAR_KEY)?.let(::gearText))
+        liveCanBus.setMirroredGear(readSettingsInt(GEAR_KEY)?.let(::gearText))
         ContextCompat.registerReceiver(
             this,
             object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
                     if (intent.action != ACTION_MCU_REVSTATUS) return
                     if (!intent.hasExtra("REVSTATUS")) return
-                    val reverse = intent.getBooleanExtra("REVSTATUS", LiveCanBus.mcuReversing)
-                    LiveCanBus.setMcuReverse(reverse)
+                    val reverse = intent.getBooleanExtra("REVSTATUS", liveCanBus.mcuReversing)
+                    liveCanBus.setMcuReverse(reverse)
                     appLog.writeProbe("mcu rev=$reverse")
                 }
             },

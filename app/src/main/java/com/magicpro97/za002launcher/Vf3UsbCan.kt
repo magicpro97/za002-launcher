@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
 
 internal fun vf3FrameFlow() =
     MutableSharedFlow<Vf3CanFrame>(extraBufferCapacity = 8, onBufferOverflow = DROP_OLDEST)
@@ -91,7 +93,8 @@ data class UsbCanStatus(
  * Lightweight process-wide holder for the live VF3 CAN speed so [com.magicpro97.za002launcher.detect.ScreenCaptureService]
  * can compute speed-dependent ADAS range bands directly from USB CAN without reading static `Settings.System` keys.
  */
-internal object LiveCanBus {
+@Singleton
+internal class LiveCanBus @Inject constructor() {
     private val _laneDriving = MutableStateFlow<com.magicpro97.za002launcher.detect.LaneDrivingSnapshot?>(null)
     val laneDriving = _laneDriving.asStateFlow()
 
@@ -426,8 +429,9 @@ internal inline fun <Port> useVf3UsbPort(
  * - Reconnects automatically on USB attach/detach or transient I/O errors with exponential backoff
  *   (3 s → 30 s) and releases both the [UsbSerialPort] and [UsbDeviceConnection] cleanly on [stop].
  */
-class Vf3UsbCan(
+class Vf3UsbCan internal constructor(
     context: Context,
+    private val liveCanBus: LiveCanBus,
     private val probe: (String) -> Unit = {},
 ) {
     private val appContext = context.applicationContext
@@ -592,7 +596,7 @@ class Vf3UsbCan(
 
     private fun clearLiveTelemetry() {
         if (_frame.value != null) _frame.value = null
-        LiveCanBus.clear()
+        liveCanBus.clear()
     }
 
     private fun registerUsbReceiver() {
@@ -822,7 +826,7 @@ class Vf3UsbCan(
                 } else {
                     assembler.onBytes(readBuf, n, now, ::emitDecoded)
                 }
-                if (LiveCanBus.driving.value != null && isUsbCanFrameStale(lastFrameAtMs, now)) {
+                if (liveCanBus.driving.value != null && isUsbCanFrameStale(lastFrameAtMs, now)) {
                     probe("usb can stale timeout ageMs=${now - lastFrameAtMs} frames=$totalFramesReceived")
                     plausibility.reset()
                     lastRawGear = null
@@ -860,20 +864,20 @@ class Vf3UsbCan(
         totalFramesReceived++
         lastFrameAtMs = now
         val filtered = plausibility.accept(raw, now)
-        LiveCanBus.updateDriving(raw, filtered, now)
+        liveCanBus.updateDriving(raw, filtered, now)
         val previousRawGear = lastRawGear
         lastRawGear = raw.gear
-        if (raw.gear == "R") LiveCanBus.gear = "R"
+        if (raw.gear == "R") liveCanBus.gear = "R"
         val parsed = filtered ?: return
-        LiveCanBus.updateParkedFrame(parsed.gear.takeIf { raw.gear == it }, maxOf(raw.speedKmh, parsed.speedKmh), now)
-        LiveCanBus.updateLaneDriving(parsed, now)
-        LiveCanBus.speedKmh = parsed.speedKmh
-        if (raw.gear != "R" && (LiveCanBus.gear != "R" || previousRawGear == raw.gear)) {
-            LiveCanBus.gear = parsed.gear
+        liveCanBus.updateParkedFrame(parsed.gear.takeIf { raw.gear == it }, maxOf(raw.speedKmh, parsed.speedKmh), now)
+        liveCanBus.updateLaneDriving(parsed, now)
+        liveCanBus.speedKmh = parsed.speedKmh
+        if (raw.gear != "R" && (liveCanBus.gear != "R" || previousRawGear == raw.gear)) {
+            liveCanBus.gear = parsed.gear
         }
-        reverseCanLogBudget.transition(if (LiveCanBus.reversing) "R" else parsed.gear, buf, len)?.let(probe)
-        LiveCanBus.leftSignal = parsed.turnLeft && !parsed.hazard
-        LiveCanBus.rightSignal = parsed.turnRight && !parsed.hazard
+        reverseCanLogBudget.transition(if (liveCanBus.reversing) "R" else parsed.gear, buf, len)?.let(probe)
+        liveCanBus.leftSignal = parsed.turnLeft && !parsed.hazard
+        liveCanBus.rightSignal = parsed.turnRight && !parsed.hazard
         val b6 = buf[VF3_USB_HEADER_BYTES + 6].toInt() and 0xFF
         val b8 = buf[VF3_USB_HEADER_BYTES + 8].toInt() and 0xFF
         val b9 = buf[VF3_USB_HEADER_BYTES + 9].toInt() and 0xFF

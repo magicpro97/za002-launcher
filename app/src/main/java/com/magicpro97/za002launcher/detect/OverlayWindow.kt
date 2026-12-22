@@ -2,7 +2,6 @@ package com.magicpro97.za002launcher.detect
 
 import android.content.Context
 import android.graphics.Canvas
-import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.di.appEntryPoints
 import android.graphics.Paint
 import android.graphics.PixelFormat
@@ -94,9 +93,10 @@ object OverlayWindow {
         private val sourcePaint = Paint(Paint.FILTER_BITMAP_FLAG)
         private val launcherWindow = context.appEntryPoints().launcherWindow()
         private val detectionBus = context.appEntryPoints().detectionBus()
+        private val liveCanBus = context.appEntryPoints().liveCanBus()
 
         override fun onDraw(canvas: Canvas) {
-            if (LiveCanBus.reversing) return
+            if (liveCanBus.reversing) return
             // Never draw full-screen overlay boxes over the launcher UI: on the launcher,
             // DetectMapCanvas renders ADAS strictly clipped inside the center car pane.
             if (launcherWindow.visible && !showSource) return

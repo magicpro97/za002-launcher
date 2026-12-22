@@ -65,7 +65,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import com.magicpro97.za002launcher.CAN_SPEED_KEY
 import com.magicpro97.za002launcher.CAN_SPEED_SHOW_KEY
-import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.data.readPersistedAdasEnabled
 import com.magicpro97.za002launcher.data.readPersistedQuadCameraPrefs
 import com.magicpro97.za002launcher.readSettingsInt
@@ -316,6 +315,7 @@ class ScreenCaptureService : Service() {
     private val launcherWindow by lazy { appEntryPoints().launcherWindow() }
     private val cameraPreviewBridge by lazy { appEntryPoints().cameraPreviewBridge() }
     private val detectGate by lazy { appEntryPoints().detectGate() }
+    private val liveCanBus by lazy { appEntryPoints().liveCanBus() }
     @Volatile private var cameraMode = false
     @Volatile private var previewOnlyMode = false
     @Volatile private var cameraOpening = false
@@ -556,7 +556,7 @@ class ScreenCaptureService : Service() {
         serviceScope.launch {
             while (true) {
                 delay(30_000)
-                if (projectionRequested && !screenOff && !LiveCanBus.reversing &&
+                if (projectionRequested && !screenOff && !liveCanBus.reversing &&
                     overlay?.isAttachedToWindow != true && android.provider.Settings.canDrawOverlays(this@ScreenCaptureService)
                 ) {
                     removeProjectionOverlay("detached")
@@ -576,7 +576,7 @@ class ScreenCaptureService : Service() {
         screenOff = getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
         glEngine.setScreenOff(screenOff)
         serviceScope.launch {
-            LiveCanBus.laneDriving.collect { refreshLaneDeparture() }
+            liveCanBus.laneDriving.collect { refreshLaneDeparture() }
         }
         serviceScope.launch {
             while (true) {
@@ -682,7 +682,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun reverseAnalysis() = reverseAnalysisEnabled(
-        LiveCanBus.reversing, cameraPreviewBridge.fullScreen360Open,
+        liveCanBus.reversing, cameraPreviewBridge.fullScreen360Open,
         cameraPreviewBridge.fullScreen360Angle, cameraPreviewBridge.quadConfig.feedMode,
     )
 
@@ -1263,7 +1263,7 @@ class ScreenCaptureService : Service() {
         if (!cameraWanted() || image.epoch != cameraFrameEpoch || image.generation != cameraOpenGeneration ||
             image.config != cameraPreviewBridge.quadConfig) return
         try {
-            val gear = LiveCanBus.gear
+            val gear = liveCanBus.gear
             val now = SystemClock.elapsedRealtime()
             val quadConfig = image.config ?: return
 
@@ -1271,9 +1271,9 @@ class ScreenCaptureService : Service() {
                 if (uploadFallbackMosaic(image)) lastFallbackMosaicMs = now
             }
             val reverse = reverseAnalysis()
-            if (!reverse && (previewOnlyMode || LiveCanBus.reversing || shouldPauseSurroundInference(gear, screenOff))) return
+            if (!reverse && (previewOnlyMode || liveCanBus.reversing || shouldPauseSurroundInference(gear, screenOff))) return
 
-            val liveSpeed = LiveCanBus.speedKmh
+            val liveSpeed = liveCanBus.speedKmh
             val minGapMs = if (reverse) REVERSE_INTERVAL_MS else if (liveSpeed != null && liveSpeed == 0) {
                 if (zeroSpeedSinceMs == 0L) zeroSpeedSinceMs = now
                 if (now - zeroSpeedSinceMs >= IDLE_ZERO_SPEED_DELAY_MS) {
@@ -1323,8 +1323,8 @@ class ScreenCaptureService : Service() {
                     readSettingsInt(CAN_SPEED_KEY),
                     readSettingsInt(CAN_SPEED_SHOW_KEY),
                 )?.toFloat()
-            val leftSig = LiveCanBus.leftSignal
-            val rightSig = LiveCanBus.rightSignal
+            val leftSig = liveCanBus.leftSignal
+            val rightSig = liveCanBus.rightSignal
             val signalBits = (if (leftSig) 1 else 0) or (if (rightSig) 2 else 0)
             val signalChanged = signalBits != lastSignalBits
             lastSignalBits = signalBits
@@ -1545,7 +1545,7 @@ class ScreenCaptureService : Service() {
                 val rawLane = findLane(luma, bitmap.width, bitmap.height)
                 val primary = lanes.update(rawLane)
                 if (useBev) {
-                    val driving = LiveCanBus.laneDriving.value?.takeIf { now - it.atMs in 0L..5_000L }
+                    val driving = liveCanBus.laneDriving.value?.takeIf { now - it.atMs in 0L..5_000L }
                     lastFrontLane = bevLane.update(
                         luma, bitmap.width, bitmap.height, frameAtMs,
                         parked = driving?.gear == "P",
@@ -1782,11 +1782,11 @@ class ScreenCaptureService : Service() {
     }
 
     private fun laneDepartureEnabled(): Boolean =
-        !cameraDestroying && !screenOff && !LiveCanBus.reversing &&
+        !cameraDestroying && !screenOff && !liveCanBus.reversing &&
             (projectionRequested || (cameraWanted() && !previewOnlyMode))
 
     private fun refreshLaneDeparture() = synchronized(laneDepartureTracker) {
-        laneDepartureTracker.refresh(SystemClock.elapsedRealtime(), LiveCanBus.laneDriving.value, laneDepartureEnabled())
+        laneDepartureTracker.refresh(SystemClock.elapsedRealtime(), liveCanBus.laneDriving.value, laneDepartureEnabled())
         detectionBus.publishLane(detectionGeneration, laneDepartureTracker.active)
     }
 
@@ -1794,7 +1794,7 @@ class ScreenCaptureService : Service() {
         synchronized(laneDepartureTracker) {
             if (epoch != cameraFrameEpoch) return
             val now = SystemClock.elapsedRealtime()
-            val driving = LiveCanBus.laneDriving.value
+            val driving = liveCanBus.laneDriving.value
             val offset = raw?.offset?.takeIf { stable != null && it * stable.offset > 0f }
             val event = laneDepartureTracker.sample(now, frameAt, offset, driving,
                 laneDepartureEnabled() && detectGate.thermalTier.value != ThermalTier.SUSPENDED)
@@ -1809,7 +1809,7 @@ class ScreenCaptureService : Service() {
         if (cameraDestroying || cameraMode || reader !== imageReader) return
         val image = reader.acquireLatestImage() ?: return
         try {
-            if (LiveCanBus.reversing) return  // skip ADAS inference; image closed in finally below
+            if (liveCanBus.reversing) return  // skip ADAS inference; image closed in finally below
             val now = SystemClock.elapsedRealtime()
             // Frame gap from the last frame's cost: the reader itself fires at screen rate.
             val thermalTier = detectGate.thermalTier.value
@@ -1882,7 +1882,7 @@ class ScreenCaptureService : Service() {
 
         val started = SystemClock.elapsedRealtime()
         // Prefer live VF3 USB-CAN speed; fall back to AutoCan Settings.System (ignoring static 0).
-        val speedKmh = LiveCanBus.speedKmh?.toFloat()
+        val speedKmh = liveCanBus.speedKmh?.toFloat()
             ?: resolveCanSpeed(
                 readSettingsInt(CAN_SPEED_KEY),
                 readSettingsInt(CAN_SPEED_SHOW_KEY),

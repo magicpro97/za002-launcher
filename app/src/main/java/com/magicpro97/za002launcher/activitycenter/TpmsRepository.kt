@@ -679,13 +679,14 @@ internal class DefaultTpmsRepository internal constructor(
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val elapsedMs: () -> Long = { SystemClock.elapsedRealtime() },
-    private val gearProvider: () -> String? = { LiveCanBus.gear },
+    private val gearProvider: () -> String? = { null },
     private val captureDirectory: java.io.File? = null,
 ) : TpmsRepository {
 
     constructor(
         context: Context,
         appLog: AppLog,
+        liveCanBus: LiveCanBus,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) : this(
         hardware = AndroidTpmsHardwareBridge(context.applicationContext),
@@ -693,6 +694,7 @@ internal class DefaultTpmsRepository internal constructor(
         captureDirectory = java.io.File(context.cacheDir, "tpms-capture"),
         appLog = appLog,
         ioDispatcher = ioDispatcher,
+        gearProvider = { liveCanBus.gear },
     )
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)

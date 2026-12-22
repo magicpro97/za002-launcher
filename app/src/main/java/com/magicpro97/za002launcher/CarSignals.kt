@@ -139,9 +139,10 @@ internal fun openVendorCanScreen(context: Context): String {
  * broadcast, provider or AIDL on this unit - they live only inside AutoCan's own CAN decoder - so
  * they are not modelled here.
  */
-class CarSignals(
+class CarSignals internal constructor(
     context: Context,
     private val a11y: CanAccessibilityBridge,
+    private val liveCanBus: LiveCanBus,
     /** Same file probe as [CarProbe]: a bind that never delivers must be visible off-device. */
     private val probe: (String) -> Unit = {},
 ) {
@@ -166,7 +167,7 @@ class CarSignals(
     val parking: StateFlow<Boolean?> = _parking.asStateFlow()
 
     private val appContext: Context = context.applicationContext
-    private val usbCan = Vf3UsbCan(appContext, probe)
+    private val usbCan = Vf3UsbCan(appContext, liveCanBus, probe)
 
     /** Live VF3 CAN frame from the ZA002 internal USB-Serial adapter (19200 8N1), null if absent. */
     val usbFrame: StateFlow<Vf3CanFrame?> = usbCan.frame
@@ -376,10 +377,10 @@ class CarSignals(
         }
         fieldRank.clear()
         mcuLayerLogged = false
-        LiveCanBus.speedKmh = null
-        LiveCanBus.gear = null
-        LiveCanBus.leftSignal = false
-        LiveCanBus.rightSignal = false
+        liveCanBus.speedKmh = null
+        liveCanBus.gear = null
+        liveCanBus.leftSignal = false
+        liveCanBus.rightSignal = false
         _climate.value = ClimateState()
         _battery.value = null
         _canSpeed.value = null
@@ -393,7 +394,7 @@ class CarSignals(
      * nothing. Called from the probe thread, so the state flow is updated atomically.
      */
     internal fun drivingState(now: Long): DrivingState =
-        LiveCanBus.driving.value.drivingState(now, LiveCanBus.reversing, _canSpeed.value)
+        liveCanBus.driving.value.drivingState(now, liveCanBus.reversing, _canSpeed.value)
 
     fun absorbCan(name: String, value: String, rank: Int) {
         val field = canField(name) ?: return
@@ -499,7 +500,7 @@ class CarSignals(
     private fun readMirrors() {
         // Keep the reverse fallback fresh even while USB supplies the other telemetry.
         val sysGear = appContext.readSettingsInt(GEAR_KEY)?.let(::gearText)
-        LiveCanBus.setMirroredGear(sysGear)
+        liveCanBus.setMirroredGear(sysGear)
         _gear.value = sysGear
         // When USB-CAN is delivering live VF3 frames, skip redundant 1 Hz Settings/MCU Binder polling
         // and recheck every 2 s so Settings.System fallback resumes promptly if USB detaches or stales.

@@ -224,7 +224,7 @@ internal class TripStorage(private val logs: File, private val summaries: TripRe
 
 /** One Hilt `@Singleton`; [HomeViewModel][com.magicpro97.za002launcher.ui.HomeViewModel] gets it injected. */
 @Singleton
-internal class TripLog @Inject constructor() {
+internal class TripLog @Inject constructor(private val liveCanBus: LiveCanBus) {
     fun start(ctx: Context, scope: CoroutineScope, health: StateFlow<VehicleHealthSnapshot>,
               tpms: TpmsRepository, diskLow: () -> Boolean): StateFlow<Boolean> {
         val active = MutableStateFlow(false)
@@ -235,7 +235,7 @@ internal class TripLog @Inject constructor() {
             var nextPrune = 0L
             var nextTick = SystemClock.elapsedRealtime()
             while (isActive) {
-                val frame = LiveCanBus.driving.value
+                val frame = liveCanBus.driving.value
                 val now = SystemClock.elapsedRealtime()
                 var row: TripSample? = null
                 val completed = tracker.tick(now, frame) {

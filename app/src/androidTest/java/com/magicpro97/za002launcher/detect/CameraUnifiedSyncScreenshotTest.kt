@@ -21,7 +21,6 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
 import kotlinx.coroutines.flow.first
@@ -44,6 +43,7 @@ class CameraUnifiedSyncScreenshotTest {
         val detectionBus = context.appEntryPoints().detectionBus()
         val cameraPreviewBridge = context.appEntryPoints().cameraPreviewBridge()
         val detectGate = context.appEntryPoints().detectGate()
+        val liveCanBus = context.appEntryPoints().liveCanBus()
         val prefs = DefaultCarPrefsRepository(context)
         val before = runBlocking { prefs.preferences.first() }
         val ui = instrumentation.uiAutomation
@@ -161,8 +161,8 @@ class CameraUnifiedSyncScreenshotTest {
 
                 signal(activity, left = false, right = false, hazard = false)
                 instrumentation.runOnMainSync {
-                    LiveCanBus.gear = "R"
-                    LiveCanBus.setMcuReverse(true)
+                    liveCanBus.gear = "R"
+                    liveCanBus.setMcuReverse(true)
                 }
                 feedOes()
                 capture(instrumentation, "sync-6-reverse-auto360.png")
@@ -206,8 +206,8 @@ class CameraUnifiedSyncScreenshotTest {
             }
 
             instrumentation.runOnMainSync {
-                LiveCanBus.setMcuReverse(false)
-                LiveCanBus.gear = "P"
+                liveCanBus.setMcuReverse(false)
+                liveCanBus.gear = "P"
             }
             closeFull360(activity)
             // Let the automatic reverse hold expire before opening the next manual view.
@@ -238,8 +238,8 @@ class CameraUnifiedSyncScreenshotTest {
             }
         } finally {
             instrumentation.runOnMainSync {
-                LiveCanBus.setMcuReverse(false)
-                LiveCanBus.gear = "P"
+                liveCanBus.setMcuReverse(false)
+                liveCanBus.gear = "P"
             }
             SystemClock.sleep(400)
             engine.setCameraStreaming(false)

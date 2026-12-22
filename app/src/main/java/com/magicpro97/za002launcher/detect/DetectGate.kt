@@ -131,8 +131,8 @@ internal class TurnCameraTrial(
 internal fun canCalibrateTurnCamera(parkedFrameAtMs: Long, nowMs: Long): Boolean =
     parkedFrameAtMs > 0L && nowMs - parkedFrameAtMs in 0L..1_000L
 
-internal fun isParkedForTurnCamera(): Boolean =
-    !LiveCanBus.reversing && canCalibrateTurnCamera(LiveCanBus.parkedFrameAtMs, SystemClock.elapsedRealtime())
+internal fun LiveCanBus.isParkedForTurnCamera(): Boolean =
+    !reversing && canCalibrateTurnCamera(parkedFrameAtMs, SystemClock.elapsedRealtime())
 
 /**
  * Shares active Camera2 dimensions, canonical routing, and preview requests with the service and UI.

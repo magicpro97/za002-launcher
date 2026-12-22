@@ -442,10 +442,11 @@ internal class AddressToastGate(private val intervalMs: Long = ADDRESS_TOAST_INT
  * ponytail: location comes from LocationManager, not FusedLocationProvider (no Play Services on the
  * unit); a fix is only as fresh as the 5 s / 100 m request allows.
  */
-class AddressProvider(
+class AddressProvider internal constructor(
     context: Context,
     private val appLog: AppLog,
     private val http: Http,
+    private val liveCanBus: LiveCanBus,
     /** Shows one error line on the UI thread; the activity passes its own `Toast` helper. */
     private val onToast: (String) -> Unit = {},
 ) {
@@ -595,7 +596,7 @@ class AddressProvider(
             .orEmpty()
         val bearing = location.bearing.toDouble().takeIf { location.hasBearing() }
         val now = SystemClock.elapsedRealtime()
-        val usb = LiveCanBus.driving.value?.takeIf { now - it.atMs in 0 until USB_CAN_STALE_TIMEOUT_MS }
+        val usb = liveCanBus.driving.value?.takeIf { now - it.atMs in 0 until USB_CAN_STALE_TIMEOUT_MS }
         val moving = if (usb != null) {
             gpsMotion.reset()
             usb.speedKmh > 0

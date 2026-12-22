@@ -52,7 +52,8 @@ internal fun TurnCameraCalibrationDialog(
     actions: HomeActions,
     onDismiss: () -> Unit,
 ) {
-    var parked by remember { mutableStateOf(isParkedForTurnCamera()) }
+    val liveCanBus = LocalContext.current.appEntryPoints().liveCanBus()
+    var parked by remember { mutableStateOf(liveCanBus.isParkedForTurnCamera()) }
     val cameraPreviewBridge = LocalContext.current.appEntryPoints().cameraPreviewBridge()
     val trial by cameraPreviewBridge.turnCameraTrial.collectAsStateWithLifecycle()
     val config by cameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
@@ -90,7 +91,7 @@ internal fun TurnCameraCalibrationDialog(
 
     LaunchedEffect(Unit) {
         while (true) {
-            parked = isParkedForTurnCamera()
+            parked = liveCanBus.isParkedForTurnCamera()
             delay(100L)
         }
     }

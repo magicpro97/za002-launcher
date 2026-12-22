@@ -122,6 +122,7 @@ class HomeViewModel @Inject internal constructor(
     private val launcherWindow: LauncherWindow,
     private val cameraPreviewBridge: CameraPreviewBridge,
     private val detectGate: DetectGate,
+    private val liveCanBus: LiveCanBus,
 ) : ViewModel() {
 
     private val _pendingPaneRestore = MutableStateFlow<Pair<ComponentName, PaneSlot>?>(null)
@@ -228,7 +229,7 @@ class HomeViewModel @Inject internal constructor(
     private val rawVehicleFlow = combine(
         baseVehicleFlow,
         carSignals.usbFrame,
-        LiveCanBus.reverseChanges,
+        liveCanBus.reverseChanges,
     ) { base, usb, reversing ->
         val vehicle = mergeVehicleWithUsb(base, usb)
         if (reversing) vehicle.copy(gear = "R") else vehicle
@@ -359,8 +360,8 @@ class HomeViewModel @Inject internal constructor(
             columnTaken = chrome.columnTaken,
             hasFineLocation = loc.hasFineLocation,
         )
-    }.combine(combine(com.magicpro97.za002launcher.LiveCanBus.driving, carSignals.canSpeed,
-        com.magicpro97.za002launcher.LiveCanBus.reverseChanges) { _, _, _ -> drivingStateNow() }
+    }.combine(combine(liveCanBus.driving, carSignals.canSpeed,
+        liveCanBus.reverseChanges) { _, _, _ -> drivingStateNow() }
         .distinctUntilChanged()) { state, driving ->
             state.copy(drivingState = driving)
         }.combine(detectGate.thermalTier) { state, tier ->
@@ -428,7 +429,7 @@ class HomeViewModel @Inject internal constructor(
 
     init {
         carSignals.start()
-        val alerts = VehicleAlertMonitor(context, appLog)
+        val alerts = VehicleAlertMonitor(context, appLog, liveCanBus)
         val tripActive = tripLog.start(context, viewModelScope, _health, tpmsRepo) { alerts.diskLow }
         viewModelScope.launch(Dispatchers.IO) {
             combine(healthPanelVisible, tripActive) { visible, driving -> visible || driving }
@@ -853,10 +854,10 @@ class HomeViewModel @Inject internal constructor(
 
     internal fun confirmTurnCameraLayout(trial: TurnCameraTrial) {
         if (drivingStateNow() != DrivingState.PARKED) return
-        if (!isParkedForTurnCamera()) return
+        if (!liveCanBus.isParkedForTurnCamera()) return
         viewModelScope.launch {
             carPrefs.confirmTurnCameraLayout(trial.dvrLayout) {
-                isParkedForTurnCamera() && !cameraPreviewBridge.fullScreen360Open &&
+                liveCanBus.isParkedForTurnCamera() && !cameraPreviewBridge.fullScreen360Open &&
                     cameraPreviewBridge.turnCameraTrial.value === trial
             }
         }

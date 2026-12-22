@@ -285,7 +285,8 @@ class Vf3UsbCanTest {
 
     @Test
     fun conservativeDrivingLockTriggersOnFirstCandidateAndUnlocksOnlyAfterConfirmedPark() {
-        LiveCanBus.clear()
+        val liveCanBus = LiveCanBus()
+        liveCanBus.clear()
         try {
             val park = checkNotNull(parseVf3CanFrame(frame(0 to 0x00, 2 to 0, 6 to 0x00)))
             val drive = checkNotNull(parseVf3CanFrame(frame(0 to 0x30, 2 to 0, 6 to 0x80)))
@@ -294,25 +295,25 @@ class Vf3UsbCanTest {
 
             // First P frame alone is unconfirmed -> still IDLING (locked).
             val f1 = filter.accept(park, 100L)
-            LiveCanBus.updateDriving(park, f1, 100L)
-            assertEquals(DrivingState.IDLING, LiveCanBus.driving.value.drivingState(100L, reverse = false))
+            liveCanBus.updateDriving(park, f1, 100L)
+            assertEquals(DrivingState.IDLING, liveCanBus.driving.value.drivingState(100L, reverse = false))
 
             // Second consecutive P+0 frame confirms PARKED -> unlocks.
             val f2 = filter.accept(park, 150L)
-            LiveCanBus.updateDriving(park, f2, 150L)
-            assertEquals(DrivingState.PARKED, LiveCanBus.driving.value.drivingState(150L, reverse = false))
+            liveCanBus.updateDriving(park, f2, 150L)
+            assertEquals(DrivingState.PARKED, liveCanBus.driving.value.drivingState(150L, reverse = false))
 
             // First valid non-P candidate immediately locks conservatively.
             val f3 = filter.accept(drive, 200L)
-            LiveCanBus.updateDriving(drive, f3, 200L)
-            assertEquals(DrivingState.IDLING, LiveCanBus.driving.value.drivingState(200L, reverse = false))
+            liveCanBus.updateDriving(drive, f3, 200L)
+            assertEquals(DrivingState.IDLING, liveCanBus.driving.value.drivingState(200L, reverse = false))
 
             // Positive raw speed locks immediately as MOVING.
             val f4 = filter.accept(moving, 250L)
-            LiveCanBus.updateDriving(moving, f4, 250L)
-            assertEquals(DrivingState.MOVING, LiveCanBus.driving.value.drivingState(250L, reverse = false))
+            liveCanBus.updateDriving(moving, f4, 250L)
+            assertEquals(DrivingState.MOVING, liveCanBus.driving.value.drivingState(250L, reverse = false))
         } finally {
-            LiveCanBus.clear()
+            liveCanBus.clear()
         }
     }
 }

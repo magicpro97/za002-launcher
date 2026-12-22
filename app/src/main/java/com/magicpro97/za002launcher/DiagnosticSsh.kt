@@ -32,6 +32,7 @@ internal class DiagnosticState @Inject constructor(
     @ApplicationContext private val ctx: Context,
     private val launcherWindow: LauncherWindow,
     private val cameraPreviewBridge: CameraPreviewBridge,
+    private val liveCanBus: LiveCanBus,
 ) {
     fun read(status: String): List<String> = buildList {
         fun field(key: String, read: () -> Any?) {
@@ -40,10 +41,10 @@ internal class DiagnosticState @Inject constructor(
         }
         field("versionCode") { BuildConfig.VERSION_CODE }
         field("elapsedMs") { SystemClock.elapsedRealtime() }
-        field("canAgeMs") { LiveCanBus.driving.value?.let { SystemClock.elapsedRealtime() - it.atMs } }
-        field("gear") { LiveCanBus.gear }
-        field("speed") { LiveCanBus.speedKmh }
-        field("reversing") { LiveCanBus.reversing }
+        field("canAgeMs") { liveCanBus.driving.value?.let { SystemClock.elapsedRealtime() - it.atMs } }
+        field("gear") { liveCanBus.gear }
+        field("speed") { liveCanBus.speedKmh }
+        field("reversing") { liveCanBus.reversing }
         field("screenOn") { ctx.getSystemService(PowerManager::class.java)?.isInteractive }
         field("freeSdcardMb") { File("/sdcard").usableSpace / 1048576 }
         field("freeDataMb") { ctx.filesDir.usableSpace / 1048576 }

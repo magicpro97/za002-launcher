@@ -15,6 +15,8 @@ import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import com.magicpro97.za002launcher.domain.adas.LaneDeparture
 import com.magicpro97.za002launcher.domain.adas.LaneDepartureSide
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -24,7 +26,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Rounds 15-19 moved static `object`s / companion singletons to Hilt. One instance per process is Hilt's job
+ * Rounds 15-20 moved static `object`s / companion singletons to Hilt. One instance per process is Hilt's job
  * (`@Singleton` in `SingletonComponent`); this pins the annotation and that the bridge state now
  * lives on the instance, not on a class.
  */
@@ -36,7 +38,7 @@ class HiltSingletonsTest {
             Http::class.java, TripLog::class.java, CanAccessibilityBridge::class.java,
             Stock360Handover::class.java, CameraGlEngine::class.java,
             DetectionBus::class.java, LauncherWindow::class.java, CameraPreviewBridge::class.java,
-            DetectGate::class.java,
+            DetectGate::class.java, LiveCanBus::class.java,
         )
         for (type in types) {
             assertTrue("${type.simpleName} must be @Singleton", type.isAnnotationPresent(Singleton::class.java))
@@ -169,5 +171,54 @@ class HiltSingletonsTest {
         val other = DetectGate()
         assertFalse("state is per instance, not static", other.enabled)
         assertFalse(other.launcherHoldingCamera0)
+    }
+
+    @Test
+    fun liveCanBusKeepsReverseAndDrivingStateOnTheInstance() {
+        val bus = LiveCanBus()
+        assertFalse(bus.reversing)
+        assertNull(bus.driving.value)
+
+        bus.setMirroredGear("R")
+        assertTrue("Settings mirror alone reverses", bus.reversing)
+        bus.gear = "D"
+        assertFalse("USB gear supersedes the mirror", bus.reversing)
+        bus.setMcuReverse(true)
+        assertTrue("MCU reverse is independent of both gears", bus.reversing && bus.mcuReversing)
+        assertTrue(runBlocking { bus.reverseChanges.first() })
+        bus.setMcuReverse(false)
+        assertFalse(runBlocking { bus.reverseChanges.first() })
+
+        bus.updateParkedFrame("P", 0, 100L)
+        assertEquals(100L, bus.parkedFrameAtMs)
+        bus.updateParkedFrame("P", 3, 120L)
+        assertEquals(0L, bus.parkedFrameAtMs)
+
+        val frame = Vf3CanFrame(
+            speedKmh = 4, gear = "D", parkingBrake = false, doorMask = 0, trunkOpen = false,
+            seatbeltWarn = false, climateFlow = null, fanLevel = null, acOn = false, ready = true,
+            eco = false, batteryPercent = null, rangeKm = null, powerPercent = null, turnLeft = true,
+            turnRight = false, hazard = false, highBeam = false, lowBeam = false, fogLight = false,
+        )
+        bus.updateDriving(frame, null, 200L)
+        assertEquals("unconfirmed gear is dropped", null, bus.driving.value?.gear)
+        assertEquals(4, bus.driving.value?.speedKmh)
+        bus.updateLaneDriving(frame, 200L)
+        assertTrue(checkNotNull(bus.laneDriving.value).left)
+        bus.speedKmh = 4
+        bus.leftSignal = true
+
+        val other = LiveCanBus()
+        assertNull("state is per instance, not static", other.gear)
+        assertNull(other.speedKmh)
+
+        bus.clear()
+        assertNull(bus.driving.value)
+        assertNull(bus.laneDriving.value)
+        assertNull(bus.gear)
+        assertNull(bus.speedKmh)
+        assertFalse(bus.leftSignal)
+        assertEquals(0L, bus.parkedFrameAtMs)
+        assertTrue("clear keeps the Settings mirror, as before", bus.reversing)
     }
 }

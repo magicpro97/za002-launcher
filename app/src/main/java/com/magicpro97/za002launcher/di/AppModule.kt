@@ -7,6 +7,7 @@ import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.CanAccessibilityBridge
 import com.magicpro97.za002launcher.CarProbe
 import com.magicpro97.za002launcher.CarSignals
+import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.MediaWatcher
 import com.magicpro97.za002launcher.activitycenter.ActivityCenterNotificationRepository
 import com.magicpro97.za002launcher.activitycenter.DefaultActivityCenterNotificationRepository
@@ -112,26 +113,28 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideTpmsRepository(
+    internal fun provideTpmsRepository(
         @ApplicationContext context: Context,
         appLog: AppLog,
+        liveCanBus: LiveCanBus,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
     ): TpmsRepository =
-        DefaultTpmsRepository(context, appLog, ioDispatcher)
+        DefaultTpmsRepository(context, appLog, liveCanBus, ioDispatcher)
 
     @Provides
     @Singleton
-    fun provideVehicleRuntimeFactory(
+    internal fun provideVehicleRuntimeFactory(
         @ApplicationContext context: Context,
         appLog: AppLog,
         http: Http,
         a11yBridge: CanAccessibilityBridge,
+        liveCanBus: LiveCanBus,
     ): VehicleRuntimeFactory = object : VehicleRuntimeFactory {
-        override fun createCarSignals(): CarSignals = CarSignals(context, a11yBridge, appLog::writeProbe)
+        override fun createCarSignals(): CarSignals = CarSignals(context, a11yBridge, liveCanBus, appLog::writeProbe)
         override fun createCarProbe(signals: CarSignals): CarProbe = CarProbe(context, appLog, http, signals)
         override fun createMediaWatcher(): MediaWatcher = MediaWatcher(context)
         override fun createAddressProvider(onToast: (String) -> Unit): AddressProvider =
-            AddressProvider(context, appLog, http, onToast)
+            AddressProvider(context, appLog, http, liveCanBus, onToast)
         override fun gpsSpeedFlow(): Flow<Int> = context.gpsSpeed()
     }
 }
