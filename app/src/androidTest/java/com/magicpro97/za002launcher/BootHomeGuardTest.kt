@@ -8,6 +8,8 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.magicpro97.za002launcher.domain.ACTION_MCU_ACC
+import com.magicpro97.za002launcher.domain.EXTRA_ACC_STATUS
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout

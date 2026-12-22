@@ -5,11 +5,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
+import com.magicpro97.za002launcher.domain.DrivingSample
 import com.magicpro97.za002launcher.work.OwnedMedia
 import android.os.SystemClock
 import android.util.Log
 import com.magicpro97.za002launcher.BuildConfig
-import com.magicpro97.za002launcher.DrivingSample
 import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.USB_CAN_STALE_TIMEOUT_MS
 import kotlinx.coroutines.CoroutineScope

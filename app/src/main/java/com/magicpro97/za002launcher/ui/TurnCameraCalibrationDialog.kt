@@ -41,11 +41,12 @@ import com.magicpro97.za002launcher.detect.gl.CameraGlTextureView
 import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
 import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
 import com.magicpro97.za002launcher.detect.gl.GlTargetId
+import com.magicpro97.za002launcher.domain.DrivingState
 import kotlinx.coroutines.delay
 
 @Composable
 internal fun TurnCameraCalibrationDialog(
-    drivingState: com.magicpro97.za002launcher.DrivingState = com.magicpro97.za002launcher.DrivingState.PARKED,
+    drivingState: com.magicpro97.za002launcher.domain.DrivingState = com.magicpro97.za002launcher.domain.DrivingState.PARKED,
     telemetry: TelemetryState,
     actions: HomeActions,
     onDismiss: () -> Unit,
@@ -67,7 +68,7 @@ internal fun TurnCameraCalibrationDialog(
     var leftDropOpen by remember { mutableStateOf(false) }
     var rightDropOpen by remember { mutableStateOf(false) }
     val quad = config.feedMode == CameraFeedMode.QUAD_2X2
-    val drivingParked = drivingState == com.magicpro97.za002launcher.DrivingState.PARKED
+    val drivingParked = drivingState == com.magicpro97.za002launcher.domain.DrivingState.PARKED
     val allowed = quad && drivingParked && parked && telemetry.gear == "P" &&
         !telemetry.turnLeft && !telemetry.turnRight && !telemetry.hazard && !CameraPreviewBridge.fullScreen360Open
     val active = trial?.takeIf { allowed }

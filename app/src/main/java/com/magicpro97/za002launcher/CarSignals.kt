@@ -24,6 +24,8 @@ import androidx.core.location.LocationListenerCompat
 import com.hcn.autocan.aidl.IAirCallBack
 import com.hcn.autocan.aidl.IAirCtrlServices
 import com.hcn.autocan.hiworld.gm.air.AIR
+import com.magicpro97.za002launcher.domain.DrivingState
+import com.magicpro97.za002launcher.domain.drivingState
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow

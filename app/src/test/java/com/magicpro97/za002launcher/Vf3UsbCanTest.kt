@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.domain.DrivingState
+import com.magicpro97.za002launcher.domain.drivingState
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.take

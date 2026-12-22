@@ -1,4 +1,6 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.domain
+
+import com.magicpro97.za002launcher.USB_CAN_STALE_TIMEOUT_MS
 
 enum class DrivingState { PARKED, IDLING, MOVING }
 

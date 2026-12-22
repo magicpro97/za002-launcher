@@ -43,10 +43,10 @@ import com.magicpro97.za002launcher.NowPlaying
 import com.magicpro97.za002launcher.PaneSlot
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.RightPaneHeaderState
-import com.magicpro97.za002launcher.calendarGridMetrics
 import com.magicpro97.za002launcher.data.Weather
+import com.magicpro97.za002launcher.domain.calendarGridMetrics
+import com.magicpro97.za002launcher.domain.widgetHeights
 import com.magicpro97.za002launcher.resolveRightPaneHeaderState
-import com.magicpro97.za002launcher.widgetHeights
 import java.time.LocalDate
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged

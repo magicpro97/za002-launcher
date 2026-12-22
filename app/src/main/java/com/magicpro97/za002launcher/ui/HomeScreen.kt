@@ -96,6 +96,7 @@ import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.detect.FullScreen360OverlayView
 import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.detect.WarnLevel
+import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.isQuickSlotActive
 import com.magicpro97.za002launcher.resolveTileLaunchMode
 import kotlinx.coroutines.Dispatchers
@@ -118,7 +119,7 @@ internal fun HomeScreen(
     activityActions: ActivityCenterActions,
 ) {
     val palette = LocalLauncherPalette.current
-    val parked = state.drivingState == com.magicpro97.za002launcher.DrivingState.PARKED
+    val parked = state.drivingState == com.magicpro97.za002launcher.domain.DrivingState.PARKED
     var editingPlate by rememberSaveable(parked) { mutableStateOf(false) }
     var showLauncherSettings by rememberSaveable { mutableStateOf(false) }
     var quickPickSlot by remember { mutableStateOf<QuickLaunchSlot?>(null) }

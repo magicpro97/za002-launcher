@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.domain.adas.AdasAlertKind
 import com.magicpro97.za002launcher.domain.adas.AdasAlertRateLimiter
 import com.magicpro97.za002launcher.domain.adas.AdasEmergencyAlert
@@ -206,10 +207,10 @@ internal fun CarStatusPane(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLauncherPalette.current
-    val parked = state.drivingState == com.magicpro97.za002launcher.DrivingState.PARKED
+    val parked = state.drivingState == com.magicpro97.za002launcher.domain.DrivingState.PARKED
     var showModelDialog by remember(parked) { mutableStateOf(false) }
     val pickModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && state.drivingState == com.magicpro97.za002launcher.DrivingState.PARKED) {
+        if (uri != null && state.drivingState == com.magicpro97.za002launcher.domain.DrivingState.PARKED) {
             actions.onImportModel(uri)
         }
     }

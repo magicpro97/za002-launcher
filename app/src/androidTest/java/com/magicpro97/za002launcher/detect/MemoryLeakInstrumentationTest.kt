@@ -109,7 +109,7 @@ class MemoryLeakInstrumentationTest {
         val side = SideCamOverlayView(context, SideCamOverlay.LEFT, true, {}, {}, telemetry = overlayTelemetry)
         val full = FullScreen360OverlayView(context, CameraViewAngle.ALL_4, true, {}, { _, _ -> },
             onClose = {}, onOpenStock360 = {}, telemetry = overlayTelemetry).apply {
-            updateDrivingState(com.magicpro97.za002launcher.DrivingState.PARKED)
+            updateDrivingState(com.magicpro97.za002launcher.domain.DrivingState.PARKED)
         }
         val views = listOf(full, side)
         val bitmap = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888)

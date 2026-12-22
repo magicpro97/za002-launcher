@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
 import com.magicpro97.za002launcher.ui.Home
 import android.app.ActivityOptions
 import android.content.ComponentName

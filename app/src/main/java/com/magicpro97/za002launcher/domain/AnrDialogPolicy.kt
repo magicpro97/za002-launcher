@@ -1,4 +1,4 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.domain
 
 internal object AnrDialogPolicy {
     val protectedPackages = setOf(

@@ -16,6 +16,7 @@ import com.magicpro97.za002launcher.data.writeQuickSlotPackage
 import com.magicpro97.za002launcher.data.writeReplaceStock360Enabled
 import com.magicpro97.za002launcher.data.writeReturnHomeAfterBootEnabled
 import com.magicpro97.za002launcher.data.writeTurnSignalCamEnabled
+import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest

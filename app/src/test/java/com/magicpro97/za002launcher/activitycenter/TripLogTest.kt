@@ -1,6 +1,6 @@
 package com.magicpro97.za002launcher.activitycenter
 
-import com.magicpro97.za002launcher.DrivingSample
+import com.magicpro97.za002launcher.domain.DrivingSample
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule

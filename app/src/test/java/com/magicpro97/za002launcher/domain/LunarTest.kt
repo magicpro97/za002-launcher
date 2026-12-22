@@ -1,4 +1,4 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.domain
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

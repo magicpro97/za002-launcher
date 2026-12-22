@@ -25,7 +25,8 @@ import com.magicpro97.za002launcher.detect.QuadTileCalibration
 import com.magicpro97.za002launcher.detect.CameraViewAngle
 import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
-import com.magicpro97.za002launcher.lunarLabel
+import com.magicpro97.za002launcher.domain.DrivingState
+import com.magicpro97.za002launcher.domain.lunarLabel
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -108,7 +109,7 @@ internal enum class Rail(val label: String) {
 @Immutable
 data class HomeUiState(
     val thermalTier: com.magicpro97.za002launcher.thermal.ThermalTier = com.magicpro97.za002launcher.thermal.ThermalTier.NORMAL,
-    val drivingState: com.magicpro97.za002launcher.DrivingState = com.magicpro97.za002launcher.DrivingState.IDLING,
+    val drivingState: com.magicpro97.za002launcher.domain.DrivingState = com.magicpro97.za002launcher.domain.DrivingState.IDLING,
     val rearTrim: com.magicpro97.za002launcher.detect.RearCameraTrim = com.magicpro97.za002launcher.detect.RearCameraTrim.ZERO,
     val nightMode: NightMode = NightMode.AUTO,
     val weather: Weather? = null,

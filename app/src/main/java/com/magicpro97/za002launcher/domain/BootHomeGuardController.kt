@@ -1,4 +1,4 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.domain
 
 /** Protection window after BOOT_COMPLETED / ACC ON / long screen-off wake (ms). */
 internal const val BOOT_GUARD_WINDOW_MS = 75_000L

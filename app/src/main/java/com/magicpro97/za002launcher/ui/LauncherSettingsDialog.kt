@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.domain.adas.formatAdasDiagnosticLine
 import android.content.ComponentName
 import android.content.Intent
@@ -115,7 +116,7 @@ internal fun LauncherSettingsDialog(
     val surfaceBg = palette.background
     val cardBg = palette.panel.copy(alpha = 0.72f)
     val borderColor = palette.ink.copy(alpha = 0.14f)
-    val parked = state.drivingState == com.magicpro97.za002launcher.DrivingState.PARKED
+    val parked = state.drivingState == com.magicpro97.za002launcher.domain.DrivingState.PARKED
     if (!parked) {
         DrivingSettingsLockedDialog(telemetry, onDismiss)
         return

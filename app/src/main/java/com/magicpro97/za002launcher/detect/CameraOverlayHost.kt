@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import com.magicpro97.za002launcher.camera.CameraFreshness
 import com.magicpro97.za002launcher.detect.gl.CameraSignalMask
 import com.magicpro97.za002launcher.detect.gl.CameraGlMath
+import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.ui.DrivingStatusBar
 import com.magicpro97.za002launcher.ui.TelemetryState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -983,8 +984,8 @@ internal class FullScreen360OverlayView(
     private var calibrating = false
     private var editsAllowed = false
 
-    fun updateDrivingState(state: com.magicpro97.za002launcher.DrivingState) {
-        val allowed = state == com.magicpro97.za002launcher.DrivingState.PARKED
+    fun updateDrivingState(state: com.magicpro97.za002launcher.domain.DrivingState) {
+        val allowed = state == com.magicpro97.za002launcher.domain.DrivingState.PARKED
         drivingLocked = !allowed
         if (allowed == editsAllowed) return
         editsAllowed = allowed

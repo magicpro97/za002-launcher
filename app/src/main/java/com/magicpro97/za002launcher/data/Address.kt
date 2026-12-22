@@ -1,13 +1,13 @@
 package com.magicpro97.za002launcher.data
 
 import com.magicpro97.za002launcher.BuildConfig
-import com.magicpro97.za002launcher.GpsMotionFilter
 import com.magicpro97.za002launcher.LiveCanBus
-import com.magicpro97.za002launcher.LocationRequestGate
-import com.magicpro97.za002launcher.SpeedLimitCache
 import com.magicpro97.za002launcher.USB_CAN_STALE_TIMEOUT_MS
 import com.magicpro97.za002launcher.Za002App
-import com.magicpro97.za002launcher.speedLimitCell
+import com.magicpro97.za002launcher.domain.GpsMotionFilter
+import com.magicpro97.za002launcher.domain.LocationRequestGate
+import com.magicpro97.za002launcher.domain.SpeedLimitCache
+import com.magicpro97.za002launcher.domain.speedLimitCell
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption

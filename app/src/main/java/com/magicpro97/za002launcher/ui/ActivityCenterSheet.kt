@@ -28,8 +28,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.magicpro97.za002launcher.di.appEntryPoints
-import com.magicpro97.za002launcher.HERMES
-import com.magicpro97.za002launcher.sshFingerprint
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
@@ -88,6 +86,8 @@ import com.magicpro97.za002launcher.activitycenter.formatRelativeTimeVi
 import com.magicpro97.za002launcher.activitycenter.isValidTpmsSensorId
 import com.magicpro97.za002launcher.activitycenter.TireTestPhase
 import com.magicpro97.za002launcher.activitycenter.PressureReference
+import com.magicpro97.za002launcher.domain.HERMES
+import com.magicpro97.za002launcher.domain.sshFingerprint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch

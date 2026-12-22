@@ -2,6 +2,10 @@ package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.BugSnapshot
+import com.magicpro97.za002launcher.domain.HERMES
+import com.magicpro97.za002launcher.domain.SshDiagnostics
+import com.magicpro97.za002launcher.domain.sshEnabled
+import com.magicpro97.za002launcher.domain.sshFingerprint
 import javax.inject.Inject
 import javax.inject.Singleton
 import dagger.hilt.android.qualifiers.ApplicationContext

@@ -1,4 +1,4 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.domain
 
 import java.io.File
 import java.io.OutputStream

@@ -3,6 +3,7 @@ package com.magicpro97.za002launcher.ui
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import com.magicpro97.za002launcher.domain.DrivingState
 import dagger.hilt.android.qualifiers.ApplicationContext
 import com.magicpro97.za002launcher.activitycenter.TripLog
 import com.magicpro97.za002launcher.activitycenter.VehicleAlertMonitor
@@ -11,7 +12,6 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.net.Uri
 import android.os.SystemClock
-import com.magicpro97.za002launcher.DrivingState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
