@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.Warning
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot

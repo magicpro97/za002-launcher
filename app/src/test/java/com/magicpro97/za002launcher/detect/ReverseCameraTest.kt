@@ -1,5 +1,8 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.Track
+import com.magicpro97.za002launcher.domain.adas.Warning
+import com.magicpro97.za002launcher.domain.adas.warnLevel
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey

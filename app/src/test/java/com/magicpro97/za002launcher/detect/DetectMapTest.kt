@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.Warning
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull

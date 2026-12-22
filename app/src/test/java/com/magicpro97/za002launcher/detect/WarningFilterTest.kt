@@ -1,5 +1,9 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.Track
+import com.magicpro97.za002launcher.domain.adas.Warning
+import com.magicpro97.za002launcher.domain.adas.boxReject
+import com.magicpro97.za002launcher.domain.adas.isValidBox
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

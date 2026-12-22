@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.farCropForBand
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log

@@ -1,5 +1,8 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.Track
+import com.magicpro97.za002launcher.domain.adas.Warning
+import com.magicpro97.za002launcher.domain.adas.warnLevel
 import android.app.UiAutomation
 import android.content.Intent
 import android.graphics.Bitmap

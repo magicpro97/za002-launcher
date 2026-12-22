@@ -1,5 +1,8 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.Scene
+import com.magicpro97.za002launcher.domain.adas.Tracker
+import com.magicpro97.za002launcher.domain.adas.farCropFor
 import com.magicpro97.za002launcher.di.applicationLog
 import android.app.Activity
 import android.content.Intent

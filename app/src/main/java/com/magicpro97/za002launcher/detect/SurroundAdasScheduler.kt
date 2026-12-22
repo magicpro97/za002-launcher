@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.Track
 import androidx.compose.runtime.Immutable
 import kotlin.math.roundToInt
 

@@ -1,4 +1,4 @@
-package com.magicpro97.za002launcher.detect
+package com.magicpro97.za002launcher.domain.adas
 
 import kotlin.math.roundToInt
 

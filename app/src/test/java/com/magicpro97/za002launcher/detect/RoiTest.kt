@@ -1,5 +1,9 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.distanceMeters
+import com.magicpro97.za002launcher.domain.adas.farCropFor
+import com.magicpro97.za002launcher.domain.adas.inBlindSpot
+import com.magicpro97.za002launcher.domain.adas.ttcSeconds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

@@ -1,5 +1,11 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.BoxReject
+import com.magicpro97.za002launcher.domain.adas.Tracker
+import com.magicpro97.za002launcher.domain.adas.Warning
+import com.magicpro97.za002launcher.domain.adas.boxReject
+import com.magicpro97.za002launcher.domain.adas.isValidBox
+import com.magicpro97.za002launcher.domain.adas.warnByDistance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

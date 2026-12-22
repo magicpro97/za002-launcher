@@ -1,5 +1,8 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.Scene
+import com.magicpro97.za002launcher.domain.adas.Track
+import com.magicpro97.za002launcher.domain.adas.Warning
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path

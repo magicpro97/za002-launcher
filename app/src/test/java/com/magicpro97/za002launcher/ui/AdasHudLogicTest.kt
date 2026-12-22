@@ -1,5 +1,16 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.domain.adas.AdasAlertKind
+import com.magicpro97.za002launcher.domain.adas.AdasAlertRateLimiter
+import com.magicpro97.za002launcher.domain.adas.AdasEmergencyAlert
+import com.magicpro97.za002launcher.domain.adas.AdasSeverity
+import com.magicpro97.za002launcher.domain.adas.COLLISION_TTC_S
+import com.magicpro97.za002launcher.domain.adas.PlacedPill
+import com.magicpro97.za002launcher.domain.adas.adasSeverity
+import com.magicpro97.za002launcher.domain.adas.formatAdasDiagnosticLine
+import com.magicpro97.za002launcher.domain.adas.isOverspeeding
+import com.magicpro97.za002launcher.domain.adas.resolvePillY
+import com.magicpro97.za002launcher.domain.adas.selectEmergencyAlert
 import com.magicpro97.za002launcher.detect.Frame
 import com.magicpro97.za002launcher.detect.LaneFit
 import com.magicpro97.za002launcher.detect.LaneDeparture
@@ -7,9 +18,9 @@ import com.magicpro97.za002launcher.detect.LaneDepartureSide
 import com.magicpro97.za002launcher.detect.ObjectClass
 import com.magicpro97.za002launcher.detect.SideRiskSummary
 import com.magicpro97.za002launcher.detect.SurroundSide
-import com.magicpro97.za002launcher.detect.Track
+import com.magicpro97.za002launcher.domain.adas.Track
 import com.magicpro97.za002launcher.detect.WarnLevel
-import com.magicpro97.za002launcher.detect.Warning
+import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.detect.buildSurroundSnapshot
 import com.magicpro97.za002launcher.detect.evaluateSideRisk
 import org.junit.Assert.assertEquals

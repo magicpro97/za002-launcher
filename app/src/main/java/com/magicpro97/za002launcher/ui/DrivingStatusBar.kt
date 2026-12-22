@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.domain.adas.isOverspeeding
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border

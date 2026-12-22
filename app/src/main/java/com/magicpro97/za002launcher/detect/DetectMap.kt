@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.FOCAL_RATIO
+import com.magicpro97.za002launcher.domain.adas.Warning
 import kotlin.math.abs
 
 /**

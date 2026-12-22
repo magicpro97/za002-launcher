@@ -1,5 +1,10 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.SpeedBand
+import com.magicpro97.za002launcher.domain.adas.farCropFor
+import com.magicpro97.za002launcher.domain.adas.farCropForBand
+import com.magicpro97.za002launcher.domain.adas.farCropWidth
+import com.magicpro97.za002launcher.domain.adas.legalSafeM
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

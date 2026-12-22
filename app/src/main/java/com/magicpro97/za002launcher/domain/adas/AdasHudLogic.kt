@@ -1,4 +1,4 @@
-package com.magicpro97.za002launcher.ui
+package com.magicpro97.za002launcher.domain.adas
 
 import com.magicpro97.za002launcher.detect.Frame
 import com.magicpro97.za002launcher.detect.LaneDeparture

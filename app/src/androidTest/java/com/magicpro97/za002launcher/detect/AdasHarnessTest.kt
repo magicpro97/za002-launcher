@@ -1,11 +1,15 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.LIVE_HOLD_MS
+import com.magicpro97.za002launcher.domain.adas.LIVE_MIN_HITS
+import com.magicpro97.za002launcher.domain.adas.Tracker
+import com.magicpro97.za002launcher.domain.adas.farCropFor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.magicpro97.za002launcher.ui.COLLISION_TTC_S
-import com.magicpro97.za002launcher.ui.selectEmergencyAlert
+import com.magicpro97.za002launcher.domain.adas.COLLISION_TTC_S
+import com.magicpro97.za002launcher.domain.adas.selectEmergencyAlert
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File

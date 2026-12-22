@@ -1,5 +1,6 @@
-package com.magicpro97.za002launcher.detect
+package com.magicpro97.za002launcher.domain.adas
 
+import com.magicpro97.za002launcher.detect.MIN_OBJECT_PX
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min

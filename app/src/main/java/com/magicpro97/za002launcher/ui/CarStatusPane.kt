@@ -1,5 +1,14 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.domain.adas.AdasAlertKind
+import com.magicpro97.za002launcher.domain.adas.AdasAlertRateLimiter
+import com.magicpro97.za002launcher.domain.adas.AdasEmergencyAlert
+import com.magicpro97.za002launcher.domain.adas.AdasSeverity
+import com.magicpro97.za002launcher.domain.adas.PlacedPill
+import com.magicpro97.za002launcher.domain.adas.adasSeverity
+import com.magicpro97.za002launcher.domain.adas.isOverspeeding
+import com.magicpro97.za002launcher.domain.adas.resolvePillY
+import com.magicpro97.za002launcher.domain.adas.selectEmergencyAlert
 import com.magicpro97.za002launcher.detect.gl.CameraGlMath
 import com.magicpro97.za002launcher.detect.gl.CameraGlTextureView
 import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
@@ -137,7 +146,7 @@ import com.magicpro97.za002launcher.detect.OverlayRenderer
 import com.magicpro97.za002launcher.detect.SideRiskSummary
 import com.magicpro97.za002launcher.detect.SurroundSide
 import com.magicpro97.za002launcher.detect.SurroundSnapshot
-import com.magicpro97.za002launcher.detect.Track
+import com.magicpro97.za002launcher.domain.adas.Track
 import com.magicpro97.za002launcher.detect.WarnLevel
 import com.magicpro97.za002launcher.detect.displayBlobBoost
 import com.magicpro97.za002launcher.detect.displayMapRangeM
