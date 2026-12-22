@@ -224,6 +224,8 @@
     <string name="cd_open_activity_center">Mở trung tâm hoạt động và thông báo</string>
     <string name="cd_close_activity_center">Đóng trung tâm hoạt động</string>
     <string name="ac_quick_screenshot">Chụp màn hình</string>
+    <string name="ac_bug_snapshot">Ghi nhận lỗi</string>
+    <string name="ac_bug_failed">Không thể ghi nhận lỗi</string>
     <string name="ac_quick_record">Quay màn hình</string>
     <string name="ac_stop_record">Dừng quay (%1$s)</string>
     <string name="ac_rec_stop_pill">REC %1$s • DỪNG</string>

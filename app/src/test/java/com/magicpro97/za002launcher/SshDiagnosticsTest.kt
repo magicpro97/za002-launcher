@@ -23,9 +23,17 @@ class SshDiagnosticsTest {
         logs.resolve("test").writeText("hello")
         tmp.newFile("secret")
         var count = 0
-        val diag = SshDiagnostics(mapOf("logs" to logs)) { count++ }
+        val state = listOf("versionCode=195", "gear=unavailable", "ssh=On")
+        val diag = SshDiagnostics(mapOf("logs" to logs), { state }, {
+            assertEquals(state, it)
+            logs
+        }) { count++ }
         fun run(cmd: String) = ByteArrayOutputStream().also { diag.execute(cmd, it) }.toString()
         assertEquals("test\n", run("ls logs"))
+        assertEquals("versionCode=195\ngear=unavailable\nssh=On\n", run("state"))
+        assertEquals("${logs.absolutePath}\n", run("snapshot"))
+        assertTrue(runCatching { run("snapshot now") }.isFailure)
+        assertTrue(runCatching { run("state; id") }.isFailure)
         assertEquals("hello", run("cat logs/test"))
         assertEquals("hello\n", run("tail logs/test"))
         for (cmd in listOf("cat logs/../secret", "ls /", "id", "ls logs; screenshot", "screenshot now")) {

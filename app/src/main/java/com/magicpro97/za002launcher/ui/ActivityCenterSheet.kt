@@ -114,6 +114,7 @@ internal data class ActivityCenterActions(
     val onOpen: () -> Unit,
     val onDismiss: () -> Unit,
     val onQuickScreenshot: () -> Unit,
+    val onBugSnapshot: () -> Unit,
     val onToggleScreenRecord: () -> Unit,
     val onStopScreenRecord: () -> Unit,
     val onToggleAutoClear: () -> Unit,
@@ -217,6 +218,7 @@ internal fun ActivityCenterSheet(
                             tools = ui.screenTools,
                             palette = palette,
                             onScreenshot = actions.onQuickScreenshot,
+                            onBugSnapshot = actions.onBugSnapshot,
                             onToggleRecord = actions.onToggleScreenRecord,
                         )
                         HealthTelemetryRow(
@@ -353,6 +355,7 @@ private fun QuickCaptureRow(
     tools: ScreenToolsState,
     palette: LauncherPalette,
     onScreenshot: () -> Unit,
+    onBugSnapshot: () -> Unit,
     onToggleRecord: () -> Unit,
 ) {
     val recActive = tools.isRecording
@@ -383,6 +386,19 @@ private fun QuickCaptureRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+
+        Box(
+            Modifier.fillMaxHeight()
+                .clip(shotShape)
+                .background(palette.panel)
+                .border(1.dp, palette.ink.copy(alpha = 0.14f), shotShape)
+                .clickable(role = Role.Button, onClick = onBugSnapshot)
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(stringResource(R.string.ac_bug_snapshot), color = palette.ink,
+                fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
 
         val recBg = if (recActive) palette.danger else palette.panel
@@ -1592,7 +1608,7 @@ private fun SshControl() {
     AlertDialog(
         onDismissRequest = { show = false },
         title = { Text("SSH 8022 · $status") },
-        text = { Text("Hermes · ${sshFingerprint(HERMES)}\n\nRead logs, Download/za002-launcher and Pictures/ZA002-Screenshots, and request Quick Screenshot. Available on all networks after restart.") },
+        text = { Text("Hermes · ${sshFingerprint(HERMES)}\n\nRead diagnostic state, logs, Download/za002-launcher and Pictures/ZA002-Screenshots. Request a bug snapshot or Quick Screenshot. Available on all networks after restart.") },
         confirmButton = {
             TextButton(onClick = {
                 DiagnosticSsh.setEnabled(context, !enabled)

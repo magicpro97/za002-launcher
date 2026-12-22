@@ -125,6 +125,7 @@ object LauncherWindow {
 
     /** The app window on top of this launcher, screen px; null when no real app window is up. */
     @Volatile var appPane: Rect? = null
+    @Volatile var panePackage: String? = null
 }
 
 /**

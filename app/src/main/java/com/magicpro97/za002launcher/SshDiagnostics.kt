@@ -23,11 +23,21 @@ internal fun sshEnabled(enabled: Boolean, approved: String?) = enabled && approv
 /** Virtual roots only. Never interpret a command using a shell. */
 internal class SshDiagnostics(
     private val roots: Map<String, File>,
+    private val state: () -> List<String>,
+    private val snapshot: (List<String>) -> File,
     private val screenshot: () -> Unit,
 ) {
     fun execute(command: String, out: OutputStream) {
         fun line(value: String) = out.write((value + "\n").toByteArray())
         val cmd = command.trim()
+        if (cmd == "state") {
+            state().forEach(::line)
+            return out.flush()
+        }
+        if (cmd == "snapshot") {
+            line(runCatching { snapshot(state()).absolutePath }.getOrDefault("snapshot failed"))
+            return out.flush()
+        }
         if (cmd == "screenshot") {
             screenshot()
             return line("screenshot requested")

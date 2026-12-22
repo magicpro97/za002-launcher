@@ -1212,6 +1212,7 @@ private fun ScreenPreview() {
                 onOpen = {},
                 onDismiss = {},
                 onQuickScreenshot = {},
+                onBugSnapshot = {},
                 onToggleScreenRecord = {},
                 onStopScreenRecord = {},
                 onToggleAutoClear = {},

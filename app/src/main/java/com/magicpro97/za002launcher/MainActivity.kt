@@ -84,6 +84,7 @@ import com.magicpro97.za002launcher.ui.HomeViewModel
 import com.magicpro97.za002launcher.ui.Rail
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -597,6 +598,7 @@ class MainActivity : AppCompatActivity() {
                     onOpen = viewModel::openActivityCenter,
                     onDismiss = viewModel::dismissActivityCenter,
                     onQuickScreenshot = ::triggerQuickScreenshot,
+                    onBugSnapshot = ::recordBug,
                     onToggleScreenRecord = ::toggleQuickScreenRecord,
                     onStopScreenRecord = ::stopQuickScreenRecord,
                     onToggleAutoClear = viewModel::toggleNotificationAutoClear,
@@ -1529,6 +1531,18 @@ class MainActivity : AppCompatActivity() {
             try { startActivity(launch) } catch (_: Throwable) {}
         } else {
             toast("Không mở được ${item.appName}")
+        }
+    }
+
+    private fun recordBug() {
+        val ctx = applicationContext
+        lifecycleScope.launch {
+            val message = withContext(Dispatchers.IO) {
+                runCatching {
+                    BugSnapshot.write(ctx, DiagnosticSsh.state(ctx), "activity_center").absolutePath
+                }.getOrDefault(ctx.getString(R.string.ac_bug_failed))
+            }
+            Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
         }
     }
 

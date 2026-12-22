@@ -679,6 +679,7 @@ class HomeViewModel @Inject constructor(
         activePaneSlot = next.activeSlot
         activePaneComponent = if (next.isActive) effectiveComponent else null
         paneUp = next.isActive
+        com.magicpro97.za002launcher.detect.LauncherWindow.panePackage = activePaneComponent?.packageName
         _columnTaken.value = next.columnTaken
         if (_targetPane.value != next.targetMode) {
             targetPaneTouched = true

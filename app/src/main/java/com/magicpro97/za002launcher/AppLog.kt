@@ -86,6 +86,9 @@ class AppLog private constructor(
     }
 
     /** One car-probe line: `ISO tag=carprobe <text>` in the same day chunk. */
+    @Volatile internal var currentFile: File? = null
+        private set
+
     fun writeProbe(text: String) = enqueue("tag=carprobe $text")
 
     /**
@@ -141,6 +144,7 @@ class AppLog private constructor(
                 val target = if (current.length() + line.size > LOG_SEGMENT_BYTES) segment(newest + 1) else current
                 if (!StorageQuota.LOGS.pruneFiles(dir, now.toEpochMilli(), line.size.toLong(), target).allowed) return
                 target.appendBytes(line)
+                currentFile = target
                 target
             }
             val name = file.name

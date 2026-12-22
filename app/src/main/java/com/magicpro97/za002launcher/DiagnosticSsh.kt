@@ -2,9 +2,13 @@ package com.magicpro97.za002launcher
 
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
+import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
 import androidx.compose.runtime.mutableStateOf
+import com.magicpro97.za002launcher.detect.CameraPreviewBridge
+import com.magicpro97.za002launcher.detect.LauncherWindow
 import java.io.File
 import java.util.concurrent.Executors
 import org.apache.sshd.common.config.keys.KeyUtils
@@ -51,6 +55,28 @@ internal object DiagnosticSsh {
         restore(ctx)
     }
 
+    fun state(ctx: Context): List<String> = buildList {
+        fun field(key: String, read: () -> Any?) {
+            val value = runCatching { read() }.getOrNull() ?: "unavailable"
+            add("$key=$value")
+        }
+        field("versionCode") { BuildConfig.VERSION_CODE }
+        field("elapsedMs") { SystemClock.elapsedRealtime() }
+        field("canAgeMs") { LiveCanBus.driving.value?.let { SystemClock.elapsedRealtime() - it.atMs } }
+        field("gear") { LiveCanBus.gear }
+        field("speed") { LiveCanBus.speedKmh }
+        field("reversing") { LiveCanBus.reversing }
+        field("screenOn") { ctx.getSystemService(PowerManager::class.java)?.isInteractive }
+        field("freeSdcardMb") { File("/sdcard").usableSpace / 1048576 }
+        field("freeDataMb") { ctx.filesDir.usableSpace / 1048576 }
+        // Registered in ScreenCaptureService.onCreate and cleared in onDestroy,
+        // including preview-only sessions where analysis is intentionally off.
+        field("dvrAlive") { CameraPreviewBridge.reconcileCamera != null }
+        field("paneOpen") { LauncherWindow.appPane != null }
+        field("panePackage") { LauncherWindow.panePackage }
+        field("ssh") { if (status.value.startsWith("On ")) "On" else "Off" }
+    }
+
     fun restore(context: Context) {
         val ctx = context.applicationContext
         if (ctx.getSystemService(UserManager::class.java)?.isUserUnlocked != true) return
@@ -67,7 +93,7 @@ internal object DiagnosticSsh {
                         "logs" to File(ctx.filesDir, "logs"),
                         "download" to File("/sdcard/Download/za002-launcher"),
                         "pictures" to File("/sdcard/Pictures/ZA002-Screenshots"),
-                    )) {
+                    ), state = { state(ctx) }, snapshot = { BugSnapshot.write(ctx, it, "ssh") }) {
                         AppLog.shared(ctx).writeProbe("ssh screenshot requested")
                         Log.i("DiagnosticSsh", "ssh screenshot requested")
                         requestScreenshot(ctx)
