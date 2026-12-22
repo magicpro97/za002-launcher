@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.di.applicationLog
 import android.app.ActivityOptions
 import android.content.BroadcastReceiver
@@ -25,15 +26,16 @@ import android.os.Bundle
 class ProbeReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
-        val log = context.applicationLog()
+        val entries = context.appEntryPoints()
+        val log = entries.appLog()
         val cmd = intent?.getStringExtra("cmd").orEmpty()
         log.writeProbe("probe cmd=$cmd")
         when (cmd) {
             "can" -> log.writeProbe("probe can ${openVendorCanScreen(context)}")
             // Every channel the vendor code leaves open, counted once a minute; the owner changes the
             // AC on the car's own panel while it runs and the log names the channel that moved.
-            "air-scan" -> log.writeProbe("probe ${AirScan.start(context, log)}")
-            "air-scan-stop" -> log.writeProbe("probe ${AirScan.stop()}")
+            "air-scan" -> log.writeProbe("probe ${entries.airScan().start()}")
+            "air-scan-stop" -> log.writeProbe("probe ${entries.airScan().stop()}")
             "pane" -> log.writeProbe(
                 openPane(context, intent?.getStringExtra("pkg").orEmpty(), intent?.getStringExtra("cls")),
             )
