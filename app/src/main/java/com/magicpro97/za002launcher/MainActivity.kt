@@ -36,6 +36,7 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
+import androidx.activity.addCallback
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -359,6 +360,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this) {
+            // The 360 window is non-focusable. Handle Back if it reaches HOME, otherwise stay here.
+            if (fullScreen360Open) closeFullScreen360()
+        }
         logHomeLifecycle("onCreate")
         oemSteeringReceiver = OemSteeringReceiver(this, appLog, cameraPreviewBridge.verifiedReverseSteering, liveCanBus).also { it.start() }
         isNight = isNightConfig(resources.configuration)

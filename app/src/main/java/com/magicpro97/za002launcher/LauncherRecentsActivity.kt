@@ -41,6 +41,10 @@ class LauncherRecentsActivity : Activity() {
         })
     }
 
+    // Ignore Back during the handoff. Window focus already forwards the card to HOME.
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onBackPressed() = Unit
+
     // Launch-behind creates a preview without focus. Only forward when selected.
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
