@@ -88,6 +88,7 @@ internal class DiagnosticSsh @Inject constructor(
     val status: StateFlow<String> = _status.asStateFlow()
     private val worker = Executors.newSingleThreadExecutor()
     private var active: SshServer? = null
+    private var web: MediaWebServer? = null
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("ssh", Context.MODE_PRIVATE)
 
     fun enabled(ctx: Context) = prefs(ctx).run {
@@ -107,8 +108,19 @@ internal class DiagnosticSsh @Inject constructor(
         val ctx = context.applicationContext
         if (ctx.getSystemService(UserManager::class.java)?.isUserUnlocked != true) return
         worker.execute {
-            if (!enabled(ctx)) {
-                active?.stop(true)
+            val enabled = enabled(ctx)
+            try {
+                if (!enabled) {
+                    web?.stop()
+                    web = null
+                } else if (web?.running != true) {
+                    web = MediaWebServer(ctx, appLog).also { it.start() }
+                }
+            } catch (e: Throwable) {
+                MediaWebServer.failure(appLog, e)
+            }
+            if (!enabled) {
+                runCatching { active?.stop(true) }.onFailure { Log.e("DiagnosticSsh", "Close", it) }
                 active = null
                 _status.value = "Off"
             } else if (active == null) {

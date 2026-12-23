@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Enabling SSH also starts a read-only HTTP browser on port 8080 for published launcher screenshots and recordings.
+  Anyone who can reach the port can view or download this media without authentication.
+
 - The fullscreen Về Home button now logs touches while Android handles clicks and accessibility actions.
 
 - Skip one automatic pane restore after tapping Về Home in the fullscreen overlay.

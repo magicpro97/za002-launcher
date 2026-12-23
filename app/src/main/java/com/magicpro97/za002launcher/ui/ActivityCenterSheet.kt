@@ -1599,14 +1599,14 @@ private fun SshControl() {
     val ssh = remember(context) { context.appEntryPoints().diagnosticSsh() }
     val status by ssh.status.collectAsStateWithLifecycle()
     TextButton(onClick = { show = true }) {
-        Text("SSH 8022 · " + status.substringBefore(' '))
+        Text("SSH 8022 · " + status.substringBefore(' ') + " · Web 8080")
     }
     if (!show) return
     val enabled = ssh.enabled(context)
     AlertDialog(
         onDismissRequest = { show = false },
-        title = { Text("SSH 8022 · $status") },
-        text = { Text("Hermes · ${sshFingerprint(HERMES)}\n\nRead diagnostic state, logs, Download/za002-launcher and Pictures/ZA002-Screenshots. Request a bug snapshot or Quick Screenshot. Available on all networks after restart.") },
+        title = { Text("SSH 8022 · $status\nWeb 8080") },
+        text = { Text("Hermes · ${sshFingerprint(HERMES)}\n\nRead diagnostic state, logs, Download/za002-launcher and Pictures/ZA002-Screenshots. Request a bug snapshot or Quick Screenshot.\n\nWeb 8080 is a read-only HTTP browser. Anyone who can reach it can view and download launcher screenshots and recordings without a key or encryption. Both services listen on all networks and restart automatically when enabled.") },
         confirmButton = {
             TextButton(onClick = {
                 ssh.setEnabled(context, !enabled)
