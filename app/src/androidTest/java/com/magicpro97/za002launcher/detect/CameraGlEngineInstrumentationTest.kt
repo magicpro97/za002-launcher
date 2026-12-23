@@ -36,6 +36,66 @@ class CameraGlEngineInstrumentationTest {
     private val overlayTelemetry = MutableStateFlow(TelemetryState())
 
     @Test
+    fun splitRearSwapsDisplayedColumnsOnlyInReverse() {
+        grantOverlayPermission()
+        val engine = CameraGlEngine()
+        val view = CameraTargetTextureView(context, GlTargetId.FULL360, engine)
+        val spec = GlRenderSpec(
+            GlLayoutMode.FULL360_SPLIT, CameraFeedMode.QUAD_2X2, CameraMap.DEFAULT,
+            CameraViewAngle.REAR, primaryRectPx = RegionRect(240f, 40f, 640f, 360f),
+            secondaryRectPx = RegionRect(0f, 40f, 220f, 360f),
+        )
+        // Raw bottom-right quadrant, read in row order before the saved 90° rotation.
+        val colors = intArrayOf(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW)
+        val pixels = IntArray(1280 * 720) { i ->
+            val x = i % 1280
+            val y = i / 1280
+            if (x < 640 || y < 360) Color.BLACK else colors[(y - 360) / 180 * 2 + (x - 640) / 320]
+        }
+        val mosaic = Bitmap.createBitmap(pixels, 1280, 720, Bitmap.Config.ARGB_8888)
+        val input = checkNotNull(engine.prepareCameraInput(1280, 720))
+        try {
+            instrumentation.runOnMainSync {
+                view.setRenderSpec(spec)
+                windows.addView(view, overlayParams(640, 400))
+            }
+            engine.setCameraStreaming(true)
+            post(input, mosaic)
+            for (reverse in listOf(false, true, false)) {
+                instrumentation.runOnMainSync { view.setRenderSpec(spec.copy(reverseZoom = reverse)) }
+                val expected = if (reverse) listOf(0, 2, 1, 3) else listOf(2, 0, 3, 1)
+                val error = awaitDifference(view) { bitmap ->
+                    expected.indices.maxOf { i ->
+                        val actual = bitmap.getPixel(395 + i % 2 * 90, 100 + i / 2 * 180)
+                        val color = colors[expected[i]]
+                        maxOf(abs(Color.red(actual) - Color.red(color)), abs(Color.green(actual) - Color.green(color)),
+                            abs(Color.blue(actual) - Color.blue(color)))
+                    }.toDouble()
+                }
+                assertTrue("reverse=$reverse max channel error $error", error < 4)
+            }
+
+            // After pan and bumper-anchored zoom the image center is (472, 193.6).
+            // The saved horizontal flip cancels the reverse mirror along the rolled image axis.
+            val rolled = spec.copy(
+                cameraMap = CameraMap.DEFAULT.withFlipXToggled(CameraViewAngle.REAR),
+                rearTrim = RearCameraTrim.of(0.08f, 0.1f, 15f), reverseZoom = true,
+            )
+            instrumentation.runOnMainSync { view.setRenderSpec(rolled) }
+            val error = awaitDifference(view) { bitmap ->
+                val top = bitmap.getPixel(465, 130)
+                val bottom = bitmap.getPixel(479, 257)
+                if (top == Color.BLUE && bottom == Color.GREEN) 0.0 else 255.0
+            }
+            assertEquals(0.0, error, 0.0)
+        } finally {
+            instrumentation.runOnMainSync { windows.removeViewImmediate(view) }
+            engine.close()
+            mosaic.recycle()
+        }
+    }
+
+    @Test
     fun externalOesMatchesYuvAtAllHalRotations() {
         grantOverlayPermission()
         val engine = CameraGlEngine()

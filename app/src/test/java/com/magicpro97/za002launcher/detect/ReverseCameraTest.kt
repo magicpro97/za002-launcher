@@ -106,7 +106,7 @@ class ReverseCameraTest {
             assertEquals(dst.centerX, rect.centerX, 0.001f)
             assertEquals(dst.centerY, rect.centerY, 0.001f)
             if (rotation != 0) assertEquals(RegionRect(923f, 68f, 1283f, 708f), rect)
-            val matrix = CameraGlMath.rearFitPxToQuad(fit, dst.left, dst.top, rotation, false, false)
+            val matrix = CameraGlMath.rearFitPxToQuad(fit, dst.left, dst.top, rotation, false, false, reverse = false)
             val corners = listOf(rect.left to rect.top, rect.left to rect.bottom, rect.right to rect.top, rect.right to rect.bottom)
             val uv = corners.map { (x, y) ->
                 val u = matrix[0] * (x - dst.left) + matrix[3] * (y - dst.top) + matrix[6]
@@ -122,40 +122,33 @@ class ReverseCameraTest {
     private fun FloatArray.uv(x: Float, y: Float) =
         floatArrayOf(this[0] * x + this[3] * y + this[6], this[1] * x + this[4] * y + this[7])
 
-    @Test fun reverseReflectsOnlyDisplayedYForEveryRearRotationAndSavedFlip() {
+    @Test fun reverseSwapsColumnsAndKeepsRowsForEveryRotationSavedFlipAndTrim() {
         val trims = listOf(RearCameraTrim.ZERO, RearCameraTrim.of(0.12f, -0.08f, 15f), RearCameraTrim.of(-0.1f, 0.15f, -9f))
-        for (trim in trims) {
-            val fit = CameraGlMath.rearFit(dst, 360f, 640f, trim, reverse = true)
-            val cx = fit.imageRect.centerX - dst.left
-            val cy = fit.imageRect.centerY - dst.top
-            for (rotation in listOf(0, 90, 180, 270)) {
-                for (flipX in listOf(false, true)) for (flipY in listOf(false, true)) {
-                    // Hold zoom and bumper anchoring fixed to isolate the display reflection.
-                    fun matrix(reverse: Boolean) = CameraGlMath.rearFitPxToQuad(
-                        fit.copy(reverse = reverse), dst.left, dst.top, rotation, flipX, flipY,
+        for (trim in trims) for (rotation in listOf(0, 90, 180, 270)) {
+            val radians = Math.toRadians(trim.rollDeg.toDouble())
+            val c = kotlin.math.cos(radians).toFloat()
+            val s = kotlin.math.sin(radians).toFloat()
+            for (flipX in listOf(false, true)) for (flipY in listOf(false, true)) {
+                val map = CameraMap.DEFAULT.withSlot(CameraViewAngle.REAR, 3, rotation, flipX, flipY)
+                val spec = GlRenderSpec(
+                    GlLayoutMode.FULL360_SPLIT, CameraFeedMode.QUAD_2X2, map,
+                    CameraViewAngle.REAR, primaryRectPx = dst, rearTrim = trim,
+                )
+                fun sample(reverse: Boolean, column: Float, row: Float): FloatArray {
+                    val fit = checkNotNull(spec.copy(reverseZoom = reverse).rearFit(1280f, 720f))
+                    val matrix = CameraGlMath.rearFitPxToQuad(fit, dst.left, dst.top, rotation, flipX, flipY, reverse)
+                    // Follow the same image row through trim, zoom and roll.
+                    val x = column * fit.imageRect.width
+                    val y = row * fit.imageRect.height
+                    return matrix.uv(
+                        fit.imageRect.centerX - dst.left + c * x - s * y,
+                        fit.imageRect.centerY - dst.top + s * x + c * y,
                     )
-                    val normal = matrix(false)
-                    val reversed = matrix(true)
-                    for (x in listOf(cx - 47f, cx + 61f)) for (y in listOf(cy - 73f, cy + 52f)) {
-                        assertArrayEquals(normal.uv(x, 2f * cy - y), reversed.uv(x, y), 0.0001f)
-                    }
+                }
+                for (x in listOf(-0.18f, 0.23f)) for (y in listOf(-0.12f, 0.21f)) {
+                    assertArrayEquals(sample(false, -x, y), sample(true, x, y), 0.0001f)
                 }
             }
-        }
-    }
-
-    @Test fun defaultRearMappingDoesNotMirrorLeftAndRightInReverse() {
-        val slot = CameraMap.DEFAULT.slot(CameraViewAngle.REAR)
-        assertEquals(90, slot.rotationDeg)
-        val fit = CameraGlMath.rearFit(dst, 360f, 640f, RearCameraTrim.of(0.1f, 0.05f, 12f), reverse = true)
-        fun matrix(reverse: Boolean) = CameraGlMath.rearFitPxToQuad(
-            fit.copy(reverse = reverse), dst.left, dst.top, slot.rotationDeg, slot.flipX, slot.flipY,
-        )
-        val cx = fit.imageRect.centerX - dst.left
-        val cy = fit.imageRect.centerY - dst.top
-        // Every point along the horizontal centerline must stay fixed.
-        for (x in listOf(cx - 80f, cx + 80f)) {
-            assertArrayEquals(matrix(false).uv(x, cy), matrix(true).uv(x, cy), 0.0001f)
         }
     }
 

@@ -20,7 +20,6 @@ internal data class RearFit(
     val sourceWidth: Float,
     val sourceHeight: Float,
     val rollDeg: Float,
-    val reverse: Boolean,
 )
 
 internal object CameraGlMath {
@@ -42,33 +41,25 @@ internal object CameraGlMath {
         return RearFit(
             centered(rotatedWidth * scale, rotatedHeight * scale),
             centered(sourceWidth * scale, sourceHeight * scale),
-            scale, sourceWidth, sourceHeight, trim.rollDeg, reverse,
+            scale, sourceWidth, sourceHeight, trim.rollDeg,
         )
     }
 
-    fun rearFitPxToQuad(fit: RearFit, originX: Float, originY: Float, rotation: Int, flipX: Boolean, flipY: Boolean): FloatArray {
+    fun rearFitPxToQuad(
+        fit: RearFit, originX: Float, originY: Float, rotation: Int,
+        flipX: Boolean, flipY: Boolean, reverse: Boolean,
+    ): FloatArray {
         val image = fit.imageRect
         val cx = originX - (image.left + image.width / 2f)
         val cy = originY - (image.top + image.height / 2f)
         val radians = Math.toRadians(fit.rollDeg.toDouble())
         val c = cos(radians).toFloat()
         val s = sin(radians).toFloat()
-        val m = orient(
+        return orient(
             c / image.width, s / image.width, 0.5f + (c * cx + s * cy) / image.width,
             -s / image.height, c / image.height, 0.5f + (-s * cx + c * cy) / image.height,
-            rotation, flipX, flipY,
+            rotation, flipX xor reverse, flipY,
         )
-        if (fit.reverse) {
-            // Sample (x, 2 * pivot - y) in display pixels, even when the image is rolled.
-            val pivot = image.centerY - originY
-            val y0 = m[3]
-            val y1 = m[4]
-            m[3] = -y0
-            m[4] = -y1
-            m[6] += 2f * pivot * y0
-            m[7] += 2f * pivot * y1
-        }
-        return m
     }
 
     fun identity() = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)

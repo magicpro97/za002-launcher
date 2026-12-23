@@ -845,7 +845,7 @@ internal class FullScreen360OverlayView(
     private var rearTrim = RearCameraTrim.ZERO
     private var rearDraft: RearCameraTrim? = null
     private var rearPending: RearCameraTrim? = null
-    private var rearLogWritten = false
+    private var loggedReverseZoom: Boolean? = null
     private var rearHudJob: Job? = null
     private var rearFit: RearFit? = null
     private val editingRear get() = calibrating && activeAngle == CameraViewAngle.REAR
@@ -1055,7 +1055,7 @@ internal class FullScreen360OverlayView(
     fun setActiveAngle(angle: CameraViewAngle) {
         if (activeAngle == angle) return
         activeAngle = angle
-        rearLogWritten = false
+        loggedReverseZoom = null
         calibrating = false
         selectedTile = null
         clearGesture()
@@ -1216,9 +1216,10 @@ internal class FullScreen360OverlayView(
             val rearRisk = if (reversing) latestDetect?.surround?.rear?.takeIf {
                 android.os.SystemClock.elapsedRealtime() - it.updatedAtMs in 0L..REVERSE_FRESH_MS
             } else null
-            if (fit != null && !rearLogWritten) {
-                rearLogWritten = true
-                context.applicationLog().writeProbe("cam rear-fit view=${width}x${height} density=$density slot=${cameraMap.slot(CameraViewAngle.REAR)} " +
+            if (fit != null && loggedReverseZoom != spec.reverseZoom) {
+                loggedReverseZoom = spec.reverseZoom
+                context.applicationLog().writeProbe("cam rear-fit reverse=${spec.reverseZoom} feed=${spec.feedMode} roll=${fit.rollDeg} " +
+                    "view=${width}x${height} density=$density slot=${cameraMap.slot(CameraViewAngle.REAR)} " +
                     "src=${fit.sourceWidth.toInt()}x${fit.sourceHeight.toInt()} renderedRect=${fit.renderedRearRect} scale=${fit.scale}")
             }
 

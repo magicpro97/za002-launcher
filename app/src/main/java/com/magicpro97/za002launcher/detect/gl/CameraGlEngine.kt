@@ -646,7 +646,10 @@ internal class CameraGlEngine @Inject constructor() {
             halfV = 0.5f / qh
             floatArrayOf(roi.left, roi.top, roi.right - roi.left, roi.bottom - roi.top).copyInto(rois, index * 4)
             val matrix = if (fit != null) {
-                CameraGlMath.rearFitPxToQuad(fit, rect.left.toInt().toFloat(), rect.top.toInt().toFloat(), mapping.rotation, mapping.flipX, mapping.flipY)
+                CameraGlMath.rearFitPxToQuad(
+                    fit, rect.left.toInt().toFloat(), rect.top.toInt().toFloat(),
+                    mapping.rotation, mapping.flipX, mapping.flipY, reverse = spec.reverseZoom,
+                )
             } else if (layout == null) {
                 val viewport = CameraGlMath.computeSingleCamViewportTransform(angle, sourceW, sourceH, w, h, spec.useRearBiasForSingle)
                 CameraGlMath.buildSinglePxToQuadMatrix(viewport, sourceW, sourceH, mapping.rotation, mapping.flipX, mapping.flipY)
