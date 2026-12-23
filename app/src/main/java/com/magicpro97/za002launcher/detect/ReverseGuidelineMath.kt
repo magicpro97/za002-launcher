@@ -31,11 +31,11 @@ internal object ReverseGuidelineMath {
     )
 
     /**
-     * Illustrative ground-plane projection in wheelbase units. VF3 vehicle testing confirmed
-     * positive raw angles turn toward screen left. Projection remains illustrative.
+     * Illustrative ground-plane projection in wheelbase units. Positive raw angles bend right
+     * in the fixture. Confirm steering polarity independently of camera orientation on VF3.
      */
     fun ackermann(rect: RegionRect, rawAngle: Int): List<List<Point2F>> {
-        val curvature = -tan(Math.toRadians(rawAngle.coerceIn(-540, 540) / 10.0))
+        val curvature = tan(Math.toRadians(rawAngle.coerceIn(-540, 540) / 10.0))
         return listOf(-0.30, 0.30).map { side ->
             (0..24).map { step ->
                 val travel = step / 24.0 * 0.85

@@ -119,6 +119,26 @@ class ReverseCameraTest {
         }
     }
 
+    @Test fun reverseReflectsOnlyDisplayedYForEveryRearRotationAndSavedFlip() {
+        for (rotation in listOf(0, 90, 180, 270)) {
+            for (flipY in listOf(false, true)) {
+                fun sample(reverse: Boolean, x: Float, y: Float): Pair<Float, Float> {
+                    val fit = CameraGlMath.rearFit(dst, 360f, 640f, RearCameraTrim.ZERO, reverse)
+                    val m = CameraGlMath.rearFitPxToQuad(fit, dst.left, dst.top, rotation, false, flipY)
+                    val px = fit.imageRect.left - dst.left + x * fit.imageRect.width
+                    val py = fit.imageRect.top - dst.top + y * fit.imageRect.height
+                    return (m[0] * px + m[3] * py + m[6]) to (m[1] * px + m[4] * py + m[7])
+                }
+                for (x in listOf(0.2f, 0.8f)) {
+                    val normal = sample(false, x, 0.25f)
+                    val reversed = sample(true, x, 0.75f)
+                    assertEquals(normal.first, reversed.first, 0.0001f)
+                    assertEquals(normal.second, reversed.second, 0.0001f)
+                }
+            }
+        }
+    }
+
     @Test fun rollAndPanLeaveAllCornersInBounds() {
         val fit = CameraGlMath.rearFit(dst, 360f, 640f, RearCameraTrim.of(0.25f, -0.25f, 15f))
         val b = fit.renderedRearRect
@@ -131,8 +151,8 @@ class ReverseCameraTest {
         val image = CameraGlMath.rearFit(dst, 360f, 640f, RearCameraTrim.ZERO).imageRect
         val static = ReverseGuidelineMath.staticBumper(image)
         assertTrue(static.all { it.y > image.top + image.height * 0.8f })
-        val left = ReverseGuidelineMath.ackermann(image, 350)
-        val right = ReverseGuidelineMath.ackermann(image, -350)
+        val left = ReverseGuidelineMath.ackermann(image, -350)
+        val right = ReverseGuidelineMath.ackermann(image, 350)
         val straight = ReverseGuidelineMath.ackermann(image, 0)
         assertTrue(left[0].last().x < straight[0].last().x)
         assertTrue(right[1].last().x > straight[1].last().x)
