@@ -53,12 +53,22 @@ internal object CameraGlMath {
         val radians = Math.toRadians(fit.rollDeg.toDouble())
         val c = cos(radians).toFloat()
         val s = sin(radians).toFloat()
-        return orient(
+        val m = orient(
             c / image.width, s / image.width, 0.5f + (c * cx + s * cy) / image.width,
             -s / image.height, c / image.height, 0.5f + (-s * cx + c * cy) / image.height,
-            // In R, invert the displayed rear image vertically before mapping to sensor axes.
-            rotation, flipX, flipY xor fit.reverse,
+            rotation, flipX, flipY,
         )
+        if (fit.reverse) {
+            // Sample (x, 2 * pivot - y) in display pixels, even when the image is rolled.
+            val pivot = image.centerY - originY
+            val y0 = m[3]
+            val y1 = m[4]
+            m[3] = -y0
+            m[4] = -y1
+            m[6] += 2f * pivot * y0
+            m[7] += 2f * pivot * y1
+        }
+        return m
     }
 
     fun identity() = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)

@@ -119,23 +119,43 @@ class ReverseCameraTest {
         }
     }
 
+    private fun FloatArray.uv(x: Float, y: Float) =
+        floatArrayOf(this[0] * x + this[3] * y + this[6], this[1] * x + this[4] * y + this[7])
+
     @Test fun reverseReflectsOnlyDisplayedYForEveryRearRotationAndSavedFlip() {
-        for (rotation in listOf(0, 90, 180, 270)) {
-            for (flipY in listOf(false, true)) {
-                fun sample(reverse: Boolean, x: Float, y: Float): Pair<Float, Float> {
-                    val fit = CameraGlMath.rearFit(dst, 360f, 640f, RearCameraTrim.ZERO, reverse)
-                    val m = CameraGlMath.rearFitPxToQuad(fit, dst.left, dst.top, rotation, false, flipY)
-                    val px = fit.imageRect.left - dst.left + x * fit.imageRect.width
-                    val py = fit.imageRect.top - dst.top + y * fit.imageRect.height
-                    return (m[0] * px + m[3] * py + m[6]) to (m[1] * px + m[4] * py + m[7])
-                }
-                for (x in listOf(0.2f, 0.8f)) {
-                    val normal = sample(false, x, 0.25f)
-                    val reversed = sample(true, x, 0.75f)
-                    assertEquals(normal.first, reversed.first, 0.0001f)
-                    assertEquals(normal.second, reversed.second, 0.0001f)
+        val trims = listOf(RearCameraTrim.ZERO, RearCameraTrim.of(0.12f, -0.08f, 15f), RearCameraTrim.of(-0.1f, 0.15f, -9f))
+        for (trim in trims) {
+            val fit = CameraGlMath.rearFit(dst, 360f, 640f, trim, reverse = true)
+            val cx = fit.imageRect.centerX - dst.left
+            val cy = fit.imageRect.centerY - dst.top
+            for (rotation in listOf(0, 90, 180, 270)) {
+                for (flipX in listOf(false, true)) for (flipY in listOf(false, true)) {
+                    // Hold zoom and bumper anchoring fixed to isolate the display reflection.
+                    fun matrix(reverse: Boolean) = CameraGlMath.rearFitPxToQuad(
+                        fit.copy(reverse = reverse), dst.left, dst.top, rotation, flipX, flipY,
+                    )
+                    val normal = matrix(false)
+                    val reversed = matrix(true)
+                    for (x in listOf(cx - 47f, cx + 61f)) for (y in listOf(cy - 73f, cy + 52f)) {
+                        assertArrayEquals(normal.uv(x, 2f * cy - y), reversed.uv(x, y), 0.0001f)
+                    }
                 }
             }
+        }
+    }
+
+    @Test fun defaultRearMappingDoesNotMirrorLeftAndRightInReverse() {
+        val slot = CameraMap.DEFAULT.slot(CameraViewAngle.REAR)
+        assertEquals(90, slot.rotationDeg)
+        val fit = CameraGlMath.rearFit(dst, 360f, 640f, RearCameraTrim.of(0.1f, 0.05f, 12f), reverse = true)
+        fun matrix(reverse: Boolean) = CameraGlMath.rearFitPxToQuad(
+            fit.copy(reverse = reverse), dst.left, dst.top, slot.rotationDeg, slot.flipX, slot.flipY,
+        )
+        val cx = fit.imageRect.centerX - dst.left
+        val cy = fit.imageRect.centerY - dst.top
+        // Every point along the horizontal centerline must stay fixed.
+        for (x in listOf(cx - 80f, cx + 80f)) {
+            assertArrayEquals(matrix(false).uv(x, cy), matrix(true).uv(x, cy), 0.0001f)
         }
     }
 
