@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Skip one automatic pane restore after tapping Về Home in the fullscreen overlay.
+  Carprobe now records overlay touches, Home requests, lifecycle and focus changes,
+  restore decisions and pane launch sources.
+
 - **One driving strip + floating bubble:** Launcher keeps the driving status only in Column 1's
   `StatusStrip`; the duplicate strip in `RightPaneHeaderStrip` and the 86 sp speedometer in
   `CarStatusPane` are gone. While another app is foreground, a small draggable overlay bubble shows

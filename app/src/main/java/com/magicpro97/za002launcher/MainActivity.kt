@@ -145,8 +145,13 @@ class MainActivity : AppCompatActivity() {
     private var pausedByExternalApp = false
     private var packageReceiverRegistered = false
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val fullscreenHome by lazy {
-        FullscreenHomeOverlay(this, lifecycleScope, ::hasWindowFocus, ::returnFromExpandedApp) {
+    private val overlayReturn = OverlayReturnMarker()
+    private val fullscreenHome: FullscreenHomeOverlay by lazy {
+        FullscreenHomeOverlay(this, lifecycleScope, ::hasWindowFocus, onHome = {
+            returnFromExpandedApp().also { started ->
+                overlayReturn.record(started, SystemClock.elapsedRealtime())
+            }
+        }) {
             appLog.writeProbe("pane fullscreen-home $it")
         }
     }
@@ -172,6 +177,13 @@ class MainActivity : AppCompatActivity() {
         )
     }
     private var restoreActivePane = false
+
+    private fun logRestoreDecision(pkg: String?, source: String, action: String, age: Long? = null) {
+        appLog.writeProbe(
+            "pane auto-restore decision pkg=$pkg armed=${age != null} " +
+                "expired=${age != null && age >= LAUNCH_GRACE_MS} paneUp=${viewModel.paneUp} action=$action src=$source",
+        )
+    }
 
     private fun schedulePaneRestore() {
         mainHandler.removeCallbacks(restorePaneRunnable)
@@ -216,6 +228,7 @@ class MainActivity : AppCompatActivity() {
             if (activeSlot == PaneSlot.RIGHT) "widget" else "rail",
             activeSlot,
             userInitiated = false,
+            source = "active",
         )
     }
     private val rehideSystemBarsRunnable = Runnable {
@@ -337,8 +350,16 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var oemSteeringReceiver: OemSteeringReceiver
 
+    private fun logHomeLifecycle(event: String) {
+        appLog.writeProbe(
+            "pane lifecycle $event versionCode=${BuildConfig.VERSION_CODE} elapsed=${SystemClock.elapsedRealtime()} " +
+                "taskId=$taskId homeId=${System.identityHashCode(this)}",
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        logHomeLifecycle("onCreate")
         oemSteeringReceiver = OemSteeringReceiver(this, appLog, cameraPreviewBridge.verifiedReverseSteering, liveCanBus).also { it.start() }
         isNight = isNightConfig(resources.configuration)
         enableEdgeToEdge()
@@ -409,7 +430,8 @@ class MainActivity : AppCompatActivity() {
             onOpenStock360 = ::launchStock360FromOverlay,
             onHomeFromFull360 = {
                 closeFullScreen360()
-                returnFromExpandedApp()
+                overlayReturn.clear()
+                requestHome("360", packageName)
             },
             onHardwareFallback = ::applyCameraOverlayVisibility,
         ).also { host ->
@@ -465,7 +487,13 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 launch { viewModel.pendingPaneRestore.collect { schedulePaneRestore() } }
-                bootHomeGuard.observing.collect { schedulePaneRestore() }
+                bootHomeGuard.observing.collect { observing ->
+                    val target = viewModel.pendingPaneRestore.value?.first ?: viewModel.activePaneComponent
+                    if (target != null && (restoreActivePane || !viewModel.paneUp)) {
+                        logRestoreDecision(target.packageName, "bootGuard", if (observing) "skip:bootGuard" else "restore")
+                    }
+                    schedulePaneRestore()
+                }
             }
         }
         // Cold-start / post-reboot ADAS auto-resume once DataStore emits persisted `adasEnabled=true`.
@@ -676,6 +704,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        logHomeLifecycle("onNewIntent")
         if (intent.hasCategory(Intent.CATEGORY_HOME)) fullscreenHome.dismiss("home-intent")
         setIntent(intent)
         syncHomeRole()
@@ -683,6 +712,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        logHomeLifecycle("onResume")
         if (diagnosticSsh.consume(this, intent)) {
             appLog.writeProbe("ssh triggerQuickScreenshot")
             triggerQuickScreenshot()
@@ -707,7 +737,16 @@ class MainActivity : AppCompatActivity() {
         launcherWindow.setForeground(true)
         glEngine.get().setLauncherVisible(true)
         appLog.writeProbe(launcherWindowLine("foreground", launcherWindow.appPane))
-        restoreActivePane = returningFromExternal && viewModel.paneUp
+        val age = overlayReturn.consumeAge(SystemClock.elapsedRealtime())
+        val paneUp = viewModel.paneUp
+        restoreActivePane = restoreActivePaneOnResume(
+            returningFromExternal, paneUp, age,
+            cameraPriority = age != null && (liveCanBus.reversing || fullScreen360Open || stock360.blocked()),
+        )
+        if (returningFromExternal && paneUp) {
+            val action = if (restoreActivePane) "restore" else "skip:overlay"
+            logRestoreDecision(viewModel.activePaneComponent?.packageName, "onResume", action, age)
+        }
         schedulePaneRestore()
 
         applyCameraOverlayVisibility()
@@ -734,6 +773,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        logHomeLifecycle("onPause")
         if (resourceManager.resumed.get() === this) resourceManager.resumed.clear()
         pausedByExternalApp = true
         mainHandler.removeCallbacks(restorePaneRunnable)
@@ -748,6 +788,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        logHomeLifecycle("onStop")
         viewModel.onForegroundStop()
         super.onStop()
         val pkg = viewModel.activePaneComponent?.packageName ?: return
@@ -812,6 +853,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        logHomeLifecycle("focus ${if (hasFocus) "gained" else "lost"}")
         bootHomeGuard.onFocusChanged(hasFocus)
         schedulePaneRestore()
         viewModel.onColumnTakenChanged(viewModel.paneUp && viewModel.activePaneSlot == PaneSlot.RIGHT)
@@ -1421,14 +1463,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    internal fun returnFromExpandedApp(): Boolean {
-        if (liveCanBus.reversing || fullScreen360Open || stock360.blocked()) return false
+    internal fun returnFromExpandedApp(): Boolean =
+        requestHome("overlay", fullscreenHome.targetPackage ?: "unknown")
+
+    private fun requestHome(source: String, target: String): Boolean {
+        val details = "src=$source target=$target"
+        val guard = when {
+            liveCanBus.reversing -> "reversing"
+            fullScreen360Open -> "fullScreen360Open"
+            stock360.blocked() -> "stock360.blocked"
+            else -> null
+        }
+        if (guard != null) {
+            appLog.writeProbe("pane fullscreen-home return $details result=blocked:$guard")
+            return false
+        }
         return try {
             startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            appLog.writeProbe("pane fullscreen-home return requested")
+            appLog.writeProbe("pane fullscreen-home return requested $details result=ok")
             true
         } catch (e: RuntimeException) {
-            appLog.writeProbe("pane fullscreen-home return failed ${e.javaClass.simpleName}")
+            appLog.writeProbe("pane fullscreen-home return failed ${e.javaClass.simpleName} $details result=failed:${e.javaClass.simpleName}")
             toast(getString(R.string.fullscreen_home_failed))
             false
         }
@@ -1701,8 +1756,10 @@ class MainActivity : AppCompatActivity() {
         from: String,
         slot: PaneSlot = if (from == "widget") PaneSlot.RIGHT else PaneSlot.LEFT,
         userInitiated: Boolean = true,
+        source: String = if (userInitiated) "manual" else "pending",
     ) {
         if (liveCanBus.reversing) return
+        appLog.writeProbe("pane launch src=$source pkg=${component.packageName}")
         if (userInitiated) {
             bootHomeGuard.onUserOpenedApp()
         }
@@ -1904,6 +1961,7 @@ class MainActivity : AppCompatActivity() {
     private fun restorePendingPane(): Boolean {
         val (component, slot) = viewModel.takePendingPaneRestore() ?: return false
         if (!viewModel.paneUp) {
+            logRestoreDecision(component.packageName, "pending", "restore")
             launchPane(component, if (slot == PaneSlot.RIGHT) "widget" else "rail", slot, userInitiated = false)
             return true
         }
@@ -1918,6 +1976,34 @@ class MainActivity : AppCompatActivity() {
         )
         val VENDOR_APP_PREFIXES = listOf("com.hcn.", "com.tmas.", "ivicar.")
     }
+}
+
+internal class OverlayReturnMarker {
+    private var armedAt: Long? = null
+
+    fun record(started: Boolean, now: Long) {
+        armedAt = if (started) now else null
+    }
+
+    fun clear() {
+        armedAt = null
+    }
+
+    fun consumeAge(now: Long): Long? {
+        val start = armedAt ?: return null
+        clear()
+        return now - start
+    }
+}
+
+internal fun restoreActivePaneOnResume(
+    returningFromExternal: Boolean,
+    paneUp: Boolean,
+    overlayAgeMs: Long?,
+    cameraPriority: Boolean,
+): Boolean {
+    val freshOverlayReturn = overlayAgeMs != null && overlayAgeMs in 0 until LAUNCH_GRACE_MS
+    return returningFromExternal && paneUp && (cameraPriority || !freshOverlayReturn)
 }
 
 private val SKIN_ACTIVITIES = listOf("skin", "widget", "config", "setting")

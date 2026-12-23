@@ -31,6 +31,33 @@ import org.junit.Test
  * `RightRail` automotive touch-target geometry (<= 720 dp).
  */
 class PaneLaunchAndImeTest {
+    @Test
+    fun ordinaryAndUnarmedReturnsKeepActiveRestoreRules() {
+        val marker = OverlayReturnMarker()
+        assertTrue(restoreActivePaneOnResume(true, true, marker.consumeAge(0), false))
+        assertFalse(restoreActivePaneOnResume(false, true, null, false))
+        assertFalse(restoreActivePaneOnResume(true, false, null, false))
+        marker.record(true, 1)
+        marker.clear() // 360 return
+        assertTrue(restoreActivePaneOnResume(true, true, marker.consumeAge(2), false))
+        marker.record(false, 3)
+        assertTrue(restoreActivePaneOnResume(true, true, marker.consumeAge(4), false))
+    }
+
+    @Test
+    fun freshOverlaySkipsOnlyTheResumeThatConsumesIt() {
+        val marker = OverlayReturnMarker()
+        marker.record(true, 1)
+        assertFalse(restoreActivePaneOnResume(true, true, marker.consumeAge(LAUNCH_GRACE_MS), false))
+        assertTrue(restoreActivePaneOnResume(true, true, marker.consumeAge(LAUNCH_GRACE_MS), false))
+    }
+
+    @Test
+    fun expiredOverlayOrCameraPriorityKeepsRestore() {
+        assertTrue(restoreActivePaneOnResume(true, true, LAUNCH_GRACE_MS, false))
+        assertTrue(restoreActivePaneOnResume(true, true, 0L, true))
+    }
+
 
     @Test
     fun paneLaunchModeParsesAndMapsToFloatingSlotsCleanly() {

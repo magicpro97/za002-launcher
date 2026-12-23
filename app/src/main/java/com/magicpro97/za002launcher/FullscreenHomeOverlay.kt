@@ -17,6 +17,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
@@ -69,6 +70,8 @@ internal class FullscreenHomeOverlay(
     private val appOps = context.getSystemService(AppOpsManager::class.java)
     private val usageStats = context.getSystemService(UsageStatsManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
+    var targetPackage: String? = null
+        private set
     private var button: Button? = null
     private var monitor: Job? = null
     private val screenOff = object : BroadcastReceiver() {
@@ -99,7 +102,16 @@ internal class FullscreenHomeOverlay(
             setTextColor(Color.WHITE)
             backgroundTintList = ColorStateList.valueOf(0xFF222222.toInt())
             minHeight = dp(48)
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> log("touch DOWN")
+                    MotionEvent.ACTION_UP -> log("touch UP")
+                    MotionEvent.ACTION_CANCEL -> log("touch CANCEL")
+                }
+                false
+            }
             setOnClickListener {
+                log("click current=${button === this} enabled=$isEnabled")
                 if (button === this && isEnabled && onHome()) {
                     // Only Home's lifecycle proves the request worked. Allow a retry if the ROM ignores it.
                     isEnabled = false
@@ -140,6 +152,7 @@ internal class FullscreenHomeOverlay(
             log("unavailable window ${e.javaClass.simpleName}")
             return
         }
+        targetPackage = target
         button = view
         log("shown")
 
@@ -177,6 +190,7 @@ internal class FullscreenHomeOverlay(
 
     fun dismiss(reason: String) {
         val view = button ?: return
+        targetPackage = null
         button = null
         monitor?.cancel()
         monitor = null
