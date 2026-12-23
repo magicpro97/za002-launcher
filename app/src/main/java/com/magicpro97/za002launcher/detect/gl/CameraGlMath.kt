@@ -20,6 +20,7 @@ internal data class RearFit(
     val sourceWidth: Float,
     val sourceHeight: Float,
     val rollDeg: Float,
+    val reverse: Boolean,
 )
 
 internal object CameraGlMath {
@@ -41,7 +42,7 @@ internal object CameraGlMath {
         return RearFit(
             centered(rotatedWidth * scale, rotatedHeight * scale),
             centered(sourceWidth * scale, sourceHeight * scale),
-            scale, sourceWidth, sourceHeight, trim.rollDeg,
+            scale, sourceWidth, sourceHeight, trim.rollDeg, reverse,
         )
     }
 
@@ -55,7 +56,8 @@ internal object CameraGlMath {
         return orient(
             c / image.width, s / image.width, 0.5f + (c * cx + s * cy) / image.width,
             -s / image.height, c / image.height, 0.5f + (-s * cx + c * cy) / image.height,
-            rotation, flipX, flipY,
+            // In R, invert the displayed rear image vertically before mapping to sensor axes.
+            rotation, flipX, flipY xor fit.reverse,
         )
     }
 
