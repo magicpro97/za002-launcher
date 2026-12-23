@@ -96,20 +96,21 @@ internal class FullscreenHomeOverlay(
         dismiss("new-expand")
         val manager = windowManager ?: return
         if (power?.isInteractive != true || unavailableMessage() != null) return
-        val view = Button(context).apply {
-            setText(R.string.fullscreen_home_button)
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            backgroundTintList = ColorStateList.valueOf(0xFF222222.toInt())
-            minHeight = dp(48)
-            setOnTouchListener { _, event ->
+        val view = object : androidx.appcompat.widget.AppCompatButton(context) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> log("touch DOWN")
                     MotionEvent.ACTION_UP -> log("touch UP")
                     MotionEvent.ACTION_CANCEL -> log("touch CANCEL")
                 }
-                false
+                return super.dispatchTouchEvent(event)
             }
+        }.apply {
+            setText(R.string.fullscreen_home_button)
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            backgroundTintList = ColorStateList.valueOf(0xFF222222.toInt())
+            minHeight = dp(48)
             setOnClickListener {
                 log("click current=${button === this} enabled=$isEnabled")
                 if (button === this && isEnabled && onHome()) {

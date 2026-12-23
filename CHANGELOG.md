@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The fullscreen Về Home button now logs touches while Android handles clicks and accessibility actions.
+
 - Skip one automatic pane restore after tapping Về Home in the fullscreen overlay.
   Carprobe now records overlay touches, Home requests, lifecycle and focus changes,
   restore decisions and pane launch sources.
