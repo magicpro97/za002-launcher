@@ -102,6 +102,13 @@
                 android:resource="@xml/usb_device_filter" />
         </activity>
 
+        <!-- Standard document task for Recents. Only MainActivity can handle HOME/LAUNCHER. -->
+        <activity
+            android:name=".LauncherRecentsActivity"
+            android:exported="false"
+            android:maxRecents="1"
+            android:taskAffinity="${applicationId}.recents" />
+
         <!-- Experimental screen-mirror detection pane: opens from `am start` only, not the launcher.
              It also declares PiP so the probe can open it in the unit's Picture-in-Picture pane on an
              emulator, where the unit's own store app (com.auto.hcamera) does not exist. -->

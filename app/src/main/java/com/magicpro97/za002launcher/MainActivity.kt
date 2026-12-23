@@ -725,7 +725,7 @@ class MainActivity : AppCompatActivity() {
         cameraOverlayHost?.let { viewModel.onOverlayPermissionChanged(it.canDrawOverlays()) }
         viewModel.onStartupNavigatorChanged(readStartupNavigatorEnabled(this))
         syncLocationPermissions()
-        syncHomeRole()
+        val defaultHome = syncHomeRole()
         bootHomeGuard.onLauncherResumed()
         viewModel.reconnectUsbCan(forcePermissionPrompt = false)
         val returningFromExternal = pausedByExternalApp
@@ -753,6 +753,11 @@ class MainActivity : AppCompatActivity() {
 
         if (detectGate.enabled && !hasCameraPermission() && detectGate.consent != null && !detectGate.live) {
             startCapture("resume")
+        }
+        try {
+            syncLauncherRecents(defaultHome)
+        } catch (error: RuntimeException) {
+            appLog.writeProbe("recents unavailable: $error")
         }
     }
 
@@ -902,11 +907,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun syncHomeRole() {
+    private fun syncHomeRole(): Boolean {
         val defaultHome = isDefaultHome(this)
         viewModel.onDefaultHomeChanged(defaultHome)
         val cats = intent?.categories?.joinToString(",") ?: "none"
         appLog.writeProbe("home default=$defaultHome cats=$cats")
+        return defaultHome
     }
 
     /**
