@@ -11,9 +11,8 @@ import android.os.IBinder
 import android.os.RemoteException
 import android.util.Log
 import android.carsource.IMcuManager
-import com.hcn.autocan.aidl.IAirCallBack
-import com.hcn.autocan.aidl.IAirCtrlServices
 import com.hcn.autocan.hiworld.gm.air.AIR
+import com.magicpro97.za002launcher.data.AirEvent
 import com.magicpro97.za002launcher.data.AutoCanLink
 import com.magicpro97.za002launcher.data.broadcastFlow
 import com.magicpro97.za002launcher.data.readBatteryPercent
@@ -34,6 +33,7 @@ import com.magicpro97.za002launcher.domain.tempText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -140,9 +140,13 @@ class CarSignals internal constructor(
 
     private val poll = Runnable { readMirrors() }
 
-    private val callback = object : IAirCallBack.Stub() {
-        override fun CallBackEvent(air: AIR?) {
-            if (air == null) return
+    private val airEvents = object : FlowCollector<AirEvent> {
+        override suspend fun emit(value: AirEvent) {
+            val air = when (value) {
+                is AirEvent.Frame -> value.air
+                is AirEvent.Linked -> return inspectAir(value)
+                AirEvent.Lost -> { _climate.value = ClimateState(); return }
+            }
             // CansetActivity.clearStatus() sends a blank `new AIR()` with every field zero/null.
             // Ignore empty reset frames so a cached or live climate state is not wiped.
             val blankReset = air.powerFlag == 0 && air.acFlag == 0 && air.windLevel == 0 &&
@@ -168,55 +172,12 @@ class CarSignals internal constructor(
         }
     }
 
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            try {
-                val b = binder
-                if (b == null || !binderMatches(b, AIR_IFACE, { probe(it) })) {
-                    retryLater()
-                    return
-                }
-                val remote = IAirCtrlServices.Stub.asInterface(b)
-                if (remote == null) {
-                    Log.w(CAR_LOG, "AutoCan bound but returned no IAirCtrlServices binder")
-                    probe("air bound but no IAirCtrlServices binder")
-                    retryLater()
-                    return
-                }
-                binderCall("registerCallBack", { probe(it) }) {
-                    remote.registerCallBack(callback)
-                    link.registered(remote)
-                    Log.i(CAR_LOG, "AutoCan bound, air callback registered")
-                    probe("air bound, callback registered")
-                }
-                if (link.service == null) {
-                    retryLater()
-                    return
-                }
-                // The unit's own AIDL is read here, not this file's copy: a getter this app never
-                // declared is still called once and logged. Blocking binder calls, so off the main thread.
-                Thread(
-                    {
-                        if (!active) return@Thread
-                        inspectBinder(appContext, b, AIR_IFACE, remote, probe) { k, v -> absorbCan(k, v, RANK_POLL) }
-                    },
-                    "air-inspect",
-                ).start()
-            } catch (e: Exception) {
-                probe(binderCallLine("air onServiceConnected", e))
-                retryLater()
-            }
-        }
+    /** The unit's own AIDL, not this app's copy: every getter once. Blocking calls, so off the main thread. */
+    private fun inspectAir(air: AirEvent.Linked) = Thread({
+        if (active) inspectBinder(appContext, air.binder, AIR_IFACE, air.remote, probe) { k, v -> absorbCan(k, v, RANK_POLL) }
+    }, "air-inspect").start()
 
-        override fun onServiceDisconnected(name: ComponentName?) {
-            link.service = null
-            _climate.value = ClimateState()
-            retryLater()
-        }
-    }
-
-    private val link: AutoCanLink = AutoCanLink(appContext, handler, connection, callback, probe)
-    private fun retryLater() = link.retryLater()
+    private val link = AutoCanLink(appContext, handler, probe)
 
     private val mcuConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -261,6 +222,7 @@ class CarSignals internal constructor(
     /** Unconfined: an event is handled on the thread that delivered it, before the callback returns. */
     private val signalScope = CoroutineScope(Dispatchers.Unconfined)
     private var broadcastJob: Job? = null
+    private var airJob: Job? = null
 
     private val startTask = Runnable {
         if (!active) return@Runnable
@@ -268,7 +230,10 @@ class CarSignals internal constructor(
             val cached = decodeClimate(appContext.readClimateFrame())
             if (!cached.isEmpty()) _climate.value = cached
         }
-        link.bind()
+        if (airJob?.isActive == true) link.bind() else airJob = signalScope.launch {
+            // Binder used to hand a failed callback back to the vendor; it must not crash the launcher.
+            link.events.collect { try { airEvents.emit(it) } catch (e: Exception) { probe(binderCallLine("air event", e)) } }
+        }
         bindMcu()
         readMirrors()
         if (broadcastJob?.isActive != true) {
@@ -294,7 +259,7 @@ class CarSignals internal constructor(
         link.cancelRetry()
         handler.removeCallbacks(poll)
         handler.post {
-            link.unbind()
+            airJob?.cancel()
             unbindMcu()
             broadcastJob?.cancel()
             workerThread.quitSafely()

@@ -67,6 +67,19 @@ class CarSignalsAidlTest {
     }
 
     @Test
+    fun aFailedPushDoesNotEndTheLink() = CarSignalsHarness().use { car ->
+        car.start()
+        car.connectAir()
+        val callback = checkNotNull(car.air.callback)
+        car.prefsFailure = IllegalStateException("disk")
+        runCatching { callback.CallBackEvent(air(3)) }
+        car.prefsFailure = null
+        callback.CallBackEvent(air(4))
+        assertEquals(4, car.signals.climate.value.fanLevel)
+        assertEquals("true|22.5|24.0|4|2", car.prefs["car_climate_last/frame"])
+    }
+
+    @Test
     fun aDeadServiceClearsTheClimateAndIsBoundAgainAfterOneSecond() = CarSignalsHarness().use { car ->
         car.start()
         car.connectAir()

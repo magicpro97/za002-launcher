@@ -48,7 +48,7 @@ Compose, `:app:compileReleaseKotlin --rerun` trên `0daf668` và trên vòng nà
 | Mục | Trạng thái | Bằng chứng |
 |---|---|---|
 | Không còn singleton tĩnh thay DI | **Chưa đạt** | `git grep "AppLog\.shared"` ra 0 kết quả. `Http.shared` là field private của lớp `@Singleton`, không phải đường tĩnh. Còn 2 trạng thái tĩnh: `Za002App.trimCallbacks` (NotificationCenter và Address dùng) và `ScreenToolsService.activeRecordingUri` (HousekeepingWorker dùng). `ScreenCaptureService` còn 3 biến tĩnh chỉ cho test. |
-| Tầng domain/data/ui rõ ràng, có test JVM | **Chưa đạt** | Domain sạch, `DomainImportsTest` 4/4. `CarPrefsRepository` trong data còn 17 import từ `detect`, `WeatherRepository` import `hasFineLocation` từ gói gốc. Gói gốc còn 93 file Kotlin. |
+| Tầng domain/data/ui rõ ràng, có test JVM | **Chưa đạt** | Domain sạch, `DomainImportsTest` 4/4. `CarPrefsRepository` trong data còn 17 import từ `detect`, `WeatherRepository` import `hasFineLocation` từ gói gốc. Gói gốc còn 21 file Kotlin (bản đầu của báo cáo ghi nhầm 93). |
 | Callback CAN/GPS chuyển Flow, có test | **Chưa đạt** | GPS tốc độ và GPS địa chỉ đã dùng `listenerFlow` (`ListenerFlowTest` 3/3). Frame USB-CAN đã dùng `vf3FrameFlow` (`Vf3UsbCanTest` 17/17). AIDL AutoCan, broadcast khí hậu và phanh tay, MCU vẫn là callback ghi thẳng vào `MutableStateFlow`. |
 | Profile Compose có số đo trước/sau | **Đạt** với số đo trình biên dịch | Bảng trên. Thời gian khung hình lúc chạy thì chưa kiểm. |
 | Mỗi vòng build + test xanh, lint 0 | **Đạt** cho vòng 26 | Bảng gate. Lint 0 lỗi, còn 70 cảnh báo. |

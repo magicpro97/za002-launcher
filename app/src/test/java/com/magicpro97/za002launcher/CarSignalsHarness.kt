@@ -28,6 +28,7 @@ internal class CarSignalsHarness : AutoCloseable {
     val probes: MutableList<String> = Collections.synchronizedList(mutableListOf<String>())
     private val threads: MutableMap<String, Thread> = Collections.synchronizedMap(mutableMapOf<String, Thread>())
     val prefs = mutableMapOf<String, String>()
+    var prefsFailure: RuntimeException? = null
     val bus = LiveCanBus()
     val a11y = CanAccessibilityBridge()
 
@@ -76,7 +77,10 @@ internal class CarSignalsHarness : AutoCloseable {
             if (receivers.remove(receiver)) unregistrations++
         }
 
-        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = prefsFile(name)
+        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+            prefsFailure?.let { throw it }
+            return prefsFile(name)
+        }
     }
 
     val signals: CarSignals = CarSignals(context, a11y, bus) {
