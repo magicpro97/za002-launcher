@@ -16,26 +16,30 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
-import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CAMERA_ANGLE_SHARED
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CAMERA_FEED_MODE_SHARED
-import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED
-import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_SURROUND_ENABLED_SHARED
 import com.magicpro97.za002launcher.data.camera.bodyKeys
-import com.magicpro97.za002launcher.data.camera.decodeCameraMap
+import com.magicpro97.za002launcher.data.camera.decodeLegacyCameraMap
+import com.magicpro97.za002launcher.data.camera.legacyCameraKeys
+import com.magicpro97.za002launcher.data.camera.legacyOrientationKeys
+import com.magicpro97.za002launcher.data.camera.legacyTileMirrorXKeys
+import com.magicpro97.za002launcher.data.camera.legacyTileMirrorYKeys
+import com.magicpro97.za002launcher.data.camera.legacyTileRotKeys
 import com.magicpro97.za002launcher.data.camera.mapKeys
 import com.magicpro97.za002launcher.data.camera.parseCameraFeedMode
 import com.magicpro97.za002launcher.data.camera.parseCameraViewAngle
 import com.magicpro97.za002launcher.data.camera.putRearCameraTrim
 import com.magicpro97.za002launcher.data.camera.quadTileCalibrationKeys
+import com.magicpro97.za002launcher.data.camera.quadTileInsetKeys
 import com.magicpro97.za002launcher.data.camera.readBodyLines
 import com.magicpro97.za002launcher.data.camera.readCameraMap
 import com.magicpro97.za002launcher.data.camera.readQuadTileCalibration
 import com.magicpro97.za002launcher.data.camera.readQuadTileCalibrations
+import com.magicpro97.za002launcher.data.camera.readQuadTileInsets
 import com.magicpro97.za002launcher.data.camera.readRearCameraTrim
 import com.magicpro97.za002launcher.data.camera.rotateCamera
 import com.magicpro97.za002launcher.data.camera.setCameraSlot
@@ -239,50 +243,10 @@ private const val PREFS_LOG = "Za002Prefs"
 private val KEY_NIGHT_MODE = stringPreferencesKey("night_mode")
 
 private val KEY_ADAS_ENABLED_SHARED = booleanPreferencesKey("capture_enabled")
-internal fun parseCameraQuadrantOrNull(raw: String?): CameraQuadrant? = when (raw) {
-    CameraQuadrant.TOP_LEFT.name -> CameraQuadrant.TOP_LEFT
-    CameraQuadrant.TOP_RIGHT.name -> CameraQuadrant.TOP_RIGHT
-    CameraQuadrant.BOTTOM_LEFT.name -> CameraQuadrant.BOTTOM_LEFT
-    CameraQuadrant.BOTTOM_RIGHT.name -> CameraQuadrant.BOTTOM_RIGHT
-    else -> null
-}
-
 private val cameraStringPrefs = mapOf<Preferences.Key<String>, (String) -> Boolean>(
     KEY_ADAS_CAMERA_FEED_MODE_SHARED to { value -> CameraFeedMode.entries.any { it.name == value } },
     KEY_ADAS_CAMERA_ANGLE_SHARED to { value -> CameraViewAngle.entries.any { it.name == value } },
 ) + bodyKeys.values.associateWith { { value: String -> BodyLine.decode(value) != null } }
-
-private val legacyFront = stringPreferencesKey("adas_front_quadrant")
-private val legacySides = listOf("left", "right").map { side ->
-    intPreferencesKey("turn_signal_${side}_cam_index") to intPreferencesKey("turn_signal_${side}_rotation")
-}
-private val legacyCameraKeys = listOf(legacyFront) + legacySides.flatMap { listOf(it.first, it.second) }
-
-// One-time cleanup keys from pre-unification build (ae82fe9); never written or exported.
-private const val LEGACY_TILE_PREFIX = "quad_tile_"
-private const val LEGACY_ROT_SUFFIX = "_base_rot"
-private const val LEGACY_MIRROR_X_SUFFIX = "_flipx"
-private const val LEGACY_MIRROR_Y_SUFFIX = "_flipy"
-private val legacyTileRotKeys = QuadTileCalibration.slots.associateWith { angle ->
-    intPreferencesKey("$LEGACY_TILE_PREFIX${angle.name}$LEGACY_ROT_SUFFIX")
-}
-private val legacyTileMirrorXKeys = QuadTileCalibration.slots.associateWith { angle ->
-    booleanPreferencesKey("$LEGACY_TILE_PREFIX${angle.name}$LEGACY_MIRROR_X_SUFFIX")
-}
-private val legacyTileMirrorYKeys = QuadTileCalibration.slots.associateWith { angle ->
-    booleanPreferencesKey("$LEGACY_TILE_PREFIX${angle.name}$LEGACY_MIRROR_Y_SUFFIX")
-}
-private val legacyOrientationKeys: List<Preferences.Key<*>> =
-    legacyTileRotKeys.values.toList() + legacyTileMirrorXKeys.values.toList() + legacyTileMirrorYKeys.values.toList()
-
-private fun decodeLegacyCameraMap(get: (Preferences.Key<*>) -> Any?): CameraMap {
-    val (left, right) = legacySides.map { (index, rotation) -> get(index) as? Int to (get(rotation) as? Int) }
-    // The old front selector only applied in the absence of a custom order.
-    val front = if (get(KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED) == null && get(KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED) == null) {
-        parseCameraQuadrantOrNull(get(legacyFront) as? String)
-    } else null
-    return decodeCameraMap(get).withLegacyOverrides(front, left, right)
-}
 
 private fun mergeLegacyOrientationKeys(base: CameraMap, get: (Preferences.Key<*>) -> Any?): CameraMap {
     var result = base
@@ -332,15 +296,6 @@ internal object CameraOrientationMigration : DataMigration<Preferences> {
 
     override suspend fun cleanUp() = Unit
 }
-
-private val quadTileInsetKeys = CameraQuadrant.entries.associateWith {
-    stringPreferencesKey("adas_quad_tile_inset_${it.index}")
-}
-
-internal fun Preferences.readQuadTileInsets(): Map<CameraQuadrant, QuadTileInset> =
-    quadTileInsetKeys.mapNotNull { (quadrant, key) ->
-        this[key]?.let(QuadTileInset::decode)?.let { quadrant to it }
-    }.toMap()
 
 internal fun MutablePreferences.clearAllQuadTileCalibrations() {
     for (keys in quadTileCalibrationKeys.values) for (key in keys.values) remove(key)

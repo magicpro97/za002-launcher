@@ -5,9 +5,12 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
 import com.magicpro97.za002launcher.domain.camera.QuadTileField
+import com.magicpro97.za002launcher.domain.camera.QuadTileInset
 
 internal val quadTileCalibrationKeys = QuadTileCalibration.slots.associateWith { angle ->
     QuadTileField.entries.associateWith { field -> floatPreferencesKey("quad_tile_${angle.name}_${field.suffix}") }
@@ -54,3 +57,12 @@ internal fun MutablePreferences.applyCameraSlotSwap(a: CameraViewAngle, b: Camer
     writeQuadTileCalibration(a, calibB)
     writeQuadTileCalibration(b, calibA)
 }
+
+internal val quadTileInsetKeys = CameraQuadrant.entries.associateWith {
+    stringPreferencesKey("adas_quad_tile_inset_${it.index}")
+}
+
+internal fun Preferences.readQuadTileInsets(): Map<CameraQuadrant, QuadTileInset> =
+    quadTileInsetKeys.mapNotNull { (quadrant, key) ->
+        this[key]?.let(QuadTileInset::decode)?.let { quadrant to it }
+    }.toMap()
