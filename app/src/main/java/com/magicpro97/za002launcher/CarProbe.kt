@@ -2,11 +2,19 @@ package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
 import com.magicpro97.za002launcher.data.AUTOCAN_SERVICE
+import com.magicpro97.za002launcher.data.PROBE_FRAME_MAX
+import com.magicpro97.za002launcher.data.PROBE_KEY_MAX
+import com.magicpro97.za002launcher.data.PROBE_VALUE_MAX
 import com.magicpro97.za002launcher.data.binderCall
 import com.magicpro97.za002launcher.data.binderCallLine
 import com.magicpro97.za002launcher.data.binderMatches
+import com.magicpro97.za002launcher.data.bundlePairs
+import com.magicpro97.za002launcher.data.canCallErrLine
+import com.magicpro97.za002launcher.data.canCallLine
 import com.magicpro97.za002launcher.data.canLayerLine
-import com.magicpro97.za002launcher.data.causeChain
+import com.magicpro97.za002launcher.data.canMethodsLine
+import com.magicpro97.za002launcher.data.canPushLine
+import com.magicpro97.za002launcher.data.hexFrame
 import com.magicpro97.za002launcher.data.network.netDiag
 import com.magicpro97.za002launcher.data.network.netDiag2
 import com.magicpro97.za002launcher.data.network.netInfo
@@ -55,20 +63,8 @@ import java.time.format.DateTimeFormatter
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** A Settings value is cut at this many chars; a long blob is not worth the log line. */
-internal const val PROBE_VALUE_MAX = 64
-
-/** Settings keys longer than this are dropped from the full dump; none of them name a car signal. */
-internal const val PROBE_KEY_MAX = 64
-
-/** A raw AIDL frame is logged as at most this many hex chars, then `...`. */
-internal const val PROBE_FRAME_MAX = 1024
-
 /** The one property dump per chunk can be large; the log line stays readable at this cap. */
 internal const val PROBE_PROP_MAX = 4096
-
-/** The method list of one vendor interface is logged once, cut here so a big AIDL stays one line. */
-internal const val PROBE_METHODS_MAX = 2048
 
 /** Property prefixes worth reading off this unit: vendor/sys persistence and init service state. */
 internal val PROBE_PROP_PREFIXES = listOf("persist.vendor.", "persist.sys.", "init.svc.")
@@ -94,15 +90,6 @@ internal fun probeHeaderLine(version: String, bootIso: String): String =
 /** One AIDL frame: kind, real length, ms since the previous frame (so an idle cadence is visible). */
 internal fun probeFrameLine(kind: String, length: Int, sinceMs: Long, data: String): String =
     "frame kind=$kind len=$length sinceMs=$sinceMs data=${data.take(PROBE_FRAME_MAX)}"
-
-/** Hex of a byte frame, cut at [PROBE_FRAME_MAX] chars when the frame is long. */
-internal fun hexFrame(bytes: ByteArray): String {
-    val keep = minOf(bytes.size, PROBE_FRAME_MAX / 2)
-    val hex = buildString(keep * 2) {
-        for (i in 0 until keep) append("%02x".format(bytes[i]))
-    }
-    return if (bytes.size > keep) "$hex..." else hex
-}
 
 /**
  * Every open of another app, one line: which app, which route inside the launcher, whether the
@@ -144,28 +131,6 @@ internal fun printablePairs(bytes: ByteArray): List<Pair<String, String>> =
     } else {
         emptyList()
     }
-
-/** The proxy's own method list, once: name and parameter types so a later call can be named. */
-internal fun canMethodsLine(iface: String, methods: List<String>): String =
-    "can methods iface=$iface count=${methods.size} methods=${methods.joinToString(",").take(PROBE_METHODS_MAX)}"
-
-/** A zero-argument getter's answer, verbatim and cut. */
-internal fun canCallLine(name: String, value: String): String =
-    "can call $name=${value.take(PROBE_VALUE_MAX)}"
-
-/** A getter that threw: its exact class and message, so a refused call is not mistaken for empty. */
-internal fun canCallErrLine(name: String, error: Throwable): String =
-    "can call $name err=${error.javaClass.name}: ${error.message}${causeChain(error)}"
-
-/** One pushed key from the callback, or one key inside a Bundle a getter returned. */
-internal fun canPushLine(key: String, value: String): String =
-    "can push key=${key.take(PROBE_KEY_MAX)} value=${value.take(PROBE_VALUE_MAX)}"
-
-/** Value from a Bundle the vendor handed back: key and its `toString`, keys sorted for a stable log. */
-@Suppress("DEPRECATION")
-internal fun bundlePairs(bundle: Bundle): List<Pair<String, String>> = bundle.keySet()
-    .sorted()
-    .map { key -> key to runCatching { bundle.get(key)?.toString().orEmpty() }.getOrDefault("") }
 
 /** Return types the poll reads once; anything else (void, an interface, a parcelable) is skipped. */
 private val CAN_GETTER_TYPES = listOf<Class<*>>(
