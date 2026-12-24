@@ -32,7 +32,7 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
-import com.magicpro97.za002launcher.detect.CameraMap
+import com.magicpro97.za002launcher.domain.camera.CameraMap
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.detect.TurnCameraTrial

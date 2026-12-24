@@ -4,6 +4,7 @@ import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraMapping
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.normalizeQuadRotation
 import java.nio.ByteBuffer
 import kotlin.math.roundToInt
 

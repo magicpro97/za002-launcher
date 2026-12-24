@@ -67,6 +67,8 @@ import androidx.core.graphics.createBitmap
 import com.magicpro97.za002launcher.data.readPersistedAdasEnabled
 import com.magicpro97.za002launcher.data.readPersistedQuadCameraPrefs
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
+import com.magicpro97.za002launcher.domain.camera.CameraMap
+import com.magicpro97.za002launcher.domain.camera.CameraSlot
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
 import com.magicpro97.za002launcher.domain.speed.adasSpeed

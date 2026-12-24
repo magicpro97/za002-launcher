@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import com.magicpro97.za002launcher.domain.camera.CameraMap
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
 

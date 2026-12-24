@@ -152,7 +152,7 @@ import com.magicpro97.za002launcher.detect.displayMapRangeM
 import com.magicpro97.za002launcher.detect.mapBlob
 import com.magicpro97.za002launcher.detect.mapLane
 import com.magicpro97.za002launcher.detect.minDisplayBlobDp
-import com.magicpro97.za002launcher.detect.normalizeQuadRotation
+import com.magicpro97.za002launcher.domain.camera.normalizeQuadRotation
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map

@@ -2,6 +2,8 @@ package com.magicpro97.za002launcher.detect
 
 import com.magicpro97.za002launcher.domain.adas.FisheyeEstimate
 import com.magicpro97.za002launcher.domain.adas.Warning
+import com.magicpro97.za002launcher.domain.camera.CameraMap
+import com.magicpro97.za002launcher.domain.camera.CameraSlot
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import kotlin.math.atan2
 import kotlin.math.cos

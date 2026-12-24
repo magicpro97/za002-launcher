@@ -4,6 +4,7 @@ import android.util.Log
 import com.magicpro97.za002launcher.domain.adas.Track
 import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.warnLevel
+import com.magicpro97.za002launcher.domain.camera.CameraSlot
 
 // ponytail: temporary ceiling from the owner's <2 m incident until a measured REAR CSV exists.
 internal const val REAR_MAX_REPORT_M = 2f

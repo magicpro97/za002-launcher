@@ -7,6 +7,7 @@ import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.calibrated
 import com.magicpro97.za002launcher.domain.adas.distanceMeters
 import com.magicpro97.za002launcher.domain.adas.warnLevel
+import com.magicpro97.za002launcher.domain.camera.CameraSlot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull

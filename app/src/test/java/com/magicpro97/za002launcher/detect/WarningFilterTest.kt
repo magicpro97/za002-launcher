@@ -17,6 +17,7 @@ import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.boxReject
 import com.magicpro97.za002launcher.domain.adas.isValidBox
+import com.magicpro97.za002launcher.domain.camera.CameraSlot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

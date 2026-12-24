@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher.detect
 
 import java.io.File
 import java.io.IOException
+import com.magicpro97.za002launcher.domain.camera.CameraSlot
 
 internal data class FisheyeSample(val y: Float, val legacyM: Float, val reading: FisheyeReading)
 
