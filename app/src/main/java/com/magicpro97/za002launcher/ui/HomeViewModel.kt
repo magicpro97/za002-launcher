@@ -73,8 +73,8 @@ import com.magicpro97.za002launcher.detect.TurnCameraTrial
 import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.domain.camera.BodyLine
-import com.magicpro97.za002launcher.detect.QuadTileInset
-import com.magicpro97.za002launcher.detect.QuadTileCalibration
+import com.magicpro97.za002launcher.domain.camera.QuadTileInset
+import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.SideCamOverlay
@@ -780,7 +780,7 @@ class HomeViewModel @Inject internal constructor(
         editWhileParked { carPrefs.rotateCamera(angle, deltaDeg) }
     }
 
-    fun setRearCameraTrim(trim: com.magicpro97.za002launcher.detect.RearCameraTrim) {
+    fun setRearCameraTrim(trim: com.magicpro97.za002launcher.domain.camera.RearCameraTrim) {
         editWhileParked { carPrefs.setRearCameraTrim(trim) }
     }
 

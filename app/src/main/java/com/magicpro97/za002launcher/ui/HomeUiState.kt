@@ -27,8 +27,8 @@ import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraMap
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.domain.camera.BodyLine
-import com.magicpro97.za002launcher.detect.QuadTileInset
-import com.magicpro97.za002launcher.detect.QuadTileCalibration
+import com.magicpro97.za002launcher.domain.camera.QuadTileInset
+import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
@@ -117,7 +117,7 @@ internal enum class Rail(val label: String) {
 data class HomeUiState(
     val thermalTier: com.magicpro97.za002launcher.thermal.ThermalTier = com.magicpro97.za002launcher.thermal.ThermalTier.NORMAL,
     val drivingState: com.magicpro97.za002launcher.domain.DrivingState = com.magicpro97.za002launcher.domain.DrivingState.IDLING,
-    val rearTrim: com.magicpro97.za002launcher.detect.RearCameraTrim = com.magicpro97.za002launcher.detect.RearCameraTrim.ZERO,
+    val rearTrim: com.magicpro97.za002launcher.domain.camera.RearCameraTrim = com.magicpro97.za002launcher.domain.camera.RearCameraTrim.ZERO,
     val nightMode: NightMode = NightMode.AUTO,
     val weather: Weather? = null,
     val tiles: List<AppEntry> = emptyList(),
@@ -230,7 +230,7 @@ internal data class HomeActions(
     val onDismissFallbackSideCam: () -> Unit = {},
     val onSelectFull360Angle: (CameraViewAngle) -> Unit = {},
     val onCloseFull360: () -> Unit = {},
-    val onRearTrim: (com.magicpro97.za002launcher.detect.RearCameraTrim) -> Unit = {},
+    val onRearTrim: (com.magicpro97.za002launcher.domain.camera.RearCameraTrim) -> Unit = {},
     val onOpenStock360: () -> Unit = {},
     val onReconnectUsbCan: () -> Unit,
     val onRetryCamera: () -> Unit,

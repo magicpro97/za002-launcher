@@ -17,6 +17,7 @@ import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
 import com.magicpro97.za002launcher.domain.camera.AdasViewMode
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout

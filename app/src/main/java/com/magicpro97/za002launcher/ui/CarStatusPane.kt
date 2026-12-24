@@ -119,8 +119,8 @@ import com.magicpro97.za002launcher.detect.BLOB_FAR_SCALE
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraMapping
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
-import com.magicpro97.za002launcher.detect.QuadTileInset
-import com.magicpro97.za002launcher.detect.QuadTileCalibration
+import com.magicpro97.za002launcher.domain.camera.QuadTileInset
+import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
 import com.magicpro97.za002launcher.detect.Vf3CarPaintSet
 import com.magicpro97.za002launcher.detect.containsPoint
 import com.magicpro97.za002launcher.detect.drawTopDownVf3Car

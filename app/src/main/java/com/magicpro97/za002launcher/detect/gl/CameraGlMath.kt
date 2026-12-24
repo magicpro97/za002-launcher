@@ -6,7 +6,7 @@ import com.magicpro97.za002launcher.detect.ViewportTransform
 import com.magicpro97.za002launcher.detect.defaultQuadSourceFocus
 import com.magicpro97.za002launcher.detect.focusedCropTransform
 import com.magicpro97.za002launcher.detect.RegionRect
-import com.magicpro97.za002launcher.detect.RearCameraTrim
+import com.magicpro97.za002launcher.domain.camera.RearCameraTrim
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin

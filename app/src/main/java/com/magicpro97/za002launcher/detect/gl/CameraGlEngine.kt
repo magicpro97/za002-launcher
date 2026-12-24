@@ -25,6 +25,9 @@ import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraMap
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
+import com.magicpro97.za002launcher.domain.camera.QuadTileInset
+import com.magicpro97.za002launcher.domain.camera.RearCameraTrim
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ExecutionException

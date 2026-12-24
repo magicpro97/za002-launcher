@@ -5,6 +5,8 @@ import com.magicpro97.za002launcher.detect.gl.GlTargetId
 import com.magicpro97.za002launcher.domain.camera.CameraMap
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
+import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
+import com.magicpro97.za002launcher.domain.camera.QuadTileInset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

@@ -89,9 +89,9 @@ import com.magicpro97.za002launcher.defaultPackagesForQuickSlot
 import com.magicpro97.za002launcher.domain.camera.AdasViewMode
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
-import com.magicpro97.za002launcher.detect.QuadTileCalibration
-import com.magicpro97.za002launcher.detect.QuadTileField
-import com.magicpro97.za002launcher.detect.QuadTileInset
+import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
+import com.magicpro97.za002launcher.domain.camera.QuadTileField
+import com.magicpro97.za002launcher.domain.camera.QuadTileInset
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.di.appEntryPoints
 import kotlinx.coroutines.flow.StateFlow

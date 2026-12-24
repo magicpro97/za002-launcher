@@ -1,6 +1,5 @@
-package com.magicpro97.za002launcher.detect
+package com.magicpro97.za002launcher.domain.camera
 
-import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
 /** Percent trimmed from each edge of an upright Home camera tile, before aspect-ratio crop. */
 data class QuadTileInset(
     val left: Int = 0,

@@ -35,10 +35,10 @@ import com.magicpro97.za002launcher.domain.camera.AdasViewMode
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraMap
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
-import com.magicpro97.za002launcher.detect.QuadTileCalibration
-import com.magicpro97.za002launcher.detect.QuadTileField
+import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
+import com.magicpro97.za002launcher.domain.camera.QuadTileField
 import com.magicpro97.za002launcher.domain.camera.BodyLine
-import com.magicpro97.za002launcher.detect.QuadTileInset
+import com.magicpro97.za002launcher.domain.camera.QuadTileInset
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.domain.camera.encodeQuadFlips
 import com.magicpro97.za002launcher.domain.camera.encodeQuadOrder
@@ -66,7 +66,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
-import com.magicpro97.za002launcher.detect.RearCameraTrim
+import com.magicpro97.za002launcher.domain.camera.RearCameraTrim
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException

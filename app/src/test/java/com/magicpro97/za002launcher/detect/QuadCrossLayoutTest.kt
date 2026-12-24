@@ -6,6 +6,7 @@ import com.magicpro97.za002launcher.data.exportLauncherConfig
 import com.magicpro97.za002launcher.data.readQuadTileInsets
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
+import com.magicpro97.za002launcher.domain.camera.QuadTileInset
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals

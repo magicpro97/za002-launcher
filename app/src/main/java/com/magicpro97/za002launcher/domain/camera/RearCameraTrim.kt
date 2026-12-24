@@ -1,4 +1,4 @@
-package com.magicpro97.za002launcher.detect
+package com.magicpro97.za002launcher.domain.camera
 
 @ConsistentCopyVisibility
 data class RearCameraTrim private constructor(val panX: Float, val panY: Float, val rollDeg: Float) {
