@@ -27,6 +27,7 @@ import com.magicpro97.za002launcher.ui.HomeViewModel
 import androidx.core.content.ContextCompat
 import android.Manifest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 
 /** Decides which camera surface is up: reverse and hazard 360, side views, the driver's own choice and the stock app. */
 internal class CameraCoordinator(
@@ -273,5 +274,15 @@ internal class CameraCoordinator(
             !isParkedForTurnCamera(gearSource, drivingLock) || detectGate.source != AdasSource.CAMERA
         ) return
         viewModel.confirmTurnCameraLayout(trial)
+    }
+
+    var stockToken: Long? = null
+    var stockLaunched = false
+    fun launchStock360FromOverlay() = activity.launchStock360AppFullScreen(null)
+
+    fun clearStockHandover() {
+        stockToken?.let { stock360.cancel(it) }
+        stockToken = null
+        stockLaunched = false
     }
 }

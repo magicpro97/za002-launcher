@@ -165,10 +165,9 @@ class MainActivity : AppCompatActivity() {
     internal var cameraOverlayHost: CameraOverlayHost? = null
     private var drivingBubbleHost: DrivingBubbleHost? = null
 
-    private var stockToken: Long? = null
-    private var stockLaunched = false
     private var restoreActivePane = false
 
+    private fun clearStockHandover() = cameras.clearStockHandover()
     private fun open360Entry() = cameras.open360Entry()
     private fun applyCameraOverlayVisibility() = cameras.applyCameraOverlayVisibility()
     private fun evaluateTurnSignalOverlay(leftSignal: Boolean, rightSignal: Boolean, hazard: Boolean) = cameras.evaluateTurnSignalOverlay(leftSignal, rightSignal, hazard)
@@ -431,7 +430,7 @@ class MainActivity : AppCompatActivity() {
             onToggleFlipY = viewModel::toggleCameraFlipY,
             onDismissFull360 = cameras::closeFullScreen360,
             onRearTrim = viewModel::setRearCameraTrim,
-            onOpenStock360 = ::launchStock360FromOverlay,
+            onOpenStock360 = cameras::launchStock360FromOverlay,
             onHomeFromFull360 = {
                 cameras.closeFullScreen360()
                 overlayReturn.clear()
@@ -512,7 +511,7 @@ class MainActivity : AppCompatActivity() {
                 if (reversing) cameraPreviewBridge.reverseDraw = null
                 oemSteeringReceiver.updateReverse(reversing)
                 cameraPreviewBridge.verifiedReverseSteering.updateReverse(reversing, android.os.SystemClock.elapsedRealtime())
-                if (reversing && !stockLaunched) clearStockHandover()
+                if (reversing && !cameras.stockLaunched) clearStockHandover()
                 // Trigger the unified priority evaluation (handles full360 open/close via hold).
                 evaluateTurnSignalOverlay(cameras.lastTelemetryTurnLeft, cameras.lastTelemetryTurnRight, cameras.lastTelemetryHazard)
                 if (!reversing && wasReversing && launcherWindow.visible) {
@@ -645,7 +644,7 @@ class MainActivity : AppCompatActivity() {
                     onSelectFull360Angle = cameras::selectFullScreen360Angle,
                     onCloseFull360 = cameras::closeFullScreen360,
                     onRearTrim = viewModel::setRearCameraTrim,
-                    onOpenStock360 = ::launchStock360FromOverlay,
+                    onOpenStock360 = cameras::launchStock360FromOverlay,
                     onReconnectUsbCan = { viewModel.reconnectUsbCan(forcePermissionPrompt = true) },
                     onRetryCamera = ::retryCameraAdas,
                     onBubbleMove = viewModel::moveBubble,
@@ -789,7 +788,7 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(rehideSystemBarsRunnable)
         launcherWindow.setForeground(false)
         glEngine.get().setLauncherVisible(false)
-        if (!stockLaunched) clearStockHandover()
+        if (!cameras.stockLaunched) clearStockHandover()
         appLog.writeProbe(launcherWindowLine("hidden", launcherWindow.appPane))
         if (cameraPreviewBridge.turnCameraTrial.value != null) cameras.setTurnCameraTrial(null)
         applyCameraOverlayVisibility()
@@ -858,7 +857,7 @@ class MainActivity : AppCompatActivity() {
         cameraPreviewBridge.setTurnCameraTrial(null)
         cameraPreviewBridge.fullScreen360Open = false
         cameras.fullScreen360AutoOpened = false
-        if (!stockLaunched) clearStockHandover()
+        if (!cameras.stockLaunched) clearStockHandover()
         cameraPreviewBridge.cameraDemand = CameraDemand.Idle
         cameraPreviewBridge.reconcileCamera?.invoke(CameraDemand.Idle)
         cameraOverlayHost?.destroy()
@@ -1129,14 +1128,6 @@ class MainActivity : AppCompatActivity() {
 
     private var reverseProbe: Runnable? = null
 
-    private fun launchStock360FromOverlay() = launchStock360AppFullScreen(null)
-
-    private fun clearStockHandover() {
-        stockToken?.let { stock360.cancel(it) }
-        stockToken = null
-        stockLaunched = false
-    }
-
     internal fun launchStock360AppFullScreen(overrideComponent: ComponentName?) {
         if (gearSource.reversing || stock360.blocked()) return
         val component = overrideComponent ?: appGrid.find360Component()
@@ -1145,7 +1136,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val token = stock360.begin() ?: return
-        stockToken = token
+        cameras.stockToken = token
         appLog.writeProbe("cam stock pending token=$token atNs=${SystemClock.elapsedRealtimeNanos()}")
         val expires = SystemClock.elapsedRealtime() + 1_000L
         val reopen = cameras.fullScreen360Open
@@ -1165,12 +1156,12 @@ class MainActivity : AppCompatActivity() {
             toast("Camera đang nhả, vui lòng thử lại")
         }
         val timeout = Runnable {
-            if (stockToken == token && !stockLaunched) restore()
+            if (cameras.stockToken == token && !cameras.stockLaunched) restore()
         }
         mainHandler.postDelayed(timeout, (expires - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
         val ack: () -> Unit = {
             window.decorView.postOnAnimation {
-                if (stockToken != token || gearSource.reversing || !launcherWindow.visible) return@postOnAnimation
+                if (cameras.stockToken != token || gearSource.reversing || !launcherWindow.visible) return@postOnAnimation
                 if (getSystemService(android.os.PowerManager::class.java)?.isInteractive != true) return@postOnAnimation
                 if (SystemClock.elapsedRealtime() >= expires) {
                     timeout.run()
@@ -1179,7 +1170,7 @@ class MainActivity : AppCompatActivity() {
                 if (!stock360.activate(token)) return@postOnAnimation
                 appLog.writeProbe("cam stock active token=$token atNs=${SystemClock.elapsedRealtimeNanos()}")
                 mainHandler.removeCallbacks(timeout)
-                stockLaunched = true
+                cameras.stockLaunched = true
                 if (openFullScreen(component, "360", "stock-360-fullscreen", stockCommit = true) != "ok") {
                     restore()
                 }
