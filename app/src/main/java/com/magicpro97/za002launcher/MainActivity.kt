@@ -268,7 +268,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private var bodyPreview = false
+    internal var bodyPreview = false
     private val turnCameraPermissionRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && bodyPreview) applyCameraOverlayVisibility()
         else if (granted) toast(getString(R.string.turn_cam_permission_ready))
@@ -1325,35 +1325,7 @@ class MainActivity : AppCompatActivity() {
                 full360Angle = cameras.fullScreen360Angle,
             )
         }
-
-        val internalReverse = gearSource.reversing && viewModel.uiState.value.autoOpen360OnReverse
-        val trial = cameraPreviewBridge.turnCameraTrial.value != null
-        val demand = cameraDemand(
-            homeVisible = launcherWindow.visible,
-            adasEnabled = detectGate.enabled,
-            cameraPermission = hasCameraPermission(),
-            overlayVisible = (overlayShown && overlayRequested) || (launcherWindow.visible && (overlayRequested || trial || bodyPreview)),
-            stock = stock360.blocked(),
-            oemReverse = gearSource.reversing && !internalReverse,
-            internalReverse = internalReverse,
-        )
-        cameraPreviewBridge.cameraDemand = demand
-        if (stock360.blocked()) return
-        val reconcile = cameraPreviewBridge.reconcileCamera
-        if (reconcile != null) {
-            reconcile(demand)
-        } else if (demand != CameraDemand.Idle) {
-            runCatching {
-                ContextCompat.startForegroundService(
-                    this,
-                    Intent(this, ScreenCaptureService::class.java)
-                        .setAction(ScreenCaptureService.ACTION_RECONCILE_CAMERA),
-                )
-            }.onFailure {
-                detectGate.reportCameraError("foreground-start")
-                appLog.writeProbe("cam demand start failed: ${it.javaClass.simpleName}")
-            }
-        }
+        cameras.reconcileCameraDemand(overlayShown && overlayRequested, overlayRequested)
     }
 
     private fun requestOverlayPermission() {
@@ -1875,7 +1847,7 @@ class MainActivity : AppCompatActivity() {
         cameraPermissionRequest.launch(Manifest.permission.CAMERA)
     }
 
-    private fun hasCameraPermission(): Boolean =
+    internal fun hasCameraPermission(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
     private fun retryCameraAdas() {

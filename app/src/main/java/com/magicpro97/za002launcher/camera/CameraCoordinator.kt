@@ -2,18 +2,23 @@ package com.magicpro97.za002launcher.camera
 
 import android.os.Handler
 import android.os.SystemClock
+import android.content.Intent
 import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
+import com.magicpro97.za002launcher.detect.CameraDemand
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.LauncherWindow
+import com.magicpro97.za002launcher.detect.ScreenCaptureService
 import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.detect.Stock360Handover
 import com.magicpro97.za002launcher.detect.TurnSignalCameraController
+import com.magicpro97.za002launcher.detect.cameraDemand
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.ui.HomeViewModel
+import androidx.core.content.ContextCompat
 
 /** Decides which camera surface is up: reverse and hazard 360, side views, the driver's own choice and the stock app. */
 internal class CameraCoordinator(
@@ -101,6 +106,38 @@ internal class CameraCoordinator(
             fullScreen360Open = false
             activity.applyCameraOverlayVisibility()
             evaluateTurnSignalOverlay(leftSignal, rightSignal, hazard) // re-arm side overlay
+        }
+    }
+
+    /** Tells the capture service what the visible surfaces need, starting it when nobody is listening yet. */
+    fun reconcileCameraDemand(overlayUp: Boolean, overlayRequested: Boolean) {
+        val internalReverse = gearSource.reversing && viewModel.uiState.value.autoOpen360OnReverse
+        val trial = cameraPreviewBridge.turnCameraTrial.value != null
+        val demand = cameraDemand(
+            homeVisible = launcherWindow.visible,
+            adasEnabled = detectGate.enabled,
+            cameraPermission = activity.hasCameraPermission(),
+            overlayVisible = overlayUp || (launcherWindow.visible && (overlayRequested || trial || activity.bodyPreview)),
+            stock = stock360.blocked(),
+            oemReverse = gearSource.reversing && !internalReverse,
+            internalReverse = internalReverse,
+        )
+        cameraPreviewBridge.cameraDemand = demand
+        if (stock360.blocked()) return
+        val reconcile = cameraPreviewBridge.reconcileCamera
+        if (reconcile != null) {
+            reconcile(demand)
+        } else if (demand != CameraDemand.Idle) {
+            runCatching {
+                ContextCompat.startForegroundService(
+                    activity,
+                    Intent(activity, ScreenCaptureService::class.java)
+                        .setAction(ScreenCaptureService.ACTION_RECONCILE_CAMERA),
+                )
+            }.onFailure {
+                detectGate.reportCameraError("foreground-start")
+                appLog.writeProbe("cam demand start failed: ${it.javaClass.simpleName}")
+            }
         }
     }
 }
