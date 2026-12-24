@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.activitycenter.ScreenToolsLauncher
 import com.magicpro97.za002launcher.camera.CameraCoordinator
+import com.magicpro97.za002launcher.data.climate.openVendorCanScreen
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.data.hasCoarseLocation

@@ -1,7 +1,6 @@
 package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.data.AIR_IFACE
-import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
 import com.magicpro97.za002launcher.data.CAR_LOG
 import com.magicpro97.za002launcher.data.battery.BatterySource
 import com.magicpro97.za002launcher.data.binderCallLine
@@ -35,24 +34,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 internal const val GEAR_KEY = "key_can_gear"
-private const val ACTION_START_AIR = "StartAirCondition"
-
-/**
- * Opens the vendor's car screen (and triggers stock HLauncher's `StartAirCondition` broadcast).
- */
-internal fun openVendorCanScreen(context: Context): String {
-    try { context.sendBroadcast(Intent(ACTION_START_AIR)) } catch (_: Throwable) {}
-    val intent = context.packageManager.getLaunchIntentForPackage(AUTOCAN_PACKAGE)
-        ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ?: return "no CanActivity on this build"
-    return try {
-        context.startActivity(intent)
-        "start CanActivity ok"
-    } catch (e: Throwable) {
-        "start CanActivity ${e.javaClass.simpleName}: ${e.message}"
-    }
-}
-
 /**
  * Read-only vehicle signals: climate over AutoCan's exported AIDL service, the values AutoCan
  * mirrors into Settings.System (speed, gear, battery), and GPS as the speed fallback.
