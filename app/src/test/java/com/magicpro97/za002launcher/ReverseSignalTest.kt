@@ -1,0 +1,104 @@
+package com.magicpro97.za002launcher
+
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.os.Bundle
+import com.magicpro97.za002launcher.data.AppLog
+import java.nio.file.Files
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The signal that opens the reverse camera: every way in, every way out, and who wins. */
+class ReverseSignalTest {
+    private val dir = Files.createTempDirectory("reverse").toFile()
+    private val bus = LiveCanBus()
+    private val app = Za002App().apply { appLog = AppLog(dir); liveCanBus = bus }
+    private val receiver = Class.forName("com.magicpro97.za002launcher.Za002App\$onCreate\$2")
+        .getDeclaredConstructor(Za002App::class.java).apply { isAccessible = true }.newInstance(app) as BroadcastReceiver
+    private val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+    private val seen = mutableListOf<Boolean>()
+
+    @After fun tearDown() {
+        scope.cancel()
+        dir.deleteRecursively()
+    }
+
+    private fun activityStarts() { scope.launch { bus.reverseChanges.collect { seen += it } } }
+
+    private fun revstatus(vararg extras: Pair<String, Any?>, action: String = "android.mcu.device.action.REVSTATUS") =
+        receiver.onReceive(app, Intent(action).withExtras(Bundle().apply { extras.forEach { (k, v) -> put(k, v) } }))
+
+    private fun probes() = dir.walk().filter { it.isFile }.flatMap { it.readLines() }
+        .map { it.substringAfter("tag=carprobe ") }.filter { it.startsWith("mcu rev") }.toList()
+
+    @Test fun everyToggleArrivesInOrderBeforeOnReceiveReturns() {
+        activityStarts()
+        repeat(500) { i ->
+            revstatus("REVSTATUS" to (i % 2 == 0))
+            assertEquals(i % 2 == 0, bus.reversing)
+        }
+        assertEquals(listOf(false) + List(500) { it % 2 == 0 }, seen)
+        assertEquals(List(500) { "mcu rev=${it % 2 == 0}" }, probes())
+    }
+
+    @Test fun repeatsAreLoggedButChangeNothing() {
+        activityStarts()
+        repeat(3) { revstatus("REVSTATUS" to true) }
+        repeat(2) { revstatus("REVSTATUS" to false) }
+        assertEquals(listOf(false, true, false), seen)
+        assertEquals(5, probes().size)
+    }
+
+    @Test fun aMalformedBroadcastKeepsTheCurrentState() {
+        revstatus("REVSTATUS" to true)
+        revstatus()
+        revstatus("REVSTATUS" to false, action = "android.mcu.device.action.PARKING")
+        assertTrue(bus.reversing)
+        revstatus("REVSTATUS" to 0)
+        assertTrue("an int extra is not read as a boolean", bus.reversing)
+        assertEquals(listOf("mcu rev=true", "mcu rev=true"), probes())
+        revstatus("REVSTATUS" to false)
+        assertFalse(bus.reversing)
+    }
+
+    @Test fun aReverseBeforeAnyActivityIsWaitingForIt() {
+        revstatus("REVSTATUS" to true)
+        activityStarts()
+        assertEquals("the camera opens as soon as someone listens", listOf(true), seen)
+        scope.launch { bus.reverseChanges.collect { seen += it } }
+        assertEquals("a second Activity sees it too", listOf(true, true), seen)
+    }
+
+    @Test fun whoWins() {
+        val gears = listOf(null, "R", "D", "P", "N")
+        for (mcu in listOf(false, true)) for (usb in gears) for (mirror in gears) {
+            revstatus("REVSTATUS" to mcu)
+            bus.gear = usb
+            bus.setMirroredGear(mirror)
+            val expected = mcu || usb == "R" || (usb == null && mirror == "R")
+            assertEquals("mcu=$mcu usb=$usb settings=$mirror", expected, bus.reversing)
+        }
+    }
+
+    @Test fun losingTheUsbBusNeverEndsAnMcuReverse() {
+        activityStarts()
+        bus.gear = "D"
+        revstatus("REVSTATUS" to true)
+        bus.clear()
+        assertTrue(bus.reversing)
+        revstatus("REVSTATUS" to false)
+        assertFalse(bus.reversing)
+        bus.setMirroredGear("R")
+        bus.gear = "D"
+        bus.clear()
+        assertEquals("without USB the mirrored gear speaks again", listOf(false, true, false, true, false, true), seen)
+    }
+}
