@@ -26,6 +26,7 @@ import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.ui.HomeViewModel
 import androidx.core.content.ContextCompat
 import android.Manifest
+import android.content.ComponentName
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 
@@ -213,7 +214,7 @@ internal class CameraCoordinator(
         if (viewModel.uiState.value.replaceStock360Enabled) {
             openFullScreen360(CameraViewAngle.ALL_4)
         } else {
-            activity.launchStock360AppFullScreen(overrideComponent = null)
+            launchStock360AppFullScreen(overrideComponent = null)
         }
     }
 
@@ -278,11 +279,72 @@ internal class CameraCoordinator(
 
     var stockToken: Long? = null
     var stockLaunched = false
-    fun launchStock360FromOverlay() = activity.launchStock360AppFullScreen(null)
+    fun launchStock360FromOverlay() = launchStock360AppFullScreen(null)
 
     fun clearStockHandover() {
         stockToken?.let { stock360.cancel(it) }
         stockToken = null
         stockLaunched = false
+    }
+
+    internal fun launchStock360AppFullScreen(overrideComponent: ComponentName?) {
+        if (gearSource.reversing || stock360.blocked()) return
+        val component = overrideComponent ?: activity.appGrid.find360Component()
+        if (component == null) {
+            activity.toast("Chưa cài camera 360 gốc")
+            return
+        }
+        val token = stock360.begin() ?: return
+        stockToken = token
+        appLog.writeProbe("cam stock pending token=$token atNs=${SystemClock.elapsedRealtimeNanos()}")
+        val expires = SystemClock.elapsedRealtime() + 1_000L
+        val reopen = fullScreen360Open
+        val wasAutomatic = fullScreen360AutoOpened
+        fullScreen360Open = false
+        fullScreen360AutoOpened = false
+        currentSideOverlay = SideCamOverlay.NONE
+        cameraPreviewBridge.setTurnCameraTrial(null)
+        mainHandler.removeCallbacks(activity.restorePaneRunnable)
+        applyCameraOverlayVisibility()
+
+        val restore = {
+            clearStockHandover()
+            fullScreen360Open = reopen
+            fullScreen360AutoOpened = wasAutomatic
+            applyCameraOverlayVisibility()
+            activity.toast("Camera đang nhả, vui lòng thử lại")
+        }
+        val timeout = Runnable {
+            if (stockToken == token && !stockLaunched) restore()
+        }
+        mainHandler.postDelayed(timeout, (expires - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+        val ack: () -> Unit = {
+            activity.window.decorView.postOnAnimation {
+                if (stockToken != token || gearSource.reversing || !launcherWindow.visible) return@postOnAnimation
+                if (activity.getSystemService(android.os.PowerManager::class.java)?.isInteractive != true) return@postOnAnimation
+                if (SystemClock.elapsedRealtime() >= expires) {
+                    timeout.run()
+                    return@postOnAnimation
+                }
+                if (!stock360.activate(token)) return@postOnAnimation
+                appLog.writeProbe("cam stock active token=$token atNs=${SystemClock.elapsedRealtimeNanos()}")
+                mainHandler.removeCallbacks(timeout)
+                stockLaunched = true
+                if (activity.openFullScreen(component, "360", "stock-360-fullscreen", stockCommit = true) != "ok") {
+                    restore()
+                }
+            }
+        }
+        if (cameraPreviewBridge.reconcileCamera != null) {
+            runCatching {
+                activity.startService(
+                    Intent(activity, ScreenCaptureService::class.java)
+                        .setAction(ScreenCaptureService.ACTION_YIELD_FOR_STOCK_360)
+                        .putExtra(ScreenCaptureService.EXTRA_STOCK_TOKEN, token),
+                )
+            }.onSuccess { stock360.awaitIdle(token, ack) }
+        } else {
+            stock360.awaitIdle(token, ack)
+        }
     }
 }
