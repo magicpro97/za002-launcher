@@ -4,6 +4,7 @@ import com.magicpro97.za002launcher.data.AIR_IFACE
 import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
 import com.magicpro97.za002launcher.data.AUTOCAN_SERVICE
 import com.magicpro97.za002launcher.data.binderMatches
+import com.magicpro97.za002launcher.data.climate.airBroadcastFields
 import com.magicpro97.za002launcher.data.readSettingsInt
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.LOG_RESULT_MAX
@@ -66,18 +67,6 @@ internal fun airScanChannel(action: String?): String? = when {
     action == "ACTION_OUTDOOR_TEMP_DATA" -> "outdoortempshow"
     action.startsWith("android.mcu.device.action.") -> "mcu"
     else -> "other"
-}
-
-/** The readings an `ACTION_AIR_INFO` intent carries, as the vendor named them. Pure, for the test. */
-internal fun airBroadcastFields(intent: Intent?): Map<String, String> {
-    val e = intent?.extras ?: return emptyMap()
-    val out = LinkedHashMap<String, String>()
-    e.getString("KEY_VALUE_LEFT_TEMP")?.let { out["leftTemp"] = it }
-    e.getString("KEY_VALUE_RIGHT_TEMP")?.let { out["rightTemp"] = it }
-    if (e.containsKey("KEY_VALUE_WIND_LEVEL")) out["windLevel"] = e.getInt("KEY_VALUE_WIND_LEVEL").toString()
-    if (e.containsKey("KEY_VALUE_WINDMODE")) out["windMode"] = e.getInt("KEY_VALUE_WINDMODE").toString()
-    if (e.containsKey("KEY_VALUE_ACFLAG")) out["acFlag"] = e.getInt("KEY_VALUE_ACFLAG").toString()
-    return out
 }
 
 /** One AIR frame as `ac= left= right= fan= flow=`, null fields kept as `null` (the empty frame). */

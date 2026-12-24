@@ -1,4 +1,4 @@
-package com.magicpro97.za002launcher.data
+package com.magicpro97.za002launcher.data.climate
 
 import android.content.ComponentName
 import android.content.Context
@@ -13,6 +13,15 @@ import com.hcn.autocan.hiworld.gm.air.AIR
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
+import com.magicpro97.za002launcher.data.AIR_IFACE
+import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
+import com.magicpro97.za002launcher.data.AUTOCAN_SERVICE
+import com.magicpro97.za002launcher.data.CAR_LOG
+import com.magicpro97.za002launcher.data.binderCall
+import com.magicpro97.za002launcher.data.binderCallLine
+import com.magicpro97.za002launcher.data.binderMatches
+import com.magicpro97.za002launcher.data.listenerFlow
+import com.magicpro97.za002launcher.data.procGroupsLine
 
 private const val AUTOCAN_ACTION = "com.hcn.autocan.CanService"
 private const val RETRY_MIN_MS = 1_000L

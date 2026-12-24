@@ -3,6 +3,8 @@ package com.magicpro97.za002launcher.data
 import android.os.Handler
 import com.hcn.autocan.hiworld.gm.air.AIR
 import com.magicpro97.za002launcher.CarSignalsHarness
+import com.magicpro97.za002launcher.data.climate.AirEvent
+import com.magicpro97.za002launcher.data.climate.AutoCanLink
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent

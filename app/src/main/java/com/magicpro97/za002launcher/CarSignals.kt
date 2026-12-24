@@ -6,6 +6,7 @@ import com.magicpro97.za002launcher.data.CAR_LOG
 import com.magicpro97.za002launcher.data.battery.BatterySource
 import com.magicpro97.za002launcher.data.binderCallLine
 import com.magicpro97.za002launcher.data.climate.ClimateSource
+import com.magicpro97.za002launcher.data.climate.airBroadcastFields
 import com.magicpro97.za002launcher.data.parking.ACTION_MCU_PARKING
 import com.magicpro97.za002launcher.data.parking.ParkingSource
 import com.magicpro97.za002launcher.domain.Reading
@@ -16,8 +17,8 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import com.hcn.autocan.hiworld.gm.air.AIR
-import com.magicpro97.za002launcher.data.AirEvent
-import com.magicpro97.za002launcher.data.AutoCanLink
+import com.magicpro97.za002launcher.data.climate.AirEvent
+import com.magicpro97.za002launcher.data.climate.AutoCanLink
 import com.magicpro97.za002launcher.data.broadcastFlow
 import com.magicpro97.za002launcher.data.readSettingsInt
 import com.magicpro97.za002launcher.domain.climate.ClimateState

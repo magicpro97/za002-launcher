@@ -3,6 +3,7 @@ package com.magicpro97.za002launcher
 import com.hcn.autocan.hiworld.gm.air.AIR
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.magicpro97.za002launcher.data.climate.airBroadcastFields
 
 /**
  * The scan's summary line is only worth reading if each action lands on its own counter: a channel

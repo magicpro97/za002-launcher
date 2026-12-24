@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher.data.climate
 
 import android.content.Context
+import android.content.Intent
 import com.magicpro97.za002launcher.data.readClimateFrame
 import com.magicpro97.za002launcher.data.saveClimateFrame
 import com.magicpro97.za002launcher.domain.Reading
@@ -76,4 +77,14 @@ internal class ClimateSource(private val context: Context, private val probe: (S
     }
 }
 
-
+/** The readings an `ACTION_AIR_INFO` intent carries, as the vendor named them. Pure, for the test. */
+internal fun airBroadcastFields(intent: Intent?): Map<String, String> {
+    val e = intent?.extras ?: return emptyMap()
+    val out = LinkedHashMap<String, String>()
+    e.getString("KEY_VALUE_LEFT_TEMP")?.let { out["leftTemp"] = it }
+    e.getString("KEY_VALUE_RIGHT_TEMP")?.let { out["rightTemp"] = it }
+    if (e.containsKey("KEY_VALUE_WIND_LEVEL")) out["windLevel"] = e.getInt("KEY_VALUE_WIND_LEVEL").toString()
+    if (e.containsKey("KEY_VALUE_WINDMODE")) out["windMode"] = e.getInt("KEY_VALUE_WINDMODE").toString()
+    if (e.containsKey("KEY_VALUE_ACFLAG")) out["acFlag"] = e.getInt("KEY_VALUE_ACFLAG").toString()
+    return out
+}
