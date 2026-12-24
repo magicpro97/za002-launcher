@@ -21,6 +21,13 @@ import com.magicpro97.za002launcher.domain.pane.paneLaunchLine
 import com.magicpro97.za002launcher.domain.pane.paneNofocusLine
 import com.magicpro97.za002launcher.domain.pane.paneStockLine
 import com.magicpro97.za002launcher.domain.pane.paneTapLine
+import com.magicpro97.za002launcher.domain.weather.cacheNote
+import com.magicpro97.za002launcher.domain.weather.weatherFailLine
+import com.magicpro97.za002launcher.domain.weather.weatherOfflineLine
+import com.magicpro97.za002launcher.domain.weather.weatherOkLine
+import com.magicpro97.za002launcher.domain.weather.weatherPermLine
+import com.magicpro97.za002launcher.domain.weather.weatherViaFailLine
+import com.magicpro97.za002launcher.domain.weather.weatherViaLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

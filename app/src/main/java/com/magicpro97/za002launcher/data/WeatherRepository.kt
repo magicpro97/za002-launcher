@@ -19,13 +19,13 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.magicpro97.za002launcher.WeatherError
 import com.magicpro97.za002launcher.aidInet
-import com.magicpro97.za002launcher.cacheNote
+import com.magicpro97.za002launcher.domain.weather.cacheNote
 import com.magicpro97.za002launcher.netInfo
 import com.magicpro97.za002launcher.wantedNetwork
 import com.magicpro97.za002launcher.weatherError
-import com.magicpro97.za002launcher.weatherOfflineLine
-import com.magicpro97.za002launcher.weatherOkLine
-import com.magicpro97.za002launcher.weatherPermLine
+import com.magicpro97.za002launcher.domain.weather.weatherOfflineLine
+import com.magicpro97.za002launcher.domain.weather.weatherOkLine
+import com.magicpro97.za002launcher.domain.weather.weatherPermLine
 import com.magicpro97.za002launcher.weatherTransports
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
