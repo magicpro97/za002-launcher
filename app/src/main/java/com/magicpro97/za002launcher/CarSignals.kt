@@ -3,22 +3,16 @@ package com.magicpro97.za002launcher
 import com.magicpro97.za002launcher.data.AIR_IFACE
 import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
 import com.magicpro97.za002launcher.data.CAR_LOG
-import com.magicpro97.za002launcher.data.MCU_IFACE
+import com.magicpro97.za002launcher.data.battery.BatterySource
 import com.magicpro97.za002launcher.data.binderCallLine
-import com.magicpro97.za002launcher.data.binderMatches
 import com.magicpro97.za002launcher.data.canLayerLine
-import com.magicpro97.za002launcher.data.procGroupsLine
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
 import android.os.Handler
 import android.os.HandlerThread
-import android.os.IBinder
 import android.os.RemoteException
 import android.util.Log
-import android.carsource.IMcuManager
 import com.hcn.autocan.hiworld.gm.air.AIR
 import com.magicpro97.za002launcher.data.AirEvent
 import com.magicpro97.za002launcher.data.AutoCanLink
@@ -48,7 +42,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-private const val MCU_ACTION = "android.carsource.IMcuManager"
 internal const val CAN_SPEED_KEY = "car_speed_value"
 internal const val CAN_SPEED_SHOW_KEY = "car_speed_show"
 internal const val GEAR_KEY = "key_can_gear"
@@ -133,10 +126,6 @@ class CarSignals internal constructor(
     /** Which source last set each climate field, so a poll never overwrites a fresher push. */
     private val fieldRank = java.util.concurrent.ConcurrentHashMap<CanField, Int>()
 
-    // The vendor MCU battery service. Bound best-effort; a normal app's call fails (uid system is
-    // required), and the emulator has no such service, so both paths fall back to the settings key.
-    private var mcuBound = false
-    private var mcu: IMcuManager? = null
     private var mcuLayerLogged = false
 
     private val poll = Runnable { readMirrors() }
@@ -178,24 +167,9 @@ class CarSignals internal constructor(
         if (active) inspectBinder(appContext, air.binder, AIR_IFACE, air.remote, probe) { k, v -> absorbCan(k, v, RANK_POLL) }
     }, "air-inspect").start()
 
+    private val batterySource = BatterySource(appContext, probe) { readMirrors() }
     private val link = AutoCanLink(appContext, handler, probe)
 
-    private val mcuConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            try {
-                val b = binder
-                if (b == null || !binderMatches(b, MCU_IFACE, { probe(it) })) return
-                mcu = IMcuManager.Stub.asInterface(b)
-                readMirrors()
-            } catch (e: Exception) {
-                probe(binderCallLine("mcu onServiceConnected", e))
-            }
-        }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            mcu = null
-        }
-    }
     /**
      * The vendor's climate broadcast, the one channel that needs no binder and no signature. AutoCan
      * only sends it under `Util.isPort()` (`Util.java:301,393`), so this landscape build never sees
@@ -235,7 +209,7 @@ class CarSignals internal constructor(
             // Binder used to hand a failed callback back to the vendor; it must not crash the launcher.
             link.events.collect { try { airEvents.emit(it) } catch (e: Exception) { probe(binderCallLine("air event", e)) } }
         }
-        bindMcu()
+        batterySource.bind()
         readMirrors()
         if (broadcastJob?.isActive != true) {
             broadcastJob = signalScope.launch {
@@ -261,7 +235,7 @@ class CarSignals internal constructor(
         handler.removeCallbacks(poll)
         handler.post {
             airJob?.cancel()
-            unbindMcu()
+            batterySource.unbind()
             broadcastJob?.cancel()
             workerThread.quitSafely()
         }
@@ -303,43 +277,6 @@ class CarSignals internal constructor(
     }
 
     /**
-     * Best-effort bind to a manifest-declared MCU battery service.
-     *
-     * Do NOT bind `ServiceManager.getService("mcu_service")` here: on ZA002 (`ivicar.apk`),
-     * `android.carsource.IMcuManager` transaction 1 is `setcallback(IMcuListener, int)` (calling our
-     * 1-method stub throws remote `NullPointerException` on the main thread), and transaction 8
-     * `getBattery()` returns 12V accessory voltage (`12.0f` V), not EV battery percent.
-     */
-    private fun bindMcu() {
-        if (mcu != null || mcuBound) return
-        val query = Intent(MCU_ACTION)
-        val resolved = appContext.packageManager.resolveService(query, 0)?.serviceInfo
-        if (resolved == null) {
-            probe(canLayerLine("mcu", "empty"))
-            return
-        }
-        val explicit = Intent(MCU_ACTION).setComponent(ComponentName(resolved.packageName, resolved.name))
-        probe(procGroupsLine("$MCU_ACTION mcu"))
-        mcuBound = try {
-            appContext.bindService(explicit, mcuConnection, Context.BIND_AUTO_CREATE)
-        } catch (e: Exception) {
-            probe(binderCallLine("mcu bindService", e))
-            false
-        }
-    }
-
-    private fun unbindMcu() {
-        if (!mcuBound) return
-        try {
-            appContext.unbindService(mcuConnection)
-        } catch (e: IllegalArgumentException) {
-            // Not registered: nothing to release.
-        }
-        mcuBound = false
-        mcu = null
-    }
-
-    /**
      * Settings.System is where AutoCan puts speed, gear and battery (`Settings$System.putInt` in its
      * CanService and decoders), so a plain read needs no permission and no AIDL. Polled because the
      * mirror has no change notification. Battery's second source is the vendor MCU AIDL; a refused
@@ -363,7 +300,7 @@ class CarSignals internal constructor(
 
         val fromSettings = appContext.readBatteryPercent()
         val fromMcu = try {
-            mcu?.getBattery()?.takeIf { it in 0..100 }
+            batterySource.mcu?.getBattery()?.takeIf { it in 0..100 }
         } catch (e: SecurityException) {
             mcuLayer("err")
             null // A normal app does not hold uid system; the vendor service refuses it.
@@ -374,7 +311,7 @@ class CarSignals internal constructor(
             // transaction mismatch; never let a vendor binder crash the launcher main thread.
             probe(binderCallLine("mcu getBattery", e))
             mcuLayer("err")
-            mcu = null
+            batterySource.mcu = null
             null
         }
         if (fromMcu != null) mcuLayer("ok")
