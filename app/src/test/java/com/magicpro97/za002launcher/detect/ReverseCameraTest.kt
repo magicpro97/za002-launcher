@@ -13,8 +13,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import com.magicpro97.za002launcher.domain.ReverseCanLogBudget
 import com.magicpro97.za002launcher.ReverseSteeringSession
 import com.magicpro97.za002launcher.SteeringPacket
-import com.magicpro97.za002launcher.data.readRearCameraTrim
-import com.magicpro97.za002launcher.data.putRearCameraTrim
+import com.magicpro97.za002launcher.data.camera.readRearCameraTrim
+import com.magicpro97.za002launcher.data.camera.putRearCameraTrim
 import com.magicpro97.za002launcher.detect.gl.CameraGlMath
 import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
 import com.magicpro97.za002launcher.detect.gl.GlRenderSpec

@@ -4,8 +4,8 @@ import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.magicpro97.za002launcher.data.applyLauncherConfig
 import com.magicpro97.za002launcher.data.exportLauncherConfig
-import com.magicpro97.za002launcher.data.readBodyLines
-import com.magicpro97.za002launcher.data.writeBodyLine
+import com.magicpro97.za002launcher.data.camera.readBodyLines
+import com.magicpro97.za002launcher.data.camera.writeBodyLine
 import com.magicpro97.za002launcher.domain.adas.ObjectClass
 import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.adas.Warning

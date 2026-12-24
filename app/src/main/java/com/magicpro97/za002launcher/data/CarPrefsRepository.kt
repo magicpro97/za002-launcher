@@ -20,6 +20,16 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CAMERA_ANGLE_SHARED
+import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CAMERA_FEED_MODE_SHARED
+import com.magicpro97.za002launcher.data.camera.KEY_ADAS_SURROUND_ENABLED_SHARED
+import com.magicpro97.za002launcher.data.camera.bodyKeys
+import com.magicpro97.za002launcher.data.camera.parseCameraFeedMode
+import com.magicpro97.za002launcher.data.camera.parseCameraViewAngle
+import com.magicpro97.za002launcher.data.camera.putRearCameraTrim
+import com.magicpro97.za002launcher.data.camera.readBodyLines
+import com.magicpro97.za002launcher.data.camera.readRearCameraTrim
+import com.magicpro97.za002launcher.data.camera.writeBodyLine
 import com.magicpro97.za002launcher.domain.CAR_MODELS
 import com.magicpro97.za002launcher.domain.CarColor
 import com.magicpro97.za002launcher.domain.DEFAULT_PLATE
@@ -108,18 +118,6 @@ data class CarPreferences(
     val quickApps: QuickAppsConfig = QuickAppsConfig(),
     val rearTrim: RearCameraTrim = RearCameraTrim.ZERO,
 )
-
-private val rearPanX = floatPreferencesKey("rear_pan_x")
-private val rearPanY = floatPreferencesKey("rear_pan_y")
-private val rearRollDeg = floatPreferencesKey("rear_roll_deg")
-
-internal fun Preferences.readRearCameraTrim() = RearCameraTrim.of(this[rearPanX] ?: 0f, this[rearPanY] ?: 0f, this[rearRollDeg] ?: 0f)
-
-internal fun MutablePreferences.putRearCameraTrim(trim: RearCameraTrim) {
-    this[rearPanX] = trim.panX
-    this[rearPanY] = trim.panY
-    this[rearRollDeg] = trim.rollDeg
-}
 
 /** Snapshot of persisted quad-camera preferences used on service cold/sticky restart. */
 internal data class PersistedQuadCameraPrefs(
@@ -233,43 +231,15 @@ private const val PREFS_LOG = "Za002Prefs"
 private val KEY_NIGHT_MODE = stringPreferencesKey("night_mode")
 
 private val KEY_ADAS_ENABLED_SHARED = booleanPreferencesKey("capture_enabled")
-private val KEY_ADAS_CAMERA_FEED_MODE_SHARED = stringPreferencesKey("adas_camera_feed_mode")
 private val KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED = stringPreferencesKey("adas_custom_quad_order")
 private val KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED = stringPreferencesKey("adas_custom_quad_rotations")
 private val KEY_ADAS_CUSTOM_QUAD_FLIPS_SHARED = stringPreferencesKey("adas_custom_quad_flips")
-private val KEY_ADAS_CAMERA_ANGLE_SHARED = stringPreferencesKey("adas_camera_angle")
-private val KEY_ADAS_SURROUND_ENABLED_SHARED = booleanPreferencesKey("adas_surround_enabled")
-
-internal fun parseCameraFeedMode(raw: String?): CameraFeedMode = when (raw) {
-    CameraFeedMode.SINGLE_FULL.name -> CameraFeedMode.SINGLE_FULL
-    else -> CameraFeedMode.QUAD_2X2
-}
-
 internal fun parseCameraQuadrantOrNull(raw: String?): CameraQuadrant? = when (raw) {
     CameraQuadrant.TOP_LEFT.name -> CameraQuadrant.TOP_LEFT
     CameraQuadrant.TOP_RIGHT.name -> CameraQuadrant.TOP_RIGHT
     CameraQuadrant.BOTTOM_LEFT.name -> CameraQuadrant.BOTTOM_LEFT
     CameraQuadrant.BOTTOM_RIGHT.name -> CameraQuadrant.BOTTOM_RIGHT
     else -> null
-}
-
-internal fun parseCameraViewAngle(raw: String?): CameraViewAngle = when (raw) {
-    CameraViewAngle.REAR.name -> CameraViewAngle.REAR
-    CameraViewAngle.LEFT.name -> CameraViewAngle.LEFT
-    CameraViewAngle.RIGHT.name -> CameraViewAngle.RIGHT
-    CameraViewAngle.ALL_4.name -> CameraViewAngle.ALL_4
-    else -> CameraViewAngle.FRONT
-}
-
-private val bodyKeys = BodyLine.samples.keys.associateWith { stringPreferencesKey("adas_body_line_${it.name}") }
-
-internal fun Preferences.readBodyLines() = bodyKeys.mapNotNull { (angle, key) ->
-    this[key]?.let(BodyLine::decode)?.let { angle to it }
-}.toMap()
-
-internal fun MutablePreferences.writeBodyLine(angle: CameraViewAngle, line: BodyLine?) {
-    val key = bodyKeys.getValue(angle)
-    if (line == null) remove(key) else this[key] = line.encode()
 }
 
 private val cameraStringPrefs = mapOf<Preferences.Key<String>, (String) -> Boolean>(
