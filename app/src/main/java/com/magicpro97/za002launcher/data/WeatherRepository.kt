@@ -17,12 +17,12 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.magicpro97.za002launcher.WeatherError
+import com.magicpro97.za002launcher.domain.weather.WeatherError
 import com.magicpro97.za002launcher.aidInet
 import com.magicpro97.za002launcher.domain.weather.cacheNote
 import com.magicpro97.za002launcher.netInfo
 import com.magicpro97.za002launcher.wantedNetwork
-import com.magicpro97.za002launcher.weatherError
+import com.magicpro97.za002launcher.domain.weather.weatherError
 import com.magicpro97.za002launcher.domain.weather.weatherOfflineLine
 import com.magicpro97.za002launcher.domain.weather.weatherOkLine
 import com.magicpro97.za002launcher.domain.weather.weatherPermLine
