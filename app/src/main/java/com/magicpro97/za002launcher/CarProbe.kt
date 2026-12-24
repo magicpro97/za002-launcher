@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.domain.ClimateState
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.data.logChunkName

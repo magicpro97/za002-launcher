@@ -9,7 +9,7 @@ import android.content.ComponentName
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import com.magicpro97.za002launcher.domain.Home
-import com.magicpro97.za002launcher.ClimateState
+import com.magicpro97.za002launcher.domain.ClimateState
 import com.magicpro97.za002launcher.ImportedModel
 import com.magicpro97.za002launcher.NowPlaying
 import com.magicpro97.za002launcher.PaneLaunchMode

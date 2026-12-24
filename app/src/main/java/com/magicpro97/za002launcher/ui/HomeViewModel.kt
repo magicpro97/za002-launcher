@@ -24,7 +24,7 @@ import androidx.lifecycle.viewModelScope
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.BuildConfig
-import com.magicpro97.za002launcher.ClimateState
+import com.magicpro97.za002launcher.domain.ClimateState
 import com.magicpro97.za002launcher.FloatingPaneState
 import com.magicpro97.za002launcher.ImportedModel
 import com.magicpro97.za002launcher.LiveCanBus

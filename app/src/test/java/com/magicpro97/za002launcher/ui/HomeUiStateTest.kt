@@ -1,7 +1,7 @@
 package com.magicpro97.za002launcher.ui
 
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
-import com.magicpro97.za002launcher.ClimateState
+import com.magicpro97.za002launcher.domain.ClimateState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

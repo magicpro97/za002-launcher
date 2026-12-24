@@ -1,5 +1,8 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.domain.ClimateState
+import com.magicpro97.za002launcher.domain.decodeClimate
+import com.magicpro97.za002launcher.domain.encodeClimate
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences

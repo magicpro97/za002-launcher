@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.domain.ClimateState
 import com.magicpro97.za002launcher.di.applicationLog
 import android.accessibilityservice.AccessibilityService
 import android.os.SystemClock

@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.domain.ClimateState
 import com.magicpro97.za002launcher.domain.mcuFlag
 import com.magicpro97.za002launcher.domain.resolveCanSpeed
 import com.magicpro97.za002launcher.domain.tempText
