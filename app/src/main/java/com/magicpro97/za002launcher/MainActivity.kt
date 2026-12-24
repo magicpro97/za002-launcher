@@ -22,7 +22,6 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
-import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -44,7 +43,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Toast
-import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.activity.addCallback
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -123,7 +121,7 @@ class MainActivity : AppCompatActivity() {
     @Inject internal lateinit var drivingLock: DrivingLock
     @Inject internal lateinit var bugSnapshot: BugSnapshot
 
-    private val viewModel: HomeViewModel by viewModels()
+    internal val viewModel: HomeViewModel by viewModels()
 
     /** Reactive day/night state updated in [onConfigurationChanged] without recreating the Activity. */
     private var isNight by mutableStateOf(false)
@@ -258,7 +256,7 @@ class MainActivity : AppCompatActivity() {
                     !ActivityCompat.shouldShowRequestPermissionRationale(this, perm)
             }
             if (permanentlyDenied) {
-                openAppDetailsSettingsForTpms()
+                systemScreens.openAppDetailsSettingsForTpms()
             }
         }
         viewModel.onTpmsPermissionResult()
@@ -427,7 +425,7 @@ class MainActivity : AppCompatActivity() {
                         is HomeEvent.Toast -> toast(event.message)
                         HomeEvent.Open360FullScreen -> open360Entry()
                         HomeEvent.RequestTpmsPermission -> requestTpmsPermissions()
-                        HomeEvent.OpenLocationSettings -> openLocationSettings()
+                        HomeEvent.OpenLocationSettings -> systemScreens.openLocationSettings()
                         HomeEvent.RequestEnableBluetooth -> requestEnableBluetooth()
                     }
                 }
@@ -479,7 +477,7 @@ class MainActivity : AppCompatActivity() {
                     onVolume = ::volume,
                     onGrantMedia = systemScreens::openNotificationSettings,
                     onOpenTimeSettings = systemScreens::openTimeSettings,
-                    onOpenCalendar = ::openCalendar,
+                    onOpenCalendar = systemScreens::openCalendar,
                     onRefreshAir = { appLog.writeProbe("air refresh ${openVendorCanScreen(this)}") },
                     onRequestLocation = { askLocation.launch(LOCATION_PERMISSIONS) },
                     onToggleMedia = viewModel::toggleMedia,
@@ -941,35 +939,11 @@ class MainActivity : AppCompatActivity() {
         val permanentlyDenied = tpmsPermissionAsked &&
             missing.none { ActivityCompat.shouldShowRequestPermissionRationale(this, it) }
         if (permanentlyDenied) {
-            openAppDetailsSettingsForTpms()
+            systemScreens.openAppDetailsSettingsForTpms()
             return
         }
         tpmsPermissionAsked = true
         tpmsPermissionRequest.launch(perms)
-    }
-
-    private fun openAppDetailsSettingsForTpms() {
-        bootHomeGuard.onUserOpenedApp()
-        toast(getString(R.string.ac_tpms_perm_settings_toast))
-        try {
-            startActivity(
-                Intent(
-                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    "package:$packageName".toUri(),
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        } catch (_: Throwable) {
-            systemScreens.openSystemSettings()
-        }
-    }
-
-    private fun openLocationSettings() {
-        bootHomeGuard.onUserOpenedApp()
-        try {
-            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-        } catch (_: ActivityNotFoundException) {
-            systemScreens.openSystemSettings()
-        }
     }
 
     @SuppressLint("MissingPermission")
@@ -1051,17 +1025,6 @@ class MainActivity : AppCompatActivity() {
                 }.getOrDefault(ctx.getString(R.string.ac_bug_failed))
             }
             Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun openCalendar() {
-        val component = appGrid.findCalendarComponent()
-        if (component == null) {
-            systemScreens.openTimeSettings()
-        } else {
-            val slot = viewModel.resolveFloatingSlot(PaneSlot.RIGHT)
-            val from = if (slot == PaneSlot.RIGHT) "widget" else "rail"
-            panes.launchPane(component, from, slot)
         }
     }
 
