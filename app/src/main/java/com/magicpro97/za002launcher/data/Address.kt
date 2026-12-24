@@ -3,7 +3,6 @@ package com.magicpro97.za002launcher.data
 import com.magicpro97.za002launcher.BuildConfig
 import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.domain.USB_CAN_STALE_TIMEOUT_MS
-import com.magicpro97.za002launcher.Za002App
 import com.magicpro97.za002launcher.domain.GpsMotionFilter
 import com.magicpro97.za002launcher.domain.LocationRequestGate
 import com.magicpro97.za002launcher.domain.SpeedLimitCache
@@ -445,6 +444,7 @@ class AddressProvider internal constructor(
     private val appLog: AppLog,
     private val http: Http,
     private val liveCanBus: LiveCanBus,
+    private val trimCallbacks: TrimCallbacks,
     /** Shows one error line on the UI thread; the activity passes its own `Toast` helper. */
     private val onToast: (String) -> Unit = {},
 ) {
@@ -457,7 +457,7 @@ class AddressProvider internal constructor(
     private val trimCallback: () -> Unit = { cache.clearMemory() }
 
     init {
-        Za002App.registerTrimCallback(trimCallback)
+        trimCallbacks.register(trimCallback)
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gate = Mutex()
@@ -564,7 +564,7 @@ class AddressProvider internal constructor(
         lookupJob = null
         speedLimitJob?.cancel()
         speedLimitJob = null
-        Za002App.unregisterTrimCallback(trimCallback)
+        trimCallbacks.unregister(trimCallback)
         cache.clearMemory()
         scope.cancel()
         main.removeCallbacksAndMessages(null)

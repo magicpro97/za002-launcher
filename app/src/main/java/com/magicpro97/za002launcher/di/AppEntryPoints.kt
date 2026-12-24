@@ -8,6 +8,7 @@ import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.ResourceManager
 import com.magicpro97.za002launcher.DiagnosticSsh
 import com.magicpro97.za002launcher.LiveCanBus
+import com.magicpro97.za002launcher.activitycenter.ActiveRecording
 import com.magicpro97.za002launcher.activitycenter.TpmsDebugOverride
 import com.magicpro97.za002launcher.detect.OverlayWindow
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
@@ -39,6 +40,7 @@ internal interface AppEntryPoints {
     fun liveCanBus(): LiveCanBus
     fun overlayWindow(): OverlayWindow
     fun tpmsDebugOverride(): TpmsDebugOverride
+    fun activeRecording(): ActiveRecording
 }
 
 internal fun Context.appEntryPoints(): AppEntryPoints =

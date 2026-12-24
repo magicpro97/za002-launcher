@@ -1,10 +1,10 @@
 package com.magicpro97.za002launcher.work
 
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.di.applicationLog
 import android.content.Context
 import android.util.Log
 import android.provider.MediaStore
-import com.magicpro97.za002launcher.activitycenter.ScreenToolsService
 import com.magicpro97.za002launcher.activitycenter.RECORD_RELATIVE_DIR
 import com.magicpro97.za002launcher.activitycenter.SCREENSHOT_RELATIVE_DIR
 import androidx.work.Constraints
@@ -113,7 +113,7 @@ class HousekeepingWorker(
         val owner = applicationContext.packageName
         val records = runCatching {
             synchronized(StorageQuota.RECORDS) {
-                val active = ScreenToolsService.activeRecordingUri
+                val active = applicationContext.appEntryPoints().activeRecording().uri
                 val videos = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                 StorageQuota.RECORDS.pruneStalePendingMedia(resolver, videos, RECORD_RELATIVE_DIR, owner, active)
                 StorageQuota.RECORDS.pruneMedia(resolver, videos, RECORD_RELATIVE_DIR, owner, activeUri = active)

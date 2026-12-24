@@ -3,6 +3,7 @@ package com.magicpro97.za002launcher
 import com.magicpro97.za002launcher.data.readSettingsInt
 import com.magicpro97.za002launcher.domain.gearText
 import com.magicpro97.za002launcher.data.AppLog
+import com.magicpro97.za002launcher.data.TrimCallbacks
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
@@ -15,7 +16,6 @@ import androidx.work.Configuration
 import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import dagger.hilt.android.HiltAndroidApp
-import java.util.concurrent.CopyOnWriteArrayList
 import javax.inject.Inject
 
 /**
@@ -46,6 +46,7 @@ class Za002App : Application(), Configuration.Provider {
     @Inject lateinit var launcherWindow: LauncherWindow
     @Inject lateinit var detectionBus: DetectionBus
     @Inject internal lateinit var liveCanBus: LiveCanBus
+    @Inject internal lateinit var trimCallbacks: TrimCallbacks
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -91,24 +92,7 @@ class Za002App : Application(), Configuration.Provider {
         if (!launcherWindow.visible) {
             detectionBus.latest = null
         }
-        trimCallbacks.forEach { callback ->
-            try {
-                callback()
-            } catch (_: Throwable) {
-            }
-        }
+        trimCallbacks.runAll()
         appLog.writeProbe("mem evict reason=$reason visible=${launcherWindow.visible}")
-    }
-
-    companion object {
-        private val trimCallbacks = CopyOnWriteArrayList<() -> Unit>()
-
-        internal fun registerTrimCallback(callback: () -> Unit) {
-            trimCallbacks.addIfAbsent(callback)
-        }
-
-        internal fun unregisterTrimCallback(callback: () -> Unit) {
-            trimCallbacks.remove(callback)
-        }
     }
 }

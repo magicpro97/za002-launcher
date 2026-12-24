@@ -23,6 +23,7 @@ import com.magicpro97.za002launcher.data.CarPrefsRepository
 import com.magicpro97.za002launcher.data.DefaultAppGridRepository
 import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
 import com.magicpro97.za002launcher.data.DefaultWeatherRepository
+import com.magicpro97.za002launcher.data.TrimCallbacks
 import com.magicpro97.za002launcher.data.WeatherRepository
 import com.magicpro97.za002launcher.data.gpsSpeed
 import dagger.Module
@@ -93,11 +94,12 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideActivityCenterNotificationRepository(
+    internal fun provideActivityCenterNotificationRepository(
         @ApplicationContext context: Context,
+        trimCallbacks: TrimCallbacks,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
     ): ActivityCenterNotificationRepository =
-        DefaultActivityCenterNotificationRepository(context, ioDispatcher)
+        DefaultActivityCenterNotificationRepository(context, trimCallbacks, ioDispatcher)
 
     @Provides
     @Singleton
@@ -131,12 +133,13 @@ object AppModule {
         http: Http,
         a11yBridge: CanAccessibilityBridge,
         liveCanBus: LiveCanBus,
+        trimCallbacks: TrimCallbacks,
     ): VehicleRuntimeFactory = object : VehicleRuntimeFactory {
         override fun createCarSignals(): CarSignals = CarSignals(context, a11yBridge, liveCanBus, appLog::writeProbe)
         override fun createCarProbe(signals: CarSignals): CarProbe = CarProbe(context, appLog, http, signals)
         override fun createMediaWatcher(): MediaWatcher = MediaWatcher(context)
         override fun createAddressProvider(onToast: (String) -> Unit): AddressProvider =
-            AddressProvider(context, appLog, http, liveCanBus, onToast)
+            AddressProvider(context, appLog, http, liveCanBus, trimCallbacks, onToast)
         override fun gpsSpeedFlow(): Flow<Int> = context.gpsSpeed()
     }
 }

@@ -2,10 +2,12 @@ package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.domain.ClimateState
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
+import com.magicpro97.za002launcher.activitycenter.ActiveRecording
 import com.magicpro97.za002launcher.activitycenter.TpmsDebugOverride
 import com.magicpro97.za002launcher.activitycenter.TripLog
 import com.magicpro97.za002launcher.data.BugSnapshot
 import com.magicpro97.za002launcher.data.Http
+import com.magicpro97.za002launcher.data.TrimCallbacks
 import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.DetectGate
@@ -45,6 +47,7 @@ class HiltSingletonsTest {
             DetectionBus::class.java, LauncherWindow::class.java, CameraPreviewBridge::class.java,
             DetectGate::class.java, LiveCanBus::class.java,
             BugSnapshot::class.java, TpmsDebugOverride::class.java, OverlayWindow::class.java,
+            TrimCallbacks::class.java, ActiveRecording::class.java,
         )
         for (type in types) {
             assertTrue("${type.simpleName} must be @Singleton", type.isAnnotationPresent(Singleton::class.java))

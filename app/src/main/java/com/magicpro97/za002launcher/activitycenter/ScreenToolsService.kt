@@ -51,6 +51,7 @@ class ScreenToolsService : Service() {
 
     @Inject lateinit var screenToolsRepo: ScreenToolsRepository
     @Inject lateinit var appLog: AppLog
+    @Inject internal lateinit var activeRecordingFile: ActiveRecording
 
     private var workerThread: HandlerThread? = null
     private lateinit var workerHandler: Handler
@@ -314,7 +315,7 @@ class ScreenToolsService : Service() {
             contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
                 .also {
                     recordingUri = it
-                    activeRecordingUri = it
+                    activeRecordingFile.uri = it
                 }
         }
         if (uri == null) {
@@ -327,7 +328,7 @@ class ScreenToolsService : Service() {
         if (pfd == null) {
             synchronized(StorageQuota.RECORDS) {
                 OwnedMedia(RECORD_RELATIVE_DIR, packageName, true).delete(contentResolver, uri)
-                if (activeRecordingUri == uri) activeRecordingUri = null
+                if (activeRecordingFile.uri == uri) activeRecordingFile.uri = null
                 recordingUri = null
             }
             releaseProjectionResources()
@@ -466,7 +467,7 @@ class ScreenToolsService : Service() {
                     OwnedMedia(RECORD_RELATIVE_DIR, packageName, true).delete(contentResolver, uri)
                 }
             }
-            if (activeRecordingUri == uri) activeRecordingUri = null
+            if (activeRecordingFile.uri == uri) activeRecordingFile.uri = null
             recordingUri = null
         }
         releaseProjectionResources()
@@ -571,10 +572,6 @@ class ScreenToolsService : Service() {
         }
 
     companion object {
-        // Access under the RECORDS lock, including insert and final publication.
-        internal var activeRecordingUri: Uri? = null
-            private set
-
         const val ACTION_SCREENSHOT = "com.magicpro97.za002launcher.tools.SCREENSHOT"
         const val ACTION_START_RECORD = "com.magicpro97.za002launcher.tools.START_RECORD"
         const val ACTION_STOP_RECORD = "com.magicpro97.za002launcher.tools.STOP_RECORD"

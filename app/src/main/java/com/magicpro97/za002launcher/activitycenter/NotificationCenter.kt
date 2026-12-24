@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.activitycenter
 
+import com.magicpro97.za002launcher.data.TrimCallbacks
 import android.app.PendingIntent
 import android.content.Context
 import android.graphics.Bitmap
@@ -324,6 +325,7 @@ internal fun Int.formatUnreadBadge(): String? = when {
  */
 internal class NotificationIconCache(
     context: Context,
+    trimCallbacks: TrimCallbacks,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val appContext = context.applicationContext
@@ -331,7 +333,7 @@ internal class NotificationIconCache(
     private val trimCallback: () -> Unit = { clear() }
 
     init {
-        Za002App.registerTrimCallback(trimCallback)
+        trimCallbacks.register(trimCallback)
     }
 
     suspend fun iconFor(packageName: String): ImageBitmap? {
@@ -384,6 +386,7 @@ interface ActivityCenterNotificationRepository {
 
 internal class DefaultActivityCenterNotificationRepository(
     context: Context,
+    trimCallbacks: TrimCallbacks,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ActivityCenterNotificationRepository {
 
@@ -391,7 +394,7 @@ internal class DefaultActivityCenterNotificationRepository(
     private val dataStore = appContext.activityCenterDataStore
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val store = NotificationStoreLogic(ownPackageName = appContext.packageName)
-    private val iconCache = NotificationIconCache(appContext, ioDispatcher)
+    private val iconCache = NotificationIconCache(appContext, trimCallbacks, ioDispatcher)
     private val pendingIntents = ConcurrentHashMap<String, PendingIntent>()
 
     private val _notifications = MutableStateFlow<List<ActivityNotification>>(emptyList())
