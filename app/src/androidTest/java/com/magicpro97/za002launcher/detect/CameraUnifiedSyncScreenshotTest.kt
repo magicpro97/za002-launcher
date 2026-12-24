@@ -390,21 +390,15 @@ class CameraUnifiedSyncScreenshotTest {
         }
 
     private fun openFull360(activity: MainActivity, angle: CameraViewAngle) {
-        val m = MainActivity::class.java.getDeclaredMethod("openFullScreen360", CameraViewAngle::class.java)
-        m.isAccessible = true
-        InstrumentationRegistry.getInstrumentation().runOnMainSync { m.invoke(activity, angle) }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { activity.cameras.openFullScreen360(angle) }
     }
 
     private fun selectFull360(activity: MainActivity, angle: CameraViewAngle) {
-        val m = MainActivity::class.java.getDeclaredMethod("selectFullScreen360Angle", CameraViewAngle::class.java)
-        m.isAccessible = true
-        InstrumentationRegistry.getInstrumentation().runOnMainSync { m.invoke(activity, angle) }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { activity.cameras.selectFullScreen360Angle(angle) }
     }
 
     private fun closeFull360(activity: MainActivity) {
-        val m = MainActivity::class.java.getDeclaredMethod("closeFullScreen360")
-        m.isAccessible = true
-        InstrumentationRegistry.getInstrumentation().runOnMainSync { m.invoke(activity) }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { activity.cameras.closeFullScreen360() }
     }
 
     private fun signal(activity: MainActivity, left: Boolean, right: Boolean, hazard: Boolean) {

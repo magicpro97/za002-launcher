@@ -198,4 +198,46 @@ internal class CameraCoordinator(
         }
         reconcileCameraDemand(overlayShown && overlayRequested, overlayRequested)
     }
+
+    fun open360Entry() {
+        if (gearSource.reversing) return
+        mainHandler.removeCallbacks(activity.restorePaneRunnable)
+        if (viewModel.uiState.value.replaceStock360Enabled) {
+            openFullScreen360(CameraViewAngle.ALL_4)
+        } else {
+            activity.launchStock360AppFullScreen(overrideComponent = null)
+        }
+    }
+
+    fun openFullScreen360(angle: CameraViewAngle) {
+        if (gearSource.reversing || stock360.blocked()) return
+        cameraPreviewBridge.setTurnCameraTrial(null)
+        fullScreen360Open = true
+        fullScreen360Angle = angle
+        fullScreen360AutoOpened = false  // manual open — vendor suppression doesn't apply
+
+        // Hide any active turn-signal side overlay while Full-Screen 360 is up.
+        currentSideOverlay = SideCamOverlay.NONE
+        turnSignalController.reset()
+        mainHandler.removeCallbacks(turnSignalExpiryRunnable)
+        applyCameraOverlayVisibility()
+    }
+
+    fun selectFullScreen360Angle(angle: CameraViewAngle) {
+        fullScreen360Angle = angle
+        cameraPreviewBridge.fullScreen360Angle = angle
+        applyCameraOverlayVisibility()
+    }
+
+    fun closeFullScreen360() {
+        if (!fullScreen360Open) return
+        fullScreen360Open = false
+        fullScreen360AutoOpened = false
+        applyCameraOverlayVisibility()
+        evaluateTurnSignalOverlay(
+            leftSignal = lastTelemetryTurnLeft,
+            rightSignal = lastTelemetryTurnRight,
+            hazard = lastTelemetryHazard,
+        )
+    }
 }

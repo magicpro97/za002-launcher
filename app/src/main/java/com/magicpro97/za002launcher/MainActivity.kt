@@ -73,7 +73,6 @@ import com.magicpro97.za002launcher.data.DefaultAppGridRepository
 import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.detect.CameraOverlayHost
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
-import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.DrivingBubbleHost
 import com.magicpro97.za002launcher.detect.DetectionBus
@@ -174,6 +173,7 @@ class MainActivity : AppCompatActivity() {
     private var stockLaunched = false
     private var restoreActivePane = false
 
+    private fun open360Entry() = cameras.open360Entry()
     private fun applyCameraOverlayVisibility() = cameras.applyCameraOverlayVisibility()
     private fun evaluateTurnSignalOverlay(leftSignal: Boolean, rightSignal: Boolean, hazard: Boolean) = cameras.evaluateTurnSignalOverlay(leftSignal, rightSignal, hazard)
     private fun logRestoreDecision(pkg: String?, source: String, action: String, age: Long? = null) {
@@ -190,7 +190,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val restorePaneRunnable = Runnable {
+    internal val restorePaneRunnable = Runnable {
         if (gearSource.reversing || !hasWindowFocus() || !launcherWindow.visible ||
             bootHomeGuard.observing.value
         ) return@Runnable
@@ -365,7 +365,7 @@ class MainActivity : AppCompatActivity() {
         live = WeakReference(this)
         onBackPressedDispatcher.addCallback(this) {
             // The 360 window is non-focusable. Handle Back if it reaches HOME, otherwise stay here.
-            if (cameras.fullScreen360Open) closeFullScreen360()
+            if (cameras.fullScreen360Open) cameras.closeFullScreen360()
         }
         logHomeLifecycle("onCreate")
         oemSteeringReceiver = OemSteeringReceiver(this, appLog, cameraPreviewBridge.verifiedReverseSteering, gearSource).also { it.start() }
@@ -424,8 +424,8 @@ class MainActivity : AppCompatActivity() {
             context = this,
             scope = lifecycleScope,
             onDismissTurnSignal = cameras::dismissTurnSignalOverlay,
-            onExpandSideToFull360 = ::openFullScreen360,
-            onSelectFull360Angle = ::selectFullScreen360Angle,
+            onExpandSideToFull360 = cameras::openFullScreen360,
+            onSelectFull360Angle = cameras::selectFullScreen360Angle,
             uiState = viewModel.uiState,
             telemetry = viewModel.telemetry,
             onCalibrateTile = { angle, warp -> viewModel.updateQuadTileCalibration(angle) { warp } },
@@ -433,11 +433,11 @@ class MainActivity : AppCompatActivity() {
             onRotateCamera = viewModel::rotateCamera,
             onToggleFlipX = viewModel::toggleCameraFlipX,
             onToggleFlipY = viewModel::toggleCameraFlipY,
-            onDismissFull360 = ::closeFullScreen360,
+            onDismissFull360 = cameras::closeFullScreen360,
             onRearTrim = viewModel::setRearCameraTrim,
             onOpenStock360 = ::launchStock360FromOverlay,
             onHomeFromFull360 = {
-                closeFullScreen360()
+                cameras.closeFullScreen360()
                 overlayReturn.clear()
                 requestHome("360", packageName)
             },
@@ -646,15 +646,15 @@ class MainActivity : AppCompatActivity() {
                     onToggleQuickSlotFullscreen = viewModel::toggleQuickSlotFullscreen,
                     onResetQuickApps = viewModel::resetQuickApps,
                     onDismissFallbackSideCam = cameras::dismissTurnSignalOverlay,
-                    onSelectFull360Angle = ::selectFullScreen360Angle,
-                    onCloseFull360 = ::closeFullScreen360,
+                    onSelectFull360Angle = cameras::selectFullScreen360Angle,
+                    onCloseFull360 = cameras::closeFullScreen360,
                     onRearTrim = viewModel::setRearCameraTrim,
                     onOpenStock360 = ::launchStock360FromOverlay,
                     onReconnectUsbCan = { viewModel.reconnectUsbCan(forcePermissionPrompt = true) },
                     onRetryCamera = ::retryCameraAdas,
                     onBubbleMove = viewModel::moveBubble,
                     onOpen360 = ::open360Entry,
-                    onOpenCamera360 = ::openFullScreen360,
+                    onOpenCamera360 = cameras::openFullScreen360,
                     onImportModel = viewModel::importModel,
                     onDeleteModel = viewModel::deleteImportedModel,
                     decodeModelFile = viewModel::decodeModelBitmap,
@@ -1133,48 +1133,6 @@ class MainActivity : AppCompatActivity() {
 
     private var reverseProbe: Runnable? = null
 
-    private fun open360Entry() {
-        if (gearSource.reversing) return
-        mainHandler.removeCallbacks(restorePaneRunnable)
-        if (viewModel.uiState.value.replaceStock360Enabled) {
-            openFullScreen360(CameraViewAngle.ALL_4)
-        } else {
-            launchStock360AppFullScreen(overrideComponent = null)
-        }
-    }
-
-    private fun openFullScreen360(angle: CameraViewAngle) {
-        if (gearSource.reversing || stock360.blocked()) return
-        cameraPreviewBridge.setTurnCameraTrial(null)
-        cameras.fullScreen360Open = true
-        cameras.fullScreen360Angle = angle
-        cameras.fullScreen360AutoOpened = false  // manual open — vendor suppression doesn't apply
-
-        // Hide any active turn-signal side overlay while Full-Screen 360 is up.
-        cameras.currentSideOverlay = SideCamOverlay.NONE
-        cameras.turnSignalController.reset()
-        mainHandler.removeCallbacks(cameras.turnSignalExpiryRunnable)
-        applyCameraOverlayVisibility()
-    }
-
-    private fun selectFullScreen360Angle(angle: CameraViewAngle) {
-        cameras.fullScreen360Angle = angle
-        cameraPreviewBridge.fullScreen360Angle = angle
-        applyCameraOverlayVisibility()
-    }
-
-    private fun closeFullScreen360() {
-        if (!cameras.fullScreen360Open) return
-        cameras.fullScreen360Open = false
-        cameras.fullScreen360AutoOpened = false
-        applyCameraOverlayVisibility()
-        evaluateTurnSignalOverlay(
-            leftSignal = cameras.lastTelemetryTurnLeft,
-            rightSignal = cameras.lastTelemetryTurnRight,
-            hazard = cameras.lastTelemetryHazard,
-        )
-    }
-
     private fun launchStock360FromOverlay() = launchStock360AppFullScreen(null)
 
     private fun clearStockHandover() {
@@ -1183,7 +1141,7 @@ class MainActivity : AppCompatActivity() {
         stockLaunched = false
     }
 
-    private fun launchStock360AppFullScreen(overrideComponent: ComponentName?) {
+    internal fun launchStock360AppFullScreen(overrideComponent: ComponentName?) {
         if (gearSource.reversing || stock360.blocked()) return
         val component = overrideComponent ?: appGrid.find360Component()
         if (component == null) {
