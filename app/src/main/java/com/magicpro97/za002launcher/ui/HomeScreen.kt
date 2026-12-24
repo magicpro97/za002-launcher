@@ -89,8 +89,8 @@ import androidx.core.graphics.withClip
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.NowPlaying
-import com.magicpro97.za002launcher.PaneLaunchMode
-import com.magicpro97.za002launcher.PaneSlot
+import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
+import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.QuickAppsConfig
 import com.magicpro97.za002launcher.QuickLaunchSlot
 import com.magicpro97.za002launcher.R

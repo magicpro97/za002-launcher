@@ -1,6 +1,12 @@
 package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.domain.Home
+import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
+import com.magicpro97.za002launcher.domain.pane.PaneSlot
+import com.magicpro97.za002launcher.domain.pane.opposite
+import com.magicpro97.za002launcher.domain.pane.parsePaneLaunchMode
+import com.magicpro97.za002launcher.domain.pane.toLaunchMode
+import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
 import com.magicpro97.za002launcher.ui.contrastOn
 import com.magicpro97.za002launcher.ui.inkOn
 import com.magicpro97.za002launcher.ui.launcherChromePalette

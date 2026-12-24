@@ -77,7 +77,7 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.AnrDismissService
-import com.magicpro97.za002launcher.PaneLaunchMode
+import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.QuickLaunchSlot
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.data.NightMode

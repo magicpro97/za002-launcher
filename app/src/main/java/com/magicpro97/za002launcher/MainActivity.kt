@@ -9,6 +9,11 @@ import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.BugSnapshot
 import com.magicpro97.za002launcher.data.logPipCapability
 import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
+import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
+import com.magicpro97.za002launcher.domain.pane.PaneSlot
+import com.magicpro97.za002launcher.domain.pane.opposite
+import com.magicpro97.za002launcher.domain.pane.toLaunchMode
+import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
 import com.magicpro97.za002launcher.ui.Za002Theme
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import android.Manifest

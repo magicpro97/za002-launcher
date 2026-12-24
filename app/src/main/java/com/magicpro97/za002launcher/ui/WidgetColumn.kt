@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.domain.Home
 import com.magicpro97.za002launcher.NowPlaying
-import com.magicpro97.za002launcher.PaneSlot
+import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.RightPaneHeaderState
 import com.magicpro97.za002launcher.data.Weather

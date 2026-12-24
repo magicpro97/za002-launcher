@@ -15,6 +15,11 @@ import android.util.DisplayMetrics
 import android.view.WindowManager
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.DefaultAppGridRepository
+import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
+import com.magicpro97.za002launcher.domain.pane.PaneSlot
+import com.magicpro97.za002launcher.domain.pane.opposite
+import com.magicpro97.za002launcher.domain.pane.toLaunchMode
+import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
 import kotlin.math.roundToInt
 
 /** `WindowConfiguration.WINDOWING_MODE_FREEFORM`, @hide on the SDK stubs. */
@@ -70,43 +75,6 @@ internal fun freeformOn(context: Context): Boolean = runCatching {
     }
     Settings.Global.getInt(context.contentResolver, "enable_freeform_support", 0) != 0
 }.getOrDefault(false)
-
-/** Target column slot on the 1600×720 home screen where a floating pane app can open. */
-enum class PaneSlot {
-    /** Column 1 (left of center car pane, beside left rail). */
-    LEFT,
-
-    /** Column 3 (right of center car pane, beside right rail). */
-    RIGHT,
-}
-
-/** 3-way app launch target chosen in the App Grid segmented selector (`Trái | Phải | Toàn màn`). */
-enum class PaneLaunchMode {
-    LEFT,
-    RIGHT,
-    FULLSCREEN,
-}
-
-/** Maps a [PaneLaunchMode] to its floating [PaneSlot], or `null` when launching full-screen. */
-internal fun PaneLaunchMode.toPaneSlotOrNull(): PaneSlot? = when (this) {
-    PaneLaunchMode.LEFT -> PaneSlot.LEFT
-    PaneLaunchMode.RIGHT -> PaneSlot.RIGHT
-    PaneLaunchMode.FULLSCREEN -> null
-}
-
-/** Maps a physical floating [PaneSlot] to its corresponding [PaneLaunchMode]. */
-internal fun PaneSlot.toLaunchMode(): PaneLaunchMode = when (this) {
-    PaneSlot.LEFT -> PaneLaunchMode.LEFT
-    PaneSlot.RIGHT -> PaneLaunchMode.RIGHT
-}
-
-/** Parses persisted DataStore string into [PaneLaunchMode], defaulting cleanly to [PaneLaunchMode.LEFT]. */
-internal fun parsePaneLaunchMode(raw: String?): PaneLaunchMode = when (raw) {
-    PaneLaunchMode.LEFT.name -> PaneLaunchMode.LEFT
-    PaneLaunchMode.RIGHT.name -> PaneLaunchMode.RIGHT
-    PaneLaunchMode.FULLSCREEN.name -> PaneLaunchMode.FULLSCREEN
-    else -> PaneLaunchMode.LEFT
-}
 
 /**
  * Packages that depend heavily on full-screen soft-keyboard (IME) input or have Android 10
@@ -315,10 +283,6 @@ internal fun FloatingPaneState.afterSwap(): FloatingPaneState {
 /** Updates the user's preferred [PaneLaunchMode] (`LEFT | RIGHT | FULLSCREEN`) without touching active pane state. */
 internal fun FloatingPaneState.afterSelectTarget(mode: PaneLaunchMode): FloatingPaneState =
     copy(targetMode = mode)
-
-/** Opposite floating side slot (`LEFT ↔ RIGHT`). */
-internal fun PaneSlot.opposite(): PaneSlot =
-    if (this == PaneSlot.LEFT) PaneSlot.RIGHT else PaneSlot.LEFT
 
 /**
  * Pure UI model for Column 3's `64 dp` `RightPaneHeaderStrip` (`y = 0..64 dp`, aligned horizontally

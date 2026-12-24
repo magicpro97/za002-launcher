@@ -32,8 +32,8 @@ import com.magicpro97.za002launcher.BuildConfig
 import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.FloatingPaneState
 import com.magicpro97.za002launcher.ImportedModel
-import com.magicpro97.za002launcher.PaneLaunchMode
-import com.magicpro97.za002launcher.PaneSlot
+import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
+import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.QuickLaunchSlot
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.afterFloatingLaunch

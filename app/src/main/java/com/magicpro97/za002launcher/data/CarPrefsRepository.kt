@@ -55,8 +55,8 @@ import com.magicpro97.za002launcher.domain.CAR_MODELS
 import com.magicpro97.za002launcher.domain.CarColor
 import com.magicpro97.za002launcher.domain.DEFAULT_PLATE
 import com.magicpro97.za002launcher.ImportedModel
-import com.magicpro97.za002launcher.PaneLaunchMode
-import com.magicpro97.za002launcher.PaneSlot
+import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
+import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.QuickAppsConfig
 import com.magicpro97.za002launcher.QuickLaunchSlot
 import com.magicpro97.za002launcher.domain.carColor
@@ -78,7 +78,7 @@ import com.magicpro97.za002launcher.inSampleSizeFor
 import com.magicpro97.za002launcher.isAutoRestoreBlockedPackage
 import com.magicpro97.za002launcher.modelSizeOk
 import com.magicpro97.za002launcher.parseFullscreenQuickSlots
-import com.magicpro97.za002launcher.parsePaneLaunchMode
+import com.magicpro97.za002launcher.domain.pane.parsePaneLaunchMode
 import com.magicpro97.za002launcher.resolveModelId
 import com.magicpro97.za002launcher.domain.sanitizePlate
 import kotlinx.coroutines.CoroutineDispatcher

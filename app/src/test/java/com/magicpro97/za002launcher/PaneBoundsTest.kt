@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.domain.Home
+import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
