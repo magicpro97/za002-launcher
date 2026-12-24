@@ -7,7 +7,7 @@ import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.magicpro97.za002launcher.data.DefaultAppGridRepository
 import com.magicpro97.za002launcher.data.readPersistedCam360AndQuickPrefs
-import com.magicpro97.za002launcher.data.readPersistedPaneState
+import com.magicpro97.za002launcher.data.pane.readPersistedPaneState
 import com.magicpro97.za002launcher.data.resetQuickAppsInDataStore
 import com.magicpro97.za002launcher.data.sanitizePersistedPaneState
 import com.magicpro97.za002launcher.data.writeActivePaneState

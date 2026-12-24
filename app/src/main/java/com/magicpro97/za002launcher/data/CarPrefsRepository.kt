@@ -13,7 +13,6 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CAMERA_ANGLE_SHARED
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CAMERA_FEED_MODE_SHARED
@@ -51,6 +50,18 @@ import com.magicpro97.za002launcher.data.camera.writeCameraMap
 import com.magicpro97.za002launcher.data.camera.writeQuadTileCalibration
 import com.magicpro97.za002launcher.data.camera.writeReplaceStock360Enabled
 import com.magicpro97.za002launcher.data.camera.writeTurnSignalCamEnabled
+import com.magicpro97.za002launcher.data.pane.KEY_ACTIVE_PANE_SLOT
+import com.magicpro97.za002launcher.data.pane.KEY_LAST_RESTORE_ATTEMPT_MS
+import com.magicpro97.za002launcher.data.pane.KEY_LAST_RESTORE_SUCCESS_MS
+import com.magicpro97.za002launcher.data.pane.KEY_LEFT_PANE_APP
+import com.magicpro97.za002launcher.data.pane.KEY_PANE_APP
+import com.magicpro97.za002launcher.data.pane.KEY_RIGHT_PANE_APP
+import com.magicpro97.za002launcher.data.pane.KEY_TARGET_PANE
+import com.magicpro97.za002launcher.data.pane.PersistedPaneState
+import com.magicpro97.za002launcher.data.pane.isFlattenedComponentBlockedFromPane
+import com.magicpro97.za002launcher.data.pane.parseSlot
+import com.magicpro97.za002launcher.data.pane.readPersistedPaneState
+import com.magicpro97.za002launcher.data.pane.writeTargetPaneState
 import com.magicpro97.za002launcher.domain.CAR_MODELS
 import com.magicpro97.za002launcher.domain.CarColor
 import com.magicpro97.za002launcher.domain.DEFAULT_PLATE
@@ -75,7 +86,6 @@ import com.magicpro97.za002launcher.domain.carmodel.encodeImportedModels
 import com.magicpro97.za002launcher.domain.carmodel.importedFile
 import com.magicpro97.za002launcher.domain.carmodel.importedFileName
 import com.magicpro97.za002launcher.domain.carmodel.inSampleSizeFor
-import com.magicpro97.za002launcher.domain.pane.isAutoRestoreBlockedPackage
 import com.magicpro97.za002launcher.domain.carmodel.modelSizeOk
 import com.magicpro97.za002launcher.domain.quickapps.parseFullscreenQuickSlots
 import com.magicpro97.za002launcher.domain.pane.parsePaneLaunchMode
@@ -130,17 +140,6 @@ data class CarPreferences(
     val returnHomeAfterBootEnabled: Boolean = true,
     val quickApps: QuickAppsConfig = QuickAppsConfig(),
     val rearTrim: RearCameraTrim = RearCameraTrim.ZERO,
-)
-
-/** Snapshot of persisted floating-pane state + crash-loop timestamps restored on cold start. */
-data class PersistedPaneState(
-    val targetPane: PaneLaunchMode = PaneLaunchMode.LEFT,
-    val activeSlot: PaneSlot? = null,
-    val activeApp: String? = null,
-    val leftApp: String? = null,
-    val rightApp: String? = null,
-    val lastRestoreAttemptMs: Long = 0L,
-    val lastRestoreSuccessMs: Long = 0L,
 )
 
 internal const val BUBBLE_SIZE_DP = 56
@@ -717,13 +716,6 @@ internal class DefaultCarPrefsRepository(
     }
 }
 
-private val KEY_PANE_APP = stringPreferencesKey("pane_app")
-private val KEY_TARGET_PANE = stringPreferencesKey("target_pane")
-private val KEY_ACTIVE_PANE_SLOT = stringPreferencesKey("active_pane_slot")
-private val KEY_LEFT_PANE_APP = stringPreferencesKey("left_pane_app")
-private val KEY_RIGHT_PANE_APP = stringPreferencesKey("right_pane_app")
-private val KEY_LAST_RESTORE_ATTEMPT_MS = longPreferencesKey("last_restore_attempt_ms")
-private val KEY_LAST_RESTORE_SUCCESS_MS = longPreferencesKey("last_restore_success_ms")
 private val KEY_RETURN_HOME_AFTER_BOOT_ENABLED = booleanPreferencesKey("return_home_after_boot_enabled")
 private val KEY_QUICK_NAV_PKG = stringPreferencesKey("quick_slot_nav_pkg")
 private val KEY_QUICK_MEDIA1_PKG = stringPreferencesKey("quick_slot_media1_pkg")
@@ -814,43 +806,6 @@ internal suspend fun resetQuickAppsInDataStore(dataStore: DataStore<Preferences>
         p.remove(KEY_QUICK_RADIO_PKG)
         p.remove(KEY_QUICK_FULLSCREEN_SLOTS)
     }
-}
-
-private fun parseSlot(raw: String?): PaneSlot? = when (raw) {
-    PaneSlot.LEFT.name -> PaneSlot.LEFT
-    PaneSlot.RIGHT.name -> PaneSlot.RIGHT
-    else -> null
-}
-
-internal suspend fun readPersistedPaneState(dataStore: DataStore<Preferences>): PersistedPaneState {
-    val p = dataStore.data
-        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
-        .first()
-    return PersistedPaneState(
-        targetPane = parsePaneLaunchMode(p[KEY_TARGET_PANE]),
-        activeSlot = parseSlot(p[KEY_ACTIVE_PANE_SLOT]),
-        activeApp = p[KEY_PANE_APP],
-        leftApp = p[KEY_LEFT_PANE_APP],
-        rightApp = p[KEY_RIGHT_PANE_APP],
-        lastRestoreAttemptMs = p[KEY_LAST_RESTORE_ATTEMPT_MS] ?: 0L,
-        lastRestoreSuccessMs = p[KEY_LAST_RESTORE_SUCCESS_MS] ?: 0L,
-    )
-}
-
-internal suspend fun writeTargetPaneState(
-    dataStore: DataStore<Preferences>,
-    mode: PaneLaunchMode,
-) {
-    dataStore.edit { it[KEY_TARGET_PANE] = mode.name }
-}
-
-internal fun isFlattenedComponentBlockedFromPane(
-    flattenedComponent: String?,
-    extraFullscreenPackages: Set<String> = emptySet(),
-): Boolean {
-    val pkg = flattenedComponent?.substringBefore('/')?.trim().orEmpty()
-    if (pkg.isEmpty()) return false
-    return isAutoRestoreBlockedPackage(pkg, extraFullscreenPackages)
 }
 
 /**
