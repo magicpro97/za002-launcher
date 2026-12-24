@@ -793,7 +793,7 @@ class MainActivity : AppCompatActivity() {
         cameraPreviewBridge.requestedSideOverlay = SideCamOverlay.NONE
         cameraPreviewBridge.setTurnCameraTrial(null)
         cameraPreviewBridge.fullScreen360Open = false
-        cameras.fullScreen360AutoOpened = false
+        cameras.forgetAutomatic()
         if (!cameras.stockLaunched) clearStockHandover()
         cameraPreviewBridge.cameraDemand = CameraDemand.Idle
         cameraPreviewBridge.reconcileCamera?.invoke(CameraDemand.Idle)

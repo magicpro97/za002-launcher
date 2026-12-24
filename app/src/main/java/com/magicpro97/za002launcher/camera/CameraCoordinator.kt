@@ -13,6 +13,7 @@ import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.ScreenCaptureService
+import com.magicpro97.za002launcher.domain.camera.CameraScreen
 import com.magicpro97.za002launcher.domain.camera.SideCamOverlay
 import com.magicpro97.za002launcher.detect.Stock360Handover
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
@@ -50,12 +51,10 @@ internal class CameraCoordinator(
     var lastTelemetryTurnRight = false
     var lastTelemetryHazard = false
 
-    var currentSideOverlay: SideCamOverlay = SideCamOverlay.NONE
-    var fullScreen360Open = false
-    var fullScreen360Angle: CameraViewAngle = CameraViewAngle.FRONT
-
-    /** True when fullScreen360 was auto-opened by a vehicle signal (hazard / reverse). */
-    var fullScreen360AutoOpened = false
+    private var screen = CameraScreen()
+    val currentSideOverlay: SideCamOverlay get() = screen.side
+    val fullScreen360Open: Boolean get() = screen.full360
+    val fullScreen360Angle: CameraViewAngle get() = screen.angle
 
     val turnSignalExpiryRunnable = Runnable {
         evaluateTurnSignalOverlay(
@@ -93,28 +92,21 @@ internal class CameraCoordinator(
             appLog.writeProbe(
                 "cam turn left=$leftSignal right=$rightSignal hazard=$hazard gear=$gear side=$next",
             )
-            currentSideOverlay = next
+            screen = screen.copy(side = next)
             applyCameraOverlayVisibility()
         }
 
         // Handle full-screen 360 auto-open / auto-close driven by vehicle signals.
-        val requested360 = turnSignalController.requestedFull360
-        if (requested360 != null &&
-            (!fullScreen360Open || !fullScreen360AutoOpened || fullScreen360Angle != requested360)
-        ) {
-            appLog.writeProbe("cam auto-360 angle=$requested360 gear=$gear hazard=$hazard")
-            fullScreen360AutoOpened = true
-            fullScreen360Open = true
-            fullScreen360Angle = requested360
-            currentSideOverlay = SideCamOverlay.NONE
+        val asked = screen.follow(turnSignalController.requestedFull360) ?: return
+        screen = asked
+        if (asked.full360) {
+            appLog.writeProbe("cam auto-360 angle=${asked.angle} gear=$gear hazard=$hazard")
             cameraPreviewBridge.setTurnCameraTrial(null)
             mainHandler.removeCallbacks(turnSignalExpiryRunnable)
             applyCameraOverlayVisibility()
-        } else if (requested360 == null && fullScreen360AutoOpened && fullScreen360Open) {
+        } else {
             // Hold window expired — close the auto-opened 360 and resume ADAS.
             appLog.writeProbe("cam auto-360 close gear=$gear")
-            fullScreen360AutoOpened = false
-            fullScreen360Open = false
             applyCameraOverlayVisibility()
             evaluateTurnSignalOverlay(leftSignal, rightSignal, hazard) // re-arm side overlay
         }
@@ -155,7 +147,7 @@ internal class CameraCoordinator(
     fun dismissTurnSignalOverlay() {
         val now = SystemClock.elapsedRealtime()
         turnSignalController.dismissCurrentTurn(now)
-        currentSideOverlay = SideCamOverlay.NONE
+        screen = screen.copy(side = SideCamOverlay.NONE)
         mainHandler.removeCallbacks(turnSignalExpiryRunnable)
         turnSignalController.nextExpiryDelayMs(now)?.let { delayMs ->
             mainHandler.postDelayed(turnSignalExpiryRunnable, delayMs)
@@ -222,27 +214,21 @@ internal class CameraCoordinator(
     fun openFullScreen360(angle: CameraViewAngle) {
         if (gearSource.reversing || stock360.blocked()) return
         cameraPreviewBridge.setTurnCameraTrial(null)
-        fullScreen360Open = true
-        fullScreen360Angle = angle
-        fullScreen360AutoOpened = false  // manual open — vendor suppression doesn't apply
-
-        // Hide any active turn-signal side overlay while Full-Screen 360 is up.
-        currentSideOverlay = SideCamOverlay.NONE
+        screen = screen.openedByDriver(angle)
         turnSignalController.reset()
         mainHandler.removeCallbacks(turnSignalExpiryRunnable)
         applyCameraOverlayVisibility()
     }
 
     fun selectFullScreen360Angle(angle: CameraViewAngle) {
-        fullScreen360Angle = angle
+        screen = screen.copy(angle = angle)
         cameraPreviewBridge.fullScreen360Angle = angle
         applyCameraOverlayVisibility()
     }
 
     fun closeFullScreen360() {
         if (!fullScreen360Open) return
-        fullScreen360Open = false
-        fullScreen360AutoOpened = false
+        screen = screen.closed()
         applyCameraOverlayVisibility()
         evaluateTurnSignalOverlay(
             leftSignal = lastTelemetryTurnLeft,
@@ -299,19 +285,15 @@ internal class CameraCoordinator(
         stockToken = token
         appLog.writeProbe("cam stock pending token=$token atNs=${SystemClock.elapsedRealtimeNanos()}")
         val expires = SystemClock.elapsedRealtime() + 1_000L
-        val reopen = fullScreen360Open
-        val wasAutomatic = fullScreen360AutoOpened
-        fullScreen360Open = false
-        fullScreen360AutoOpened = false
-        currentSideOverlay = SideCamOverlay.NONE
+        val before = screen
+        screen = screen.closed().copy(side = SideCamOverlay.NONE)
         cameraPreviewBridge.setTurnCameraTrial(null)
         mainHandler.removeCallbacks(activity.restorePaneRunnable)
         applyCameraOverlayVisibility()
 
         val restore = {
             clearStockHandover()
-            fullScreen360Open = reopen
-            fullScreen360AutoOpened = wasAutomatic
+            screen = screen.copy(full360 = before.full360, auto = before.auto)
             applyCameraOverlayVisibility()
             activity.toast("Camera đang nhả, vui lòng thử lại")
         }
@@ -418,4 +400,7 @@ internal class CameraCoordinator(
             }
         }
     }
+
+    /** The Activity is going away: whatever is up no longer closes by itself. */
+    fun forgetAutomatic() { screen = screen.copy(auto = false) }
 }
