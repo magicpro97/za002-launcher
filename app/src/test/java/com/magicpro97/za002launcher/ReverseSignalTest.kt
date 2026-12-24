@@ -20,8 +20,8 @@ import org.junit.Test
 class ReverseSignalTest {
     private val dir = Files.createTempDirectory("reverse").toFile()
     private val lines = mutableListOf<String>()
-    private val bus = LiveCanBus { lines += it }
-    private val app = Za002App().apply { appLog = AppLog(dir); liveCanBus = bus }
+    private val bus = TestBus { lines += it }
+    private val app = Za002App().apply { appLog = AppLog(dir); gearSource = bus.gears }
     private val receiver = Class.forName("com.magicpro97.za002launcher.Za002App\$onCreate\$2")
         .getDeclaredConstructor(Za002App::class.java).apply { isAccessible = true }.newInstance(app) as BroadcastReceiver
     private val scope = CoroutineScope(Dispatchers.Unconfined + Job())

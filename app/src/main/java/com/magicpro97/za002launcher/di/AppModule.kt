@@ -7,7 +7,6 @@ import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.CanAccessibilityBridge
 import com.magicpro97.za002launcher.CarProbe
 import com.magicpro97.za002launcher.CarSignals
-import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.Vf3UsbCan
 import com.magicpro97.za002launcher.MediaWatcher
 import com.magicpro97.za002launcher.activitycenter.ActivityCenterNotificationRepository
@@ -29,6 +28,7 @@ import com.magicpro97.za002launcher.data.WeatherRepository
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.data.gpsSpeed
+import com.magicpro97.za002launcher.data.usb.UsbFrameRouter
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -133,8 +133,8 @@ object AppModule {
     internal fun provideVf3UsbCan(
         @ApplicationContext context: Context,
         appLog: AppLog,
-        liveCanBus: LiveCanBus,
-    ): Vf3UsbCan = Vf3UsbCan(context, liveCanBus, appLog::writeProbe)
+        router: UsbFrameRouter,
+    ): Vf3UsbCan = Vf3UsbCan(context, router, appLog::writeProbe)
 
     @Provides
     @Singleton
@@ -143,13 +143,13 @@ object AppModule {
         appLog: AppLog,
         http: Http,
         a11yBridge: CanAccessibilityBridge,
-        liveCanBus: LiveCanBus,
+        gearSource: GearSource,
         drivingLock: DrivingLock,
         trimCallbacks: TrimCallbacks,
         usbCan: Vf3UsbCan,
     ): VehicleRuntimeFactory = object : VehicleRuntimeFactory {
         override fun createCarSignals(): CarSignals =
-            CarSignals(context, a11yBridge, liveCanBus, usbCan, appLog::writeProbe)
+            CarSignals(context, a11yBridge, gearSource, drivingLock, usbCan, appLog::writeProbe)
         override fun createCarProbe(signals: CarSignals): CarProbe = CarProbe(context, appLog, http, signals)
         override fun createMediaWatcher(): MediaWatcher = MediaWatcher(context)
         override fun createAddressProvider(onToast: (String) -> Unit): AddressProvider =

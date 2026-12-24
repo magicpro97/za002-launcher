@@ -1,7 +1,7 @@
 package com.magicpro97.za002launcher.detect
 
 import android.view.WindowManager
-import com.magicpro97.za002launcher.LiveCanBus
+import com.magicpro97.za002launcher.TestBus
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,7 +13,7 @@ class TurnSignalCameraControllerTest {
 
     @Test
     fun calibrationRequiresFreshStationaryParkFrame() {
-        val liveCanBus = LiveCanBus()
+        val liveCanBus = TestBus()
         try {
             liveCanBus.clear()
             assertFalse(canCalibrateTurnCamera(liveCanBus.lock.parkedFrameAtMs.value, 100L))

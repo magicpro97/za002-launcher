@@ -8,13 +8,13 @@ import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.ResourceManager
 import com.magicpro97.za002launcher.DiagnosticSsh
-import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.activitycenter.ActiveRecording
 import com.magicpro97.za002launcher.activitycenter.TpmsDebugOverride
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.data.signals.TurnSignals
 import com.magicpro97.za002launcher.data.speed.UsbSpeed
+import com.magicpro97.za002launcher.data.usb.UsbFrameRouter
 import com.magicpro97.za002launcher.detect.OverlayWindow
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.DetectGate
@@ -42,7 +42,7 @@ internal interface AppEntryPoints {
     fun launcherWindow(): LauncherWindow
     fun cameraPreviewBridge(): CameraPreviewBridge
     fun detectGate(): DetectGate
-    fun liveCanBus(): LiveCanBus
+    fun usbFrameRouter(): UsbFrameRouter
     fun gearSource(): GearSource
     fun drivingLock(): DrivingLock
     fun usbSpeed(): UsbSpeed

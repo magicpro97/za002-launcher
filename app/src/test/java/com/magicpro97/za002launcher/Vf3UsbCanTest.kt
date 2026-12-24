@@ -301,7 +301,7 @@ class Vf3UsbCanTest {
 
     @Test
     fun conservativeDrivingLockTriggersOnFirstCandidateAndUnlocksOnlyAfterConfirmedPark() {
-        val liveCanBus = LiveCanBus()
+        val liveCanBus = TestBus()
         liveCanBus.clear()
         try {
             val park = checkNotNull(parseVf3CanFrame(frame(0 to 0x00, 2 to 0, 6 to 0x00)))
@@ -335,7 +335,7 @@ class Vf3UsbCanTest {
 
     @Test
     fun liveCanBusMotionFlowsKeepLatestAndStopWithTheCollector() = runTest(UnconfinedTestDispatcher()) {
-        val bus = LiveCanBus()
+        val bus = TestBus()
         val speeds = mutableListOf<Int?>()
         val job = launch { bus.speed.kmh.collect { speeds += it } }
         bus.updateMotion(10, leftSignal = true, rightSignal = false)
@@ -420,8 +420,8 @@ class Vf3UsbCanTest {
         val gate = NearFieldGate()
         repeat(NEAR_FIELD_CONFIRM_FRAMES) { i -> gate.update(0x40, 0, "D", 8, i * 90L) }
         assertEquals(NearField.NONE, gate.update(0x40, 0, "D", 11, 300))
-        // LiveCanBus publishes the same debounced state and clears it with the rest of the telemetry.
-        val bus = LiveCanBus()
+        // TestBus publishes the same debounced state and clears it with the rest of the telemetry.
+        val bus = TestBus()
         repeat(NEAR_FIELD_CONFIRM_FRAMES) { i -> bus.adas.updateNearField(0x40, 0, "R", 0, i * 90L) }
         assertEquals(NearField(front = 0b1000), bus.adas.nearField.value)
         bus.clear()

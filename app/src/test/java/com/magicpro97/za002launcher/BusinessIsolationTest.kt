@@ -18,6 +18,8 @@ class BusinessIsolationTest {
     private val mayRead = mapOf(
         // The scan counts what the climate channels deliver, so it parses the same broadcast.
         "diagnostics" to setOf("climate"),
+        // One USB frame carries every signal; the router writes them and reads none back but gear.
+        "usb" to setOf("adas", "driving", "gear", "signals", "speed"),
     )
 
     private fun imports(text: String) =
@@ -37,7 +39,7 @@ class BusinessIsolationTest {
         files.filterKeys { it.startsWith("$layer/") }.values.sumOf { text -> imports(text).count(target::containsMatchIn) }
 
     @Test fun debtOnlyShrinks() {
-        assertEquals("files using LiveCanBus", 5, files.values.count { Regex("""\b[lL]iveCanBus\b""").containsMatchIn(it) })
+        assertEquals("files using LiveCanBus", 0, files.values.count { Regex("""\b[lL]iveCanBus\b""").containsMatchIn(it) })
         assertEquals("data imports detect", 17, importsFrom("data", Regex("""^detect\.""")))
         assertEquals("data imports the root package", 31, importsFrom("data", Regex("""^[A-Za-z]\w*$""")))
         for ((path, limit) in mapOf("CarSignals.kt" to 425, "Vf3UsbCan.kt" to 760, "MainActivity.kt" to 2080, "CarProbe.kt" to 1397)) {

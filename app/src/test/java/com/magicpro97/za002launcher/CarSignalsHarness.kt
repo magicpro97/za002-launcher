@@ -31,7 +31,7 @@ internal class CarSignalsHarness : AutoCloseable {
     private val threads: MutableMap<String, Thread> = Collections.synchronizedMap(mutableMapOf<String, Thread>())
     val prefs = mutableMapOf<String, String>()
     var prefsFailure: RuntimeException? = null
-    val bus = LiveCanBus()
+    val bus = TestBus()
     val a11y = CanAccessibilityBridge()
 
     var autoCanInstalled = true
@@ -85,7 +85,7 @@ internal class CarSignalsHarness : AutoCloseable {
         }
     }
 
-    val signals: CarSignals = CarSignals(context, a11y, bus, Vf3UsbCan(context, bus)) {
+    val signals: CarSignals = CarSignals(context, a11y, bus.gears, bus.lock, Vf3UsbCan(context, bus.router)) {
         probes += it
         threads["${probes.size} $it"] = Thread.currentThread()
     }

@@ -7,6 +7,8 @@ import com.magicpro97.za002launcher.data.battery.BatterySource
 import com.magicpro97.za002launcher.data.binderCallLine
 import com.magicpro97.za002launcher.data.climate.ACTION_AIR_INFO
 import com.magicpro97.za002launcher.data.climate.ClimateSource
+import com.magicpro97.za002launcher.data.driving.DrivingLock
+import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.data.parking.ACTION_MCU_PARKING
 import com.magicpro97.za002launcher.data.parking.ParkingSource
 import com.magicpro97.za002launcher.data.speed.readMirroredSpeed
@@ -66,7 +68,8 @@ internal fun openVendorCanScreen(context: Context): String {
 class CarSignals internal constructor(
     context: Context,
     private val a11y: CanAccessibilityBridge,
-    private val liveCanBus: LiveCanBus,
+    private val gearSource: GearSource,
+    private val drivingLock: DrivingLock,
     private val usbCan: Vf3UsbCan,
     /** Same file probe as [CarProbe]: a bind that never delivers must be visible off-device. */
     private val probe: (String) -> Unit = {},
@@ -161,7 +164,7 @@ class CarSignals internal constructor(
     }
 
     internal fun drivingState(now: Long): DrivingState =
-        liveCanBus.lock.driving.value.drivingState(now, liveCanBus.reversing, _canSpeed.value)
+        drivingLock.driving.value.drivingState(now, gearSource.reversing, _canSpeed.value)
 
     /**
      * Settings.System is where AutoCan puts speed, gear and battery (`Settings$System.putInt` in its
@@ -172,7 +175,7 @@ class CarSignals internal constructor(
     private fun readMirrors() {
         // Keep the reverse fallback fresh even while USB supplies the other telemetry.
         val sysGear = appContext.readSettingsInt(GEAR_KEY)?.let(::gearText)
-        liveCanBus.setMirroredGear(sysGear)
+        gearSource.setMirroredGear(sysGear)
         _gear.value = sysGear
         // When USB-CAN is delivering live VF3 frames, skip redundant 1 Hz Settings/MCU Binder polling
         // and recheck every 2 s so Settings.System fallback resumes promptly if USB detaches or stales.

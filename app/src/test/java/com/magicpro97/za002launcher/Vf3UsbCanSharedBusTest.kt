@@ -18,11 +18,11 @@ import java.lang.reflect.Proxy
 /** v244 on the car: two readers shared one bus, and the starved one wiped it about ten times a second. */
 class Vf3UsbCanSharedBusTest {
     private var now = 1_000L
-    private val bus = LiveCanBus()
+    private val bus = TestBus()
     private val log = mutableListOf<String>()
     private val staleLines get() = log.count { it.startsWith("usb can stale") }
 
-    private fun reader() = Vf3UsbCan(ContextWrapper(null), bus, { synchronized(log) { log += it } }, { now })
+    private fun reader() = Vf3UsbCan(ContextWrapper(null), bus.router, { synchronized(log) { log += it } }, { now })
 
     /** Runs the real read loop until [read] throws; it returns the bytes of one USB read. */
     private fun Vf3UsbCan.pump(read: () -> ByteArray?) {

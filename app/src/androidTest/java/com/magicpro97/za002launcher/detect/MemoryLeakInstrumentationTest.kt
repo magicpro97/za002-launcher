@@ -426,7 +426,7 @@ class MemoryLeakInstrumentationTest {
 
     @Test
     fun rapidUsbRestartKeepsTheOldWorkerUntilItsSessionExits() {
-        val usb = Vf3UsbCan(context, context.appEntryPoints().liveCanBus())
+        val usb = Vf3UsbCan(context, context.appEntryPoints().usbFrameRouter())
         val workerField = Vf3UsbCan::class.java.getDeclaredField("worker").apply { isAccessible = true }
         val receiverField = Vf3UsbCan::class.java.getDeclaredField("receiverRegistered").apply { isAccessible = true }
         var owner: Thread? = null

@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.data.readSettingsInt
 import com.magicpro97.za002launcher.domain.gearText
 import com.magicpro97.za002launcher.data.AppLog
@@ -45,7 +46,7 @@ class Za002App : Application(), Configuration.Provider {
     @Inject internal lateinit var diagnosticSsh: DiagnosticSsh
     @Inject lateinit var launcherWindow: LauncherWindow
     @Inject lateinit var detectionBus: DetectionBus
-    @Inject internal lateinit var liveCanBus: LiveCanBus
+    @Inject internal lateinit var gearSource: GearSource
     @Inject internal lateinit var trimCallbacks: TrimCallbacks
 
     override val workManagerConfiguration: Configuration
@@ -56,15 +57,15 @@ class Za002App : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         diagnosticSsh.restore(this)
-        liveCanBus.setMirroredGear(readSettingsInt(GEAR_KEY)?.let(::gearText))
+        gearSource.setMirroredGear(readSettingsInt(GEAR_KEY)?.let(::gearText))
         ContextCompat.registerReceiver(
             this,
             object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
                     if (intent.action != ACTION_MCU_REVSTATUS) return
                     if (!intent.hasExtra("REVSTATUS")) return
-                    val reverse = intent.getBooleanExtra("REVSTATUS", liveCanBus.mcuReversing)
-                    liveCanBus.setMcuReverse(reverse)
+                    val reverse = intent.getBooleanExtra("REVSTATUS", gearSource.mcuReversing)
+                    gearSource.setMcuReverse(reverse)
                     appLog.writeProbe("mcu rev=$reverse")
                 }
             },

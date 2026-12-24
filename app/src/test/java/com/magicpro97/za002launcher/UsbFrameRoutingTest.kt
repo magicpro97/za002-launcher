@@ -33,7 +33,7 @@ class UsbFrameRoutingTest {
     fun eachFrameWritesInAFixedOrder() {
         CarSignalsHarness().use { car ->
             val bus = car.bus
-            val usb = Vf3UsbCan(car.context, bus, {})
+            val usb = Vf3UsbCan(car.context, bus.router, {})
             val emit = Vf3UsbCan::class.java.getDeclaredMethod("emitDecoded", ByteArray::class.java, Int::class.javaPrimitiveType)
                 .apply { isAccessible = true }
             fun send(vararg frame: ByteArray) = frame.forEach { emit.invoke(usb, it, it.size) }

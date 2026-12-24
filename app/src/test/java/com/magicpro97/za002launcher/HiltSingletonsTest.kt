@@ -1,5 +1,11 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.data.adas.AdasInputs
+import com.magicpro97.za002launcher.data.driving.DrivingLock
+import com.magicpro97.za002launcher.data.gear.GearSource
+import com.magicpro97.za002launcher.data.signals.TurnSignals
+import com.magicpro97.za002launcher.data.speed.UsbSpeed
+import com.magicpro97.za002launcher.data.usb.UsbFrameRouter
 import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import com.magicpro97.za002launcher.activitycenter.ActiveRecording
@@ -45,7 +51,8 @@ class HiltSingletonsTest {
             Http::class.java, TripLog::class.java, CanAccessibilityBridge::class.java,
             Stock360Handover::class.java, CameraGlEngine::class.java,
             DetectionBus::class.java, LauncherWindow::class.java, CameraPreviewBridge::class.java,
-            DetectGate::class.java, LiveCanBus::class.java,
+            DetectGate::class.java, UsbFrameRouter::class.java, GearSource::class.java, DrivingLock::class.java,
+            UsbSpeed::class.java, TurnSignals::class.java, AdasInputs::class.java,
             BugSnapshot::class.java, TpmsDebugOverride::class.java, OverlayWindow::class.java,
             TrimCallbacks::class.java, ActiveRecording::class.java,
         )
@@ -184,7 +191,7 @@ class HiltSingletonsTest {
 
     @Test
     fun liveCanBusKeepsReverseAndDrivingStateOnTheInstance() {
-        val bus = LiveCanBus()
+        val bus = TestBus()
         assertFalse(bus.reversing)
         assertNull(bus.lock.driving.value)
 
@@ -216,7 +223,7 @@ class HiltSingletonsTest {
         assertTrue(checkNotNull(bus.adas.laneDriving.value).left)
         bus.updateMotion(4, leftSignal = true, rightSignal = false)
 
-        val other = LiveCanBus()
+        val other = TestBus()
         assertNull("state is per instance, not static", other.gear)
         assertNull(other.speed.kmh.value)
 

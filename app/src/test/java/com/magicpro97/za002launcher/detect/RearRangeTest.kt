@@ -1,6 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
-import com.magicpro97.za002launcher.LiveCanBus
+import com.magicpro97.za002launcher.TestBus
 import com.magicpro97.za002launcher.domain.adas.FisheyeEstimate
 import com.magicpro97.za002launcher.domain.adas.ObjectClass
 import com.magicpro97.za002launcher.domain.adas.SURROUND_HOLD_MS
@@ -76,7 +76,7 @@ class RearRangeTest {
     }
 
     @Test fun lostGearIsNotReversing() {
-        val bus = LiveCanBus()
+        val bus = TestBus()
         fun reversing() = reverseAnalysisEnabled(bus.reversing, true, CameraViewAngle.REAR, CameraFeedMode.QUAD_2X2)
         assertEquals(WarnLevel.YELLOW, followerSummary(reversing()).level)
         bus.gear = "R"
