@@ -4,9 +4,12 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.core.DataMigration
+import androidx.datastore.preferences.core.MutablePreferences
 import com.magicpro97.za002launcher.domain.camera.CameraMap
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
+import com.magicpro97.za002launcher.domain.camera.normalizeQuadRotation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -54,4 +57,58 @@ internal fun decodeLegacyCameraMap(get: (Preferences.Key<*>) -> Any?): CameraMap
         parseCameraQuadrantOrNull(get(legacyFront) as? String)
     } else null
     return decodeCameraMap(get).withLegacyOverrides(front, left, right)
+}
+
+internal fun mergeLegacyOrientationKeys(base: CameraMap, get: (Preferences.Key<*>) -> Any?): CameraMap {
+    var result = base
+    for (angle in CameraMap.angles) {
+        val extraRot = (get(legacyTileRotKeys.getValue(angle)) as? Number)?.toInt() ?: 0
+        val extraFlipX = (get(legacyTileMirrorXKeys.getValue(angle)) as? Boolean) ?: false
+        val extraFlipY = (get(legacyTileMirrorYKeys.getValue(angle)) as? Boolean) ?: false
+        if (extraRot != 0 || extraFlipX || extraFlipY) {
+            val cur = result.slot(angle)
+            result = result.withSlot(
+                angle = angle,
+                quadrant = cur.quadrant,
+                rotationDeg = normalizeQuadRotation(cur.rotationDeg + extraRot),
+                flipX = cur.flipX || extraFlipX,
+                flipY = cur.flipY || extraFlipY,
+            )
+        }
+    }
+    return result
+}
+
+internal object CameraMapMigration : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        legacyCameraKeys.any { it in currentData.asMap() }
+
+    override suspend fun migrate(currentData: Preferences): Preferences = currentData.toMutablePreferences().apply {
+        writeCameraMap(decodeLegacyCameraMap(currentData.asMap()::get))
+        legacyCameraKeys.forEach { remove(it) }
+    }
+
+    override suspend fun cleanUp() = Unit
+}
+
+/**
+ * One-time migration from ae82fe9: folds legacy per-tile 90° snap rotation and H/V mirror flags
+ * into the single canonical [CameraMap] and deletes all 12 legacy orientation keys.
+ */
+internal object CameraOrientationMigration : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        legacyOrientationKeys.any { it in currentData.asMap() }
+
+    override suspend fun migrate(currentData: Preferences): Preferences = currentData.toMutablePreferences().apply {
+        val merged = mergeLegacyOrientationKeys(currentData.readCameraMap(), currentData.asMap()::get)
+        writeCameraMap(merged)
+        legacyOrientationKeys.forEach { remove(it) }
+    }
+
+    override suspend fun cleanUp() = Unit
+}
+
+internal fun MutablePreferences.clearAllQuadTileCalibrations() {
+    for (keys in quadTileCalibrationKeys.values) for (key in keys.values) remove(key)
+    for (key in legacyOrientationKeys) remove(key)
 }

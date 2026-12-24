@@ -5,10 +5,10 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
-import com.magicpro97.za002launcher.data.CameraOrientationMigration
+import com.magicpro97.za002launcher.data.camera.CameraOrientationMigration
 import com.magicpro97.za002launcher.data.camera.applyCameraSlotSwap
 import com.magicpro97.za002launcher.data.applyLauncherConfig
-import com.magicpro97.za002launcher.data.clearAllQuadTileCalibrations
+import com.magicpro97.za002launcher.data.camera.clearAllQuadTileCalibrations
 import com.magicpro97.za002launcher.data.exportLauncherConfig
 import com.magicpro97.za002launcher.data.camera.readCameraMap
 import com.magicpro97.za002launcher.data.camera.readQuadTileCalibration

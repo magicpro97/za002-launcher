@@ -5,7 +5,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import com.magicpro97.za002launcher.data.camera.applyCameraSlotSwap
-import com.magicpro97.za002launcher.data.CameraMapMigration
+import com.magicpro97.za002launcher.data.camera.CameraMapMigration
 import com.magicpro97.za002launcher.data.applyLauncherConfig
 import com.magicpro97.za002launcher.data.exportLauncherConfig
 import com.magicpro97.za002launcher.data.camera.readCameraMap

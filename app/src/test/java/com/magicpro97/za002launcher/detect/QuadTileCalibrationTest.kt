@@ -4,7 +4,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import com.magicpro97.za002launcher.data.applyLauncherConfig
-import com.magicpro97.za002launcher.data.clearAllQuadTileCalibrations
+import com.magicpro97.za002launcher.data.camera.clearAllQuadTileCalibrations
 import com.magicpro97.za002launcher.data.exportLauncherConfig
 import com.magicpro97.za002launcher.data.camera.readQuadTileCalibrations
 import com.magicpro97.za002launcher.data.camera.writeQuadTileCalibration

@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
-import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.SharedPreferencesMigration
@@ -19,17 +18,18 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.magicpro97.za002launcher.data.camera.CameraMapMigration
+import com.magicpro97.za002launcher.data.camera.CameraOrientationMigration
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CAMERA_ANGLE_SHARED
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CAMERA_FEED_MODE_SHARED
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_SURROUND_ENABLED_SHARED
 import com.magicpro97.za002launcher.data.camera.bodyKeys
+import com.magicpro97.za002launcher.data.camera.clearAllQuadTileCalibrations
 import com.magicpro97.za002launcher.data.camera.decodeLegacyCameraMap
 import com.magicpro97.za002launcher.data.camera.legacyCameraKeys
 import com.magicpro97.za002launcher.data.camera.legacyOrientationKeys
-import com.magicpro97.za002launcher.data.camera.legacyTileMirrorXKeys
-import com.magicpro97.za002launcher.data.camera.legacyTileMirrorYKeys
-import com.magicpro97.za002launcher.data.camera.legacyTileRotKeys
 import com.magicpro97.za002launcher.data.camera.mapKeys
+import com.magicpro97.za002launcher.data.camera.mergeLegacyOrientationKeys
 import com.magicpro97.za002launcher.data.camera.parseCameraFeedMode
 import com.magicpro97.za002launcher.data.camera.parseCameraViewAngle
 import com.magicpro97.za002launcher.data.camera.putRearCameraTrim
@@ -68,7 +68,6 @@ import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
 import com.magicpro97.za002launcher.domain.camera.BodyLine
 import com.magicpro97.za002launcher.domain.camera.QuadTileInset
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
-import com.magicpro97.za002launcher.domain.camera.normalizeQuadRotation
 import com.magicpro97.za002launcher.encodeFullscreenQuickSlots
 import com.magicpro97.za002launcher.encodeImportedModels
 import com.magicpro97.za002launcher.importedFile
@@ -247,60 +246,6 @@ private val cameraStringPrefs = mapOf<Preferences.Key<String>, (String) -> Boole
     KEY_ADAS_CAMERA_FEED_MODE_SHARED to { value -> CameraFeedMode.entries.any { it.name == value } },
     KEY_ADAS_CAMERA_ANGLE_SHARED to { value -> CameraViewAngle.entries.any { it.name == value } },
 ) + bodyKeys.values.associateWith { { value: String -> BodyLine.decode(value) != null } }
-
-private fun mergeLegacyOrientationKeys(base: CameraMap, get: (Preferences.Key<*>) -> Any?): CameraMap {
-    var result = base
-    for (angle in CameraMap.angles) {
-        val extraRot = (get(legacyTileRotKeys.getValue(angle)) as? Number)?.toInt() ?: 0
-        val extraFlipX = (get(legacyTileMirrorXKeys.getValue(angle)) as? Boolean) ?: false
-        val extraFlipY = (get(legacyTileMirrorYKeys.getValue(angle)) as? Boolean) ?: false
-        if (extraRot != 0 || extraFlipX || extraFlipY) {
-            val cur = result.slot(angle)
-            result = result.withSlot(
-                angle = angle,
-                quadrant = cur.quadrant,
-                rotationDeg = normalizeQuadRotation(cur.rotationDeg + extraRot),
-                flipX = cur.flipX || extraFlipX,
-                flipY = cur.flipY || extraFlipY,
-            )
-        }
-    }
-    return result
-}
-
-internal object CameraMapMigration : DataMigration<Preferences> {
-    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
-        legacyCameraKeys.any { it in currentData.asMap() }
-
-    override suspend fun migrate(currentData: Preferences): Preferences = currentData.toMutablePreferences().apply {
-        writeCameraMap(decodeLegacyCameraMap(currentData.asMap()::get))
-        legacyCameraKeys.forEach { remove(it) }
-    }
-
-    override suspend fun cleanUp() = Unit
-}
-
-/**
- * One-time migration from ae82fe9: folds legacy per-tile 90° snap rotation and H/V mirror flags
- * into the single canonical [CameraMap] and deletes all 12 legacy orientation keys.
- */
-internal object CameraOrientationMigration : DataMigration<Preferences> {
-    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
-        legacyOrientationKeys.any { it in currentData.asMap() }
-
-    override suspend fun migrate(currentData: Preferences): Preferences = currentData.toMutablePreferences().apply {
-        val merged = mergeLegacyOrientationKeys(currentData.readCameraMap(), currentData.asMap()::get)
-        writeCameraMap(merged)
-        legacyOrientationKeys.forEach { remove(it) }
-    }
-
-    override suspend fun cleanUp() = Unit
-}
-
-internal fun MutablePreferences.clearAllQuadTileCalibrations() {
-    for (keys in quadTileCalibrationKeys.values) for (key in keys.values) remove(key)
-    for (key in legacyOrientationKeys) remove(key)
-}
 
 private val cameraBooleanPrefs by lazy { listOf(KEY_ADAS_SURROUND_ENABLED_SHARED, KEY_TURN_CAMERA_DVR_LAYOUT) }
 private const val MAX_CALIBRATION_CHARS = 4096
