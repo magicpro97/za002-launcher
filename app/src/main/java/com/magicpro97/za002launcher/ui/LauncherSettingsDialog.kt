@@ -86,9 +86,9 @@ import com.magicpro97.za002launcher.data.exportCameraCalibration
 import com.magicpro97.za002launcher.data.importCameraCalibration
 import com.magicpro97.za002launcher.defaultAppNameForQuickSlot
 import com.magicpro97.za002launcher.defaultPackagesForQuickSlot
-import com.magicpro97.za002launcher.detect.AdasViewMode
-import com.magicpro97.za002launcher.detect.CameraFeedMode
-import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.domain.camera.AdasViewMode
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
+import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.detect.QuadTileCalibration
 import com.magicpro97.za002launcher.detect.QuadTileField
 import com.magicpro97.za002launcher.detect.QuadTileInset

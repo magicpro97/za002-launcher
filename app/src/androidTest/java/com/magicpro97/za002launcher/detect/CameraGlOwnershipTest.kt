@@ -9,6 +9,7 @@ import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
 import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
 import com.magicpro97.za002launcher.detect.gl.GlTargetId
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith

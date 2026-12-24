@@ -13,6 +13,7 @@ import com.magicpro97.za002launcher.domain.adas.Tracker
 import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.farCropForBand
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import android.graphics.Bitmap
 import android.graphics.Canvas

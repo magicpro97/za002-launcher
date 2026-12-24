@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher.detect
 
 import com.magicpro97.za002launcher.detect.gl.CameraGlMath
 import com.magicpro97.za002launcher.detect.gl.GlTargetId
+import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

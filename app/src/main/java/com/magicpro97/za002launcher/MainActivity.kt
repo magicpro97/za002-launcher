@@ -81,7 +81,7 @@ import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.ScreenCaptureService
 import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
-import com.magicpro97.za002launcher.detect.CameraFeedMode
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
 import com.magicpro97.za002launcher.detect.TurnSignalCameraController
 import com.magicpro97.za002launcher.detect.launcherWindowLine

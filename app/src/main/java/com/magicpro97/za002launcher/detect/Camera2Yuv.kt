@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher.detect
 
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import java.nio.ByteBuffer
 import kotlin.math.roundToInt

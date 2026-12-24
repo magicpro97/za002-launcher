@@ -11,6 +11,7 @@ import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import com.magicpro97.za002launcher.detect.gl.GlTargetId
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
+import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 /**
  * Canonical physical routing and orientation for one camera angle inside the Camera2 mosaic.

@@ -26,6 +26,8 @@ import com.magicpro97.za002launcher.domain.adas.SideRiskSummary
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import com.magicpro97.za002launcher.domain.adas.SurroundSnapshot
 import com.magicpro97.za002launcher.domain.adas.WarnLevel
+import com.magicpro97.za002launcher.domain.camera.AdasViewMode
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.domain.gearText
 import com.magicpro97.za002launcher.data.readSettingsInt

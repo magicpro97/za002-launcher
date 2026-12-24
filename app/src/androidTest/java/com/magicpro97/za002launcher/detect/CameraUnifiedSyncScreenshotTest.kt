@@ -29,6 +29,9 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import com.magicpro97.za002launcher.di.appEntryPoints
+import com.magicpro97.za002launcher.domain.camera.AdasViewMode
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
+import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import org.junit.Test
 import org.junit.runner.RunWith

@@ -65,13 +65,13 @@ import com.magicpro97.za002launcher.data.RESTART_CARD
 import com.magicpro97.za002launcher.data.Weather
 import com.magicpro97.za002launcher.data.WeatherRepository
 import com.magicpro97.za002launcher.data.shouldAttemptPaneRestore
-import com.magicpro97.za002launcher.detect.AdasViewMode
+import com.magicpro97.za002launcher.domain.camera.AdasViewMode
 import com.magicpro97.za002launcher.detect.LauncherWindow
-import com.magicpro97.za002launcher.detect.CameraFeedMode
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
 import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
-import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.detect.BodyLine
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.QuadTileCalibration

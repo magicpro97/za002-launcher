@@ -6,6 +6,8 @@ import android.graphics.RectF
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.unit.IntRect
 import com.magicpro97.za002launcher.data.AppLog
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
+import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -13,39 +15,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
-
-/**
- * How the head unit's primary Camera2 stream (ID `"0"`) packs its video feed:
- * - [QUAD_2X2]: ZA002 AHD 4-channel decoder mosaic packing Front/Rear/Left/Right into 2×2 quadrants
- *   verified on VF3 ZA002 hardware (see [CameraMap.DEFAULT]).
- * - [SINGLE_FULL]: standard single-camera full-frame feed (fallback for non-AVM units / emulators).
- */
-enum class CameraFeedMode {
-    QUAD_2X2,
-    SINGLE_FULL,
-}
-
-/** One quadrant inside a 2×2 quad-mosaic frame. */
-enum class CameraQuadrant(
-    val index: Int,
-    val col: Int,
-    val row: Int,
-) {
-    TOP_LEFT(0, 0, 0),
-    TOP_RIGHT(1, 1, 0),
-    BOTTOM_LEFT(2, 0, 1),
-    BOTTOM_RIGHT(3, 1, 1);
-
-    companion object {
-        fun fromIndex(index: Int): CameraQuadrant = when (index) {
-            0 -> TOP_LEFT
-            1 -> TOP_RIGHT
-            2 -> BOTTOM_LEFT
-            3 -> BOTTOM_RIGHT
-            else -> TOP_LEFT
-        }
-    }
-}
 
 /**
  * Pure normalized Region of Interest `[left..right] × [top..bottom]` inside `[0..1] × [0..1]`.

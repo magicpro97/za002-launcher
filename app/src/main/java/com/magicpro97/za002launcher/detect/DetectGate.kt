@@ -7,6 +7,8 @@ import androidx.compose.runtime.Immutable
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
+import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,15 +25,6 @@ enum class AdasSource {
     CAMERA_YIELDED,
     CAMERA_ERROR,
     SCREEN,
-}
-
-/** Visual presentation mode for the center car ADAS viewport (1-tap toggle). */
-enum class AdasViewMode {
-    /** Live 30 fps front-camera hardware preview with AR lane & bounding-box HUD overlay. */
-    AR,
-
-    /** Top-down speed-adaptive vehicle & lane simulation with the VF3 model. */
-    SIMULATION,
 }
 
 /**

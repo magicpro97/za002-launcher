@@ -22,10 +22,10 @@ import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.DEFAULT_BUBBLE_X
 import com.magicpro97.za002launcher.data.DEFAULT_BUBBLE_Y
 import com.magicpro97.za002launcher.data.Weather
-import com.magicpro97.za002launcher.detect.AdasViewMode
-import com.magicpro97.za002launcher.detect.CameraFeedMode
+import com.magicpro97.za002launcher.domain.camera.AdasViewMode
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraMap
-import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.detect.BodyLine
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.QuadTileCalibration

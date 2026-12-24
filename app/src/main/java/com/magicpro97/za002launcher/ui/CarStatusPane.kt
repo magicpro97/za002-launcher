@@ -114,11 +114,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.ImportedModel
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.detect.AdasSource
-import com.magicpro97.za002launcher.detect.AdasViewMode
+import com.magicpro97.za002launcher.domain.camera.AdasViewMode
 import com.magicpro97.za002launcher.detect.BLOB_FAR_SCALE
-import com.magicpro97.za002launcher.detect.CameraFeedMode
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraMapping
-import com.magicpro97.za002launcher.detect.CameraQuadrant
+import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.QuadTileCalibration
 import com.magicpro97.za002launcher.detect.Vf3CarPaintSet
