@@ -12,7 +12,6 @@ import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
 import com.magicpro97.za002launcher.domain.pane.ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
-import com.magicpro97.za002launcher.domain.pane.isAlwaysFullscreenPackage
 import com.magicpro97.za002launcher.domain.pane.isAutoRestoreBlockedPackage
 import com.magicpro97.za002launcher.domain.pane.opposite
 import com.magicpro97.za002launcher.domain.pane.toLaunchMode
@@ -224,7 +223,7 @@ class MainActivity : AppCompatActivity() {
             return@Runnable
         }
         appLog.writeProbe("pane auto-restore ${activeComp.packageName} slot=$activeSlot")
-        launchPane(
+        panes.launchPane(
             activeComp,
             if (activeSlot == PaneSlot.RIGHT) "widget" else "rail",
             activeSlot,
@@ -1047,7 +1046,7 @@ class MainActivity : AppCompatActivity() {
         }
         val targetSlot = viewModel.resolveFloatingSlot(fallbackSlot)
         val from = if (targetSlot == PaneSlot.RIGHT) "widget" else "rail"
-        launchPane(component, from, targetSlot)
+        panes.launchPane(component, from, targetSlot)
     }
 
     private fun launchVoiceAssistantFallbackIntents() {
@@ -1137,7 +1136,7 @@ class MainActivity : AppCompatActivity() {
         val currentComp = viewModel.activePaneComponent
         if (viewModel.paneUp && currentSlot != null && currentComp != null) {
             val opposite = currentSlot.opposite()
-            launchPane(currentComp, if (opposite == PaneSlot.RIGHT) "widget" else "rail", opposite)
+            panes.launchPane(currentComp, if (opposite == PaneSlot.RIGHT) "widget" else "rail", opposite)
             return
         }
         // No active pane yet: switch target slot (and re-open its remembered app if one exists).
@@ -1145,7 +1144,7 @@ class MainActivity : AppCompatActivity() {
         viewModel.selectTargetPane(nextSlot.toLaunchMode())
         val remembered = if (nextSlot == PaneSlot.LEFT) viewModel.leftPaneComponent else viewModel.rightPaneComponent
         if (remembered != null) {
-            launchPane(remembered, if (nextSlot == PaneSlot.RIGHT) "widget" else "rail", nextSlot)
+            panes.launchPane(remembered, if (nextSlot == PaneSlot.RIGHT) "widget" else "rail", nextSlot)
         }
     }
 
@@ -1316,7 +1315,7 @@ class MainActivity : AppCompatActivity() {
             if (slot == null) {
                 panes.openFullScreen(component, "notif", "mode-fullscreen", clearPersistedPane = true)
             } else {
-                launchPane(component, "notif", slot)
+                panes.launchPane(component, "notif", slot)
             }
             return
         }
@@ -1413,63 +1412,8 @@ class MainActivity : AppCompatActivity() {
         } else {
             val slot = viewModel.resolveFloatingSlot(PaneSlot.RIGHT)
             val from = if (slot == PaneSlot.RIGHT) "widget" else "rail"
-            launchPane(component, from, slot)
+            panes.launchPane(component, from, slot)
         }
-    }
-
-    /**
-     * Launches [component] into [slot] (column 1 = [PaneSlot.LEFT], column 3 = [PaneSlot.RIGHT])
-     * using the exact bounded-window mechanism verified from ZA002's `/system/framework/services.jar`
-     * (`ActivityStarter.startActivityUnchecked`), `HLauncher` (`Workspace.startFreeformActivity`),
-     * and `TMAS_T500_VF3_ODO_v1_5.apk` (`RendererActivity.showPipViewDriverMode`):
-     * bare component `Intent` + `0x10001000` + `ActivityOptions.makeCustomAnimation(0, 0).setLaunchBounds(bounds)`.
-     *
-     * CRITICAL ZA002 WM RULE: `services.jar` checks `getHomeStack().shouldBeVisible(null)` before
-     * starting any bounded freeform activity and silently returns `START_SUCCESS` (no window!) when
-     * `homeStack` is hidden behind a non-default launcher. Therefore, when this app is NOT yet set as
-     * the default Home launcher, fall back cleanly to full-screen launch so apps always open.
-     */
-    internal fun launchPane(
-        component: ComponentName,
-        from: String,
-        slot: PaneSlot = if (from == "widget") PaneSlot.RIGHT else PaneSlot.LEFT,
-        userInitiated: Boolean = true,
-        source: String = if (userInitiated) "manual" else "pending",
-    ) {
-        if (gearSource.reversing) return
-        appLog.writeProbe("pane launch src=$source pkg=${component.packageName}")
-        if (userInitiated) {
-            bootHomeGuard.onUserOpenedApp()
-        }
-        val extraFull = viewModel.uiState.value.quickApps.extraFullscreenPackages()
-        if (isAlwaysFullscreenPackage(component.packageName, extraFull)) {
-            panes.openFullScreen(component, from, "always-fullscreen", clearPersistedPane = true)
-            return
-        }
-        mainHandler.removeCallbacks(restorePaneRunnable)
-        mainHandler.removeCallbacks(rehideSystemBarsRunnable)
-        appLog.writeProbe(paneTapLine(component.packageName, component.className, from))
-        val defaultHome = isDefaultHome(this)
-        viewModel.onDefaultHomeChanged(defaultHome)
-        if (!defaultHome) {
-            panes.openFullScreen(component, from, "not-default-home", clearPersistedPane = false)
-            return
-        }
-        val bounds = paneSlotBounds(slot)
-        val options = paneLaunchOptions(this, bounds)
-        val route = if (slot == PaneSlot.RIGHT) "bounds-right" else "bounds-left"
-        appLog.writeProbe(paneModeLine(route, if (options != null) "ok" else "no-options", bounds.left, bounds.top, bounds.right, bounds.bottom))
-
-        val outcome = panes.startOpen(component, from, options, pane = true)
-        if (outcome != "ok") {
-            panes.openFullScreen(component, from, "bounds start failed: $outcome", clearPersistedPane = false)
-            return
-        }
-        panes.pipActive = false
-        viewModel.paneRect = Rect(bounds)
-        launcherWindow.appPane = Rect(bounds)
-        viewModel.onActivePaneChanged(slot, component, persist = true)
-        appLog.writeProbe(launcherWindowLine(route, launcherWindow.appPane))
     }
 
     private fun toggleAdas() {
@@ -1576,7 +1520,7 @@ class MainActivity : AppCompatActivity() {
         val (component, slot) = viewModel.takePendingPaneRestore() ?: return false
         if (!viewModel.paneUp) {
             logRestoreDecision(component.packageName, "pending", "restore")
-            launchPane(component, if (slot == PaneSlot.RIGHT) "widget" else "rail", slot, userInitiated = false)
+            panes.launchPane(component, if (slot == PaneSlot.RIGHT) "widget" else "rail", slot, userInitiated = false)
             return true
         }
         return false
