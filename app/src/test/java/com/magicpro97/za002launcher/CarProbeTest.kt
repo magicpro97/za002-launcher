@@ -8,7 +8,10 @@ import com.magicpro97.za002launcher.data.causeChain
 import com.magicpro97.za002launcher.data.hasAidInet
 import com.magicpro97.za002launcher.data.parseGroups
 import com.magicpro97.za002launcher.data.procGroupsLine
-import com.magicpro97.za002launcher.domain.ClimateState
+import com.magicpro97.za002launcher.domain.climate.CanField
+import com.magicpro97.za002launcher.domain.climate.ClimateState
+import com.magicpro97.za002launcher.domain.climate.applyCanField
+import com.magicpro97.za002launcher.domain.climate.canField
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

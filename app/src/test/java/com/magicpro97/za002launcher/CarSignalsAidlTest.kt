@@ -2,7 +2,8 @@ package com.magicpro97.za002launcher
 
 import android.os.RemoteException
 import com.hcn.autocan.hiworld.gm.air.AIR
-import com.magicpro97.za002launcher.domain.ClimateState
+import com.magicpro97.za002launcher.domain.climate.ClimateState
+import com.magicpro97.za002launcher.domain.climate.RANK_POLL
 import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull

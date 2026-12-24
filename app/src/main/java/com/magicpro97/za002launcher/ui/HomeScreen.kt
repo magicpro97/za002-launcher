@@ -86,7 +86,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.withClip
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.magicpro97.za002launcher.domain.ClimateState
+import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.NowPlaying
 import com.magicpro97.za002launcher.PaneLaunchMode
 import com.magicpro97.za002launcher.PaneSlot

@@ -1,4 +1,6 @@
-package com.magicpro97.za002launcher.domain
+package com.magicpro97.za002launcher.domain.climate
+
+import java.util.Locale
 
 /** What the car pane prints for climate; null means no verified reading, so the pane shows a dash. */
 data class ClimateState(
@@ -36,3 +38,6 @@ internal fun decodeClimate(v: String?): ClimateState {
     fun str(i: Int) = f[i].takeIf { it != "?" }
     return ClimateState(f[0].toBooleanStrictOrNull(), str(1), str(2), int(3), int(4))
 }
+
+internal fun tempText(num: String?, value: Float): String? =
+    num?.trim()?.takeIf { it.isNotEmpty() } ?: value.takeIf { it > 0f }?.let { String.format(Locale.US, "%.1f", it) }

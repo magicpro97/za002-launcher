@@ -1,7 +1,5 @@
 package com.magicpro97.za002launcher.domain
 
-import java.util.Locale
-
 /**
  * Pure gate for `Settings.System["car_speed_value"]`: on ZA002 + VF3, `AutoCan` seeds
  * `car_speed_value=0` with `car_speed_show=0` and never updates it, which used to lock the
@@ -28,9 +26,6 @@ internal fun gearText(raw: Int): String? = when (raw) {
     104 -> "L"
     else -> raw.toString()
 }
-
-internal fun tempText(num: String?, value: Float): String? =
-    num?.trim()?.takeIf { it.isNotEmpty() } ?: value.takeIf { it > 0f }?.let { String.format(Locale.US, "%.1f", it) }
 
 /** Delay to the next mirror read; live USB frames carry the same telemetry, so the poll slows down. */
 internal fun mirrorPollMs(usbLive: Boolean): Long = if (usbLive) 2_000L else 1_000L

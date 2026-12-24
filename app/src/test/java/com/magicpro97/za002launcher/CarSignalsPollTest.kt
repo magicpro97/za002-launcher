@@ -1,7 +1,7 @@
 package com.magicpro97.za002launcher
 
 import android.os.RemoteException
-import com.magicpro97.za002launcher.domain.ClimateState
+import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.domain.parseVf3CanFrame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

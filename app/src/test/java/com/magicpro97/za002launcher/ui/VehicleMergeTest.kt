@@ -1,6 +1,6 @@
 package com.magicpro97.za002launcher.ui
 
-import com.magicpro97.za002launcher.domain.ClimateState
+import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.domain.Reading
 import com.magicpro97.za002launcher.domain.Source
 import com.magicpro97.za002launcher.domain.Vf3CanFrame

@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher
 
-import com.magicpro97.za002launcher.domain.ClimateState
+import com.magicpro97.za002launcher.domain.climate.ClimateState
+import com.magicpro97.za002launcher.domain.climate.RANK_POLL
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
