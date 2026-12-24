@@ -9,6 +9,7 @@ import com.magicpro97.za002launcher.data.writeBodyLine
 import com.magicpro97.za002launcher.domain.adas.ObjectClass
 import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.adas.Warning
+import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test

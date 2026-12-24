@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher.detect
 
 import androidx.compose.runtime.Immutable
 import kotlin.math.hypot
+import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 
 /**
  * Pure-JVM Single Source of Truth for the 2-piece Camera 360 surround layout:

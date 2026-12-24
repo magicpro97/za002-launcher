@@ -97,7 +97,7 @@ import com.magicpro97.za002launcher.activitycenter.formatUnreadBadge
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.BUBBLE_SIZE_DP
 import com.magicpro97.za002launcher.data.Weather
-import com.magicpro97.za002launcher.detect.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.detect.FullScreen360OverlayView
 import com.magicpro97.za002launcher.detect.SideCamOverlay

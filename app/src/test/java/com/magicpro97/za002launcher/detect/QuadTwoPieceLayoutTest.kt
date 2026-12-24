@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
+import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 
 class QuadTwoPieceLayoutTest {
 

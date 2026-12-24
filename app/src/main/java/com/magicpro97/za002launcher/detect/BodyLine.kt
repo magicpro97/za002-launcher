@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher.detect
 
 import com.magicpro97.za002launcher.domain.adas.Warning
+import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import kotlin.math.ceil
 
 data class BodyLine(val points: List<Int>) {

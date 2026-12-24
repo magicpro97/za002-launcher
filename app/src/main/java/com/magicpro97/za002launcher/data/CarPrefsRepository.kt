@@ -39,7 +39,7 @@ import com.magicpro97.za002launcher.detect.QuadTileCalibration
 import com.magicpro97.za002launcher.detect.QuadTileField
 import com.magicpro97.za002launcher.detect.BodyLine
 import com.magicpro97.za002launcher.detect.QuadTileInset
-import com.magicpro97.za002launcher.detect.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.detect.encodeQuadFlips
 import com.magicpro97.za002launcher.detect.encodeQuadOrder
 import com.magicpro97.za002launcher.detect.encodeQuadRotations

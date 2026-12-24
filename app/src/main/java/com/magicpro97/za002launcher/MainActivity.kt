@@ -73,7 +73,7 @@ import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.detect.CameraOverlayHost
 import com.magicpro97.za002launcher.detect.gl.GlTargetId
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
-import com.magicpro97.za002launcher.detect.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
 import com.magicpro97.za002launcher.detect.DrivingBubbleHost
 import com.magicpro97.za002launcher.detect.DetectionBus

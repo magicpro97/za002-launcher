@@ -129,7 +129,7 @@ import com.magicpro97.za002launcher.detect.quadTwoPieceLayout
 import com.magicpro97.za002launcher.detect.unrotateNormalizedRect
 import com.magicpro97.za002launcher.detect.QuadCameraConfig
 import com.magicpro97.za002launcher.detect.toSurroundSide
-import com.magicpro97.za002launcher.detect.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.detect.Frame
 import com.magicpro97.za002launcher.detect.LANE_TOP_TAPER

@@ -8,6 +8,7 @@ import com.magicpro97.za002launcher.data.clearAllQuadTileCalibrations
 import com.magicpro97.za002launcher.data.exportLauncherConfig
 import com.magicpro97.za002launcher.data.readQuadTileCalibrations
 import com.magicpro97.za002launcher.data.writeQuadTileCalibration
+import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

@@ -1,6 +1,6 @@
 package com.magicpro97.za002launcher.detect.gl
 
-import com.magicpro97.za002launcher.detect.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.detect.TileImageTransform
 import com.magicpro97.za002launcher.detect.ViewportTransform
 import com.magicpro97.za002launcher.detect.defaultQuadSourceFocus
