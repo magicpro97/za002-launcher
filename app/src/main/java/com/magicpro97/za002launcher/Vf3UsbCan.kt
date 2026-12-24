@@ -19,9 +19,11 @@ import com.hoho.android.usbserial.driver.UsbSerialDriver
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import com.magicpro97.za002launcher.domain.DrivingSample
+import com.magicpro97.za002launcher.domain.ReverseCanLogBudget
 import com.magicpro97.za002launcher.domain.VF3_USB_HEADER_BYTES
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import com.magicpro97.za002launcher.domain.Vf3FrameAssembler
+import com.magicpro97.za002launcher.domain.Vf3Plausibility
 import com.magicpro97.za002launcher.domain.isUsbCanFrameStale
 import com.magicpro97.za002launcher.domain.parseVf3CanFrame
 import com.magicpro97.za002launcher.domain.adas.NearField
@@ -159,67 +161,6 @@ internal const val VID_PROLIFIC = 1659   // 0x067B
 internal const val VID_CH340_IGNORE = 6790 // 0x1A86 (ignored by TMAS launcher)
 private const val CUSTOM_FTDI_VID = 4660 // 0x1234
 private const val CUSTOM_FTDI_PID = 43981 // 0xABCD
-
-internal class Vf3Plausibility {
-    private var previous: Vf3CanFrame? = null
-    private var stable: Vf3CanFrame? = null
-    private var lastAt = 0L
-    var rejects = 0L
-        private set
-
-    fun reset() {
-        previous = null
-        stable = null
-        lastAt = 0
-    }
-
-    fun accept(raw: Vf3CanFrame, now: Long): Vf3CanFrame? {
-        val delta = now - lastAt
-        val prior = previous?.takeIf { delta in 0..250 }
-        val old = stable
-        previous = raw
-        lastAt = now
-        if (old == null && prior == null) return null
-        val base = old ?: checkNotNull(prior)
-        fun <T> confirmed(value: T, before: T, candidate: T?): T =
-            if (value == candidate) value else before
-        val speed = raw.speedKmh.takeIf {
-            kotlin.math.abs(it - base.speedKmh) <= maxOf(8.0, 0.025 * delta.coerceIn(0, 250)) ||
-                (prior != null && kotlin.math.abs(it - prior.speedKmh) <= 3)
-        } ?: base.speedKmh
-        val accepted = raw.copy(
-            speedKmh = speed,
-            gear = confirmed(raw.gear, base.gear.takeUnless { old == null }, prior?.gear),
-            parkingBrake = confirmed(raw.parkingBrake, base.parkingBrake, prior?.parkingBrake),
-            doorMask = confirmed(raw.doorMask, base.doorMask, prior?.doorMask),
-            trunkOpen = confirmed(raw.trunkOpen, base.trunkOpen, prior?.trunkOpen),
-        )
-        if (accepted != raw) rejects++
-        stable = accepted
-        return accepted
-    }
-}
-
-internal class ReverseCanLogBudget {
-    private var previous: Int? = null
-    private var remaining = 25
-
-    fun transition(gear: String?, raw: ByteArray, length: Int): String? {
-        if (gear != "R") {
-            previous = null
-            remaining = 25
-            return null
-        }
-        if (length < 20 || raw.size < 20 || remaining == 0) return null
-        val next = raw[VF3_USB_HEADER_BYTES + 3].toInt() and 0xff
-        if (next == previous) return null
-        val from = previous?.toString(16)?.padStart(2, '0') ?: "--"
-        previous = next
-        remaining--
-        val hex = (0 until 20).joinToString(" ") { "%02X".format(raw[it].toInt() and 0xff) }
-        return "usb can R b3=$from->${next.toString(16).padStart(2, '0')} raw=$hex"
-    }
-}
 
 /** Picks the preferred VF3 CAN USB device from [devices]: FTDI (1027) first, then Prolific (1659). */
 internal fun selectVf3UsbDevice(devices: Collection<UsbDevice>): UsbDevice? =

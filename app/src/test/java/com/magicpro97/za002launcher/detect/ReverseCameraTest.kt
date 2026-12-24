@@ -10,7 +10,7 @@ import com.magicpro97.za002launcher.domain.adas.warnLevel
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
-import com.magicpro97.za002launcher.ReverseCanLogBudget
+import com.magicpro97.za002launcher.domain.ReverseCanLogBudget
 import com.magicpro97.za002launcher.ReverseSteeringSession
 import com.magicpro97.za002launcher.SteeringPacket
 import com.magicpro97.za002launcher.data.readRearCameraTrim

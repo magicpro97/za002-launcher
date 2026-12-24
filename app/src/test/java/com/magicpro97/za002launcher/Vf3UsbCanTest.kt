@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import com.magicpro97.za002launcher.domain.Vf3FrameAssembler
+import com.magicpro97.za002launcher.domain.Vf3Plausibility
 import com.magicpro97.za002launcher.domain.parseVf3CanFrame
 import com.magicpro97.za002launcher.domain.isUsbCanFrameStale
 import com.magicpro97.za002launcher.domain.VF3_USB_HEADER_BYTES
