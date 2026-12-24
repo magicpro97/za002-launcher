@@ -37,6 +37,7 @@ AVD `za002_ref`, `-read-only`, APK release.
 |---|---|
 | Home | 0 pixel khác so với lần chụp thứ hai của v244. Lần chụp đầu của v244 lệch vùng số tốc độ vì GPS giả tới muộn |
 | Quay màn hình từ trung tâm hoạt động tới khi lưu | Hai bản như nhau, tệp lưu được |
+| `am send-trim-memory RUNNING_LOW` | Hai bản cùng ghi `mem evict reason=trim-10 visible=true`, không crash |
 | Ép chạy dọn dẹp hằng ngày giữa lúc quay, đồng hồ đẩy tới gần một tháng | Hai bản như nhau: worker chạy xong, tệp đang ghi còn nguyên |
 
-Chưa kiểm: màn lùi, Cài đặt và lưới ứng dụng ở vòng này, vì vòng này không chạm tới; `am send-trim-memory` không ghi thêm dòng log nào trên cả hai bản nên phần trim chỉ được kiểm bằng test JVM.
+Chưa kiểm: màn lùi, Cài đặt và lưới ứng dụng ở vòng này, vì vòng này không chạm tới.
