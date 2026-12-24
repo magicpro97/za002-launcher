@@ -22,6 +22,7 @@ import com.magicpro97.za002launcher.domain.pane.isAlwaysFullscreenPackage
 import com.magicpro97.za002launcher.domain.pane.opposite
 import com.magicpro97.za002launcher.domain.pane.toLaunchMode
 import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
+import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
 import com.magicpro97.za002launcher.fullScreenLaunchIntent
 import com.magicpro97.za002launcher.isDefaultHome
 import com.magicpro97.za002launcher.openLine
@@ -31,6 +32,7 @@ import com.magicpro97.za002launcher.paneLaunchOptions
 import com.magicpro97.za002launcher.paneModeLine
 import com.magicpro97.za002launcher.paneSlotBounds
 import com.magicpro97.za002launcher.paneTapLine
+import com.magicpro97.za002launcher.resolveQuickSlotTarget
 import com.magicpro97.za002launcher.ui.HomeViewModel
 import androidx.lifecycle.lifecycleScope
 import android.graphics.Rect
@@ -251,5 +253,68 @@ internal class PaneController(
             "reverse", "handover" -> Unit
             else -> activity.toast(activity.getString(R.string.fullscreen_expand_failed))
         }
+    }
+
+    fun launchQuickSlot(slot: QuickLaunchSlot, fallbackSlot: PaneSlot) {
+        val config = viewModel.uiState.value.quickApps
+        val resolved = resolveQuickSlotTarget(
+            slot = slot,
+            config = config,
+            isInstalled = { pkg -> appGrid.mainActivity(pkg) != null || activity.packageManager.getLaunchIntentForPackage(pkg) != null },
+        )
+        val pkg = resolved.packageName
+        if (pkg == null) {
+            if (slot == QuickLaunchSlot.VOICE) {
+                launchVoiceAssistantFallbackIntents()
+            } else {
+                activity.toast("Chưa cài ${slot.label}")
+            }
+            return
+        }
+        // Camera 360 packages ALWAYS open full-screen after releasing Camera2 cleanly.
+        val cam360Comp = appGrid.find360Component()
+        if (pkg in ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES || pkg == cam360Comp?.packageName) {
+            activity.open360Entry()
+            return
+        }
+        val info = appGrid.mainActivity(pkg)
+        val component = info?.let { ComponentName(it.packageName, it.name) }
+            ?: activity.packageManager.getLaunchIntentForPackage(pkg)?.component
+        if (component == null) {
+            activity.toast("Chưa cài ${slot.label}")
+            return
+        }
+        if (resolved.launchFullscreen) {
+            openFullScreen(component, "quick-${slot.name.lowercase()}", "always-fullscreen", clearPersistedPane = true)
+            return
+        }
+        if (viewModel.paneUp && viewModel.activePaneComponent?.packageName == pkg) {
+            closeActivePane()
+            return
+        }
+        val targetSlot = viewModel.resolveFloatingSlot(fallbackSlot)
+        val from = if (targetSlot == PaneSlot.RIGHT) "widget" else "rail"
+        launchPane(component, from, targetSlot)
+    }
+
+    private fun launchVoiceAssistantFallbackIntents() {
+        val fallbackIntents = listOf(
+            Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(Intent.ACTION_ASSIST).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        for (intent in fallbackIntents) {
+            val ok = try {
+                activity.startActivity(intent)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            if (ok) {
+                appLog.writeProbe("voice open action=${intent.action}")
+                return
+            }
+        }
+        appLog.writeProbe("voice open failed=no-assistant")
+        activity.toast("Chưa cài trợ lý giọng nói (Kiki / Google)")
     }
 }

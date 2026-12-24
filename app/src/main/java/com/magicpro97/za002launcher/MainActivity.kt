@@ -9,7 +9,6 @@ import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.BugSnapshot
 import com.magicpro97.za002launcher.data.logPipCapability
 import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
-import com.magicpro97.za002launcher.domain.pane.ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.domain.pane.isAutoRestoreBlockedPackage
 import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
@@ -172,7 +171,7 @@ class MainActivity : AppCompatActivity() {
 
     internal fun launchStock360AppFullScreen(overrideComponent: ComponentName?) = cameras.launchStock360AppFullScreen(overrideComponent)
     private fun clearStockHandover() = cameras.clearStockHandover()
-    private fun open360Entry() = cameras.open360Entry()
+    internal fun open360Entry() = cameras.open360Entry()
     private fun applyCameraOverlayVisibility() = cameras.applyCameraOverlayVisibility()
     private fun evaluateTurnSignalOverlay(leftSignal: Boolean, rightSignal: Boolean, hazard: Boolean) = cameras.evaluateTurnSignalOverlay(leftSignal, rightSignal, hazard)
     private fun logRestoreDecision(pkg: String?, source: String, action: String, age: Long? = null) {
@@ -987,8 +986,8 @@ class MainActivity : AppCompatActivity() {
     private fun rail(item: Rail) {
         when (item) {
             Rail.LAUNCHER_SETTINGS -> Unit // handled in HomeScreen to open LauncherSettingsDialog
-            Rail.VOICE -> launchQuickSlot(QuickLaunchSlot.VOICE, fallbackSlot = PaneSlot.LEFT)
-            Rail.SOUND -> launchQuickSlot(QuickLaunchSlot.AUDIO, fallbackSlot = PaneSlot.LEFT)
+            Rail.VOICE -> panes.launchQuickSlot(QuickLaunchSlot.VOICE, fallbackSlot = PaneSlot.LEFT)
+            Rail.SOUND -> panes.launchQuickSlot(QuickLaunchSlot.AUDIO, fallbackSlot = PaneSlot.LEFT)
             Rail.GRID -> {
                 panes.closeActivePane()
                 viewModel.refreshTiles()
@@ -996,75 +995,12 @@ class MainActivity : AppCompatActivity() {
             Rail.SWAP_PANE -> panes.swapPane()
             Rail.EXPAND_PANE -> panes.expandActivePane()
             Rail.CLOSE_PANE -> panes.closeActivePane()
-            Rail.MAP -> launchQuickSlot(QuickLaunchSlot.NAV, fallbackSlot = PaneSlot.LEFT)
-            Rail.YOUTUBE -> launchQuickSlot(QuickLaunchSlot.MEDIA1, fallbackSlot = PaneSlot.LEFT)
-            Rail.CHROME -> launchQuickSlot(QuickLaunchSlot.BROWSER, fallbackSlot = PaneSlot.LEFT)
-            Rail.RADIO -> launchQuickSlot(QuickLaunchSlot.RADIO, fallbackSlot = PaneSlot.RIGHT)
+            Rail.MAP -> panes.launchQuickSlot(QuickLaunchSlot.NAV, fallbackSlot = PaneSlot.LEFT)
+            Rail.YOUTUBE -> panes.launchQuickSlot(QuickLaunchSlot.MEDIA1, fallbackSlot = PaneSlot.LEFT)
+            Rail.CHROME -> panes.launchQuickSlot(QuickLaunchSlot.BROWSER, fallbackSlot = PaneSlot.LEFT)
+            Rail.RADIO -> panes.launchQuickSlot(QuickLaunchSlot.RADIO, fallbackSlot = PaneSlot.RIGHT)
             Rail.VOLUME_UP, Rail.VOLUME_DOWN -> Unit
         }
-    }
-
-    private fun launchQuickSlot(slot: QuickLaunchSlot, fallbackSlot: PaneSlot) {
-        val config = viewModel.uiState.value.quickApps
-        val resolved = resolveQuickSlotTarget(
-            slot = slot,
-            config = config,
-            isInstalled = { pkg -> appGrid.mainActivity(pkg) != null || packageManager.getLaunchIntentForPackage(pkg) != null },
-        )
-        val pkg = resolved.packageName
-        if (pkg == null) {
-            if (slot == QuickLaunchSlot.VOICE) {
-                launchVoiceAssistantFallbackIntents()
-            } else {
-                toast("Chưa cài ${slot.label}")
-            }
-            return
-        }
-        // Camera 360 packages ALWAYS open full-screen after releasing Camera2 cleanly.
-        val cam360Comp = appGrid.find360Component()
-        if (pkg in ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES || pkg == cam360Comp?.packageName) {
-            open360Entry()
-            return
-        }
-        val info = appGrid.mainActivity(pkg)
-        val component = info?.let { ComponentName(it.packageName, it.name) }
-            ?: packageManager.getLaunchIntentForPackage(pkg)?.component
-        if (component == null) {
-            toast("Chưa cài ${slot.label}")
-            return
-        }
-        if (resolved.launchFullscreen) {
-            panes.openFullScreen(component, "quick-${slot.name.lowercase()}", "always-fullscreen", clearPersistedPane = true)
-            return
-        }
-        if (viewModel.paneUp && viewModel.activePaneComponent?.packageName == pkg) {
-            panes.closeActivePane()
-            return
-        }
-        val targetSlot = viewModel.resolveFloatingSlot(fallbackSlot)
-        val from = if (targetSlot == PaneSlot.RIGHT) "widget" else "rail"
-        panes.launchPane(component, from, targetSlot)
-    }
-
-    private fun launchVoiceAssistantFallbackIntents() {
-        val fallbackIntents = listOf(
-            Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            Intent(Intent.ACTION_ASSIST).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
-        for (intent in fallbackIntents) {
-            val ok = try {
-                startActivity(intent)
-                true
-            } catch (_: Throwable) {
-                false
-            }
-            if (ok) {
-                appLog.writeProbe("voice open action=${intent.action}")
-                return
-            }
-        }
-        appLog.writeProbe("voice open failed=no-assistant")
-        toast("Chưa cài trợ lý giọng nói (Kiki / Google)")
     }
 
     private fun requestOverlayPermission() {
