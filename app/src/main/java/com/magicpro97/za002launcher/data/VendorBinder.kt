@@ -61,3 +61,29 @@ internal fun binderCall(name: String, log: (String) -> Unit, block: () -> Unit) 
 
 /** One source layer's verdict: the order push > poll > settings > mcu is what decides a value. */
 internal fun canLayerLine(layer: String, result: String): String = "can layer=$layer result=$result"
+
+/**
+ * The kernel gid Android adds to a process whose package holds `INTERNET`. `checkPermission=granted`
+ * and "has gid 3003" are two different facts: the gid is copied from the package config at fork time,
+ * so a uid the platform granted the permission after the process started has no such gid and every
+ * `socket()` comes back EPERM. That is the unit's own case, and only a process restart re-reads it.
+ */
+internal const val AID_INET = 3003
+
+/** The `Groups:` value of /proc/<pid>/status, or null when the file has no such line. */
+internal fun parseGroups(status: String?): String? = status.orEmpty().lineSequence()
+    .firstOrNull { it.startsWith("Groups:") }
+    ?.removePrefix("Groups:")
+    ?.trim()
+
+/** True when the process's supplementary groups include [AID_INET]. */
+internal fun hasAidInet(groups: String?): Boolean =
+    groups.orEmpty().split(Regex("\\s+")).any { it == AID_INET.toString() }
+
+/** `groups=3003 9997 aid_inet=yes service=…`: the gid list at bind time, for the socket verdict. */
+internal fun procGroupsLine(service: String): String {
+    val groups = runCatching { java.io.File("/proc/self/status").readText() }.getOrNull()
+        .let(::parseGroups)
+    return "can bind groups=${groups ?: "none"} aid_inet=${if (hasAidInet(groups)) "yes" else "no"} " +
+        "service=$service"
+}

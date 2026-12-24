@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.data.AID_INET
 import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
 import com.magicpro97.za002launcher.data.AUTOCAN_SERVICE
 import com.magicpro97.za002launcher.data.binderCall
@@ -7,6 +8,9 @@ import com.magicpro97.za002launcher.data.binderCallLine
 import com.magicpro97.za002launcher.data.binderMatches
 import com.magicpro97.za002launcher.data.canLayerLine
 import com.magicpro97.za002launcher.data.causeChain
+import com.magicpro97.za002launcher.data.hasAidInet
+import com.magicpro97.za002launcher.data.parseGroups
+import com.magicpro97.za002launcher.data.procGroupsLine
 import com.magicpro97.za002launcher.domain.ClimateState
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.Http
@@ -114,24 +118,6 @@ internal fun appNetLine(wifi: Boolean, cellular: Boolean): String =
 /** One real HTTP attempt from inside the app, so the card's own path is what gets measured. */
 internal fun appHttpLine(status: Int, latencyMs: Long): String =
     "app http status=$status latencyMs=$latencyMs"
-
-/**
- * The kernel gid Android adds to a process whose package holds `INTERNET`. `checkPermission=granted`
- * and "has gid 3003" are two different facts: the gid is copied from the package config at fork time,
- * so a uid the platform granted the permission after the process started has no such gid and every
- * `socket()` comes back EPERM. That is the unit's own case, and only a process restart re-reads it.
- */
-internal const val AID_INET = 3003
-
-/** The `Groups:` value of /proc/<pid>/status, or null when the file has no such line. */
-internal fun parseGroups(status: String?): String? = status.orEmpty().lineSequence()
-    .firstOrNull { it.startsWith("Groups:") }
-    ?.removePrefix("Groups:")
-    ?.trim()
-
-/** True when the process's supplementary groups include [AID_INET]. */
-internal fun hasAidInet(groups: String?): Boolean =
-    groups.orEmpty().split(Regex("\\s+")).any { it == AID_INET.toString() }
 
 /**
  * What the `net=` field says. No [AID_INET] gid beats everything else: the socket is refused before
@@ -265,14 +251,6 @@ internal fun canChannelsLine(
     "can channels frames=$frames settings_speed=${speed ?: "unset"} " +
         "settings_gear=${gear ?: "unset"} air_pushes=$airPushes " +
         "serial=${serial ?: "not-probed"}"
-
-/** `groups=3003 9997 aid_inet=yes service=…`: the gid list at bind time, for the socket verdict. */
-internal fun procGroupsLine(service: String): String {
-    val groups = runCatching { java.io.File("/proc/self/status").readText() }.getOrNull()
-        .let(::parseGroups)
-    return "can bind groups=${groups ?: "none"} aid_inet=${if (hasAidInet(groups)) "yes" else "no"} " +
-        "service=$service"
-}
 
 /** The climate fields the car pane prints; a vendor method name or pushed key picks one. */
 internal enum class CanField { AC, FAN, FLOW, LEFT, RIGHT }
