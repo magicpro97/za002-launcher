@@ -167,34 +167,20 @@ class MainActivity : AppCompatActivity() {
     internal var cameraOverlayHost: CameraOverlayHost? = null
     private var drivingBubbleHost: DrivingBubbleHost? = null
 
-    internal var restoreActivePane = false
-
     internal fun launchStock360AppFullScreen(overrideComponent: ComponentName?) = cameras.launchStock360AppFullScreen(overrideComponent)
+    private fun schedulePaneRestore() = panes.schedulePaneRestore()
     private fun clearStockHandover() = cameras.clearStockHandover()
     internal fun open360Entry() = cameras.open360Entry()
     private fun applyCameraOverlayVisibility() = cameras.applyCameraOverlayVisibility()
     private fun evaluateTurnSignalOverlay(leftSignal: Boolean, rightSignal: Boolean, hazard: Boolean) = cameras.evaluateTurnSignalOverlay(leftSignal, rightSignal, hazard)
-    private fun logRestoreDecision(pkg: String?, source: String, action: String, age: Long? = null) {
-        appLog.writeProbe(
-            "pane auto-restore decision pkg=$pkg armed=${age != null} " +
-                "expired=${age != null && age >= LAUNCH_GRACE_MS} paneUp=${viewModel.paneUp} action=$action src=$source",
-        )
-    }
-
-    internal fun schedulePaneRestore() {
-        mainHandler.removeCallbacks(restorePaneRunnable)
-        if (launcherWindow.visible && hasWindowFocus() && !bootHomeGuard.observing.value) {
-            mainHandler.postDelayed(restorePaneRunnable, 400L)
-        }
-    }
 
     internal val restorePaneRunnable = Runnable {
         if (gearSource.reversing || !hasWindowFocus() || !launcherWindow.visible ||
             bootHomeGuard.observing.value
         ) return@Runnable
-        val restoreActive = restoreActivePane
-        restoreActivePane = false
-        if (restorePendingPane() || !restoreActive) return@Runnable
+        val restoreActive = panes.restoreActivePane
+        panes.restoreActivePane = false
+        if (panes.restorePendingPane() || !restoreActive) return@Runnable
         val comp = viewModel.activePaneComponent
         val slot = viewModel.activePaneSlot
         if (!shouldRestoreFloatingPane(
@@ -494,8 +480,8 @@ class MainActivity : AppCompatActivity() {
                 launch { viewModel.pendingPaneRestore.collect { schedulePaneRestore() } }
                 bootHomeGuard.observing.collect { observing ->
                     val target = viewModel.pendingPaneRestore.value?.first ?: viewModel.activePaneComponent
-                    if (target != null && (restoreActivePane || !viewModel.paneUp)) {
-                        logRestoreDecision(target.packageName, "bootGuard", if (observing) "skip:bootGuard" else "restore")
+                    if (target != null && (panes.restoreActivePane || !viewModel.paneUp)) {
+                        panes.logRestoreDecision(target.packageName, "bootGuard", if (observing) "skip:bootGuard" else "restore")
                     }
                     schedulePaneRestore()
                 }
@@ -681,13 +667,13 @@ class MainActivity : AppCompatActivity() {
         appLog.writeProbe(launcherWindowLine("foreground", launcherWindow.appPane))
         val age = overlayReturn.consumeAge(SystemClock.elapsedRealtime())
         val paneUp = viewModel.paneUp
-        restoreActivePane = restoreActivePaneOnResume(
+        panes.restoreActivePane = restoreActivePaneOnResume(
             returningFromExternal, paneUp, age,
             cameraPriority = age != null && (gearSource.reversing || cameras.fullScreen360Open || stock360.blocked()),
         )
         if (returningFromExternal && paneUp) {
-            val action = if (restoreActivePane) "restore" else "skip:overlay"
-            logRestoreDecision(viewModel.activePaneComponent?.packageName, "onResume", action, age)
+            val action = if (panes.restoreActivePane) "restore" else "skip:overlay"
+            panes.logRestoreDecision(viewModel.activePaneComponent?.packageName, "onResume", action, age)
         }
         schedulePaneRestore()
 
@@ -1395,16 +1381,6 @@ class MainActivity : AppCompatActivity() {
             appLog.writeProbe("cap start request trigger=$trigger")
             mainHandler.postDelayed(rehideSystemBarsRunnable, 300L)
         }
-    }
-
-    private fun restorePendingPane(): Boolean {
-        val (component, slot) = viewModel.takePendingPaneRestore() ?: return false
-        if (!viewModel.paneUp) {
-            logRestoreDecision(component.packageName, "pending", "restore")
-            panes.launchPane(component, if (slot == PaneSlot.RIGHT) "widget" else "rail", slot, userInitiated = false)
-            return true
-        }
-        return false
     }
 
     private companion object {

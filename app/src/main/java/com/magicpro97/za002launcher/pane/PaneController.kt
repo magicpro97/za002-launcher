@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
 import com.magicpro97.za002launcher.BootHomeGuard
+import com.magicpro97.za002launcher.LAUNCH_GRACE_MS
 import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.data.AppEntry
@@ -316,5 +317,31 @@ internal class PaneController(
         }
         appLog.writeProbe("voice open failed=no-assistant")
         activity.toast("Chưa cài trợ lý giọng nói (Kiki / Google)")
+    }
+
+    internal var restoreActivePane = false
+
+    fun logRestoreDecision(pkg: String?, source: String, action: String, age: Long? = null) {
+        appLog.writeProbe(
+            "pane auto-restore decision pkg=$pkg armed=${age != null} " +
+                "expired=${age != null && age >= LAUNCH_GRACE_MS} paneUp=${viewModel.paneUp} action=$action src=$source",
+        )
+    }
+
+    internal fun schedulePaneRestore() {
+        mainHandler.removeCallbacks(activity.restorePaneRunnable)
+        if (launcherWindow.visible && activity.hasWindowFocus() && !bootHomeGuard.observing.value) {
+            mainHandler.postDelayed(activity.restorePaneRunnable, 400L)
+        }
+    }
+
+    fun restorePendingPane(): Boolean {
+        val (component, slot) = viewModel.takePendingPaneRestore() ?: return false
+        if (!viewModel.paneUp) {
+            logRestoreDecision(component.packageName, "pending", "restore")
+            launchPane(component, if (slot == PaneSlot.RIGHT) "widget" else "rail", slot, userInitiated = false)
+            return true
+        }
+        return false
     }
 }

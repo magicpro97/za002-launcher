@@ -347,8 +347,8 @@ internal class CameraCoordinator(
                 evaluateTurnSignalOverlay(lastTelemetryTurnLeft, lastTelemetryTurnRight, lastTelemetryHazard)
                 if (!reversing && wasReversing && launcherWindow.visible) {
                     // Reverse ended: restore pane that was hidden while fullscreen 360 was up.
-                    activity.restoreActivePane = true
-                    activity.schedulePaneRestore()
+                    activity.panes.restoreActivePane = true
+                    activity.panes.schedulePaneRestore()
                 }
                 applyCameraOverlayVisibility()
                 if (reversing) {
