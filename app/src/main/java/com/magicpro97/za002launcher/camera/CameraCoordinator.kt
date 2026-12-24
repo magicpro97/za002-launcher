@@ -29,6 +29,7 @@ import android.Manifest
 import android.content.ComponentName
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CoroutineScope
 
 /** Decides which camera surface is up: reverse and hazard 360, side views, the driver's own choice and the stock app. */
 internal class CameraCoordinator(
@@ -345,6 +346,76 @@ internal class CameraCoordinator(
             }.onSuccess { stock360.awaitIdle(token, ack) }
         } else {
             stock360.awaitIdle(token, ack)
+        }
+    }
+
+    private var reverseProbe: Runnable? = null
+
+    /** Follows reverse, the turn signals and the owner's setting for as long as the Activity lives. */
+    fun observe(scope: CoroutineScope) {
+        // Reverse gear: open our fullscreen 360 (REAR) and keep our camera pipeline alive.
+        scope.launch {
+            var wasReversing = false
+            gearSource.reverseChanges.collect { reversing ->
+                if (reversing) cameraPreviewBridge.reverseDraw = null
+                activity.oemSteeringReceiver.updateReverse(reversing)
+                cameraPreviewBridge.verifiedReverseSteering.updateReverse(reversing, android.os.SystemClock.elapsedRealtime())
+                if (reversing && !stockLaunched) clearStockHandover()
+                // Trigger the unified priority evaluation (handles full360 open/close via hold).
+                evaluateTurnSignalOverlay(lastTelemetryTurnLeft, lastTelemetryTurnRight, lastTelemetryHazard)
+                if (!reversing && wasReversing && launcherWindow.visible) {
+                    // Reverse ended: restore pane that was hidden while fullscreen 360 was up.
+                    activity.restoreActivePane = true
+                    activity.schedulePaneRestore()
+                }
+                applyCameraOverlayVisibility()
+                if (reversing) {
+                    val internal = viewModel.uiState.value.autoOpen360OnReverse && !stock360.blocked()
+                    val route = if (internal) "internal" else "oem"
+                    val probe = Runnable {
+                        reverseProbe = null
+                        val draw = cameraPreviewBridge.reverseDraw ?: "target=none rearFit=false guides=false"
+                        val angle = cameraPreviewBridge.verifiedReverseSteering.sample.value != null
+                        appLog.writeProbe("cam reverse route=$route $draw rawAngle=$angle demand=${cameraPreviewBridge.cameraDemand}")
+                    }
+                    mainHandler.postDelayed(probe, 750L)
+                    reverseProbe = probe
+                } else {
+                    reverseProbe?.let { mainHandler.removeCallbacks(it); it.run() }
+                    reverseProbe = null
+                }
+                wasReversing = reversing
+            }
+        }
+        // Keep observing turn signals even when a floating app has focus.
+        scope.launch {
+            viewModel.telemetry.collect { t ->
+                lastTelemetryTurnLeft = t.turnLeft
+                lastTelemetryTurnRight = t.turnRight
+                lastTelemetryHazard = t.hazard
+                if (cameraPreviewBridge.turnCameraTrial.value != null &&
+                    (!isParkedForTurnCamera(gearSource, drivingLock) || t.gear != "P" || t.turnLeft || t.turnRight || t.hazard)
+                ) {
+                    setTurnCameraTrial(null)
+                }
+
+                evaluateTurnSignalOverlay(
+                    leftSignal = t.turnLeft,
+                    rightSignal = t.turnRight,
+                    hazard = t.hazard,
+                )
+            }
+        }
+        scope.launch {
+            viewModel.uiState.collect { st ->
+                if (!st.turnSignalCamEnabled && currentSideOverlay != SideCamOverlay.NONE) {
+                    evaluateTurnSignalOverlay(
+                        leftSignal = lastTelemetryTurnLeft,
+                        rightSignal = lastTelemetryTurnRight,
+                        hazard = lastTelemetryHazard,
+                    )
+                }
+            }
         }
     }
 }

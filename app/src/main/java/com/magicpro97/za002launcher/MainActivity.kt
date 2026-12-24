@@ -77,7 +77,6 @@ import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.ScreenCaptureService
 import com.magicpro97.za002launcher.detect.SideCamOverlay
-import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
 import com.magicpro97.za002launcher.detect.launcherWindowLine
 import com.magicpro97.za002launcher.detect.CameraDemand
 import com.magicpro97.za002launcher.detect.Stock360Handover
@@ -165,7 +164,7 @@ class MainActivity : AppCompatActivity() {
     internal var cameraOverlayHost: CameraOverlayHost? = null
     private var drivingBubbleHost: DrivingBubbleHost? = null
 
-    private var restoreActivePane = false
+    internal var restoreActivePane = false
 
     private fun launchStock360AppFullScreen(overrideComponent: ComponentName?) = cameras.launchStock360AppFullScreen(overrideComponent)
     private fun clearStockHandover() = cameras.clearStockHandover()
@@ -179,7 +178,7 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun schedulePaneRestore() {
+    internal fun schedulePaneRestore() {
         mainHandler.removeCallbacks(restorePaneRunnable)
         if (launcherWindow.visible && hasWindowFocus() && !bootHomeGuard.observing.value) {
             mainHandler.postDelayed(restorePaneRunnable, 400L)
@@ -342,7 +341,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private lateinit var oemSteeringReceiver: OemSteeringReceiver
+    internal lateinit var oemSteeringReceiver: OemSteeringReceiver
 
     private fun logHomeLifecycle(event: String) {
         appLog.writeProbe(
@@ -505,70 +504,7 @@ class MainActivity : AppCompatActivity() {
                 viewModel.adasEnabled.collect { applyCameraOverlayVisibility() }
             }
         }
-        // Reverse gear: open our fullscreen 360 (REAR) and keep our camera pipeline alive.
-        lifecycleScope.launch {
-            var wasReversing = false
-            gearSource.reverseChanges.collect { reversing ->
-                if (reversing) cameraPreviewBridge.reverseDraw = null
-                oemSteeringReceiver.updateReverse(reversing)
-                cameraPreviewBridge.verifiedReverseSteering.updateReverse(reversing, android.os.SystemClock.elapsedRealtime())
-                if (reversing && !cameras.stockLaunched) clearStockHandover()
-                // Trigger the unified priority evaluation (handles full360 open/close via hold).
-                evaluateTurnSignalOverlay(cameras.lastTelemetryTurnLeft, cameras.lastTelemetryTurnRight, cameras.lastTelemetryHazard)
-                if (!reversing && wasReversing && launcherWindow.visible) {
-                    // Reverse ended: restore pane that was hidden while fullscreen 360 was up.
-                    restoreActivePane = true
-                    schedulePaneRestore()
-                }
-                applyCameraOverlayVisibility()
-                if (reversing) {
-                    val internal = viewModel.uiState.value.autoOpen360OnReverse && !stock360.blocked()
-                    val route = if (internal) "internal" else "oem"
-                    val probe = Runnable {
-                        reverseProbe = null
-                        val draw = cameraPreviewBridge.reverseDraw ?: "target=none rearFit=false guides=false"
-                        val angle = cameraPreviewBridge.verifiedReverseSteering.sample.value != null
-                        appLog.writeProbe("cam reverse route=$route $draw rawAngle=$angle demand=${cameraPreviewBridge.cameraDemand}")
-                    }
-                    mainHandler.postDelayed(probe, 750L)
-                    reverseProbe = probe
-                } else {
-                    reverseProbe?.let { mainHandler.removeCallbacks(it); it.run() }
-                    reverseProbe = null
-                }
-                wasReversing = reversing
-            }
-        }
-        // Keep observing turn signals even when a floating app has focus.
-        lifecycleScope.launch {
-            viewModel.telemetry.collect { t ->
-                cameras.lastTelemetryTurnLeft = t.turnLeft
-                cameras.lastTelemetryTurnRight = t.turnRight
-                cameras.lastTelemetryHazard = t.hazard
-                if (cameraPreviewBridge.turnCameraTrial.value != null &&
-                    (!isParkedForTurnCamera(gearSource, drivingLock) || t.gear != "P" || t.turnLeft || t.turnRight || t.hazard)
-                ) {
-                    cameras.setTurnCameraTrial(null)
-                }
-
-                evaluateTurnSignalOverlay(
-                    leftSignal = t.turnLeft,
-                    rightSignal = t.turnRight,
-                    hazard = t.hazard,
-                )
-            }
-        }
-        lifecycleScope.launch {
-            viewModel.uiState.collect { st ->
-                if (!st.turnSignalCamEnabled && cameras.currentSideOverlay != SideCamOverlay.NONE) {
-                    evaluateTurnSignalOverlay(
-                        leftSignal = cameras.lastTelemetryTurnLeft,
-                        rightSignal = cameras.lastTelemetryTurnRight,
-                        hazard = cameras.lastTelemetryHazard,
-                    )
-                }
-            }
-        }
+        cameras.observe(lifecycleScope)
 
         setContent {
             val askLocation = rememberLauncherForActivityResult(
@@ -1126,8 +1062,6 @@ class MainActivity : AppCompatActivity() {
         appLog.writeProbe("voice open failed=no-assistant")
         toast("Chưa cài trợ lý giọng nói (Kiki / Google)")
     }
-
-    private var reverseProbe: Runnable? = null
 
     private fun requestOverlayPermission() {
         try {
