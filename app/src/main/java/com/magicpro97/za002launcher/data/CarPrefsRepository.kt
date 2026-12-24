@@ -63,6 +63,10 @@ import com.magicpro97.za002launcher.data.pane.parseSlot
 import com.magicpro97.za002launcher.data.pane.sanitizePersistedPaneState
 import com.magicpro97.za002launcher.data.pane.writeActivePaneState
 import com.magicpro97.za002launcher.data.pane.writeTargetPaneState
+import com.magicpro97.za002launcher.data.quickapps.readQuickAppsFromPreferences
+import com.magicpro97.za002launcher.data.quickapps.resetQuickAppsInDataStore
+import com.magicpro97.za002launcher.data.quickapps.writeQuickSlotFullscreen
+import com.magicpro97.za002launcher.data.quickapps.writeQuickSlotPackage
 import com.magicpro97.za002launcher.domain.CAR_MODELS
 import com.magicpro97.za002launcher.domain.CarColor
 import com.magicpro97.za002launcher.domain.DEFAULT_PLATE
@@ -82,13 +86,11 @@ import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
 import com.magicpro97.za002launcher.domain.camera.BodyLine
 import com.magicpro97.za002launcher.domain.camera.QuadTileInset
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
-import com.magicpro97.za002launcher.domain.quickapps.encodeFullscreenQuickSlots
 import com.magicpro97.za002launcher.domain.carmodel.encodeImportedModels
 import com.magicpro97.za002launcher.domain.carmodel.importedFile
 import com.magicpro97.za002launcher.domain.carmodel.importedFileName
 import com.magicpro97.za002launcher.domain.carmodel.inSampleSizeFor
 import com.magicpro97.za002launcher.domain.carmodel.modelSizeOk
-import com.magicpro97.za002launcher.domain.quickapps.parseFullscreenQuickSlots
 import com.magicpro97.za002launcher.domain.pane.parsePaneLaunchMode
 import com.magicpro97.za002launcher.domain.carmodel.resolveModelId
 import com.magicpro97.za002launcher.domain.sanitizePlate
@@ -718,38 +720,11 @@ internal class DefaultCarPrefsRepository(
 }
 
 private val KEY_RETURN_HOME_AFTER_BOOT_ENABLED = booleanPreferencesKey("return_home_after_boot_enabled")
-private val KEY_QUICK_NAV_PKG = stringPreferencesKey("quick_slot_nav_pkg")
-private val KEY_QUICK_MEDIA1_PKG = stringPreferencesKey("quick_slot_media1_pkg")
-private val KEY_QUICK_BROWSER_PKG = stringPreferencesKey("quick_slot_browser_pkg")
-private val KEY_QUICK_AUDIO_PKG = stringPreferencesKey("quick_slot_audio_pkg")
-private val KEY_QUICK_VOICE_PKG = stringPreferencesKey("quick_slot_voice_pkg")
-private val KEY_QUICK_RADIO_PKG = stringPreferencesKey("quick_slot_radio_pkg")
-private val KEY_QUICK_FULLSCREEN_SLOTS = stringPreferencesKey("quick_slot_fullscreen_slots")
-
 internal data class PersistedCam360AndQuickPrefs(
     val turnSignalCamEnabled: Boolean = true,
     val replaceStock360Enabled: Boolean = true,
     val returnHomeAfterBootEnabled: Boolean = true,
     val quickApps: QuickAppsConfig = QuickAppsConfig(),
-)
-
-private fun quickSlotKey(slot: QuickLaunchSlot) = when (slot) {
-    QuickLaunchSlot.NAV -> KEY_QUICK_NAV_PKG
-    QuickLaunchSlot.MEDIA1 -> KEY_QUICK_MEDIA1_PKG
-    QuickLaunchSlot.BROWSER -> KEY_QUICK_BROWSER_PKG
-    QuickLaunchSlot.AUDIO -> KEY_QUICK_AUDIO_PKG
-    QuickLaunchSlot.VOICE -> KEY_QUICK_VOICE_PKG
-    QuickLaunchSlot.RADIO -> KEY_QUICK_RADIO_PKG
-}
-
-internal fun readQuickAppsFromPreferences(p: Preferences): QuickAppsConfig = QuickAppsConfig(
-    navPkg = p[KEY_QUICK_NAV_PKG]?.trim()?.takeIf { it.isNotEmpty() },
-    media1Pkg = p[KEY_QUICK_MEDIA1_PKG]?.trim()?.takeIf { it.isNotEmpty() },
-    browserPkg = p[KEY_QUICK_BROWSER_PKG]?.trim()?.takeIf { it.isNotEmpty() },
-    audioPkg = p[KEY_QUICK_AUDIO_PKG]?.trim()?.takeIf { it.isNotEmpty() },
-    voicePkg = p[KEY_QUICK_VOICE_PKG]?.trim()?.takeIf { it.isNotEmpty() },
-    radioPkg = p[KEY_QUICK_RADIO_PKG]?.trim()?.takeIf { it.isNotEmpty() },
-    fullscreenSlots = parseFullscreenQuickSlots(p[KEY_QUICK_FULLSCREEN_SLOTS]),
 )
 
 internal suspend fun readPersistedCam360AndQuickPrefs(
@@ -771,40 +746,4 @@ internal suspend fun writeReturnHomeAfterBootEnabled(
     enabled: Boolean,
 ) {
     dataStore.edit { it[KEY_RETURN_HOME_AFTER_BOOT_ENABLED] = enabled }
-}
-
-internal suspend fun writeQuickSlotPackage(
-    dataStore: DataStore<Preferences>,
-    slot: QuickLaunchSlot,
-    packageName: String?,
-) {
-    val clean = packageName?.trim()?.takeIf { it.isNotEmpty() }
-    val key = quickSlotKey(slot)
-    dataStore.edit { p ->
-        if (clean == null) p.remove(key) else p[key] = clean
-    }
-}
-
-internal suspend fun writeQuickSlotFullscreen(
-    dataStore: DataStore<Preferences>,
-    slot: QuickLaunchSlot,
-    fullscreen: Boolean,
-) {
-    dataStore.edit { p ->
-        val current = parseFullscreenQuickSlots(p[KEY_QUICK_FULLSCREEN_SLOTS])
-        val updated = if (fullscreen) current + slot else current - slot
-        p[KEY_QUICK_FULLSCREEN_SLOTS] = encodeFullscreenQuickSlots(updated)
-    }
-}
-
-internal suspend fun resetQuickAppsInDataStore(dataStore: DataStore<Preferences>) {
-    dataStore.edit { p ->
-        p.remove(KEY_QUICK_NAV_PKG)
-        p.remove(KEY_QUICK_MEDIA1_PKG)
-        p.remove(KEY_QUICK_BROWSER_PKG)
-        p.remove(KEY_QUICK_AUDIO_PKG)
-        p.remove(KEY_QUICK_VOICE_PKG)
-        p.remove(KEY_QUICK_RADIO_PKG)
-        p.remove(KEY_QUICK_FULLSCREEN_SLOTS)
-    }
 }

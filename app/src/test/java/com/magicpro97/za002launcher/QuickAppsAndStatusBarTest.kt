@@ -8,11 +8,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.magicpro97.za002launcher.data.DefaultAppGridRepository
 import com.magicpro97.za002launcher.data.readPersistedCam360AndQuickPrefs
 import com.magicpro97.za002launcher.data.pane.readPersistedPaneState
-import com.magicpro97.za002launcher.data.resetQuickAppsInDataStore
+import com.magicpro97.za002launcher.data.quickapps.resetQuickAppsInDataStore
 import com.magicpro97.za002launcher.data.pane.sanitizePersistedPaneState
 import com.magicpro97.za002launcher.data.pane.writeActivePaneState
-import com.magicpro97.za002launcher.data.writeQuickSlotFullscreen
-import com.magicpro97.za002launcher.data.writeQuickSlotPackage
+import com.magicpro97.za002launcher.data.quickapps.writeQuickSlotFullscreen
+import com.magicpro97.za002launcher.data.quickapps.writeQuickSlotPackage
 import com.magicpro97.za002launcher.data.camera.writeReplaceStock360Enabled
 import com.magicpro97.za002launcher.data.writeReturnHomeAfterBootEnabled
 import com.magicpro97.za002launcher.data.camera.writeTurnSignalCamEnabled
