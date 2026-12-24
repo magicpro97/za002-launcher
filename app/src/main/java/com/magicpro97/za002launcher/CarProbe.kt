@@ -11,7 +11,6 @@ import com.magicpro97.za002launcher.data.network.netDiag
 import com.magicpro97.za002launcher.data.network.netDiag2
 import com.magicpro97.za002launcher.data.network.netInfo
 import com.magicpro97.za002launcher.data.network.netSettings
-import com.magicpro97.za002launcher.data.network.step
 import com.magicpro97.za002launcher.data.procGroupsLine
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.Http
@@ -22,8 +21,6 @@ import com.magicpro97.za002launcher.domain.climate.RANK_PUSH
 import com.magicpro97.za002launcher.domain.network.appHttpFailLine
 import com.magicpro97.za002launcher.domain.network.appHttpLine
 import com.magicpro97.za002launcher.domain.network.appNetLine
-import com.magicpro97.za002launcher.domain.network.netApiLine
-import com.magicpro97.za002launcher.domain.network.netReqLine
 import com.magicpro97.za002launcher.domain.network.netSettingsLine
 import android.content.ComponentName
 import android.content.Context
@@ -32,9 +29,7 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.ConnectivityManager
-import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -55,7 +50,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.FileInputStream
 import java.io.IOException
-import java.net.Socket
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.CountDownLatch
@@ -881,60 +875,3 @@ private const val CAN_SILENT_MS = 60_000L
 
 /** Settings / property keys the discovery logs, capped so a noisy vendor dump cannot flood the file. */
 private const val PROBE_CAN_KEYS = 30
-
-/** One INTERNET request waits this long before reporting `net req onUnavailable`. */
-private const val NET_REQ_MS = 10_000L
-
-/** Transport and the two caps that matter, as one short `wifi+INTERNET+VALIDATED` token list. */
-internal fun capText(caps: NetworkCapabilities?): String {
-    if (caps == null) return "none"
-    val parts = mutableListOf<String>()
-    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) parts += "wifi"
-    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) parts += "mobile"
-    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) parts += "ethernet"
-    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) parts += "vpn"
-    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) parts += "INTERNET"
-    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) parts += "VALIDATED"
-    return parts.joinToString("+").ifEmpty { "none" }
-}
-
-/**
- * The network a request should go through, and one line on what the app was handed: the active
- * Network, its caps and whether a socket binds to it; when there is none, one INTERNET request is
- * made and waited on for up to [NET_REQ_MS]. The unit logs `active=none caps=none` while a Termux
- * shell on the same ROM pings fine, so the request path is asked, not assumed. Blocking: IO only.
- */
-internal fun Context.wantedNetwork(log: (String) -> Unit): Network? {
-    val manager = runCatching { getSystemService(ConnectivityManager::class.java) }.getOrNull()
-    val active = runCatching { manager?.activeNetwork }.getOrNull()
-    val caps = runCatching { active?.let { manager?.getNetworkCapabilities(it) } }.getOrNull()
-    val bindOk = active != null && step { Socket().use { active.bindSocket(it) } } == "ok"
-    log(netApiLine(active?.networkHandle?.toString() ?: "none", capText(caps), bindOk))
-    if (active != null) return active
-    if (manager == null) return null
-    val latch = CountDownLatch(1)
-    var found: Network? = null
-    val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            found = network
-            latch.countDown()
-        }
-
-        override fun onUnavailable() = latch.countDown()
-    }
-    val asked = runCatching {
-        manager.requestNetwork(
-            NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
-            callback,
-            NET_REQ_MS.toInt(),
-        )
-    }.isSuccess
-    if (!asked) {
-        log(netReqLine(null))
-        return null
-    }
-    latch.await(NET_REQ_MS + 1_000L, TimeUnit.MILLISECONDS)
-    try { manager.unregisterNetworkCallback(callback) } catch (_: Throwable) {}
-    log(netReqLine(found?.networkHandle))
-    return found
-}

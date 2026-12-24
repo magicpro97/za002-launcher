@@ -8,19 +8,24 @@ import android.net.NetworkCapabilities
 import android.os.Process
 import android.net.TrafficStats
 import android.provider.Settings
+import android.net.Network
+import android.net.NetworkRequest
 import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.data.hasAidInet
 import com.magicpro97.za002launcher.data.parseGroups
 import com.magicpro97.za002launcher.domain.network.NET_BLOCK_SETTINGS
+import com.magicpro97.za002launcher.domain.network.netApiLine
 import com.magicpro97.za002launcher.domain.network.netDiagLine
 import com.magicpro97.za002launcher.domain.network.netInfoLine
 import com.magicpro97.za002launcher.domain.network.netLabel
+import com.magicpro97.za002launcher.domain.network.netReqLine
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.DatagramSocket
 import java.net.NetworkInterface
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
 import io.ktor.http.HttpMethod
 
 /** The name `netdiag` resolves, and the address it opens a TCP handshake to. */
@@ -161,4 +166,61 @@ internal fun Context.netInfo(): String {
     }.ifEmpty { "none" }
     val rx = runCatching { TrafficStats.getUidRxBytes(Process.myUid()) }.getOrDefault(-1L)
     return netInfoLine(rows, rx)
+}
+
+/** One INTERNET request waits this long before reporting `net req onUnavailable`. */
+internal const val NET_REQ_MS = 10_000L
+
+/** Transport and the two caps that matter, as one short `wifi+INTERNET+VALIDATED` token list. */
+internal fun capText(caps: NetworkCapabilities?): String {
+    if (caps == null) return "none"
+    val parts = mutableListOf<String>()
+    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) parts += "wifi"
+    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) parts += "mobile"
+    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) parts += "ethernet"
+    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) parts += "vpn"
+    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) parts += "INTERNET"
+    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) parts += "VALIDATED"
+    return parts.joinToString("+").ifEmpty { "none" }
+}
+
+/**
+ * The network a request should go through, and one line on what the app was handed: the active
+ * Network, its caps and whether a socket binds to it; when there is none, one INTERNET request is
+ * made and waited on for up to [NET_REQ_MS]. The unit logs `active=none caps=none` while a Termux
+ * shell on the same ROM pings fine, so the request path is asked, not assumed. Blocking: IO only.
+ */
+internal fun Context.wantedNetwork(log: (String) -> Unit): Network? {
+    val manager = runCatching { getSystemService(ConnectivityManager::class.java) }.getOrNull()
+    val active = runCatching { manager?.activeNetwork }.getOrNull()
+    val caps = runCatching { active?.let { manager?.getNetworkCapabilities(it) } }.getOrNull()
+    val bindOk = active != null && step { Socket().use { active.bindSocket(it) } } == "ok"
+    log(netApiLine(active?.networkHandle?.toString() ?: "none", capText(caps), bindOk))
+    if (active != null) return active
+    if (manager == null) return null
+    val latch = CountDownLatch(1)
+    var found: Network? = null
+    val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            found = network
+            latch.countDown()
+        }
+
+        override fun onUnavailable() = latch.countDown()
+    }
+    val asked = runCatching {
+        manager.requestNetwork(
+            NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
+            callback,
+            NET_REQ_MS.toInt(),
+        )
+    }.isSuccess
+    if (!asked) {
+        log(netReqLine(null))
+        return null
+    }
+    latch.await(NET_REQ_MS + 1_000L, TimeUnit.MILLISECONDS)
+    try { manager.unregisterNetworkCallback(callback) } catch (_: Throwable) {}
+    log(netReqLine(found?.networkHandle))
+    return found
 }
