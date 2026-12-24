@@ -72,7 +72,6 @@ import com.magicpro97.za002launcher.data.AppGridRepository
 import com.magicpro97.za002launcher.data.DefaultAppGridRepository
 import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.detect.CameraOverlayHost
-import com.magicpro97.za002launcher.detect.gl.GlTargetId
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
@@ -154,7 +153,7 @@ class MainActivity : AppCompatActivity() {
     private var packageReceiverRegistered = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private val overlayReturn = OverlayReturnMarker()
-    private val fullscreenHome: FullscreenHomeOverlay by lazy {
+    internal val fullscreenHome: FullscreenHomeOverlay by lazy {
         FullscreenHomeOverlay(this, lifecycleScope, ::hasWindowFocus, onHome = {
             returnFromExpandedApp().also { started ->
                 overlayReturn.record(started, SystemClock.elapsedRealtime())
@@ -168,13 +167,14 @@ class MainActivity : AppCompatActivity() {
             this, viewModel, appLog, gearSource, drivingLock, stock360, launcherWindow, detectGate, cameraPreviewBridge, mainHandler,
         )
     }
-    private var cameraOverlayHost: CameraOverlayHost? = null
+    internal var cameraOverlayHost: CameraOverlayHost? = null
     private var drivingBubbleHost: DrivingBubbleHost? = null
 
     private var stockToken: Long? = null
     private var stockLaunched = false
     private var restoreActivePane = false
 
+    private fun applyCameraOverlayVisibility() = cameras.applyCameraOverlayVisibility()
     private fun evaluateTurnSignalOverlay(leftSignal: Boolean, rightSignal: Boolean, hazard: Boolean) = cameras.evaluateTurnSignalOverlay(leftSignal, rightSignal, hazard)
     private fun logRestoreDecision(pkg: String?, source: String, action: String, age: Long? = null) {
         appLog.writeProbe(
@@ -423,7 +423,7 @@ class MainActivity : AppCompatActivity() {
             detectGate = detectGate,
             context = this,
             scope = lifecycleScope,
-            onDismissTurnSignal = ::dismissTurnSignalOverlay,
+            onDismissTurnSignal = cameras::dismissTurnSignalOverlay,
             onExpandSideToFull360 = ::openFullScreen360,
             onSelectFull360Angle = ::selectFullScreen360Angle,
             uiState = viewModel.uiState,
@@ -645,7 +645,7 @@ class MainActivity : AppCompatActivity() {
                     onSetQuickSlotPackage = viewModel::setQuickSlotPackage,
                     onToggleQuickSlotFullscreen = viewModel::toggleQuickSlotFullscreen,
                     onResetQuickApps = viewModel::resetQuickApps,
-                    onDismissFallbackSideCam = ::dismissTurnSignalOverlay,
+                    onDismissFallbackSideCam = cameras::dismissTurnSignalOverlay,
                     onSelectFull360Angle = ::selectFullScreen360Angle,
                     onCloseFull360 = ::closeFullScreen360,
                     onRearTrim = viewModel::setRearCameraTrim,
@@ -1133,17 +1133,6 @@ class MainActivity : AppCompatActivity() {
 
     private var reverseProbe: Runnable? = null
 
-    private fun dismissTurnSignalOverlay() {
-        val now = SystemClock.elapsedRealtime()
-        cameras.turnSignalController.dismissCurrentTurn(now)
-        cameras.currentSideOverlay = SideCamOverlay.NONE
-        mainHandler.removeCallbacks(cameras.turnSignalExpiryRunnable)
-        cameras.turnSignalController.nextExpiryDelayMs(now)?.let { delayMs ->
-            mainHandler.postDelayed(cameras.turnSignalExpiryRunnable, delayMs)
-        }
-        applyCameraOverlayVisibility()
-    }
-
     private fun open360Entry() {
         if (gearSource.reversing) return
         mainHandler.removeCallbacks(restorePaneRunnable)
@@ -1280,52 +1269,6 @@ class MainActivity : AppCompatActivity() {
             !isParkedForTurnCamera(gearSource, drivingLock) || detectGate.source != AdasSource.CAMERA
         ) return
         viewModel.confirmTurnCameraLayout(trial)
-    }
-
-    internal fun applyCameraOverlayVisibility() {
-        if (gearSource.reversing || cameras.fullScreen360Open || stock360.blocked()) {
-            fullscreenHome.dismiss("camera-priority")
-        }
-        cameraPreviewBridge.requestedSideOverlay = if (cameras.fullScreen360Open) SideCamOverlay.NONE else cameras.currentSideOverlay
-        cameraPreviewBridge.fullScreen360Open = cameras.fullScreen360Open
-        cameraPreviewBridge.fullScreen360Angle = cameras.fullScreen360Angle
-
-        val host = cameraOverlayHost
-        val hasOverlayPerm = host?.canDrawOverlays() == true
-        viewModel.onOverlayPermissionChanged(hasOverlayPerm)
-
-        host?.requestTarget(when {
-            !hasOverlayPerm -> null
-            cameras.fullScreen360Open -> GlTargetId.FULL360
-            cameras.currentSideOverlay != SideCamOverlay.NONE -> GlTargetId.SIDE_CAM
-            else -> null
-        })
-        val overlayShown = if (host == null || !hasOverlayPerm) {
-            false
-        } else if (cameras.fullScreen360Open) {
-            host.hideSideOverlay()
-            host.showOrUpdateFull360(true, cameras.fullScreen360Angle)
-        } else {
-            host.hideFull360()
-            host.showOrUpdateSideOverlay(cameras.currentSideOverlay)
-        }
-        val overlayRequested = cameras.fullScreen360Open || cameras.currentSideOverlay != SideCamOverlay.NONE
-        appLog.writeProbe(
-            "cam overlay apply perm=$hasOverlayPerm hwUnavailable=${host?.overlayHardwareUnavailable} " +
-                "overlayShown=${overlayShown && overlayRequested} full360=${cameras.fullScreen360Open} side=${cameras.currentSideOverlay}",
-        )
-        if (overlayShown) {
-            viewModel.setFallbackOverlayState(SideCamOverlay.NONE, false, cameras.fullScreen360Angle)
-        } else {
-            host?.hideSideOverlay()
-            host?.hideFull360()
-            viewModel.setFallbackOverlayState(
-                sideOverlay = if (cameras.fullScreen360Open) SideCamOverlay.NONE else cameras.currentSideOverlay,
-                full360Open = cameras.fullScreen360Open,
-                full360Angle = cameras.fullScreen360Angle,
-            )
-        }
-        cameras.reconcileCameraDemand(overlayShown && overlayRequested, overlayRequested)
     }
 
     private fun requestOverlayPermission() {
