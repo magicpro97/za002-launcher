@@ -6,14 +6,21 @@ import android.content.Intent
 import android.os.Bundle
 import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.MainActivity
+import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.AppGridRepository
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.DefaultAppGridRepository
 import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.Stock360Handover
+import com.magicpro97.za002launcher.domain.pane.ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES
+import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
+import com.magicpro97.za002launcher.domain.pane.PaneSlot
+import com.magicpro97.za002launcher.domain.pane.isAlwaysFullscreenPackage
+import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
 import com.magicpro97.za002launcher.fullScreenLaunchIntent
 import com.magicpro97.za002launcher.openLine
+import com.magicpro97.za002launcher.paneFallbackLine
 import com.magicpro97.za002launcher.paneLaunchIntent
 import com.magicpro97.za002launcher.ui.HomeViewModel
 import androidx.lifecycle.lifecycleScope
@@ -71,4 +78,61 @@ internal class PaneController(
 
     private fun launcherIntent(component: ComponentName) =
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(component)
+
+    /** True while an app was launched into a PiP pane (PiP keeps launcher window focus active). */
+    var pipActive = false
+
+    internal fun openFullScreen(
+        component: ComponentName,
+        from: String,
+        why: String,
+        clearPersistedPane: Boolean = true,
+        stockCommit: Boolean = false,
+    ): String {
+        if (gearSource.reversing) return "reverse"
+        if (!stockCommit && component.packageName == DefaultAppGridRepository.CAM360_PACKAGE) {
+            activity.launchStock360AppFullScreen(component)
+            return "handover"
+        }
+        bootHomeGuard.onUserOpenedApp()
+        mainHandler.removeCallbacks(activity.restorePaneRunnable)
+        mainHandler.removeCallbacks(activity.rehideSystemBarsRunnable)
+        appLog.writeProbe(paneFallbackLine("$from $why"))
+        val outcome = startOpen(component, from, options = null, pane = false, stockCommit = stockCommit)
+        // A failed fullscreen start must not discard a usable floating pane.
+        if (outcome != "ok") return outcome
+        pipActive = false
+        viewModel.paneRect = null
+        launcherWindow.appPane = null
+        viewModel.onColumnTakenChanged(false)
+        viewModel.onActivePaneChanged(null, null, persist = clearPersistedPane)
+        return outcome
+    }
+
+    fun openTile(entry: AppEntry, mode: PaneLaunchMode) {
+        val component = entry.component
+        if (component == null) {
+            activity.toast("Chưa cài ${entry.label}")
+            return
+        }
+        // Camera 360 packages ALWAYS open Full-Screen (and release Camera2 cleanly first if opening stock 360).
+        val cam360Pkg = appGrid.find360Component()?.packageName
+        if (entry.packageName in ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES || entry.packageName == cam360Pkg) {
+            activity.launchStock360AppFullScreen(overrideComponent = component)
+            return
+        }
+        val extraFull = viewModel.uiState.value.quickApps.extraFullscreenPackages()
+        val effectiveMode = if (isAlwaysFullscreenPackage(entry.packageName, extraFull)) {
+            PaneLaunchMode.FULLSCREEN
+        } else {
+            mode
+        }
+        val slot = effectiveMode.toPaneSlotOrNull()
+        if (slot == null) {
+            openFullScreen(component, "list", "mode-fullscreen", clearPersistedPane = true)
+        } else {
+            val from = if (slot == PaneSlot.RIGHT) "widget" else "list"
+            activity.launchPane(component, from, slot)
+        }
+    }
 }

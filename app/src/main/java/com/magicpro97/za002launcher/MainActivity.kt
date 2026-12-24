@@ -76,9 +76,7 @@ import com.magicpro97.za002launcher.activitycenter.ActivityNotification
 import com.magicpro97.za002launcher.activitycenter.SCREENSHOT_MODAL_DISMISS_DELAY_MS
 import com.magicpro97.za002launcher.activitycenter.ScreenToolsService
 import com.magicpro97.za002launcher.activitycenter.requiredTpmsPermissions
-import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.AppGridRepository
-import com.magicpro97.za002launcher.data.DefaultAppGridRepository
 import com.magicpro97.za002launcher.detect.CameraOverlayHost
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.DetectGate
@@ -135,9 +133,6 @@ class MainActivity : AppCompatActivity() {
 
     /** Reactive day/night state updated in [onConfigurationChanged] without recreating the Activity. */
     private var isNight by mutableStateOf(false)
-
-    /** True while an app was launched into a PiP pane (PiP keeps launcher window focus active). */
-    private var pipActive = false
 
     /** Prevents spamming `cap idle` on every resume before MediaProjection consent is granted. */
 
@@ -237,7 +232,7 @@ class MainActivity : AppCompatActivity() {
             source = "active",
         )
     }
-    private val rehideSystemBarsRunnable = Runnable {
+    internal val rehideSystemBarsRunnable = Runnable {
         val imeVisible = isImeVisible()
         if (shouldRehideSystemBars(
                 launcherVisible = launcherWindow.visible,
@@ -534,7 +529,7 @@ class MainActivity : AppCompatActivity() {
                 HomeActions(
                     onSetNightMode = viewModel::setNightMode,
                     onRail = ::rail,
-                    onTile = ::openTile,
+                    onTile = panes::openTile,
                     onSelectPane = viewModel::selectTargetPane,
                     onRequestDefaultHome = ::requestDefaultHome,
                     onOpenSystemSettings = ::openSystemSettings,
@@ -1043,7 +1038,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (resolved.launchFullscreen) {
-            openFullScreen(component, "quick-${slot.name.lowercase()}", "always-fullscreen", clearPersistedPane = true)
+            panes.openFullScreen(component, "quick-${slot.name.lowercase()}", "always-fullscreen", clearPersistedPane = true)
             return
         }
         if (viewModel.paneUp && viewModel.activePaneComponent?.packageName == pkg) {
@@ -1105,7 +1100,7 @@ class MainActivity : AppCompatActivity() {
         val component = info?.let { ComponentName(it.packageName, it.name) }
             ?: packageManager.getLaunchIntentForPackage(CAR_SETTINGS_PACKAGE)?.component
         if (component != null) {
-            openFullScreen(component, "settings", "car-settings-fullscreen", clearPersistedPane = true)
+            panes.openFullScreen(component, "settings", "car-settings-fullscreen", clearPersistedPane = true)
             return
         }
         val fallbackIntent = packageManager.getLaunchIntentForPackage(CAR_SETTINGS_PACKAGE)
@@ -1124,7 +1119,7 @@ class MainActivity : AppCompatActivity() {
     private fun closeActivePane() {
         mainHandler.removeCallbacks(restorePaneRunnable)
         val wasPaneUp = viewModel.paneUp
-        pipActive = false
+        panes.pipActive = false
         viewModel.paneRect = null
         launcherWindow.appPane = null
         viewModel.onColumnTakenChanged(false)
@@ -1166,7 +1161,7 @@ class MainActivity : AppCompatActivity() {
         missingPermission?.let { toast(getString(it)) }
         val launchTimeMs = System.currentTimeMillis()
         appLog.writeProbe("pane expand-fullscreen ${active.packageName}")
-        when (openFullScreen(active, "rail", "expand-fullscreen", clearPersistedPane = true)) {
+        when (panes.openFullScreen(active, "rail", "expand-fullscreen", clearPersistedPane = true)) {
             "ok" -> if (missingPermission == null) fullscreenHome.show(active.packageName, launchTimeMs)
             "reverse", "handover" -> Unit
             else -> toast(getString(R.string.fullscreen_expand_failed))
@@ -1319,7 +1314,7 @@ class MainActivity : AppCompatActivity() {
         if (info != null) {
             val component = ComponentName(info.packageName, info.name)
             if (slot == null) {
-                openFullScreen(component, "notif", "mode-fullscreen", clearPersistedPane = true)
+                panes.openFullScreen(component, "notif", "mode-fullscreen", clearPersistedPane = true)
             } else {
                 launchPane(component, "notif", slot)
             }
@@ -1422,33 +1417,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openTile(entry: AppEntry, mode: PaneLaunchMode) {
-        val component = entry.component
-        if (component == null) {
-            toast("Chưa cài ${entry.label}")
-            return
-        }
-        // Camera 360 packages ALWAYS open Full-Screen (and release Camera2 cleanly first if opening stock 360).
-        val cam360Pkg = appGrid.find360Component()?.packageName
-        if (entry.packageName in ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES || entry.packageName == cam360Pkg) {
-            launchStock360AppFullScreen(overrideComponent = component)
-            return
-        }
-        val extraFull = viewModel.uiState.value.quickApps.extraFullscreenPackages()
-        val effectiveMode = if (isAlwaysFullscreenPackage(entry.packageName, extraFull)) {
-            PaneLaunchMode.FULLSCREEN
-        } else {
-            mode
-        }
-        val slot = effectiveMode.toPaneSlotOrNull()
-        if (slot == null) {
-            openFullScreen(component, "list", "mode-fullscreen", clearPersistedPane = true)
-        } else {
-            val from = if (slot == PaneSlot.RIGHT) "widget" else "list"
-            launchPane(component, from, slot)
-        }
-    }
-
     /**
      * Launches [component] into [slot] (column 1 = [PaneSlot.LEFT], column 3 = [PaneSlot.RIGHT])
      * using the exact bounded-window mechanism verified from ZA002's `/system/framework/services.jar`
@@ -1461,7 +1429,7 @@ class MainActivity : AppCompatActivity() {
      * `homeStack` is hidden behind a non-default launcher. Therefore, when this app is NOT yet set as
      * the default Home launcher, fall back cleanly to full-screen launch so apps always open.
      */
-    private fun launchPane(
+    internal fun launchPane(
         component: ComponentName,
         from: String,
         slot: PaneSlot = if (from == "widget") PaneSlot.RIGHT else PaneSlot.LEFT,
@@ -1475,7 +1443,7 @@ class MainActivity : AppCompatActivity() {
         }
         val extraFull = viewModel.uiState.value.quickApps.extraFullscreenPackages()
         if (isAlwaysFullscreenPackage(component.packageName, extraFull)) {
-            openFullScreen(component, from, "always-fullscreen", clearPersistedPane = true)
+            panes.openFullScreen(component, from, "always-fullscreen", clearPersistedPane = true)
             return
         }
         mainHandler.removeCallbacks(restorePaneRunnable)
@@ -1484,7 +1452,7 @@ class MainActivity : AppCompatActivity() {
         val defaultHome = isDefaultHome(this)
         viewModel.onDefaultHomeChanged(defaultHome)
         if (!defaultHome) {
-            openFullScreen(component, from, "not-default-home", clearPersistedPane = false)
+            panes.openFullScreen(component, from, "not-default-home", clearPersistedPane = false)
             return
         }
         val bounds = paneSlotBounds(slot)
@@ -1494,41 +1462,14 @@ class MainActivity : AppCompatActivity() {
 
         val outcome = panes.startOpen(component, from, options, pane = true)
         if (outcome != "ok") {
-            openFullScreen(component, from, "bounds start failed: $outcome", clearPersistedPane = false)
+            panes.openFullScreen(component, from, "bounds start failed: $outcome", clearPersistedPane = false)
             return
         }
-        pipActive = false
+        panes.pipActive = false
         viewModel.paneRect = Rect(bounds)
         launcherWindow.appPane = Rect(bounds)
         viewModel.onActivePaneChanged(slot, component, persist = true)
         appLog.writeProbe(launcherWindowLine(route, launcherWindow.appPane))
-    }
-
-    internal fun openFullScreen(
-        component: ComponentName,
-        from: String,
-        why: String,
-        clearPersistedPane: Boolean = true,
-        stockCommit: Boolean = false,
-    ): String {
-        if (gearSource.reversing) return "reverse"
-        if (!stockCommit && component.packageName == DefaultAppGridRepository.CAM360_PACKAGE) {
-            launchStock360AppFullScreen(component)
-            return "handover"
-        }
-        bootHomeGuard.onUserOpenedApp()
-        mainHandler.removeCallbacks(restorePaneRunnable)
-        mainHandler.removeCallbacks(rehideSystemBarsRunnable)
-        appLog.writeProbe(paneFallbackLine("$from $why"))
-        val outcome = panes.startOpen(component, from, options = null, pane = false, stockCommit = stockCommit)
-        // A failed fullscreen start must not discard a usable floating pane.
-        if (outcome != "ok") return outcome
-        pipActive = false
-        viewModel.paneRect = null
-        launcherWindow.appPane = null
-        viewModel.onColumnTakenChanged(false)
-        viewModel.onActivePaneChanged(null, null, persist = clearPersistedPane)
-        return outcome
     }
 
     private fun toggleAdas() {

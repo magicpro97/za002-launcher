@@ -313,7 +313,7 @@ internal class CameraCoordinator(
                 appLog.writeProbe("cam stock active token=$token atNs=${SystemClock.elapsedRealtimeNanos()}")
                 mainHandler.removeCallbacks(timeout)
                 stockLaunched = true
-                if (activity.openFullScreen(component, "360", "stock-360-fullscreen", stockCommit = true) != "ok") {
+                if (activity.panes.openFullScreen(component, "360", "stock-360-fullscreen", stockCommit = true) != "ok") {
                     restore()
                 }
             }
