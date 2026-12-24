@@ -7,12 +7,11 @@ import com.magicpro97.za002launcher.data.binderCallLine
 import com.magicpro97.za002launcher.data.binderMatches
 import com.magicpro97.za002launcher.data.canLayerLine
 import com.magicpro97.za002launcher.data.causeChain
-import com.magicpro97.za002launcher.data.network.NETDIAG_HOST
-import com.magicpro97.za002launcher.data.network.NETDIAG_TCP_MS
 import com.magicpro97.za002launcher.data.network.netDiag
 import com.magicpro97.za002launcher.data.network.netDiag2
+import com.magicpro97.za002launcher.data.network.netInfo
+import com.magicpro97.za002launcher.data.network.netSettings
 import com.magicpro97.za002launcher.data.network.step
-import com.magicpro97.za002launcher.data.network.tcpTo
 import com.magicpro97.za002launcher.data.procGroupsLine
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.Http
@@ -20,16 +19,12 @@ import com.magicpro97.za002launcher.data.logChunkName
 import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.domain.climate.RANK_POLL
 import com.magicpro97.za002launcher.domain.climate.RANK_PUSH
-import com.magicpro97.za002launcher.domain.network.NET_BLOCK_SETTINGS
 import com.magicpro97.za002launcher.domain.network.appHttpFailLine
 import com.magicpro97.za002launcher.domain.network.appHttpLine
 import com.magicpro97.za002launcher.domain.network.appNetLine
 import com.magicpro97.za002launcher.domain.network.netApiLine
-import com.magicpro97.za002launcher.domain.network.netInfoLine
 import com.magicpro97.za002launcher.domain.network.netReqLine
 import com.magicpro97.za002launcher.domain.network.netSettingsLine
-import com.magicpro97.za002launcher.domain.weather.allTransportsEperm
-import com.magicpro97.za002launcher.domain.weather.transportLine
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -40,13 +35,11 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.net.TrafficStats
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
-import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
@@ -60,10 +53,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
-import io.ktor.http.HttpMethod
 import java.io.FileInputStream
 import java.io.IOException
-import java.net.InetAddress
 import java.net.Socket
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -891,22 +882,6 @@ private const val CAN_SILENT_MS = 60_000L
 /** Settings / property keys the discovery logs, capped so a noisy vendor dump cannot flood the file. */
 private const val PROBE_CAN_KEYS = 30
 
-/**
- * The transport steps behind a weather failure, tried in order and each logged: raw TCP to 1.1.1.1
- * on 443 then 80, a name lookup (DNS already works on this unit), and one plain-HTTP HEAD. When all
- * of them come back `EPERM` the ROM denies this uid every socket, which is the unit's own case.
- * Blocking: call from IO.
- */
-internal suspend fun Context.weatherTransports(http: Http, log: (String) -> Unit) {
-    val tcp443 = tcpTo("1.1.1.1", 443)
-    val tcp80 = tcpTo("1.1.1.1", 80)
-    val dns = step { InetAddress.getByName(NETDIAG_HOST) }
-    val reply = http.call("http://$NETDIAG_HOST/", method = HttpMethod.Head, timeoutMs = NETDIAG_TCP_MS.toLong())
-        .let { it.failure ?: "status=${it.status}" }
-    log(transportLine(tcp443, tcp80, dns, reply))
-    if (allTransportsEperm(listOf(tcp443, tcp80, dns, reply))) log("weather all-transports=eperm")
-}
-
 /** One INTERNET request waits this long before reporting `net req onUnavailable`. */
 private const val NET_REQ_MS = 10_000L
 
@@ -962,24 +937,4 @@ internal fun Context.wantedNetwork(log: (String) -> Unit): Network? {
     try { manager.unregisterNetworkCallback(callback) } catch (_: Throwable) {}
     log(netReqLine(found?.networkHandle))
     return found
-}
-
-/** Every network the unit reports, with its type and state, plus the app uid's received bytes. */
-@Suppress("DEPRECATION")
-internal fun Context.netInfo(): String {
-    val manager = runCatching { getSystemService(ConnectivityManager::class.java) }.getOrNull()
-    val nets = runCatching { manager?.allNetworks?.toList().orEmpty() }.getOrDefault(emptyList())
-    val rows = nets.joinToString(",") { network ->
-        val info = runCatching { manager?.getNetworkInfo(network) }.getOrNull()
-        "${network.networkHandle}:${info?.typeName ?: "?"}:${info?.state ?: "?"}"
-    }.ifEmpty { "none" }
-    val rx = runCatching { TrafficStats.getUidRxBytes(Process.myUid()) }.getOrDefault(-1L)
-    return netInfoLine(rows, rx)
-}
-
-/** The blocking-network settings, from Global first and System second; unset reads as empty. */
-internal fun Context.netSettings(): Map<String, String> = NET_BLOCK_SETTINGS.associateWith { key ->
-    runCatching { Settings.Global.getString(contentResolver, key) }.getOrNull()
-        ?: runCatching { Settings.System.getString(contentResolver, key) }.getOrNull()
-        ?: ""
 }

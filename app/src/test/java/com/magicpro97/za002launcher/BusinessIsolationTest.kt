@@ -16,6 +16,8 @@ class BusinessIsolationTest {
 
     /** Area -> the areas it may read. */
     private val mayRead = mapOf(
+        // A failed forecast is explained by probing the same network.
+        "weather" to setOf("network"),
         // Which detections are the car itself depends on the body line drawn for that camera.
         "adas" to setOf("camera"),
         // The scan counts what the climate channels deliver, so it parses the same broadcast.
@@ -43,7 +45,7 @@ class BusinessIsolationTest {
     @Test fun debtOnlyShrinks() {
         assertEquals("files using LiveCanBus", 0, files.values.count { Regex("""\b[lL]iveCanBus\b""").containsMatchIn(it) })
         assertEquals("data imports detect", 0, importsFrom("data", Regex("""^detect\.""")))
-        assertEquals("data imports the root package", 6, importsFrom("data", Regex("""^[A-Za-z]\w*$""")))
+        assertEquals("data imports the root package", 4, importsFrom("data", Regex("""^[A-Za-z]\w*$""")))
         for ((path, limit) in mapOf("CarSignals.kt" to 425, "Vf3UsbCan.kt" to 760, "MainActivity.kt" to 2080, "CarProbe.kt" to 1397)) {
             val lines = files.getValue(path).trimEnd().lines().size
             assertTrue("$path grew to $lines lines, limit $limit", lines <= limit)

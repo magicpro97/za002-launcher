@@ -6,10 +6,14 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Process
+import android.net.TrafficStats
+import android.provider.Settings
 import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.data.hasAidInet
 import com.magicpro97.za002launcher.data.parseGroups
+import com.magicpro97.za002launcher.domain.network.NET_BLOCK_SETTINGS
 import com.magicpro97.za002launcher.domain.network.netDiagLine
+import com.magicpro97.za002launcher.domain.network.netInfoLine
 import com.magicpro97.za002launcher.domain.network.netLabel
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -137,4 +141,24 @@ internal suspend fun Context.netDiag2(client: Http): String {
 
     return "netdiag2 interfaces=$ifaces active=$active caps=$capList " +
         "udp=$udp tcp443=$tcp443 tcp80=$tcp80 ping=$ping http=$http"
+}
+
+/** The blocking-network settings, from Global first and System second; unset reads as empty. */
+internal fun Context.netSettings(): Map<String, String> = NET_BLOCK_SETTINGS.associateWith { key ->
+    runCatching { Settings.Global.getString(contentResolver, key) }.getOrNull()
+        ?: runCatching { Settings.System.getString(contentResolver, key) }.getOrNull()
+        ?: ""
+}
+
+/** Every network the unit reports, with its type and state, plus the app uid's received bytes. */
+@Suppress("DEPRECATION")
+internal fun Context.netInfo(): String {
+    val manager = runCatching { getSystemService(ConnectivityManager::class.java) }.getOrNull()
+    val nets = runCatching { manager?.allNetworks?.toList().orEmpty() }.getOrDefault(emptyList())
+    val rows = nets.joinToString(",") { network ->
+        val info = runCatching { manager?.getNetworkInfo(network) }.getOrNull()
+        "${network.networkHandle}:${info?.typeName ?: "?"}:${info?.state ?: "?"}"
+    }.ifEmpty { "none" }
+    val rx = runCatching { TrafficStats.getUidRxBytes(Process.myUid()) }.getOrDefault(-1L)
+    return netInfoLine(rows, rx)
 }

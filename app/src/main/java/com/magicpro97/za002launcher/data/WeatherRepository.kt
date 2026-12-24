@@ -20,13 +20,13 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.magicpro97.za002launcher.domain.weather.WeatherError
 import com.magicpro97.za002launcher.data.network.aidInet
 import com.magicpro97.za002launcher.domain.weather.cacheNote
-import com.magicpro97.za002launcher.netInfo
+import com.magicpro97.za002launcher.data.network.netInfo
 import com.magicpro97.za002launcher.wantedNetwork
 import com.magicpro97.za002launcher.domain.weather.weatherError
 import com.magicpro97.za002launcher.domain.weather.weatherOfflineLine
 import com.magicpro97.za002launcher.domain.weather.weatherOkLine
 import com.magicpro97.za002launcher.domain.weather.weatherPermLine
-import com.magicpro97.za002launcher.weatherTransports
+import com.magicpro97.za002launcher.data.weather.weatherTransports
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
