@@ -7,6 +7,7 @@ import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
+import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.detect.CameraDemand
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.DetectGate
@@ -14,12 +15,18 @@ import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.ScreenCaptureService
 import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.detect.Stock360Handover
+import com.magicpro97.za002launcher.detect.TurnCameraTrial
 import com.magicpro97.za002launcher.detect.TurnSignalCameraController
 import com.magicpro97.za002launcher.detect.cameraDemand
 import com.magicpro97.za002launcher.detect.gl.GlTargetId
+import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
+import com.magicpro97.za002launcher.domain.DrivingState
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.ui.HomeViewModel
 import androidx.core.content.ContextCompat
+import android.Manifest
+import kotlinx.coroutines.launch
 
 /** Decides which camera surface is up: reverse and hazard 360, side views, the driver's own choice and the stock app. */
 internal class CameraCoordinator(
@@ -239,5 +246,32 @@ internal class CameraCoordinator(
             rightSignal = lastTelemetryTurnRight,
             hazard = lastTelemetryHazard,
         )
+    }
+
+    fun setTurnCameraTrial(trial: TurnCameraTrial?) {
+        if (trial == null && cameraPreviewBridge.turnCameraTrial.value == null) return
+        if (trial != null) {
+            val t = viewModel.telemetry.value
+            if (viewModel.drivingStateNow() != DrivingState.PARKED || gearSource.reversing ||
+                activity.pausedByExternalApp || !isParkedForTurnCamera(gearSource, drivingLock) || t.gear != "P" ||
+                t.turnLeft || t.turnRight || t.hazard || fullScreen360Open ||
+                currentSideOverlay != SideCamOverlay.NONE || cameraPreviewBridge.quadConfig.feedMode != CameraFeedMode.QUAD_2X2
+            ) return
+            if (!activity.hasCameraPermission()) {
+                // Do not use the ADAS permission callback: it would enable detection.
+                activity.turnCameraPermissionRequest.launch(Manifest.permission.CAMERA)
+                return
+            }
+        }
+        cameraPreviewBridge.setTurnCameraTrial(trial)
+        applyCameraOverlayVisibility()
+    }
+
+    fun confirmTurnCameraLayout(dvr: Boolean) {
+        val trial = cameraPreviewBridge.turnCameraTrial.value ?: return
+        if (gearSource.reversing || trial.dvrLayout != dvr || fullScreen360Open || activity.pausedByExternalApp ||
+            !isParkedForTurnCamera(gearSource, drivingLock) || detectGate.source != AdasSource.CAMERA
+        ) return
+        viewModel.confirmTurnCameraLayout(trial)
     }
 }

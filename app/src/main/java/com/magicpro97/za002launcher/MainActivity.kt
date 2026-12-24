@@ -9,7 +9,6 @@ import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.BugSnapshot
 import com.magicpro97.za002launcher.data.logPipCapability
 import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
-import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.ui.Za002Theme
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import android.Manifest
@@ -70,7 +69,6 @@ import com.magicpro97.za002launcher.activitycenter.requiredTpmsPermissions
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.AppGridRepository
 import com.magicpro97.za002launcher.data.DefaultAppGridRepository
-import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.detect.CameraOverlayHost
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.DetectGate
@@ -79,8 +77,6 @@ import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.ScreenCaptureService
 import com.magicpro97.za002launcher.detect.SideCamOverlay
-import com.magicpro97.za002launcher.detect.TurnCameraTrial
-import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
 import com.magicpro97.za002launcher.detect.launcherWindowLine
 import com.magicpro97.za002launcher.detect.CameraDemand
@@ -148,7 +144,7 @@ class MainActivity : AppCompatActivity() {
      * opens, so on the next [onResume] we re-show the active floating pane after 400 ms (matching
      * vendor TMAS `RendererActivity.java:1265`) and resume Camera2 ADAS after 600 ms.
      */
-    private var pausedByExternalApp = false
+    internal var pausedByExternalApp = false
     private var packageReceiverRegistered = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private val overlayReturn = OverlayReturnMarker()
@@ -269,7 +265,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     internal var bodyPreview = false
-    private val turnCameraPermissionRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    internal val turnCameraPermissionRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && bodyPreview) applyCameraOverlayVisibility()
         else if (granted) toast(getString(R.string.turn_cam_permission_ready))
     }
@@ -552,7 +548,7 @@ class MainActivity : AppCompatActivity() {
                 if (cameraPreviewBridge.turnCameraTrial.value != null &&
                     (!isParkedForTurnCamera(gearSource, drivingLock) || t.gear != "P" || t.turnLeft || t.turnRight || t.hazard)
                 ) {
-                    setTurnCameraTrial(null)
+                    cameras.setTurnCameraTrial(null)
                 }
 
                 evaluateTurnSignalOverlay(
@@ -622,8 +618,8 @@ class MainActivity : AppCompatActivity() {
                     onSetAdasCameraAngle = viewModel::setAdasCameraAngle,
                     onToggleAdasSurround = viewModel::toggleAdasSurround,
                     onToggleTurnSignalCam = viewModel::toggleTurnSignalCam,
-                    onTurnCameraTrial = ::setTurnCameraTrial,
-                    onConfirmTurnCameraLayout = ::confirmTurnCameraLayout,
+                    onTurnCameraTrial = cameras::setTurnCameraTrial,
+                    onConfirmTurnCameraLayout = cameras::confirmTurnCameraLayout,
                     onSetBodyLine = viewModel::setBodyLine,
                     onBodyPreview = { open ->
                         bodyPreview = open
@@ -795,7 +791,7 @@ class MainActivity : AppCompatActivity() {
         glEngine.get().setLauncherVisible(false)
         if (!stockLaunched) clearStockHandover()
         appLog.writeProbe(launcherWindowLine("hidden", launcherWindow.appPane))
-        if (cameraPreviewBridge.turnCameraTrial.value != null) setTurnCameraTrial(null)
+        if (cameraPreviewBridge.turnCameraTrial.value != null) cameras.setTurnCameraTrial(null)
         applyCameraOverlayVisibility()
         super.onPause()
     }
@@ -1200,33 +1196,6 @@ class MainActivity : AppCompatActivity() {
         } else {
             stock360.awaitIdle(token, ack)
         }
-    }
-
-    private fun setTurnCameraTrial(trial: TurnCameraTrial?) {
-        if (trial == null && cameraPreviewBridge.turnCameraTrial.value == null) return
-        if (trial != null) {
-            val t = viewModel.telemetry.value
-            if (viewModel.drivingStateNow() != DrivingState.PARKED || gearSource.reversing ||
-                pausedByExternalApp || !isParkedForTurnCamera(gearSource, drivingLock) || t.gear != "P" ||
-                t.turnLeft || t.turnRight || t.hazard || cameras.fullScreen360Open ||
-                cameras.currentSideOverlay != SideCamOverlay.NONE || cameraPreviewBridge.quadConfig.feedMode != CameraFeedMode.QUAD_2X2
-            ) return
-            if (!hasCameraPermission()) {
-                // Do not use the ADAS permission callback: it would enable detection.
-                turnCameraPermissionRequest.launch(Manifest.permission.CAMERA)
-                return
-            }
-        }
-        cameraPreviewBridge.setTurnCameraTrial(trial)
-        applyCameraOverlayVisibility()
-    }
-
-    private fun confirmTurnCameraLayout(dvr: Boolean) {
-        val trial = cameraPreviewBridge.turnCameraTrial.value ?: return
-        if (gearSource.reversing || trial.dvrLayout != dvr || cameras.fullScreen360Open || pausedByExternalApp ||
-            !isParkedForTurnCamera(gearSource, drivingLock) || detectGate.source != AdasSource.CAMERA
-        ) return
-        viewModel.confirmTurnCameraLayout(trial)
     }
 
     private fun requestOverlayPermission() {
