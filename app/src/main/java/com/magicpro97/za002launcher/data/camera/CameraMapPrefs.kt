@@ -66,3 +66,13 @@ internal suspend fun DataStore<Preferences>.rotateCamera(angle: CameraViewAngle,
     if (angle == CameraViewAngle.ALL_4) return
     edit { it.writeCameraMap(it.readCameraMap().withRotationStep(angle, deltaDeg)) }
 }
+
+internal suspend fun DataStore<Preferences>.toggleCameraFlipX(angle: CameraViewAngle) {
+    if (angle == CameraViewAngle.ALL_4) return
+    edit { it.writeCameraMap(it.readCameraMap().withFlipXToggled(angle)) }
+}
+
+internal suspend fun DataStore<Preferences>.toggleCameraFlipY(angle: CameraViewAngle) {
+    if (angle == CameraViewAngle.ALL_4) return
+    edit { it.writeCameraMap(it.readCameraMap().withFlipYToggled(angle)) }
+}

@@ -6,8 +6,8 @@ import androidx.datastore.preferences.core.mutablePreferencesOf
 import com.magicpro97.za002launcher.data.applyLauncherConfig
 import com.magicpro97.za002launcher.data.clearAllQuadTileCalibrations
 import com.magicpro97.za002launcher.data.exportLauncherConfig
-import com.magicpro97.za002launcher.data.readQuadTileCalibrations
-import com.magicpro97.za002launcher.data.writeQuadTileCalibration
+import com.magicpro97.za002launcher.data.camera.readQuadTileCalibrations
+import com.magicpro97.za002launcher.data.camera.writeQuadTileCalibration
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
 import com.magicpro97.za002launcher.domain.camera.QuadTileInset

@@ -31,13 +31,20 @@ import com.magicpro97.za002launcher.data.camera.mapKeys
 import com.magicpro97.za002launcher.data.camera.parseCameraFeedMode
 import com.magicpro97.za002launcher.data.camera.parseCameraViewAngle
 import com.magicpro97.za002launcher.data.camera.putRearCameraTrim
+import com.magicpro97.za002launcher.data.camera.quadTileCalibrationKeys
 import com.magicpro97.za002launcher.data.camera.readBodyLines
 import com.magicpro97.za002launcher.data.camera.readCameraMap
+import com.magicpro97.za002launcher.data.camera.readQuadTileCalibration
+import com.magicpro97.za002launcher.data.camera.readQuadTileCalibrations
 import com.magicpro97.za002launcher.data.camera.readRearCameraTrim
 import com.magicpro97.za002launcher.data.camera.rotateCamera
 import com.magicpro97.za002launcher.data.camera.setCameraSlot
+import com.magicpro97.za002launcher.data.camera.swapCameraSlots
+import com.magicpro97.za002launcher.data.camera.toggleCameraFlipX
+import com.magicpro97.za002launcher.data.camera.toggleCameraFlipY
 import com.magicpro97.za002launcher.data.camera.writeBodyLine
 import com.magicpro97.za002launcher.data.camera.writeCameraMap
+import com.magicpro97.za002launcher.data.camera.writeQuadTileCalibration
 import com.magicpro97.za002launcher.domain.CAR_MODELS
 import com.magicpro97.za002launcher.domain.CarColor
 import com.magicpro97.za002launcher.domain.DEFAULT_PLATE
@@ -54,7 +61,6 @@ import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraMap
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
-import com.magicpro97.za002launcher.domain.camera.QuadTileField
 import com.magicpro97.za002launcher.domain.camera.BodyLine
 import com.magicpro97.za002launcher.domain.camera.QuadTileInset
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
@@ -298,36 +304,6 @@ private fun mergeLegacyOrientationKeys(base: CameraMap, get: (Preferences.Key<*>
     return result
 }
 
-internal suspend fun DataStore<Preferences>.toggleCameraFlipX(angle: CameraViewAngle) {
-    if (angle == CameraViewAngle.ALL_4) return
-    edit { it.writeCameraMap(it.readCameraMap().withFlipXToggled(angle)) }
-}
-
-internal suspend fun DataStore<Preferences>.toggleCameraFlipY(angle: CameraViewAngle) {
-    if (angle == CameraViewAngle.ALL_4) return
-    edit { it.writeCameraMap(it.readCameraMap().withFlipYToggled(angle)) }
-}
-
-/**
- * Atomically swaps the camera slot (quadrant + rotation + flips) **and** the tile framing
- * of [a] and [b] in a single DataStore [edit] so the state never goes half-committed.
- * The center tile (`ALL_4`) is never swapped by callers, and [a] == [b] is a no-op.
- */
-internal suspend fun DataStore<Preferences>.swapCameraSlots(a: CameraViewAngle, b: CameraViewAngle) {
-    if (a == b) return
-    edit { it.applyCameraSlotSwap(a, b) }
-}
-
-/** Applies [swapCameraSlots] directly on a [MutablePreferences] — testable without DataStore file I/O. */
-internal fun MutablePreferences.applyCameraSlotSwap(a: CameraViewAngle, b: CameraViewAngle) {
-    if (a == b || a == CameraViewAngle.ALL_4 || b == CameraViewAngle.ALL_4) return
-    writeCameraMap(readCameraMap().withSwap(a, b))
-    val calibA = readQuadTileCalibration(a)
-    val calibB = readQuadTileCalibration(b)
-    writeQuadTileCalibration(a, calibB)
-    writeQuadTileCalibration(b, calibA)
-}
-
 internal object CameraMapMigration : DataMigration<Preferences> {
     override suspend fun shouldMigrate(currentData: Preferences): Boolean =
         legacyCameraKeys.any { it in currentData.asMap() }
@@ -365,32 +341,6 @@ internal fun Preferences.readQuadTileInsets(): Map<CameraQuadrant, QuadTileInset
     quadTileInsetKeys.mapNotNull { (quadrant, key) ->
         this[key]?.let(QuadTileInset::decode)?.let { quadrant to it }
     }.toMap()
-
-private val quadTileCalibrationKeys = QuadTileCalibration.slots.associateWith { angle ->
-    QuadTileField.entries.associateWith { field -> floatPreferencesKey("quad_tile_${angle.name}_${field.suffix}") }
-}
-
-internal fun Preferences.readQuadTileCalibration(angle: CameraViewAngle): QuadTileCalibration {
-    val keys = quadTileCalibrationKeys.getValue(angle)
-    fun read(field: QuadTileField): Float =
-        this[keys.getValue(field)]?.let(field::clamp) ?: field.get(QuadTileCalibration.IDENTITY)
-    return QuadTileCalibration(
-        read(QuadTileField.SCALE), read(QuadTileField.ROTATION), read(QuadTileField.X), read(QuadTileField.Y),
-    )
-}
-
-internal fun Preferences.readQuadTileCalibrations(): Map<CameraViewAngle, QuadTileCalibration> =
-    QuadTileCalibration.slots.associateWith(::readQuadTileCalibration)
-
-internal fun MutablePreferences.writeQuadTileCalibration(
-    angle: CameraViewAngle,
-    tile: QuadTileCalibration,
-) {
-    for ((field, key) in quadTileCalibrationKeys.getValue(angle)) {
-        val value = field.clamp(field.get(tile))
-        if (value == field.get(QuadTileCalibration.IDENTITY)) remove(key) else this[key] = value
-    }
-}
 
 internal fun MutablePreferences.clearAllQuadTileCalibrations() {
     for (keys in quadTileCalibrationKeys.values) for (key in keys.values) remove(key)
