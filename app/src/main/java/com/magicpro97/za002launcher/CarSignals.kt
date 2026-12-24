@@ -14,6 +14,7 @@ import android.carsource.IMcuManager
 import com.hcn.autocan.aidl.IAirCallBack
 import com.hcn.autocan.aidl.IAirCtrlServices
 import com.hcn.autocan.hiworld.gm.air.AIR
+import com.magicpro97.za002launcher.data.AutoCanLink
 import com.magicpro97.za002launcher.data.broadcastFlow
 import com.magicpro97.za002launcher.data.readBatteryPercent
 import com.magicpro97.za002launcher.data.readClimateFrame
@@ -46,9 +47,6 @@ internal const val AUTOCAN_PACKAGE = "com.hcn.autocan"
 internal const val AUTOCAN_SERVICE = "com.hcn.autocan.service.CanService"
 /** The AIDL descriptor of the vendor MCU battery binder (`android.carsource.IMcuManager`). */
 internal const val MCU_IFACE = "android.carsource.IMcuManager"
-private const val AUTOCAN_ACTION = "com.hcn.autocan.CanService"
-private const val RETRY_MIN_MS = 1_000L
-private const val RETRY_MAX_MS = 30_000L
 private const val MCU_ACTION = "android.carsource.IMcuManager"
 internal const val CAN_SPEED_KEY = "car_speed_value"
 internal const val CAN_SPEED_SHOW_KEY = "car_speed_show"
@@ -127,9 +125,6 @@ class CarSignals internal constructor(
     }
     private val workerThread = HandlerThread("car-signals").apply { start() }
     private val handler = Handler(workerThread.looper)
-    private var bound = false
-    private var retryMs = RETRY_MIN_MS
-    private var service: IAirCtrlServices? = null
     @Volatile private var lastLogged: ClimateState? = null
     @Volatile private var airReported = false
     @Volatile private var active = false
@@ -173,9 +168,6 @@ class CarSignals internal constructor(
         }
     }
 
-    /** Unbind first: a dead AutoCan keeps the old ServiceConnection, so a plain bind is a no-op. */
-    private val retry = Runnable { unbind(); bind() }
-
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             try {
@@ -193,12 +185,11 @@ class CarSignals internal constructor(
                 }
                 binderCall("registerCallBack", { probe(it) }) {
                     remote.registerCallBack(callback)
-                    service = remote
-                    retryMs = RETRY_MIN_MS
+                    link.registered(remote)
                     Log.i(CAR_LOG, "AutoCan bound, air callback registered")
                     probe("air bound, callback registered")
                 }
-                if (service == null) {
+                if (link.service == null) {
                     retryLater()
                     return
                 }
@@ -218,11 +209,14 @@ class CarSignals internal constructor(
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            service = null
+            link.service = null
             _climate.value = ClimateState()
             retryLater()
         }
     }
+
+    private val link: AutoCanLink = AutoCanLink(appContext, handler, connection, callback, probe)
+    private fun retryLater() = link.retryLater()
 
     private val mcuConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -274,7 +268,7 @@ class CarSignals internal constructor(
             val cached = decodeClimate(appContext.readClimateFrame())
             if (!cached.isEmpty()) _climate.value = cached
         }
-        bind()
+        link.bind()
         bindMcu()
         readMirrors()
         if (broadcastJob?.isActive != true) {
@@ -297,10 +291,10 @@ class CarSignals internal constructor(
         active = false
         usbCan.stop()
         handler.removeCallbacks(startTask)
-        handler.removeCallbacks(retry)
+        link.cancelRetry()
         handler.removeCallbacks(poll)
         handler.post {
-            unbind()
+            link.unbind()
             unbindMcu()
             broadcastJob?.cancel()
             workerThread.quitSafely()
@@ -340,45 +334,6 @@ class CarSignals internal constructor(
         if (updated) {
             appContext.saveClimateFrame(encodeClimate(_climate.value))
         }
-    }
-
-    private fun bind() {
-        if (bound) return
-        // Explicit component, and the action kept: CanService.onBind reads getAction() to decide
-        // which binder it hands back (DATA_CTRL_SERVICE, or IAirCtrlServices for anything else).
-        val intent = Intent(AUTOCAN_ACTION).setComponent(ComponentName(AUTOCAN_PACKAGE, AUTOCAN_SERVICE))
-        if (appContext.packageManager.resolveService(intent, 0) == null) {
-            Log.i(CAR_LOG, "no AutoCan CanService on this build")
-            probe("air no CanService on this build")
-            return
-        }
-        bound = try {
-            probe(procGroupsLine("$AUTOCAN_PACKAGE/$AUTOCAN_SERVICE air"))
-            appContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
-        } catch (e: SecurityException) {
-            Log.w(CAR_LOG, "bindService refused", e)
-            probe("air bind refused ${e.javaClass.name}: ${e.message}")
-            false
-        }
-        if (!bound) retryLater()
-    }
-
-    private fun unbind() {
-        if (!bound) return
-        binderCall("unRegisterCallBack", { probe(it) }) { service?.unRegisterCallBack(callback) }
-        try {
-            appContext.unbindService(connection)
-        } catch (e: IllegalArgumentException) {
-            // Not registered (the bind failed): nothing to release.
-        }
-        bound = false
-        service = null
-    }
-
-    private fun retryLater() {
-        handler.removeCallbacks(retry)
-        handler.postDelayed(retry, retryMs)
-        retryMs = (retryMs * 2).coerceAtMost(RETRY_MAX_MS)
     }
 
     /**
