@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.magicpro97.za002launcher.domain.pane.paneModeLine
 
 /**
  * Guards the pane route: freeform when the ROM really has it, else the unit's PiP window, else full

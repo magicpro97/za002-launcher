@@ -13,7 +13,12 @@ import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.domain.climate.applyCanField
 import com.magicpro97.za002launcher.domain.climate.canField
 import com.magicpro97.za002launcher.domain.pane.openLine
+import com.magicpro97.za002launcher.domain.pane.paneAttemptLine
+import com.magicpro97.za002launcher.domain.pane.paneBcastLine
+import com.magicpro97.za002launcher.domain.pane.paneFallbackLine
 import com.magicpro97.za002launcher.domain.pane.paneFeatureLine
+import com.magicpro97.za002launcher.domain.pane.paneLaunchLine
+import com.magicpro97.za002launcher.domain.pane.paneNofocusLine
 import com.magicpro97.za002launcher.domain.pane.paneStockLine
 import com.magicpro97.za002launcher.domain.pane.paneTapLine
 import org.junit.Assert.assertEquals
