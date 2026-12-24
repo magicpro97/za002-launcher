@@ -2,9 +2,7 @@ package com.magicpro97.za002launcher.data
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -41,6 +39,7 @@ import com.magicpro97.za002launcher.data.camera.writeCameraMap
 import com.magicpro97.za002launcher.data.camera.writeQuadTileCalibration
 import com.magicpro97.za002launcher.data.camera.writeReplaceStock360Enabled
 import com.magicpro97.za002launcher.data.camera.writeTurnSignalCamEnabled
+import com.magicpro97.za002launcher.data.carmodel.ModelFiles
 import com.magicpro97.za002launcher.data.pane.KEY_ACTIVE_PANE_SLOT
 import com.magicpro97.za002launcher.data.pane.KEY_LAST_RESTORE_ATTEMPT_MS
 import com.magicpro97.za002launcher.data.pane.KEY_LAST_RESTORE_SUCCESS_MS
@@ -79,9 +78,6 @@ import com.magicpro97.za002launcher.domain.camera.QuadTileInset
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.domain.carmodel.encodeImportedModels
 import com.magicpro97.za002launcher.domain.carmodel.importedFile
-import com.magicpro97.za002launcher.domain.carmodel.importedFileName
-import com.magicpro97.za002launcher.domain.carmodel.inSampleSizeFor
-import com.magicpro97.za002launcher.domain.carmodel.modelSizeOk
 import com.magicpro97.za002launcher.domain.pane.parsePaneLaunchMode
 import com.magicpro97.za002launcher.domain.carmodel.resolveModelId
 import com.magicpro97.za002launcher.domain.sanitizePlate
@@ -96,7 +92,6 @@ import kotlinx.coroutines.withContext
 import com.magicpro97.za002launcher.domain.camera.RearCameraTrim
 import java.io.File
 import java.io.IOException
-import java.util.UUID
 
 /** Persisted user preferences for widgets, car pane, ADAS, and remembered floating apps. */
 data class CarPreferences(
@@ -260,13 +255,14 @@ internal class DefaultCarPrefsRepository(
 
     private val appContext = context.applicationContext
     private val dataStore = appContext.launcherDataStore
+    private val modelFiles = ModelFiles(appContext, ioDispatcher)
 
     override val preferences: Flow<CarPreferences> = dataStore.data
         .catch { e ->
             if (e is IOException) emit(emptyPreferences()) else throw e
         }
         .map { p ->
-            val dir = modelsDirReadOnly()
+            val dir = modelFiles.dir()
             val imports = decodeImportedModels(p[KEY_IMPORTED]).filter { importedFile(dir, it).exists() }
             val quickApps = readQuickAppsFromPreferences(p)
             val extraFullscreen = quickApps.extraFullscreenPackages()
@@ -491,7 +487,7 @@ internal class DefaultCarPrefsRepository(
         withContext(ioDispatcher) {
             dataStore.edit { p ->
                 val imports = decodeImportedModels(p[KEY_IMPORTED]).filter {
-                    importedFile(modelsDirReadOnly(), it).exists()
+                    importedFile(modelFiles.dir(), it).exists()
                 }
                 p[KEY_MODEL] = resolveModelId(id, imports)
             }
@@ -523,10 +519,10 @@ internal class DefaultCarPrefsRepository(
     }
 
     override suspend fun importModel(uri: Uri): Result<ImportedModel> = withContext(ioDispatcher) {
-        runCatching { copyImport(uri) }.onSuccess { model ->
+        runCatching { modelFiles.copyIn(uri) }.onSuccess { model ->
             dataStore.edit { p ->
                 val current = decodeImportedModels(p[KEY_IMPORTED]).filter {
-                    importedFile(modelsDirReadOnly(), it).exists()
+                    importedFile(modelFiles.dir(), it).exists()
                 }
                 p[KEY_IMPORTED] = encodeImportedModels(current + model)
                 p[KEY_MODEL] = model.id
@@ -535,7 +531,7 @@ internal class DefaultCarPrefsRepository(
     }
 
     override suspend fun deleteImportedModel(model: ImportedModel) = withContext(ioDispatcher) {
-        importedFile(modelsDirReadOnly(), model).delete()
+        importedFile(modelFiles.dir(), model).delete()
         dataStore.edit { p ->
             val updated = decodeImportedModels(p[KEY_IMPORTED]).filterNot { it.id == model.id }
             p[KEY_IMPORTED] = encodeImportedModels(updated)
@@ -547,63 +543,8 @@ internal class DefaultCarPrefsRepository(
     }
 
     override fun modelFile(model: ImportedModel): File =
-        importedFile(modelsDirReadOnly(), model)
-
-    override suspend fun decodeModelBitmap(file: File): Bitmap? = withContext(ioDispatcher) {
-        if (!file.exists()) return@withContext null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
-        val opts = BitmapFactory.Options().apply {
-            inSampleSize = inSampleSizeFor(bounds.outWidth, bounds.outHeight)
-        }
-        BitmapFactory.decodeFile(file.path, opts)
-    }
-
-    private fun modelsDirReadOnly(): File = File(appContext.filesDir, "models")
-
-    private fun ensureModelsDir(): File = modelsDirReadOnly().apply { mkdirs() }
-
-    private fun copyImport(uri: Uri): ImportedModel {
-        val name = queryName(uri) ?: "model"
-        val id = UUID.randomUUID().toString()
-        val target = File(ensureModelsDir(), importedFileName(id))
-        var total = 0L
-        try {
-            val input = appContext.contentResolver.openInputStream(uri) ?: error("Không mở được ảnh")
-            input.use { ins ->
-                target.outputStream().use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = ins.read(buf)
-                        if (n < 0) break
-                        total += n
-                        if (!modelSizeOk(total)) error("Ảnh quá lớn (tối đa 8 MB)")
-                        out.write(buf, 0, n)
-                    }
-                }
-            }
-            if (!modelSizeOk(total)) error("Ảnh quá lớn (tối đa 8 MB)")
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(target.path, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("Tệp không phải ảnh")
-            return ImportedModel(id, name)
-        } catch (t: Throwable) {
-            target.delete()
-            throw t
-        }
-    }
-
-    private fun queryName(uri: Uri): String? {
-        val proj = arrayOf(OpenableColumns.DISPLAY_NAME)
-        appContext.contentResolver.query(uri, proj, null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-                val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (i >= 0) c.getString(i)?.takeIf { it.isNotBlank() }?.let { return it }
-            }
-        }
-        return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-    }
+        importedFile(modelFiles.dir(), model)
+    override suspend fun decodeModelBitmap(file: File): Bitmap? = modelFiles.decode(file)
 
     private fun parseAdasViewMode(raw: String?): AdasViewMode = when (raw) {
         AdasViewMode.SIMULATION.name -> AdasViewMode.SIMULATION
