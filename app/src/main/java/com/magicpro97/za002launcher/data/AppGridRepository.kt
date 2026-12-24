@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import androidx.core.graphics.drawable.toBitmap
+import com.magicpro97.za002launcher.domain.quickapps.NAV_PACKAGES
 import com.magicpro97.za002launcher.mainScreen
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -140,9 +141,7 @@ internal class DefaultAppGridRepository(
 
     internal companion object {
         private const val ICON_DECODE_PX = 96
-        const val RADIO_PACKAGE = "com.hcn.autoradio"
         const val CAM360_PACKAGE = "ivicar.cn.ivicaravm"
-        val NAV_PACKAGES = listOf("vn.vietmap.live", "com.autonavi.amapauto", "com.google.android.apps.maps")
         val PINNED = listOf(
             "com.google.android.apps.youtube.music" to "YouTube Music",
             "com.apple.android.music" to "Apple Music",

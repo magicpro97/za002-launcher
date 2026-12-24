@@ -17,6 +17,7 @@ import com.magicpro97.za002launcher.domain.pane.isAutoRestoreBlockedPackage
 import com.magicpro97.za002launcher.domain.pane.opposite
 import com.magicpro97.za002launcher.domain.pane.toLaunchMode
 import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
+import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
 import com.magicpro97.za002launcher.ui.Za002Theme
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import android.Manifest

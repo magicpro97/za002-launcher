@@ -8,6 +8,7 @@ import com.magicpro97.za002launcher.domain.pane.opposite
 import com.magicpro97.za002launcher.domain.pane.parsePaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.toLaunchMode
 import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
+import com.magicpro97.za002launcher.domain.quickapps.RADIO_PACKAGE
 import com.magicpro97.za002launcher.ui.contrastOn
 import com.magicpro97.za002launcher.ui.inkOn
 import com.magicpro97.za002launcher.ui.launcherChromePalette
@@ -594,7 +595,7 @@ class PaneLaunchAndImeTest {
         // Label resolution uses tiles first, then vendor fallbacks, then package segment.
         val tiles = listOf(AppEntry("com.google.android.youtube", "YouTube", component = null))
         assertEquals("YouTube", resolveActivePaneLabel("com.google.android.youtube", tiles))
-        assertEquals("Radio", resolveActivePaneLabel(DefaultAppGridRepository.RADIO_PACKAGE, tiles))
+        assertEquals("Radio", resolveActivePaneLabel(RADIO_PACKAGE, tiles))
         assertEquals("Camera 360", resolveActivePaneLabel(DefaultAppGridRepository.CAM360_PACKAGE, tiles))
         assertEquals("Âm thanh / EQ", resolveActivePaneLabel("com.hcn.autoeq", tiles))
         assertEquals("Maps", resolveActivePaneLabel("com.google.android.apps.maps", tiles))

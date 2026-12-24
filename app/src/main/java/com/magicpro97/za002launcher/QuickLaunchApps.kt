@@ -1,36 +1,11 @@
 package com.magicpro97.za002launcher
 
 import androidx.compose.runtime.Immutable
-import com.magicpro97.za002launcher.data.DefaultAppGridRepository
 import com.magicpro97.za002launcher.domain.pane.ALWAYS_FULLSCREEN_PACKAGES
 import com.magicpro97.za002launcher.domain.pane.isAlwaysFullscreenPackage
-
-/**
- * Customizable quick-launch shortcut slots on the Left Rail and Right Rail (Radio).
- * Each slot supports an optional custom package override and an independent `Khung` / `Toàn màn`
- * launch mode persisted in DataStore.
- */
-enum class QuickLaunchSlot(
-    val label: String,
-    val defaultFullscreen: Boolean,
-) {
-    NAV("Bản đồ", defaultFullscreen = false),
-    MEDIA1("YouTube", defaultFullscreen = false),
-    BROWSER("Chrome", defaultFullscreen = false),
-    AUDIO("Âm thanh / EQ", defaultFullscreen = true),
-    VOICE("Trợ lý giọng nói", defaultFullscreen = true),
-    RADIO("Radio", defaultFullscreen = false),
-}
-
-/** Default package candidates tried in priority order when a [QuickLaunchSlot] has no custom override. */
-internal fun defaultPackagesForQuickSlot(slot: QuickLaunchSlot): List<String> = when (slot) {
-    QuickLaunchSlot.NAV -> DefaultAppGridRepository.NAV_PACKAGES
-    QuickLaunchSlot.MEDIA1 -> listOf("com.google.android.youtube")
-    QuickLaunchSlot.BROWSER -> listOf("com.android.chrome")
-    QuickLaunchSlot.AUDIO -> listOf("com.hcn.autoeq", "com.hcn.dsp", "com.tmas.dsp", "com.android.musicfx")
-    QuickLaunchSlot.VOICE -> VOICE_ASSISTANT_PACKAGES
-    QuickLaunchSlot.RADIO -> listOf(DefaultAppGridRepository.RADIO_PACKAGE)
-}
+import com.magicpro97.za002launcher.domain.quickapps.DEFAULT_FULLSCREEN_QUICK_SLOTS
+import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
+import com.magicpro97.za002launcher.domain.quickapps.defaultPackagesForQuickSlot
 
 /** Default human-readable fallback name for [slot] when using system auto-detection. */
 internal fun defaultAppNameForQuickSlot(slot: QuickLaunchSlot): String = when (slot) {
@@ -41,9 +16,6 @@ internal fun defaultAppNameForQuickSlot(slot: QuickLaunchSlot): String = when (s
     QuickLaunchSlot.VOICE -> "Kiki / Trợ lý giọng nói"
     QuickLaunchSlot.RADIO -> "Radio"
 }
-
-internal val DEFAULT_FULLSCREEN_QUICK_SLOTS: Set<QuickLaunchSlot> =
-    QuickLaunchSlot.entries.filter { it.defaultFullscreen }.toSet()
 
 /**
  * Immutable persisted configuration for all 6 quick-launch slots:
@@ -103,26 +75,6 @@ data class QuickAppsConfig(
             }
         }
     }
-}
-
-/** Encodes [slots] as a comma-separated stable string for Preferences DataStore. */
-internal fun encodeFullscreenQuickSlots(slots: Set<QuickLaunchSlot>): String =
-    QuickLaunchSlot.entries.filter { it in slots }.joinToString(",") { it.name }
-
-/**
- * Decodes persisted fullscreen slot names from DataStore; `null` (never written yet) returns
- * [DEFAULT_FULLSCREEN_QUICK_SLOTS], while an explicit empty string `""` returns an empty set.
- */
-internal fun parseFullscreenQuickSlots(raw: String?): Set<QuickLaunchSlot> {
-    if (raw == null) return DEFAULT_FULLSCREEN_QUICK_SLOTS
-    if (raw.isBlank()) return emptySet()
-    val out = LinkedHashSet<QuickLaunchSlot>()
-    for (token in raw.split(',')) {
-        val name = token.trim()
-        if (name.isEmpty()) continue
-        QuickLaunchSlot.entries.firstOrNull { it.name == name }?.let(out::add)
-    }
-    return out
 }
 
 /** Resolution result for tapping one [QuickLaunchSlot]. */

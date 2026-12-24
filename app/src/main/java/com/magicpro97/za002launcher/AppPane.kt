@@ -21,6 +21,7 @@ import com.magicpro97.za002launcher.domain.pane.isAlwaysFullscreenPackage
 import com.magicpro97.za002launcher.domain.pane.opposite
 import com.magicpro97.za002launcher.domain.pane.toLaunchMode
 import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
+import com.magicpro97.za002launcher.domain.quickapps.RADIO_PACKAGE
 import kotlin.math.roundToInt
 
 /** `WindowConfiguration.WINDOWING_MODE_FREEFORM`, @hide on the SDK stubs. */
@@ -255,7 +256,7 @@ internal fun resolveActivePaneLabel(packageName: String?, tiles: List<AppEntry>)
     if (packageName.isNullOrBlank()) return null
     tiles.firstOrNull { it.packageName == packageName }?.label?.takeIf { it.isNotBlank() }?.let { return it }
     return when (packageName) {
-        DefaultAppGridRepository.RADIO_PACKAGE -> "Radio"
+        RADIO_PACKAGE -> "Radio"
         DefaultAppGridRepository.CAM360_PACKAGE -> "Camera 360"
         "com.hcn.autoeq" -> "Âm thanh / EQ"
         else -> packageName.substringAfterLast('.').replaceFirstChar { it.uppercaseChar() }
@@ -374,13 +375,6 @@ internal fun paneSlotEdges(
         }
     }
 }
-
-/** Preferred Vietnamese automotive voice assistant packages installed on TMAS ZA002 units. */
-internal val VOICE_ASSISTANT_PACKAGES = listOf(
-    "ai.zalo.kiki.car",
-    "com.tmas.assistant",
-    "com.asvoice.asvoiceai",
-)
 
 /** [paneSlotEdges] as a [Rect] for `ActivityOptions.setLaunchBounds`. */
 internal fun paneSlotBounds(

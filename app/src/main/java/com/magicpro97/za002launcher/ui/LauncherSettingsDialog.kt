@@ -78,14 +78,14 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magicpro97.za002launcher.AnrDismissService
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
-import com.magicpro97.za002launcher.QuickLaunchSlot
+import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.data.NightMode
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.exportCameraCalibration
 import com.magicpro97.za002launcher.data.importCameraCalibration
 import com.magicpro97.za002launcher.defaultAppNameForQuickSlot
-import com.magicpro97.za002launcher.defaultPackagesForQuickSlot
+import com.magicpro97.za002launcher.domain.quickapps.defaultPackagesForQuickSlot
 import com.magicpro97.za002launcher.domain.camera.AdasViewMode
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant

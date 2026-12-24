@@ -58,7 +58,7 @@ import com.magicpro97.za002launcher.ImportedModel
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.QuickAppsConfig
-import com.magicpro97.za002launcher.QuickLaunchSlot
+import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
 import com.magicpro97.za002launcher.domain.carColor
 import com.magicpro97.za002launcher.domain.clampBubble
 import com.magicpro97.za002launcher.decodeImportedModels
@@ -70,14 +70,14 @@ import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
 import com.magicpro97.za002launcher.domain.camera.BodyLine
 import com.magicpro97.za002launcher.domain.camera.QuadTileInset
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
-import com.magicpro97.za002launcher.encodeFullscreenQuickSlots
+import com.magicpro97.za002launcher.domain.quickapps.encodeFullscreenQuickSlots
 import com.magicpro97.za002launcher.encodeImportedModels
 import com.magicpro97.za002launcher.importedFile
 import com.magicpro97.za002launcher.importedFileName
 import com.magicpro97.za002launcher.inSampleSizeFor
 import com.magicpro97.za002launcher.domain.pane.isAutoRestoreBlockedPackage
 import com.magicpro97.za002launcher.modelSizeOk
-import com.magicpro97.za002launcher.parseFullscreenQuickSlots
+import com.magicpro97.za002launcher.domain.quickapps.parseFullscreenQuickSlots
 import com.magicpro97.za002launcher.domain.pane.parsePaneLaunchMode
 import com.magicpro97.za002launcher.resolveModelId
 import com.magicpro97.za002launcher.domain.sanitizePlate
