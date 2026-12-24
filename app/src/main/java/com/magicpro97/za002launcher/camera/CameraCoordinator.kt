@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher.camera
 
 import android.os.Handler
+import android.os.SystemClock
 import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.driving.DrivingLock
@@ -39,4 +40,67 @@ internal class CameraCoordinator(
 
     /** True when fullScreen360 was auto-opened by a vehicle signal (hazard / reverse). */
     var fullScreen360AutoOpened = false
+
+    val turnSignalExpiryRunnable = Runnable {
+        evaluateTurnSignalOverlay(
+            leftSignal = lastTelemetryTurnLeft,
+            rightSignal = lastTelemetryTurnRight,
+            hazard = lastTelemetryHazard,
+        )
+    }
+
+    fun evaluateTurnSignalOverlay(
+        leftSignal: Boolean,
+        rightSignal: Boolean,
+        hazard: Boolean,
+    ) {
+        if (stock360.blocked()) return
+        val now = SystemClock.elapsedRealtime()
+        val gear = if (gearSource.reversing) "R" else viewModel.telemetry.value.gear
+        val uiState = viewModel.uiState.value
+        val next = turnSignalController.update(
+            leftSignal = leftSignal,
+            rightSignal = rightSignal,
+            hazard = hazard,
+            turnSignalCamEnabled = uiState.turnSignalCamEnabled,
+            fullScreen360Open = fullScreen360Open,
+            nowMs = now,
+            gear = gear,
+            autoOpen360OnHazard = uiState.autoOpen360OnHazard,
+            autoOpen360OnReverse = uiState.autoOpen360OnReverse,
+        )
+        mainHandler.removeCallbacks(turnSignalExpiryRunnable)
+        turnSignalController.nextExpiryDelayMs(now)?.let { delayMs ->
+            mainHandler.postDelayed(turnSignalExpiryRunnable, delayMs)
+        }
+        if (next != currentSideOverlay) {
+            appLog.writeProbe(
+                "cam turn left=$leftSignal right=$rightSignal hazard=$hazard gear=$gear side=$next",
+            )
+            currentSideOverlay = next
+            activity.applyCameraOverlayVisibility()
+        }
+
+        // Handle full-screen 360 auto-open / auto-close driven by vehicle signals.
+        val requested360 = turnSignalController.requestedFull360
+        if (requested360 != null &&
+            (!fullScreen360Open || !fullScreen360AutoOpened || fullScreen360Angle != requested360)
+        ) {
+            appLog.writeProbe("cam auto-360 angle=$requested360 gear=$gear hazard=$hazard")
+            fullScreen360AutoOpened = true
+            fullScreen360Open = true
+            fullScreen360Angle = requested360
+            currentSideOverlay = SideCamOverlay.NONE
+            cameraPreviewBridge.setTurnCameraTrial(null)
+            mainHandler.removeCallbacks(turnSignalExpiryRunnable)
+            activity.applyCameraOverlayVisibility()
+        } else if (requested360 == null && fullScreen360AutoOpened && fullScreen360Open) {
+            // Hold window expired — close the auto-opened 360 and resume ADAS.
+            appLog.writeProbe("cam auto-360 close gear=$gear")
+            fullScreen360AutoOpened = false
+            fullScreen360Open = false
+            activity.applyCameraOverlayVisibility()
+            evaluateTurnSignalOverlay(leftSignal, rightSignal, hazard) // re-arm side overlay
+        }
+    }
 }
