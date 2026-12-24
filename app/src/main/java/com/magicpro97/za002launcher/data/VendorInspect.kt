@@ -66,3 +66,66 @@ internal fun vendorProxy(context: Context, binder: IBinder, iface: String): Any?
     val cls = Class.forName("$iface\$Stub\$Proxy", false, loader)
     cls.getDeclaredConstructor(IBinder::class.java).newInstance(binder)
 }.getOrNull()
+
+/**
+ * Reads the vendor AIDL behind [binder] without its `.aidl` file, which this build does not have:
+ * the proxy the vendor's own APK ships (`Iface$Stub$Proxy(IBinder)`, loaded from its class loader)
+ * when that class is on the unit, otherwise [local], the stub proxy the AIDL copied into this app.
+ * The proxy's public methods are logged once; every zero-argument getter is then called once and
+ * its value logged, and a name that matches a climate key is handed to [onValue].
+ *
+ * Read only: a control method takes parameters, so the poll never sends one. Blocking binder calls,
+ * so call it off the main thread. A refused or dead getter is logged and the next one still runs.
+ */
+internal fun inspectBinder(
+    context: Context,
+    binder: IBinder,
+    iface: String,
+    local: Any?,
+    log: (String) -> Unit,
+    onValue: (String, String) -> Unit,
+) {
+    val proxy = vendorProxy(context, binder, iface) ?: local
+    if (proxy == null) {
+        log(canMethodsLine(iface.substringAfterLast('.'), emptyList()))
+        return
+    }
+    val methods = runCatching { proxy.javaClass.methods.toList() }.getOrElse { emptyList() }
+        .filter { it.declaringClass != Any::class.java && it.returnType != Void.TYPE }
+    log(
+        canMethodsLine(
+            iface.substringAfterLast('.'),
+            methods.map { m -> "${m.name}(${m.parameterTypes.joinToString(",") { it.simpleName }})" },
+        ),
+    )
+    val seen = HashSet<String>()
+    var answered = 0
+    var failed = 0
+    for (method in methods) {
+        if (method.parameterCount != 0) continue
+        if (CAN_GETTER_TYPES.none { it.isAssignableFrom(method.returnType) }) continue
+        runCatching { method.invoke(proxy) }
+            .onSuccess { out ->
+                answered++
+                when (out) {
+                    null -> log(canCallLine(method.name, "null"))
+                    is Bundle -> {
+                        val pairs = bundlePairs(out)
+                        pairs.forEach { (k, v) -> if (seen.add("$k=$v")) log(canPushLine(k, v)) }
+                        pairs.forEach { (k, v) -> onValue(k, v) }
+                        log(canCallLine(method.name, "bundle keys=${pairs.size}"))
+                    }
+                    is ByteArray -> log(canCallLine(method.name, hexFrame(out)))
+                    else -> {
+                        log(canCallLine(method.name, out.toString()))
+                        onValue(method.name, out.toString())
+                    }
+                }
+            }
+            .onFailure {
+                failed++
+                log(canCallErrLine(method.name, it.cause ?: it))
+            }
+    }
+    log(canLayerLine("poll", if (answered > 0) "ok" else if (failed > 0) "err" else "empty"))
+}

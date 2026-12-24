@@ -9,6 +9,7 @@ import com.magicpro97.za002launcher.data.climate.ACTION_AIR_INFO
 import com.magicpro97.za002launcher.data.climate.ClimateSource
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
+import com.magicpro97.za002launcher.data.inspectBinder
 import com.magicpro97.za002launcher.data.parking.ACTION_MCU_PARKING
 import com.magicpro97.za002launcher.data.parking.ParkingSource
 import com.magicpro97.za002launcher.data.speed.readMirroredSpeed
