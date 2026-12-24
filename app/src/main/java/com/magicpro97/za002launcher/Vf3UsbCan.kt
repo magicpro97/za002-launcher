@@ -21,6 +21,7 @@ import com.hoho.android.usbserial.driver.UsbSerialProber
 import com.magicpro97.za002launcher.data.CAR_LOG
 import com.magicpro97.za002launcher.data.adas.AdasInputs
 import com.magicpro97.za002launcher.data.driving.DrivingLock
+import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.data.signals.TurnSignals
 import com.magicpro97.za002launcher.data.speed.UsbSpeed
 import com.magicpro97.za002launcher.domain.ReverseCanLogBudget
@@ -36,8 +37,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.io.IOException
 import javax.inject.Inject
@@ -71,6 +70,7 @@ internal class LiveCanBus @Inject constructor(
     val signals: TurnSignals,
     val lock: DrivingLock,
     val adas: AdasInputs,
+    val gears: GearSource,
 ) {
     /** The reader whose frames are on the bus now. Only it may clear them; null once cleared. */
     @Volatile var writer: Any? = null
@@ -80,23 +80,14 @@ internal class LiveCanBus @Inject constructor(
         signals.update(leftSignal, rightSignal)
     }
 
-    private val reverseInputs = MutableStateFlow(ReverseInputs())
-    val reversing: Boolean get() = reverseInputs.value.active
-    val mcuReversing: Boolean get() = reverseInputs.value.mcuReverse
-    val reverseChanges = reverseInputs.map { it.active }.distinctUntilChanged()
-    var gear: String?
-        get() = reverseInputs.value.usbGear
-        set(value) {
-            reverseInputs.update { if (it.usbGear == value) it else it.copy(usbGear = value) }
-        }
+    val reversing: Boolean get() = gears.reversing
+    val mcuReversing: Boolean get() = gears.mcuReversing
+    val reverseChanges get() = gears.reverseChanges
+    var gear: String? by gears::gear
 
-    fun setMcuReverse(active: Boolean) {
-        reverseInputs.update { it.copy(mcuReverse = active) }
-    }
+    fun setMcuReverse(active: Boolean) = gears.setMcuReverse(active)
 
-    fun setMirroredGear(gear: String?) {
-        reverseInputs.update { it.copy(mirroredGear = gear) }
-    }
+    fun setMirroredGear(gear: String?) = gears.setMirroredGear(gear)
 
     fun clear() {
         writer = null
@@ -105,15 +96,6 @@ internal class LiveCanBus @Inject constructor(
         updateMotion(null, leftSignal = false, rightSignal = false)
         gear = null
     }
-}
-
-/** USB gear supersedes the Settings mirror; a positive MCU reverse is independent of both. */
-internal data class ReverseInputs(
-    val usbGear: String? = null,
-    val mirroredGear: String? = null,
-    val mcuReverse: Boolean = false,
-) {
-    val active: Boolean get() = mcuReverse || (usbGear ?: mirroredGear) == "R"
 }
 
 internal const val VF3_USB_BAUD = 19200

@@ -19,7 +19,8 @@ import org.junit.Test
 /** The signal that opens the reverse camera: every way in, every way out, and who wins. */
 class ReverseSignalTest {
     private val dir = Files.createTempDirectory("reverse").toFile()
-    private val bus = LiveCanBus()
+    private val lines = mutableListOf<String>()
+    private val bus = LiveCanBus { lines += it }
     private val app = Za002App().apply { appLog = AppLog(dir); liveCanBus = bus }
     private val receiver = Class.forName("com.magicpro97.za002launcher.Za002App\$onCreate\$2")
         .getDeclaredConstructor(Za002App::class.java).apply { isAccessible = true }.newInstance(app) as BroadcastReceiver
@@ -86,6 +87,29 @@ class ReverseSignalTest {
             val expected = mcu || usb == "R" || (usb == null && mirror == "R")
             assertEquals("mcu=$mcu usb=$usb settings=$mirror", expected, bus.reversing)
         }
+    }
+
+    @Test fun theLogNamesWhoDecidedTheGear() {
+        bus.setMirroredGear("D")
+        bus.gear = "D"
+        bus.gear = "P"
+        bus.gear = "R"
+        bus.gear = "D"
+        revstatus("REVSTATUS" to true)
+        revstatus("REVSTATUS" to false)
+        assertEquals(
+            listOf(
+                "src gear none->settings value=D usb=- settings=D mcu=false",
+                "src gear settings->usb value=D usb=D settings=D mcu=false",
+                "src reverse none->usb value=true usb=R settings=D mcu=false",
+                "src reverse usb->none value=false usb=D settings=D mcu=false",
+                "src gear usb->mcu value=R usb=D settings=D mcu=true",
+                "src reverse none->mcu value=true usb=D settings=D mcu=true",
+                "src gear mcu->usb value=D usb=D settings=D mcu=false",
+                "src reverse mcu->none value=false usb=D settings=D mcu=false",
+            ),
+            lines,
+        )
     }
 
     @Test fun losingTheUsbBusNeverEndsAnMcuReverse() {
