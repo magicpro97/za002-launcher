@@ -14,6 +14,7 @@ import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
 import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
 import com.magicpro97.za002launcher.home.HomeRole
+import com.magicpro97.za002launcher.home.SystemScreens
 import com.magicpro97.za002launcher.pane.PaneController
 import com.magicpro97.za002launcher.ui.Za002Theme
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
@@ -157,6 +158,7 @@ class MainActivity : AppCompatActivity() {
     }
     internal val homeRole by lazy { HomeRole(this, viewModel, appLog, gearSource, stock360) }
     internal val screenTools by lazy { ScreenToolsLauncher(this, viewModel, appLog, mainHandler) }
+    internal val systemScreens by lazy { SystemScreens(this, appLog) }
     internal val panes by lazy {
         PaneController(this, viewModel, appLog, gearSource, stock360, launcherWindow, bootHomeGuard, appGrid, mainHandler)
     }
@@ -470,13 +472,13 @@ class MainActivity : AppCompatActivity() {
                     onTile = panes::openTile,
                     onSelectPane = viewModel::selectTargetPane,
                     onRequestDefaultHome = homeRole::requestDefaultHome,
-                    onOpenSystemSettings = ::openSystemSettings,
+                    onOpenSystemSettings = systemScreens::openSystemSettings,
                     onSwapPane = panes::swapPane,
                     onExpandPane = panes::expandActivePane,
                     onClosePane = panes::closeActivePane,
                     onMedia = ::mediaKey,
                     onVolume = ::volume,
-                    onGrantMedia = ::openNotificationSettings,
+                    onGrantMedia = systemScreens::openNotificationSettings,
                     onOpenTimeSettings = ::openTimeSettings,
                     onOpenCalendar = ::openCalendar,
                     onRefreshAir = { appLog.writeProbe("air refresh ${openVendorCanScreen(this)}") },
@@ -519,7 +521,7 @@ class MainActivity : AppCompatActivity() {
                     onToggleAutoOpen360OnReverse = viewModel::toggleAutoOpen360OnReverse,
                     onToggleReturnHomeAfterBoot = viewModel::toggleReturnHomeAfterBoot,
                     onOpenCarSettings = ::openCarSettings,
-                    onRequestOverlayPermission = ::requestOverlayPermission,
+                    onRequestOverlayPermission = systemScreens::requestOverlayPermission,
                     onSetQuickSlotPackage = viewModel::setQuickSlotPackage,
                     onToggleQuickSlotFullscreen = viewModel::toggleQuickSlotFullscreen,
                     onResetQuickApps = viewModel::resetQuickApps,
@@ -551,7 +553,7 @@ class MainActivity : AppCompatActivity() {
                     onClearAllNotifications = viewModel::clearAllNotifications,
                     onDismissNotification = viewModel::dismissNotification,
                     onClickNotification = ::openNotification,
-                    onGrantNotificationAccess = ::openNotificationSettings,
+                    onGrantNotificationAccess = systemScreens::openNotificationSettings,
                     onToggleTpmsScan = viewModel::toggleTpmsScan,
                     onToggleTpmsDiagnostics = viewModel::toggleTpmsDiagnostics,
                     onTpmsPhase = viewModel::markTpmsPhase,
@@ -914,28 +916,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun requestOverlayPermission() {
-        try {
-            startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    "package:$packageName".toUri(),
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        } catch (_: Throwable) {
-            openSystemSettings()
-        }
-    }
-
-    private fun openSystemSettings() {
-        bootHomeGuard.onUserOpenedApp()
-        try {
-            startActivity(Intent(Settings.ACTION_SETTINGS))
-        } catch (_: ActivityNotFoundException) {
-            toast("Không mở được cài đặt hệ thống")
-        }
-    }
-
     /** Opens vendor head-unit Car Settings (`com.hcn.autosetting`) strictly in Full-Screen mode. */
     private fun openCarSettings() {
         bootHomeGuard.onUserOpenedApp()
@@ -956,7 +936,7 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Throwable) {
             }
         }
-        openSystemSettings()
+        systemScreens.openSystemSettings()
     }
 
     private fun volume(direction: Int) {
@@ -971,14 +951,6 @@ class MainActivity : AppCompatActivity() {
         val am = getSystemService(AudioManager::class.java) ?: return
         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
-    }
-
-    private fun openNotificationSettings() {
-        try {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        } catch (_: ActivityNotFoundException) {
-            toast("Không mở được cài đặt quyền đọc thông báo")
-        }
     }
 
     private fun requestTpmsPermissions() {
@@ -1011,7 +983,7 @@ class MainActivity : AppCompatActivity() {
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         } catch (_: Throwable) {
-            openSystemSettings()
+            systemScreens.openSystemSettings()
         }
     }
 
@@ -1020,7 +992,7 @@ class MainActivity : AppCompatActivity() {
         try {
             startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
         } catch (_: ActivityNotFoundException) {
-            openSystemSettings()
+            systemScreens.openSystemSettings()
         }
     }
 
@@ -1035,7 +1007,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             } catch (_: Throwable) {
-                openSystemSettings()
+                systemScreens.openSystemSettings()
             }
         }
     }
