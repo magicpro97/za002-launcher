@@ -6,13 +6,8 @@ import com.magicpro97.za002launcher.domain.gearText
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.TrimCallbacks
 import android.app.Application
-import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.util.Log
-import androidx.core.content.ContextCompat
 import androidx.work.Configuration
 import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.detect.LauncherWindow
@@ -58,20 +53,7 @@ class Za002App : Application(), Configuration.Provider {
         super.onCreate()
         diagnosticSsh.restore(this)
         gearSource.setMirroredGear(readSettingsInt(GEAR_KEY)?.let(::gearText))
-        ContextCompat.registerReceiver(
-            this,
-            object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) {
-                    if (intent.action != ACTION_MCU_REVSTATUS) return
-                    if (!intent.hasExtra("REVSTATUS")) return
-                    val reverse = intent.getBooleanExtra("REVSTATUS", gearSource.mcuReversing)
-                    gearSource.setMcuReverse(reverse)
-                    appLog.writeProbe("mcu rev=$reverse")
-                }
-            },
-            IntentFilter(ACTION_MCU_REVSTATUS),
-            ContextCompat.RECEIVER_EXPORTED,
-        )
+        gearSource.listenForReverse(this)
         bootHomeGuard.install(this)
         resourceManager.start(this)
     }

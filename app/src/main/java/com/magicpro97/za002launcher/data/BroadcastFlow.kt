@@ -5,9 +5,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
+
+/** Runs a collector inside the callback that delivers the event, outside the queue Dispatchers.Unconfined keeps. */
+internal object OnDeliveringThread : CoroutineDispatcher() {
+    override fun dispatch(context: CoroutineContext, block: Runnable) = block.run()
+}
 
 /**
  * Exported broadcasts for [actions] as a cold flow, received on the main thread. A registration the

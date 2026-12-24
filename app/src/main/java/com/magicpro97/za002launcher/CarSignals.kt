@@ -34,7 +34,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 internal const val GEAR_KEY = "key_can_gear"
-internal const val ACTION_MCU_REVSTATUS = "android.mcu.device.action.REVSTATUS"
 private const val ACTION_START_AIR = "StartAirCondition"
 
 /**

@@ -1,10 +1,7 @@
 package com.magicpro97.za002launcher
 
-import android.content.BroadcastReceiver
 import android.content.Intent
 import android.os.Bundle
-import com.magicpro97.za002launcher.data.AppLog
-import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,30 +16,29 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 
 /** The signal that opens the reverse camera: every way in, every way out, and who wins. */
 class ReverseSignalTest {
-    private val dir = Files.createTempDirectory("reverse").toFile()
     private val lines = mutableListOf<String>()
     private val bus = TestBus { lines += it }
-    private val app = Za002App().apply { appLog = AppLog(dir); gearSource = bus.gears }
-    private val receiver = Class.forName("com.magicpro97.za002launcher.Za002App\$onCreate\$2")
-        .getDeclaredConstructor(Za002App::class.java).apply { isAccessible = true }.newInstance(app) as BroadcastReceiver
+    private val car = CarSignalsHarness().also { bus.gears.listenForReverse(it.context) }
+    private val receiver = car.receivers.single()
     private val scope = CoroutineScope(Dispatchers.Unconfined + Job())
     private val seen = mutableListOf<Boolean>()
 
     @After fun tearDown() {
         scope.cancel()
-        dir.deleteRecursively()
+        car.close()
     }
 
     private fun activityStarts() { scope.launch { bus.reverseChanges.collect { seen += it } } }
 
     private fun revstatus(vararg extras: Pair<String, Any?>, action: String = "android.mcu.device.action.REVSTATUS") =
-        receiver.onReceive(app, Intent(action).withExtras(Bundle().apply { extras.forEach { (k, v) -> put(k, v) } }))
+        receiver.onReceive(car.context, Intent(action).withExtras(Bundle().apply { extras.forEach { (k, v) -> put(k, v) } }))
 
-    private fun probes() = dir.walk().filter { it.isFile }.flatMap { it.readLines() }
-        .map { it.substringAfter("tag=carprobe ") }.filter { it.startsWith("mcu rev") }.toList()
+    private fun probes() = lines.filter { it.startsWith("mcu rev") }
 
     @Test fun everyToggleArrivesInOrderBeforeOnReceiveReturns() {
         activityStarts()
@@ -95,6 +91,15 @@ class ReverseSignalTest {
         assertEquals("a second Activity sees it too", listOf(true, true), seen)
     }
 
+    @Test fun aRefusedRegistrationStillStopsTheApp() {
+        for (failure in listOf(SecurityException("no"), IllegalArgumentException("bad"), IllegalStateException("x"))) {
+            CarSignalsHarness().use { other ->
+                other.registerResult = { throw failure }
+                assertSame(failure, assertThrows(failure.javaClass) { TestBus().gears.listenForReverse(other.context) })
+            }
+        }
+    }
+
     @Test fun whoWins() {
         val gears = listOf(null, "R", "D", "P", "N")
         for (mcu in listOf(false, true)) for (usb in gears) for (mirror in gears) {
@@ -125,7 +130,7 @@ class ReverseSignalTest {
                 "src gear mcu->usb value=D usb=D settings=D mcu=false",
                 "src reverse mcu->none value=false usb=D settings=D mcu=false",
             ),
-            lines,
+            lines.filter { it.startsWith("src") },
         )
     }
 

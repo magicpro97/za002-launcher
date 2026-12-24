@@ -4,7 +4,7 @@ import android.content.Intent
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.magicpro97.za002launcher.ACTION_MCU_REVSTATUS
+import com.magicpro97.za002launcher.data.gear.ACTION_MCU_REVSTATUS
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
