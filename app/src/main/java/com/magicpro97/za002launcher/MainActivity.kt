@@ -20,7 +20,6 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.PendingIntent
-import android.app.role.RoleManager
 import android.bluetooth.BluetoothAdapter
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -195,10 +194,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val homeRoleRequest = registerForActivityResult(
+    internal val homeRoleRequest = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
-        syncHomeRole()
+        homeRole.syncHomeRole()
     }
 
     private val cameraPermissionRequest = registerForActivityResult(
@@ -414,7 +413,7 @@ class MainActivity : AppCompatActivity() {
         packageReceiverRegistered = true
 
         syncLocationPermissions()
-        syncHomeRole()
+        homeRole.syncHomeRole()
         viewModel.onStartupNavigatorChanged(readStartupNavigatorEnabled(this))
         appLog.writeProbe(
             paneFeatureLine(
@@ -474,7 +473,7 @@ class MainActivity : AppCompatActivity() {
                     onRail = ::rail,
                     onTile = panes::openTile,
                     onSelectPane = viewModel::selectTargetPane,
-                    onRequestDefaultHome = ::requestDefaultHome,
+                    onRequestDefaultHome = homeRole::requestDefaultHome,
                     onOpenSystemSettings = ::openSystemSettings,
                     onSwapPane = panes::swapPane,
                     onExpandPane = panes::expandActivePane,
@@ -597,7 +596,7 @@ class MainActivity : AppCompatActivity() {
         logHomeLifecycle("onNewIntent")
         if (intent.hasCategory(Intent.CATEGORY_HOME)) fullscreenHome.dismiss("home-intent")
         setIntent(intent)
-        syncHomeRole()
+        homeRole.syncHomeRole()
     }
 
     override fun onResume() {
@@ -615,7 +614,7 @@ class MainActivity : AppCompatActivity() {
         cameraOverlayHost?.let { viewModel.onOverlayPermissionChanged(it.canDrawOverlays()) }
         viewModel.onStartupNavigatorChanged(readStartupNavigatorEnabled(this))
         syncLocationPermissions()
-        val defaultHome = syncHomeRole()
+        val defaultHome = homeRole.syncHomeRole()
         bootHomeGuard.onLauncherResumed()
         viewModel.reconnectUsbCan(forcePermissionPrompt = false)
         val returningFromExternal = pausedByExternalApp
@@ -825,14 +824,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun syncHomeRole(): Boolean {
-        val defaultHome = isDefaultHome(this)
-        viewModel.onDefaultHomeChanged(defaultHome)
-        val cats = intent?.categories?.joinToString(",") ?: "none"
-        appLog.writeProbe("home default=$defaultHome cats=$cats")
-        return defaultHome
-    }
-
     /**
      * If this app is already the default Home launcher but was launched via `CATEGORY_LAUNCHER`
      * (e.g. tapping "Mở" from the APK installer or app drawer), re-launch via `CATEGORY_HOME`
@@ -857,28 +848,6 @@ class MainActivity : AppCompatActivity() {
             true
         } catch (_: Throwable) {
             false
-        }
-    }
-
-    private fun requestDefaultHome() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val rm = getSystemService(RoleManager::class.java)
-            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME) && !rm.isRoleHeld(RoleManager.ROLE_HOME)) {
-                val ok = runCatching {
-                    homeRoleRequest.launch(rm.createRequestRoleIntent(RoleManager.ROLE_HOME))
-                    true
-                }.getOrDefault(false)
-                if (ok) return
-            }
-        }
-        try {
-            startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
-        } catch (_: ActivityNotFoundException) {
-            try {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            } catch (_: ActivityNotFoundException) {
-                toast("Không mở được cài đặt màn hình chính")
-            }
         }
     }
 
