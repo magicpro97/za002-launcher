@@ -9,7 +9,6 @@ import com.magicpro97.za002launcher.data.hasFineLocation
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.BugSnapshot
 import com.magicpro97.za002launcher.data.logPipCapability
-import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
 import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
@@ -145,7 +144,7 @@ class MainActivity : AppCompatActivity() {
      */
     internal var pausedByExternalApp = false
     private var packageReceiverRegistered = false
-    private val mainHandler = Handler(Looper.getMainLooper())
+    internal val mainHandler = Handler(Looper.getMainLooper())
     private val overlayReturn = OverlayReturnMarker()
     internal val fullscreenHome: FullscreenHomeOverlay by lazy {
         FullscreenHomeOverlay(this, lifecycleScope, ::hasWindowFocus, onHome = {
@@ -479,7 +478,7 @@ class MainActivity : AppCompatActivity() {
                     onMedia = ::mediaKey,
                     onVolume = ::volume,
                     onGrantMedia = systemScreens::openNotificationSettings,
-                    onOpenTimeSettings = ::openTimeSettings,
+                    onOpenTimeSettings = systemScreens::openTimeSettings,
                     onOpenCalendar = ::openCalendar,
                     onRefreshAir = { appLog.writeProbe("air refresh ${openVendorCanScreen(this)}") },
                     onRequestLocation = { askLocation.launch(LOCATION_PERMISSIONS) },
@@ -520,7 +519,7 @@ class MainActivity : AppCompatActivity() {
                     onToggleAutoOpen360OnHazard = viewModel::toggleAutoOpen360OnHazard,
                     onToggleAutoOpen360OnReverse = viewModel::toggleAutoOpen360OnReverse,
                     onToggleReturnHomeAfterBoot = viewModel::toggleReturnHomeAfterBoot,
-                    onOpenCarSettings = ::openCarSettings,
+                    onOpenCarSettings = systemScreens::openCarSettings,
                     onRequestOverlayPermission = systemScreens::requestOverlayPermission,
                     onSetQuickSlotPackage = viewModel::setQuickSlotPackage,
                     onToggleQuickSlotFullscreen = viewModel::toggleQuickSlotFullscreen,
@@ -916,29 +915,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Opens vendor head-unit Car Settings (`com.hcn.autosetting`) strictly in Full-Screen mode. */
-    private fun openCarSettings() {
-        bootHomeGuard.onUserOpenedApp()
-        val info = appGrid.mainActivity(CAR_SETTINGS_PACKAGE)
-        val component = info?.let { ComponentName(it.packageName, it.name) }
-            ?: packageManager.getLaunchIntentForPackage(CAR_SETTINGS_PACKAGE)?.component
-        if (component != null) {
-            panes.openFullScreen(component, "settings", "car-settings-fullscreen", clearPersistedPane = true)
-            return
-        }
-        val fallbackIntent = packageManager.getLaunchIntentForPackage(CAR_SETTINGS_PACKAGE)
-        if (fallbackIntent != null) {
-            mainHandler.removeCallbacks(panes.restorePaneRunnable)
-            fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            try {
-                startActivity(fallbackIntent)
-                return
-            } catch (_: Throwable) {
-            }
-        }
-        systemScreens.openSystemSettings()
-    }
-
     private fun volume(direction: Int) {
         val am = getSystemService(AudioManager::class.java) ?: return
         am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
@@ -1078,19 +1054,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openTimeSettings() {
-        bootHomeGuard.onUserOpenedApp()
-        try {
-            startActivity(Intent(Settings.ACTION_DATE_SETTINGS))
-        } catch (_: ActivityNotFoundException) {
-            toast("Không mở được cài đặt ngày giờ")
-        }
-    }
-
     private fun openCalendar() {
         val component = appGrid.findCalendarComponent()
         if (component == null) {
-            openTimeSettings()
+            systemScreens.openTimeSettings()
         } else {
             val slot = viewModel.resolveFloatingSlot(PaneSlot.RIGHT)
             val from = if (slot == PaneSlot.RIGHT) "widget" else "rail"

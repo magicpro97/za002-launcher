@@ -2,10 +2,12 @@ package com.magicpro97.za002launcher.home
 
 import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.data.AppLog
+import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.provider.Settings
 import androidx.core.net.toUri
+import android.content.ComponentName
 
 /** One tap to a system or vendor screen, with a fallback when the head unit lacks it. */
 internal class SystemScreens(private val activity: MainActivity, private val appLog: AppLog) {
@@ -37,6 +39,38 @@ internal class SystemScreens(private val activity: MainActivity, private val app
             activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         } catch (_: ActivityNotFoundException) {
             activity.toast("Không mở được cài đặt quyền đọc thông báo")
+        }
+    }
+
+    /** Opens vendor head-unit Car Settings (`com.hcn.autosetting`) strictly in Full-Screen mode. */
+    fun openCarSettings() {
+        activity.bootHomeGuard.onUserOpenedApp()
+        val info = activity.appGrid.mainActivity(CAR_SETTINGS_PACKAGE)
+        val component = info?.let { ComponentName(it.packageName, it.name) }
+            ?: activity.packageManager.getLaunchIntentForPackage(CAR_SETTINGS_PACKAGE)?.component
+        if (component != null) {
+            activity.panes.openFullScreen(component, "settings", "car-settings-fullscreen", clearPersistedPane = true)
+            return
+        }
+        val fallbackIntent = activity.packageManager.getLaunchIntentForPackage(CAR_SETTINGS_PACKAGE)
+        if (fallbackIntent != null) {
+            activity.mainHandler.removeCallbacks(activity.panes.restorePaneRunnable)
+            fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                activity.startActivity(fallbackIntent)
+                return
+            } catch (_: Throwable) {
+            }
+        }
+        openSystemSettings()
+    }
+
+    fun openTimeSettings() {
+        activity.bootHomeGuard.onUserOpenedApp()
+        try {
+            activity.startActivity(Intent(Settings.ACTION_DATE_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            activity.toast("Không mở được cài đặt ngày giờ")
         }
     }
 }
