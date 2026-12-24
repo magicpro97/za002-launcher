@@ -69,3 +69,72 @@ internal fun isFlattenedComponentBlockedFromPane(
     if (pkg.isEmpty()) return false
     return isAutoRestoreBlockedPackage(pkg, extraFullscreenPackages)
 }
+
+/**
+ * Reads persisted floating-pane state and actively scrubs any stale legacy entries (e.g.
+ * `ivicar.cn.ivicaravm`, `com.hcn.autoeq`, `com.hcn.autosetting`, `com.termux`,
+ * `com.android.settings`, or fullscreen quick-slot apps left over from an older APK install)
+ * directly from [dataStore] so they can NEVER be `auto-restore`d into a floating slot.
+ */
+internal suspend fun sanitizePersistedPaneState(
+    dataStore: DataStore<Preferences>,
+    extraFullscreenPackages: Set<String> = emptySet(),
+): PersistedPaneState {
+    val raw = readPersistedPaneState(dataStore)
+    val activeBlocked = isFlattenedComponentBlockedFromPane(raw.activeApp, extraFullscreenPackages)
+    val leftBlocked = isFlattenedComponentBlockedFromPane(raw.leftApp, extraFullscreenPackages)
+    val rightBlocked = isFlattenedComponentBlockedFromPane(raw.rightApp, extraFullscreenPackages)
+    if (activeBlocked || leftBlocked || rightBlocked) {
+        dataStore.edit { p ->
+            if (activeBlocked) {
+                p.remove(KEY_ACTIVE_PANE_SLOT)
+                p.remove(KEY_PANE_APP)
+            }
+            if (leftBlocked) {
+                p.remove(KEY_LEFT_PANE_APP)
+            }
+            if (rightBlocked) {
+                p.remove(KEY_RIGHT_PANE_APP)
+            }
+        }
+    }
+    return raw.copy(
+        activeSlot = if (activeBlocked) null else raw.activeSlot,
+        activeApp = if (activeBlocked) null else raw.activeApp,
+        leftApp = if (leftBlocked) null else raw.leftApp,
+        rightApp = if (rightBlocked) null else raw.rightApp,
+    )
+}
+
+internal suspend fun writeActivePaneState(
+    dataStore: DataStore<Preferences>,
+    slot: PaneSlot?,
+    flattenedComponent: String?,
+    syncedTargetPane: PaneLaunchMode? = null,
+    extraFullscreenPackages: Set<String> = emptySet(),
+) {
+    val blocked = isFlattenedComponentBlockedFromPane(flattenedComponent, extraFullscreenPackages)
+    dataStore.edit { p ->
+        if (slot == null || flattenedComponent == null || blocked) {
+            p.remove(KEY_ACTIVE_PANE_SLOT)
+            p.remove(KEY_PANE_APP)
+        } else {
+            p[KEY_ACTIVE_PANE_SLOT] = slot.name
+            p[KEY_PANE_APP] = flattenedComponent
+            if (slot == PaneSlot.LEFT) {
+                p[KEY_LEFT_PANE_APP] = flattenedComponent
+                if (p[KEY_RIGHT_PANE_APP] == flattenedComponent) {
+                    p.remove(KEY_RIGHT_PANE_APP)
+                }
+            } else {
+                p[KEY_RIGHT_PANE_APP] = flattenedComponent
+                if (p[KEY_LEFT_PANE_APP] == flattenedComponent) {
+                    p.remove(KEY_LEFT_PANE_APP)
+                }
+            }
+            if (syncedTargetPane != null) {
+                p[KEY_TARGET_PANE] = syncedTargetPane.name
+            }
+        }
+    }
+}

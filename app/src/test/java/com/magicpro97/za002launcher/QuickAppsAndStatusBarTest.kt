@@ -9,8 +9,8 @@ import com.magicpro97.za002launcher.data.DefaultAppGridRepository
 import com.magicpro97.za002launcher.data.readPersistedCam360AndQuickPrefs
 import com.magicpro97.za002launcher.data.pane.readPersistedPaneState
 import com.magicpro97.za002launcher.data.resetQuickAppsInDataStore
-import com.magicpro97.za002launcher.data.sanitizePersistedPaneState
-import com.magicpro97.za002launcher.data.writeActivePaneState
+import com.magicpro97.za002launcher.data.pane.sanitizePersistedPaneState
+import com.magicpro97.za002launcher.data.pane.writeActivePaneState
 import com.magicpro97.za002launcher.data.writeQuickSlotFullscreen
 import com.magicpro97.za002launcher.data.writeQuickSlotPackage
 import com.magicpro97.za002launcher.data.camera.writeReplaceStock360Enabled

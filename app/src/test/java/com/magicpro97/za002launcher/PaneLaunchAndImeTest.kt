@@ -21,7 +21,7 @@ import com.magicpro97.za002launcher.data.BUBBLE_SIZE_DP
 import com.magicpro97.za002launcher.data.DEFAULT_BUBBLE_Y
 import com.magicpro97.za002launcher.data.DefaultAppGridRepository
 import com.magicpro97.za002launcher.data.pane.readPersistedPaneState
-import com.magicpro97.za002launcher.data.writeActivePaneState
+import com.magicpro97.za002launcher.data.pane.writeActivePaneState
 import com.magicpro97.za002launcher.detect.ADAS_OVERLAY_WINDOW_FLAGS
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
