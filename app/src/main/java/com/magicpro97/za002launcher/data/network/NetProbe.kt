@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Process
+import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.data.hasAidInet
 import com.magicpro97.za002launcher.data.parseGroups
 import com.magicpro97.za002launcher.domain.network.netDiagLine
@@ -13,6 +14,10 @@ import com.magicpro97.za002launcher.domain.network.netLabel
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.DatagramSocket
+import java.net.NetworkInterface
+import java.util.concurrent.TimeUnit
+import io.ktor.http.HttpMethod
 
 /** The name `netdiag` resolves, and the address it opens a TCP handshake to. */
 internal const val NETDIAG_HOST = "api.open-meteo.com"
@@ -69,4 +74,67 @@ internal fun Context.netDiag(): String {
         .let(::parseGroups)
     val gid = hasAidInet(groups)
     return netDiagLine(uid, inet, netLabel(net, gid, tcp), groups ?: "none", gid, dns, tcp)
+}
+
+/**
+ * The second pass behind a `netdiag` whose TCP fails with EPERM even though `inet=granted` and DNS
+ * works - the case the unit logs. It separates a per-uid ROM firewall from a missing network handle:
+ * kernel interfaces, the active network and its caps, a UDP socket (needs no route), TCP by name to
+ * 443 and 80, a ping (any app may exec it) and one HTTP HEAD over the default route.
+ * Every step reports its own exception; nothing here throws to the caller. Blocking: call from IO.
+ */
+internal suspend fun Context.netDiag2(client: Http): String {
+    val ifaces = runCatching {
+        NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            .filter { n -> runCatching { n.isUp }.getOrDefault(false) }
+            .joinToString(",") { n ->
+                val ips = n.inetAddresses.toList().joinToString("+") { it.hostAddress ?: "?" }
+                "${n.name}:$ips"
+            }
+    }.getOrElse { "fail:${it.javaClass.simpleName}: ${it.message}" }
+
+    val manager = runCatching { getSystemService(ConnectivityManager::class.java) }.getOrNull()
+    val network = runCatching { manager?.activeNetwork }.getOrNull()
+    val caps = runCatching { network?.let { manager?.getNetworkCapabilities(it) } }.getOrNull()
+    val active = when {
+        network == null -> "none"
+        caps == null -> "unknown"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+        else -> "other"
+    }
+    val capList = caps?.let { c ->
+        listOf(
+            "INTERNET" to c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            "VALIDATED" to c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+            "NOT_RESTRICTED" to c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED),
+            "NOT_VPN" to c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+            "CAPTIVE_PORTAL" to c.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
+        ).filter { it.second }.joinToString("+") { it.first }
+    } ?: "none"
+
+    val udp = step { DatagramSocket().use { } }
+    val tcp443 = tcpTo(NETDIAG_HOST, 443)
+    val tcp80 = tcpTo(NETDIAG_HOST, 80)
+    val ping = runCatching {
+        val p = Runtime.getRuntime().exec(arrayOf("/system/bin/ping", "-c", "1", "8.8.8.8"))
+        try {
+            if (p.waitFor(4, TimeUnit.SECONDS)) "exit=${p.exitValue()}" else {
+                p.destroyForcibly()
+                "timeout"
+            }
+        } finally {
+            try { p.inputStream.close() } catch (_: Throwable) {}
+            try { p.errorStream.close() } catch (_: Throwable) {}
+            try { p.outputStream.close() } catch (_: Throwable) {}
+        }
+    }.getOrElse { "fail:${it.javaClass.simpleName}: ${it.message}" }
+    // ponytail: HEAD on the default route only; a redirecting CDN answer is still an answer. The
+    // engine has no per-request Network pin, so `netdiag2` reports what the route did, not a bind.
+    val head = client.call("https://$NETDIAG_HOST/", method = HttpMethod.Head, timeoutMs = NETDIAG_TCP_MS.toLong())
+    val http = head.failure ?: head.status.toString()
+
+    return "netdiag2 interfaces=$ifaces active=$active caps=$capList " +
+        "udp=$udp tcp443=$tcp443 tcp80=$tcp80 ping=$ping http=$http"
 }
