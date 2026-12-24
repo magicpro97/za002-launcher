@@ -75,7 +75,7 @@ import com.magicpro97.za002launcher.encodeImportedModels
 import com.magicpro97.za002launcher.importedFile
 import com.magicpro97.za002launcher.importedFileName
 import com.magicpro97.za002launcher.inSampleSizeFor
-import com.magicpro97.za002launcher.isAutoRestoreBlockedPackage
+import com.magicpro97.za002launcher.domain.pane.isAutoRestoreBlockedPackage
 import com.magicpro97.za002launcher.modelSizeOk
 import com.magicpro97.za002launcher.parseFullscreenQuickSlots
 import com.magicpro97.za002launcher.domain.pane.parsePaneLaunchMode

@@ -12,6 +12,8 @@ import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
 import com.magicpro97.za002launcher.domain.pane.ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
+import com.magicpro97.za002launcher.domain.pane.isAlwaysFullscreenPackage
+import com.magicpro97.za002launcher.domain.pane.isAutoRestoreBlockedPackage
 import com.magicpro97.za002launcher.domain.pane.opposite
 import com.magicpro97.za002launcher.domain.pane.toLaunchMode
 import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull

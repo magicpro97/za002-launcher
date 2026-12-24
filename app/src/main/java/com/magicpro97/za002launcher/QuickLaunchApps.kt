@@ -2,6 +2,8 @@ package com.magicpro97.za002launcher
 
 import androidx.compose.runtime.Immutable
 import com.magicpro97.za002launcher.data.DefaultAppGridRepository
+import com.magicpro97.za002launcher.domain.pane.ALWAYS_FULLSCREEN_PACKAGES
+import com.magicpro97.za002launcher.domain.pane.isAlwaysFullscreenPackage
 
 /**
  * Customizable quick-launch shortcut slots on the Left Rail and Right Rail (Radio).

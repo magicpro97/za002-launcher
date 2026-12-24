@@ -1,6 +1,5 @@
 package com.magicpro97.za002launcher
 
-import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
 import com.magicpro97.za002launcher.domain.Home
 import android.app.ActivityOptions
 import android.content.ComponentName
@@ -15,11 +14,10 @@ import android.util.DisplayMetrics
 import android.view.WindowManager
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.DefaultAppGridRepository
-import com.magicpro97.za002launcher.domain.pane.ALWAYS_FULLSCREEN_AUDIO_EQ_PACKAGES
-import com.magicpro97.za002launcher.domain.pane.ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES
 import com.magicpro97.za002launcher.domain.pane.FULLSCREEN_PREFERRED_PACKAGES
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
+import com.magicpro97.za002launcher.domain.pane.isAlwaysFullscreenPackage
 import com.magicpro97.za002launcher.domain.pane.opposite
 import com.magicpro97.za002launcher.domain.pane.toLaunchMode
 import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
@@ -78,44 +76,6 @@ internal fun freeformOn(context: Context): Boolean = runCatching {
     }
     Settings.Global.getInt(context.contentResolver, "enable_freeform_support", 0) != 0
 }.getOrDefault(false)
-
-internal val ALWAYS_FULLSCREEN_VEHICLE_SETTINGS_PACKAGES: Set<String> = setOf(
-    CAR_SETTINGS_PACKAGE,
-)
-
-internal val ALWAYS_FULLSCREEN_PACKAGES: Set<String> =
-    ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES +
-        ALWAYS_FULLSCREEN_AUDIO_EQ_PACKAGES +
-        ALWAYS_FULLSCREEN_VEHICLE_SETTINGS_PACKAGES
-
-/**
- * Returns `true` when [packageName] must ALWAYS open full-screen (Camera 360 apps, Audio/EQ/DSP
- * consoles, vendor Car Settings, or any user/resolved package passed in [extraFullscreenPackages]).
- */
-internal fun isAlwaysFullscreenPackage(
-    packageName: String?,
-    extraFullscreenPackages: Set<String> = emptySet(),
-): Boolean {
-    val clean = packageName?.trim().orEmpty()
-    if (clean.isEmpty()) return false
-    return clean in ALWAYS_FULLSCREEN_PACKAGES || clean in extraFullscreenPackages
-}
-
-/**
- * Returns `true` when [packageName] must NEVER be persisted into floating-pane state
- * (`activePaneApp` / `leftPaneApp` / `rightPaneApp`) or launched by `auto-restore`:
- * covers every [isAlwaysFullscreenPackage] (including `ivicar.cn.ivicaravm`, `com.hcn.autoeq`,
- * `com.hcn.autosetting`, fullscreen quick-slot apps) plus [FULLSCREEN_PREFERRED_PACKAGES]
- * (`com.termux`, `com.android.settings`).
- */
-internal fun isAutoRestoreBlockedPackage(
-    packageName: String?,
-    extraFullscreenPackages: Set<String> = emptySet(),
-): Boolean {
-    val clean = packageName?.trim().orEmpty()
-    if (clean.isEmpty()) return false
-    return isAlwaysFullscreenPackage(clean, extraFullscreenPackages) || clean in FULLSCREEN_PREFERRED_PACKAGES
-}
 
 /**
  * Resolves the effective [PaneLaunchMode] for tapping or long-pressing an app tile in the grid:

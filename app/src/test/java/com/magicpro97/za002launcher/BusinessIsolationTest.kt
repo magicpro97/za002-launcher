@@ -43,7 +43,7 @@ class BusinessIsolationTest {
     @Test fun debtOnlyShrinks() {
         assertEquals("files using LiveCanBus", 0, files.values.count { Regex("""\b[lL]iveCanBus\b""").containsMatchIn(it) })
         assertEquals("data imports detect", 0, importsFrom("data", Regex("""^detect\.""")))
-        assertEquals("data imports the root package", 28, importsFrom("data", Regex("""^[A-Za-z]\w*$""")))
+        assertEquals("data imports the root package", 27, importsFrom("data", Regex("""^[A-Za-z]\w*$""")))
         for ((path, limit) in mapOf("CarSignals.kt" to 425, "Vf3UsbCan.kt" to 760, "MainActivity.kt" to 2080, "CarProbe.kt" to 1397)) {
             val lines = files.getValue(path).trimEnd().lines().size
             assertTrue("$path grew to $lines lines, limit $limit", lines <= limit)

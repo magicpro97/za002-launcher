@@ -39,7 +39,7 @@ import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.afterFloatingLaunch
 import com.magicpro97.za002launcher.afterFullScreenTransition
 import com.magicpro97.za002launcher.domain.usbOr
-import com.magicpro97.za002launcher.isAutoRestoreBlockedPackage
+import com.magicpro97.za002launcher.domain.pane.isAutoRestoreBlockedPackage
 import com.magicpro97.za002launcher.resolveActivePaneLabel
 import com.magicpro97.za002launcher.resolveFloatingLaunchSlot
 import com.magicpro97.za002launcher.resolveRestoredTargetPane

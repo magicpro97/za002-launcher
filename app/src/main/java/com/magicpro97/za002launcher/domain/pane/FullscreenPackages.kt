@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher.domain.pane
 
+import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
+
 /**
  * Packages that depend heavily on full-screen soft-keyboard (IME) input or have Android 10
  * freeform focusability quirks (`com.termux` F-Droid uses `targetSdkVersion=28` + custom
@@ -36,3 +38,41 @@ internal val ALWAYS_FULLSCREEN_AUDIO_EQ_PACKAGES: Set<String> = setOf(
     "com.syu.eq",
     "com.ts.eq",
 )
+
+internal val ALWAYS_FULLSCREEN_VEHICLE_SETTINGS_PACKAGES: Set<String> = setOf(
+    CAR_SETTINGS_PACKAGE,
+)
+
+internal val ALWAYS_FULLSCREEN_PACKAGES: Set<String> =
+    ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES +
+        ALWAYS_FULLSCREEN_AUDIO_EQ_PACKAGES +
+        ALWAYS_FULLSCREEN_VEHICLE_SETTINGS_PACKAGES
+
+/**
+ * Returns `true` when [packageName] must ALWAYS open full-screen (Camera 360 apps, Audio/EQ/DSP
+ * consoles, vendor Car Settings, or any user/resolved package passed in [extraFullscreenPackages]).
+ */
+internal fun isAlwaysFullscreenPackage(
+    packageName: String?,
+    extraFullscreenPackages: Set<String> = emptySet(),
+): Boolean {
+    val clean = packageName?.trim().orEmpty()
+    if (clean.isEmpty()) return false
+    return clean in ALWAYS_FULLSCREEN_PACKAGES || clean in extraFullscreenPackages
+}
+
+/**
+ * Returns `true` when [packageName] must NEVER be persisted into floating-pane state
+ * (`activePaneApp` / `leftPaneApp` / `rightPaneApp`) or launched by `auto-restore`:
+ * covers every [isAlwaysFullscreenPackage] (including `ivicar.cn.ivicaravm`, `com.hcn.autoeq`,
+ * `com.hcn.autosetting`, fullscreen quick-slot apps) plus [FULLSCREEN_PREFERRED_PACKAGES]
+ * (`com.termux`, `com.android.settings`).
+ */
+internal fun isAutoRestoreBlockedPackage(
+    packageName: String?,
+    extraFullscreenPackages: Set<String> = emptySet(),
+): Boolean {
+    val clean = packageName?.trim().orEmpty()
+    if (clean.isEmpty()) return false
+    return isAlwaysFullscreenPackage(clean, extraFullscreenPackages) || clean in FULLSCREEN_PREFERRED_PACKAGES
+}
