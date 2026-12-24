@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.activitycenter.ScreenToolsLauncher
 import com.magicpro97.za002launcher.camera.CameraCoordinator
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
@@ -156,6 +157,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
     internal val homeRole by lazy { HomeRole(this, viewModel, appLog, gearSource, stock360) }
+    internal val screenTools by lazy { ScreenToolsLauncher(this, viewModel, appLog, mainHandler) }
     internal val panes by lazy {
         PaneController(this, viewModel, appLog, gearSource, stock360, launcherWindow, bootHomeGuard, appGrid, mainHandler)
     }
@@ -233,7 +235,7 @@ class MainActivity : AppCompatActivity() {
             appLog.writeProbe("tools consent granted action=$action")
             // Wait ~250 ms after consent/modal dismissal so the dialog is completely gone from compositor.
             mainHandler.postDelayed(
-                { dispatchScreenToolsService(action, result.resultCode, data) },
+                { screenTools.dispatchScreenToolsService(action, result.resultCode, data) },
                 SCREENSHOT_MODAL_DISMISS_DELAY_MS,
             )
         } else {
@@ -548,7 +550,7 @@ class MainActivity : AppCompatActivity() {
                     onQuickScreenshot = ::triggerQuickScreenshot,
                     onBugSnapshot = ::recordBug,
                     onToggleScreenRecord = ::toggleQuickScreenRecord,
-                    onStopScreenRecord = ::stopQuickScreenRecord,
+                    onStopScreenRecord = screenTools::stopQuickScreenRecord,
                     onToggleAutoClear = viewModel::toggleNotificationAutoClear,
                     onClearAllNotifications = viewModel::clearAllNotifications,
                     onDismissNotification = viewModel::dismissNotification,
@@ -1115,21 +1117,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleQuickScreenRecord() {
         if (viewModel.activityCenter.value.screenTools.isRecording) {
-            stopQuickScreenRecord()
+            screenTools.stopQuickScreenRecord()
             return
         }
         viewModel.dismissActivityCenter()
         requestScreenToolsProjection(ScreenToolsService.ACTION_START_RECORD)
-    }
-
-    private fun stopQuickScreenRecord() {
-        try {
-            startService(
-                Intent(this, ScreenToolsService::class.java)
-                    .setAction(ScreenToolsService.ACTION_STOP_RECORD),
-            )
-        } catch (_: Throwable) {
-        }
     }
 
     private fun requestScreenToolsProjection(action: String) {
@@ -1141,27 +1133,6 @@ class MainActivity : AppCompatActivity() {
         }
         pendingScreenToolAction = action
         screenToolsProjectionConsent.launch(capture)
-    }
-
-    private fun dispatchScreenToolsService(action: String, resultCode: Int, data: Intent) {
-        val ok = runCatching {
-            ContextCompat.startForegroundService(
-                this,
-                Intent(this, ScreenToolsService::class.java)
-                    .setAction(action)
-                    .putExtra(ScreenToolsService.EXTRA_RESULT_CODE, resultCode)
-                    .putExtra(ScreenToolsService.EXTRA_RESULT_DATA, data),
-            )
-            true
-        }.getOrElse { err ->
-            appLog.writeProbe("tools start fail action=$action ${err.javaClass.simpleName}: ${err.message}")
-            false
-        }
-        if (ok) {
-            mainHandler.postDelayed(rehideSystemBarsRunnable, 300L)
-        } else {
-            toast("Không khởi chạy được dịch vụ chụp/quay màn hình")
-        }
     }
 
     private fun openTimeSettings() {
