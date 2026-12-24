@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.data.readSettingsInt
+import com.magicpro97.za002launcher.domain.gearText
 import com.magicpro97.za002launcher.data.AppLog
 import android.app.Application
 import android.content.BroadcastReceiver

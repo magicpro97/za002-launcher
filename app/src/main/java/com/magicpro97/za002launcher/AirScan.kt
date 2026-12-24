@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.data.readSettingsInt
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.LOG_RESULT_MAX
 import android.content.BroadcastReceiver

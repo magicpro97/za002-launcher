@@ -67,8 +67,8 @@ import com.magicpro97.za002launcher.CAN_SPEED_KEY
 import com.magicpro97.za002launcher.CAN_SPEED_SHOW_KEY
 import com.magicpro97.za002launcher.data.readPersistedAdasEnabled
 import com.magicpro97.za002launcher.data.readPersistedQuadCameraPrefs
-import com.magicpro97.za002launcher.readSettingsInt
-import com.magicpro97.za002launcher.resolveCanSpeed
+import com.magicpro97.za002launcher.data.readSettingsInt
+import com.magicpro97.za002launcher.domain.resolveCanSpeed
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.thermal.AndroidThermalMonitor
 import com.magicpro97.za002launcher.thermal.ThermalTier

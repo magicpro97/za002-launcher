@@ -1,5 +1,8 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.domain.mcuFlag
+import com.magicpro97.za002launcher.domain.resolveCanSpeed
+import com.magicpro97.za002launcher.domain.tempText
 import com.hcn.autocan.hiworld.gm.air.AIR
 import com.hcn.autocan.hiworld.gm.air.AirParcel
 import com.hcn.autocan.hiworld.gm.air.AirWire
@@ -14,6 +17,27 @@ import org.junit.Test
  * `acFlag`), and `CanAccessibilityService` text parsing.
  */
 class CanSignalsLogicTest {
+
+    @Test
+    fun parkingFlagSkipsUnknownExtrasAndAcceptsVendorEncodings() {
+        for (raw in listOf(true, 1, -1, "1", " TRUE ", "On")) assertEquals(true, mcuFlag(raw))
+        for (raw in listOf(false, 0, "0", "false", " OFF ")) assertEquals(false, mcuFlag(raw))
+        for (raw in listOf(null, 1L, "2", "unknown")) assertNull(mcuFlag(raw))
+    }
+
+    @Test
+    fun temperaturePrefersTrimmedVendorText() {
+        assertEquals("LO", tempText(" LO ", 18f))
+        assertEquals("22,5", tempText("22,5", 23f))
+    }
+
+    @Test
+    fun temperatureFallsBackToPositiveDegreesWithOneDecimal() {
+        assertEquals("23.0", tempText(" ", 23f))
+        assertEquals("22.6", tempText(null, 22.56f))
+        assertNull(tempText(null, 0f))
+        assertNull(tempText("", -1f))
+    }
 
     @Test
     fun resolveCanSpeedDropsStaticVf3ZeroWhenSpeedShowIsZero() {

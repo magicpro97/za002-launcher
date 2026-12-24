@@ -17,7 +17,6 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.RemoteException
-import android.provider.Settings
 import android.util.Log
 import android.carsource.IMcuManager
 import androidx.compose.runtime.Immutable
@@ -27,9 +26,15 @@ import com.hcn.autocan.aidl.IAirCallBack
 import com.hcn.autocan.aidl.IAirCtrlServices
 import com.hcn.autocan.hiworld.gm.air.AIR
 import com.magicpro97.za002launcher.data.listenerFlow
+import com.magicpro97.za002launcher.data.readBatteryPercent
+import com.magicpro97.za002launcher.data.readSettingsInt
 import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.domain.displaySpeed
 import com.magicpro97.za002launcher.domain.drivingState
+import com.magicpro97.za002launcher.domain.gearText
+import com.magicpro97.za002launcher.domain.mcuFlag
+import com.magicpro97.za002launcher.domain.resolveCanSpeed
+import com.magicpro97.za002launcher.domain.tempText
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,7 +42,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import java.util.Locale
 
 /** What the car pane prints for climate; null means no verified reading, so the pane shows a dash. */
 @Immutable
@@ -94,7 +98,6 @@ private const val RETRY_MAX_MS = 30_000L
 private const val SPEED_CORRECTION = "speed_correction_value"
 private const val SPEED_UNIT = "preferred_speed_unit"
 private const val MCU_ACTION = "android.carsource.IMcuManager"
-private const val BATTERY_KEY = "car_battery_volume"
 internal const val CAN_SPEED_KEY = "car_speed_value"
 internal const val CAN_SPEED_SHOW_KEY = "car_speed_show"
 internal const val GEAR_KEY = "key_can_gear"
@@ -102,18 +105,6 @@ internal const val ACTION_MCU_REVSTATUS = "android.mcu.device.action.REVSTATUS"
 private const val ACTION_MCU_PARKING = "android.mcu.device.action.PARKING"
 private const val ACTION_START_AIR = "StartAirCondition"
 private const val POLL_MS = 1_000L
-
-/**
- * Pure gate for `Settings.System["car_speed_value"]`: on ZA002 + VF3, `AutoCan` seeds
- * `car_speed_value=0` with `car_speed_show=0` and never updates it, which used to lock the
- * speedometer to 0 and prevent GPS fallback from ever running. Treat a static `0` with
- * `speedShow == 0` as absent (`null`), while any positive CAN speed always wins.
- */
-internal fun resolveCanSpeed(rawSpeed: Int?, speedShow: Int?): Int? {
-    if (rawSpeed == null || rawSpeed < 0) return null
-    if (rawSpeed == 0 && speedShow == 0) return null
-    return rawSpeed
-}
 
 /**
  * Opens the vendor's car screen (and triggers stock HLauncher's `StartAirCondition` broadcast).
@@ -555,34 +546,12 @@ class CarSignals internal constructor(
     }
 }
 
-/**
- * AutoCan's gear code as the vendor's own `Util.setGear` prints it: -1 is its "invaluable" (no
- * reading), 0 N, 100 D, 101 P, 102 R, 103 S, 104 L, and 1..10 the manual gear number itself.
- */
-internal fun gearText(raw: Int): String? = when (raw) {
-    -1 -> null
-    0 -> "N"
-    100 -> "D"
-    101 -> "P"
-    102 -> "R"
-    103 -> "S"
-    104 -> "L"
-    else -> raw.toString()
-}
-
 /** Extract boolean state from an HCN MCU broadcast intent (may carry boolean or int 0/1 extra). */
 private fun Intent.readMcuFlag(): Boolean? {
     val e = extras ?: return null
     for (key in e.keySet()) {
         @Suppress("DEPRECATION")
-        when (val v = e.get(key)) {
-            is Boolean -> return v
-            is Int -> return v != 0
-            is String -> when (v.trim().lowercase()) {
-                "1", "true", "on" -> return true
-                "0", "false", "off" -> return false
-            }
-        }
+        mcuFlag(e.get(key))?.let { return it }
     }
     return null
 }
@@ -596,9 +565,6 @@ private fun AIR.climate() = ClimateState(
     airFlow = windMode,
 )
 
-private fun tempText(num: String?, value: Float): String? =
-    num?.trim()?.takeIf { it.isNotEmpty() } ?: value.takeIf { it > 0f }?.let { String.format(Locale.US, "%.1f", it) }
-
 /** The speed tile is useless without fine location; the value stays a dash until it is granted. */
 internal fun Context.hasFineLocation(): Boolean =
     ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
@@ -608,23 +574,6 @@ internal fun Context.hasFineLocation(): Boolean =
 internal fun Context.hasCoarseLocation(): Boolean =
     ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
-
-/** One Settings.System int, or null when the key is missing or the namespace refuses the read. */
-internal fun Context.readSettingsInt(key: String): Int? = try {
-    Settings.System.getInt(contentResolver, key, Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE }
-} catch (e: SecurityException) {
-    null
-}
-
-/**
- * Battery percent from the vendor's own settings mirror. Reading Settings.System needs no
- * permission and throws SecurityException on a locked key, so both cases fall back to null.
- */
-internal fun Context.readBatteryPercent(): Int? = try {
-    Settings.System.getInt(contentResolver, BATTERY_KEY, -1).takeIf { it in 0..100 }
-} catch (e: SecurityException) {
-    null
-}
 
 /** The stock card's own conversion ([displaySpeed]) with the unit and correction read from Settings.System. */
 internal fun Context.speedFrom(metersPerSecond: Float): Int =
