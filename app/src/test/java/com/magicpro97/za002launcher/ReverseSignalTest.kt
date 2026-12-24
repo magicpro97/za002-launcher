@@ -9,6 +9,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -68,6 +72,19 @@ class ReverseSignalTest {
         assertEquals(listOf("mcu rev=true", "mcu rev=true"), probes())
         revstatus("REVSTATUS" to false)
         assertFalse(bus.reversing)
+    }
+
+    /** MainActivity closes the 360 view from what the ViewModel derived, so that has to be up to date first. */
+    @Test fun whoeverHearsAChangeFindsTheDerivedGearAlreadyUpdated() {
+        val raw = combine(bus.reverseChanges, MutableStateFlow("D")) { reversing, gear -> if (reversing) "R" else gear }
+        val telemetry = combine(raw, MutableStateFlow(0)) { gear, _ -> gear }.stateIn(scope, SharingStarted.Eagerly, "-")
+        val read = mutableListOf<String>()
+        scope.launch { bus.reverseChanges.collect { read += telemetry.value } }
+        repeat(2) {
+            revstatus("REVSTATUS" to true)
+            revstatus("REVSTATUS" to false)
+        }
+        assertEquals(listOf("D", "R", "D", "R", "D"), read)
     }
 
     @Test fun aReverseBeforeAnyActivityIsWaitingForIt() {
