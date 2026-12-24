@@ -5,6 +5,7 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
 
 /**
  * Layer-2 framing calibration strictly for 4-cam layouts (Home 4-Cam, Fullscreen 4-Cam,

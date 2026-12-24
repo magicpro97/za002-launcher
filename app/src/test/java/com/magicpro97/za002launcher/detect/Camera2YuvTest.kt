@@ -7,7 +7,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
+import com.magicpro97.za002launcher.domain.camera.CameraMapping
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
 
 class Camera2YuvTest {
 

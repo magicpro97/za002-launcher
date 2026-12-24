@@ -14,7 +14,9 @@ import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.farCropForBand
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
+import com.magicpro97.za002launcher.domain.camera.CameraMapping
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color

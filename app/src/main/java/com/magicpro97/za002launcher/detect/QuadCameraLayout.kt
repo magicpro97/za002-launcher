@@ -2,57 +2,19 @@ package com.magicpro97.za002launcher.detect
 
 import android.annotation.SuppressLint
 import android.graphics.Matrix
-import android.graphics.RectF
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.unit.IntRect
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
-import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
+import com.magicpro97.za002launcher.domain.camera.CameraMapping
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
-
-/**
- * Pure normalized Region of Interest `[left..right] × [top..bottom]` inside `[0..1] × [0..1]`.
- * Kept independent of `android.graphics.RectF` so JVM unit tests verify geometry without Android stubs.
- */
-@Immutable
-data class NormalizedRoi(
-    val left: Float,
-    val top: Float,
-    val right: Float,
-    val bottom: Float,
-) {
-    val width: Float get() = right - left
-    val height: Float get() = bottom - top
-    val centerX: Float get() = (left + right) * 0.5f
-    val centerY: Float get() = (top + bottom) * 0.5f
-
-    /** Writes this ROI into an existing [RectF] without allocating. */
-    fun writeTo(out: RectF): RectF {
-        out.set(left, top, right, bottom)
-        return out
-    }
-
-    companion object {
-        val FULL = NormalizedRoi(0f, 0f, 1f, 1f)
-        val QUAD_TOP_LEFT = NormalizedRoi(0f, 0f, 0.5f, 0.5f)
-        val QUAD_TOP_RIGHT = NormalizedRoi(0.5f, 0f, 1f, 0.5f)
-        val QUAD_BOTTOM_LEFT = NormalizedRoi(0f, 0.5f, 0.5f, 1f)
-        val QUAD_BOTTOM_RIGHT = NormalizedRoi(0.5f, 0.5f, 1f, 1f)
-
-        fun forQuadrant(q: CameraQuadrant): NormalizedRoi = when (q) {
-            CameraQuadrant.TOP_LEFT -> QUAD_TOP_LEFT
-            CameraQuadrant.TOP_RIGHT -> QUAD_TOP_RIGHT
-            CameraQuadrant.BOTTOM_LEFT -> QUAD_BOTTOM_LEFT
-            CameraQuadrant.BOTTOM_RIGHT -> QUAD_BOTTOM_RIGHT
-        }
-    }
-}
 
 /**
  * Maps normalized coordinates `[0..1] × [0..1]` inside the cropped ROI (or pixel coordinates inside

@@ -14,8 +14,10 @@ import com.magicpro97.za002launcher.data.setCameraSlot
 import com.magicpro97.za002launcher.data.swapCameraSlots
 import com.magicpro97.za002launcher.data.writeCameraMap
 import com.magicpro97.za002launcher.data.writeQuadTileCalibration
+import com.magicpro97.za002launcher.domain.camera.CameraMapping
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job

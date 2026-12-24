@@ -8,8 +8,10 @@ import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
+import com.magicpro97.za002launcher.domain.camera.CameraMapping
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,19 +69,6 @@ internal fun QuadCameraConfig.quadPaneAngle(position: CameraQuadrant): CameraVie
 
 internal fun QuadCameraConfig.full360Mapping(angle: CameraViewAngle): CameraMapping =
     previewMapping(angle.toSurroundSide().toCameraViewAngle())
-
-@Immutable
-internal data class CameraMapping(
-    val roi: NormalizedRoi,
-    val rotation: Int,
-    val flipX: Boolean = false,
-    val flipY: Boolean = false,
-) {
-    fun uprightAspect(bufferWidth: Int, bufferHeight: Int): Float {
-        val aspect = bufferWidth * roi.width / (bufferHeight * roi.height)
-        return if (rotation == 90 || rotation == 270) 1f / aspect else aspect
-    }
-}
 
 /**
  * Lightweight snapshot of 4 pre-allocated, upright-rotated surround bitmaps published at ~10 fps

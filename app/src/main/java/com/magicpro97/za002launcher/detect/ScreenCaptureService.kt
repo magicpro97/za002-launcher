@@ -68,6 +68,7 @@ import com.magicpro97.za002launcher.data.readPersistedAdasEnabled
 import com.magicpro97.za002launcher.data.readPersistedQuadCameraPrefs
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
 import com.magicpro97.za002launcher.domain.speed.adasSpeed
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.thermal.AndroidThermalMonitor

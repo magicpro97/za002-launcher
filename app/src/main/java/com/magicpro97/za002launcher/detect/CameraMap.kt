@@ -1,8 +1,10 @@
 package com.magicpro97.za002launcher.detect
 
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
+import com.magicpro97.za002launcher.domain.camera.CameraMapping
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
 /**
  * Canonical physical routing and orientation for one camera angle inside the Camera2 mosaic.
  * Single Source of Truth consumed by YUV samplers, GPU TextureView matrix, ADAS, and all UI views.

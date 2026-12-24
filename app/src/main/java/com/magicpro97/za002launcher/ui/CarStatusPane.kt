@@ -117,7 +117,7 @@ import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.domain.camera.AdasViewMode
 import com.magicpro97.za002launcher.detect.BLOB_FAR_SCALE
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
-import com.magicpro97.za002launcher.detect.CameraMapping
+import com.magicpro97.za002launcher.domain.camera.CameraMapping
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.QuadTileCalibration
@@ -137,7 +137,7 @@ import com.magicpro97.za002launcher.domain.adas.LaneLevel
 import com.magicpro97.za002launcher.detect.MAP_FRAME_W
 import com.magicpro97.za002launcher.detect.MapBlob
 import com.magicpro97.za002launcher.detect.MapPanel
-import com.magicpro97.za002launcher.detect.NormalizedRoi
+import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
 import com.magicpro97.za002launcher.domain.adas.ObjectClass
 import com.magicpro97.za002launcher.detect.OverlayRenderer
 import com.magicpro97.za002launcher.detect.toCameraViewAngle
