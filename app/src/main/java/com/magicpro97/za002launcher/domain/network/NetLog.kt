@@ -1,6 +1,5 @@
 package com.magicpro97.za002launcher.domain.network
 
-
 /** The transport the app's own process sees; no active network at all is `none`. */
 internal fun appNetLine(wifi: Boolean, cellular: Boolean): String =
     "app net=" + when {

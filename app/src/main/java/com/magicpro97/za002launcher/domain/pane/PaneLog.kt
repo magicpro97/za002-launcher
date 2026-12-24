@@ -1,6 +1,5 @@
 package com.magicpro97.za002launcher.domain.pane
 
-
 /** One tap that can open another app: the component and the route inside the launcher. */
 internal fun paneTapLine(pkg: String?, act: String?, path: String): String =
     "pane tap ${if (pkg == null) "none" else "$pkg/$act"} path=$path"

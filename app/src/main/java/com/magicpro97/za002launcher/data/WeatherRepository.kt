@@ -18,7 +18,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.magicpro97.za002launcher.domain.weather.WeatherError
-import com.magicpro97.za002launcher.aidInet
+import com.magicpro97.za002launcher.data.network.aidInet
 import com.magicpro97.za002launcher.domain.weather.cacheNote
 import com.magicpro97.za002launcher.netInfo
 import com.magicpro97.za002launcher.wantedNetwork
