@@ -41,12 +41,12 @@ class UsbFrameRoutingTest {
 
             watch("driving", bus.lock.driving) { s -> s?.let { "${it.gear} ${it.speedKmh} ${it.parkedConfirmed}" } }
             watch("parkedAt", bus.lock.parkedFrameAtMs)
-            watch("lane", bus.laneDriving) { s -> s?.let { "${it.gear} ${it.speedKmh} ${it.left}${it.right}${it.hazard}" } }
+            watch("lane", bus.adas.laneDriving) { s -> s?.let { "${it.gear} ${it.speedKmh} ${it.left}${it.right}${it.hazard}" } }
             watch("speed", bus.speed.kmh)
             watch("left", bus.signals.left)
             watch("right", bus.signals.right)
             watch("reverse", bus.reverseChanges)
-            watch("near", bus.nearField) { it.front }
+            watch("near", bus.adas.nearField) { it.front }
             watch("frame", usb.frame) { it?.gear }
             took()
 

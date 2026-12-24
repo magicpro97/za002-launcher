@@ -212,8 +212,8 @@ class HiltSingletonsTest {
         bus.lock.updateDriving(frame, null, 200L)
         assertEquals("unconfirmed gear is dropped", null, bus.lock.driving.value?.gear)
         assertEquals(4, bus.lock.driving.value?.speedKmh)
-        bus.updateLaneDriving(frame, 200L)
-        assertTrue(checkNotNull(bus.laneDriving.value).left)
+        bus.adas.updateLaneDriving(frame, 200L)
+        assertTrue(checkNotNull(bus.adas.laneDriving.value).left)
         bus.updateMotion(4, leftSignal = true, rightSignal = false)
 
         val other = LiveCanBus()
@@ -222,7 +222,7 @@ class HiltSingletonsTest {
 
         bus.clear()
         assertNull(bus.lock.driving.value)
-        assertNull(bus.laneDriving.value)
+        assertNull(bus.adas.laneDriving.value)
         assertNull(bus.gear)
         assertNull(bus.speed.kmh.value)
         assertFalse(bus.signals.left.value)

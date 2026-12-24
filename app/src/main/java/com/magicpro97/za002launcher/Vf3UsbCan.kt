@@ -19,6 +19,7 @@ import com.hoho.android.usbserial.driver.UsbSerialDriver
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import com.magicpro97.za002launcher.data.CAR_LOG
+import com.magicpro97.za002launcher.data.adas.AdasInputs
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.signals.TurnSignals
 import com.magicpro97.za002launcher.data.speed.UsbSpeed
@@ -29,8 +30,6 @@ import com.magicpro97.za002launcher.domain.Vf3FrameAssembler
 import com.magicpro97.za002launcher.domain.Vf3Plausibility
 import com.magicpro97.za002launcher.domain.isUsbCanFrameStale
 import com.magicpro97.za002launcher.domain.parseVf3CanFrame
-import com.magicpro97.za002launcher.domain.adas.NearField
-import com.magicpro97.za002launcher.domain.adas.NearFieldGate
 import kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -71,18 +70,10 @@ internal class LiveCanBus @Inject constructor(
     val speed: UsbSpeed,
     val signals: TurnSignals,
     val lock: DrivingLock,
+    val adas: AdasInputs,
 ) {
     /** The reader whose frames are on the bus now. Only it may clear them; null once cleared. */
     @Volatile var writer: Any? = null
-
-    private val _laneDriving = MutableStateFlow<com.magicpro97.za002launcher.detect.LaneDrivingSnapshot?>(null)
-    val laneDriving = _laneDriving.asStateFlow()
-
-    fun updateLaneDriving(frame: Vf3CanFrame, now: Long) {
-        _laneDriving.value = com.magicpro97.za002launcher.detect.LaneDrivingSnapshot(
-            frame.gear, frame.speedKmh, frame.turnLeft, frame.turnRight, frame.hazard, now,
-        )
-    }
 
     fun updateMotion(speedKmh: Int?, leftSignal: Boolean, rightSignal: Boolean) {
         speed.update(speedKmh)
@@ -107,21 +98,9 @@ internal class LiveCanBus @Inject constructor(
         reverseInputs.update { it.copy(mirroredGear = gear) }
     }
 
-    private val nearFieldGate = NearFieldGate()
-    private val _nearField = MutableStateFlow(NearField.NONE)
-
-    /** Debounced radar bytes b4 (front) / b5 (rear); layout unverified, see [NearField]. */
-    val nearField = _nearField.asStateFlow()
-
-    fun updateNearField(b4: Int, b5: Int, gear: String?, speedKmh: Int, nowMs: Long) {
-        _nearField.value = nearFieldGate.update(b4, b5, gear, speedKmh, nowMs)
-    }
-
     fun clear() {
         writer = null
-        nearFieldGate.reset()
-        _nearField.value = NearField.NONE
-        _laneDriving.value = null
+        adas.clear()
         lock.clear()
         updateMotion(null, leftSignal = false, rightSignal = false)
         gear = null
@@ -629,7 +608,7 @@ class Vf3UsbCan internal constructor(
         if (raw.gear == "R") liveCanBus.gear = "R"
         val parsed = filtered ?: return
         liveCanBus.lock.updateParkedFrame(parsed.gear.takeIf { raw.gear == it }, maxOf(raw.speedKmh, parsed.speedKmh), now)
-        liveCanBus.updateLaneDriving(parsed, now)
+        liveCanBus.adas.updateLaneDriving(parsed, now)
         liveCanBus.updateMotion(
             parsed.speedKmh,
             leftSignal = parsed.turnLeft && !parsed.hazard,
@@ -639,7 +618,7 @@ class Vf3UsbCan internal constructor(
             liveCanBus.gear = parsed.gear
         }
         reverseCanLogBudget.transition(if (liveCanBus.reversing) "R" else parsed.gear, buf, len)?.let(probe)
-        liveCanBus.updateNearField(
+        liveCanBus.adas.updateNearField(
             buf[VF3_USB_HEADER_BYTES + 4].toInt() and 0xFF,
             buf[VF3_USB_HEADER_BYTES + 5].toInt() and 0xFF,
             if (liveCanBus.reversing) "R" else parsed.gear,

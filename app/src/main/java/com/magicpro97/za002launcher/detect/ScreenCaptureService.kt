@@ -316,6 +316,7 @@ class ScreenCaptureService : Service() {
     private val liveCanBus by lazy { appEntryPoints().liveCanBus() }
     private val usbSpeed by lazy { appEntryPoints().usbSpeed() }
     private val turnSignals by lazy { appEntryPoints().turnSignals() }
+    private val adasInputs by lazy { appEntryPoints().adasInputs() }
     private val overlayWindow by lazy { appEntryPoints().overlayWindow() }
     @Volatile private var cameraMode = false
     @Volatile private var previewOnlyMode = false
@@ -577,7 +578,7 @@ class ScreenCaptureService : Service() {
         screenOff = getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
         glEngine.setScreenOff(screenOff)
         serviceScope.launch {
-            liveCanBus.laneDriving.collect { refreshLaneDeparture() }
+            adasInputs.laneDriving.collect { refreshLaneDeparture() }
         }
         serviceScope.launch {
             while (true) {
@@ -1548,7 +1549,7 @@ class ScreenCaptureService : Service() {
                 val rawLane = findLane(luma, bitmap.width, bitmap.height)
                 val primary = lanes.update(rawLane)
                 if (useBev) {
-                    val driving = liveCanBus.laneDriving.value?.takeIf { now - it.atMs in 0L..5_000L }
+                    val driving = adasInputs.laneDriving.value?.takeIf { now - it.atMs in 0L..5_000L }
                     lastFrontLane = bevLane.update(
                         luma, bitmap.width, bitmap.height, frameAtMs,
                         parked = driving?.gear == "P",
@@ -1789,7 +1790,7 @@ class ScreenCaptureService : Service() {
             (projectionRequested || (cameraWanted() && !previewOnlyMode))
 
     private fun refreshLaneDeparture() = synchronized(laneDepartureTracker) {
-        laneDepartureTracker.refresh(SystemClock.elapsedRealtime(), liveCanBus.laneDriving.value, laneDepartureEnabled())
+        laneDepartureTracker.refresh(SystemClock.elapsedRealtime(), adasInputs.laneDriving.value, laneDepartureEnabled())
         detectionBus.publishLane(detectionGeneration, laneDepartureTracker.active)
     }
 
@@ -1797,7 +1798,7 @@ class ScreenCaptureService : Service() {
         synchronized(laneDepartureTracker) {
             if (epoch != cameraFrameEpoch) return
             val now = SystemClock.elapsedRealtime()
-            val driving = liveCanBus.laneDriving.value
+            val driving = adasInputs.laneDriving.value
             val offset = raw?.offset?.takeIf { stable != null && it * stable.offset > 0f }
             val event = laneDepartureTracker.sample(now, frameAt, offset, driving,
                 laneDepartureEnabled() && detectGate.thermalTier.value != ThermalTier.SUSPENDED)

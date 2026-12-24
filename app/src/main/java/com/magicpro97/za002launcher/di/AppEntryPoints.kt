@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher.di
 
 import android.content.Context
+import com.magicpro97.za002launcher.data.adas.AdasInputs
 import com.magicpro97.za002launcher.data.diagnostics.AirScan
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.Http
@@ -42,6 +43,7 @@ internal interface AppEntryPoints {
     fun liveCanBus(): LiveCanBus
     fun usbSpeed(): UsbSpeed
     fun turnSignals(): TurnSignals
+    fun adasInputs(): AdasInputs
     fun overlayWindow(): OverlayWindow
     fun tpmsDebugOverride(): TpmsDebugOverride
     fun activeRecording(): ActiveRecording

@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher.detect
 
 import com.magicpro97.za002launcher.domain.adas.LaneDepartureSide
+import com.magicpro97.za002launcher.domain.adas.LaneDrivingSnapshot
 import org.junit.Assert.*
 import org.junit.Test
 

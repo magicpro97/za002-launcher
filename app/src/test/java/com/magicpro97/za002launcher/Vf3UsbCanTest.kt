@@ -422,9 +422,9 @@ class Vf3UsbCanTest {
         assertEquals(NearField.NONE, gate.update(0x40, 0, "D", 11, 300))
         // LiveCanBus publishes the same debounced state and clears it with the rest of the telemetry.
         val bus = LiveCanBus()
-        repeat(NEAR_FIELD_CONFIRM_FRAMES) { i -> bus.updateNearField(0x40, 0, "R", 0, i * 90L) }
-        assertEquals(NearField(front = 0b1000), bus.nearField.value)
+        repeat(NEAR_FIELD_CONFIRM_FRAMES) { i -> bus.adas.updateNearField(0x40, 0, "R", 0, i * 90L) }
+        assertEquals(NearField(front = 0b1000), bus.adas.nearField.value)
         bus.clear()
-        assertEquals(NearField.NONE, bus.nearField.value)
+        assertEquals(NearField.NONE, bus.adas.nearField.value)
     }
 }

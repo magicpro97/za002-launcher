@@ -1203,7 +1203,7 @@ internal fun CarCenteredQuadViewport(
     }
 
     val surround = detect?.surround ?: SurroundSnapshot()
-    val nearField by LocalContext.current.appEntryPoints().liveCanBus().nearField.collectAsStateWithLifecycle()
+    val nearField by LocalContext.current.appEntryPoints().adasInputs().nearField.collectAsStateWithLifecycle()
     val laneDeparture by detectionBus.laneDeparture.collectAsStateWithLifecycle()
     val alert = remember(detect, speed, speedLimit, overspeed, laneDeparture) {
         selectEmergencyAlert(

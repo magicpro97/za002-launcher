@@ -2,16 +2,8 @@ package com.magicpro97.za002launcher.detect
 
 import com.magicpro97.za002launcher.domain.adas.LaneDeparture
 import com.magicpro97.za002launcher.domain.adas.LaneDepartureSide
+import com.magicpro97.za002launcher.domain.adas.LaneDrivingSnapshot
 import kotlin.math.abs
-
-internal data class LaneDrivingSnapshot(
-    val gear: String?,
-    val speedKmh: Int,
-    val left: Boolean,
-    val right: Boolean,
-    val hazard: Boolean,
-    val atMs: Long,
-)
 
 internal class LaneDepartureTracker {
     private var side: LaneDepartureSide? = null
