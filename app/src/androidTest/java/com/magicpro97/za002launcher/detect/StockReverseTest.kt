@@ -25,7 +25,7 @@ class StockReverseTest {
     private val guard by lazy { context.appEntryPoints().bootHomeGuard() }
     private val cameraPreviewBridge by lazy { context.appEntryPoints().cameraPreviewBridge() }
     private val detectGate by lazy { context.appEntryPoints().detectGate() }
-    private val liveCanBus by lazy { context.appEntryPoints().liveCanBus() }
+    private val gearSource by lazy { context.appEntryPoints().gearSource() }
 
     @Test
     fun launcherOpensRear360OnRepeatedReverseWithLegacyPreferenceAndAnotherAppInFront() {
@@ -45,7 +45,7 @@ class StockReverseTest {
             shell("pm grant ${context.packageName} android.permission.CAMERA")
             shell("pm grant ${context.packageName} android.permission.ACCESS_FINE_LOCATION")
             shell("pm grant ${context.packageName} android.permission.ACCESS_COARSE_LOCATION")
-            liveCanBus.gear = "P"
+            gearSource.gear = "P"
             sendReverse(true) // R already present before launcher Activity starts.
             activity = instrumentation.startActivitySync(
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -58,12 +58,12 @@ class StockReverseTest {
             }
             assertCameraCadenceDuringDetectorStall()
             val heldCamera0 = detectGate.launcherHoldingCamera0
-            liveCanBus.gear = "R" // USB alone must also open the launcher REAR view.
+            gearSource.gear = "R" // USB alone must also open the launcher REAR view.
             assertRear360()
             assertTrue("USB R keeps the running Camera2 pipeline", detectGate.source == AdasSource.CAMERA)
             assertEquals("USB R preserves Camera0 ownership", heldCamera0, detectGate.launcherHoldingCamera0)
 
-            liveCanBus.gear = "D"
+            gearSource.gear = "D"
             waitFor("D closes auto-opened 360 and keeps Camera2 live") {
                 !cameraPreviewBridge.fullScreen360Open && cameraLive()
             }
@@ -124,8 +124,8 @@ class StockReverseTest {
         } finally {
             instrumentation.runOnMainSync { activity?.finish() }
             guard.onUserOpenedApp()
-            liveCanBus.gear = null
-            liveCanBus.setMcuReverse(false)
+            gearSource.gear = null
+            gearSource.setMcuReverse(false)
             context.stopService(Intent(context, ScreenCaptureService::class.java))
             runBlocking {
                 prefs.setAdasEnabled(before.adasEnabled)
@@ -188,7 +188,7 @@ class StockReverseTest {
         val gl = context.appEntryPoints().cameraGlEngine()
         val before = gl.presentedFrames(GlTargetId.FULL360)
         waitFor("Rear preview presents a fresh frame") { gl.presentedFrames(GlTargetId.FULL360) > before }
-        assertTrue(liveCanBus.reversing)
+        assertTrue(gearSource.reversing)
         assertEquals(SideCamOverlay.NONE, cameraPreviewBridge.requestedSideOverlay)
     }
 
@@ -196,7 +196,7 @@ class StockReverseTest {
 
     private fun sendReverse(active: Boolean) {
         context.sendBroadcast(Intent(ACTION_MCU_REVSTATUS).setPackage(context.packageName).putExtra("REVSTATUS", active))
-        waitFor("MCU reverse=$active") { liveCanBus.mcuReversing == active }
+        waitFor("MCU reverse=$active") { gearSource.mcuReversing == active }
     }
 
     private fun shell(command: String): String =

@@ -4,7 +4,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.compose.runtime.Immutable
-import com.magicpro97.za002launcher.LiveCanBus
+import com.magicpro97.za002launcher.data.driving.DrivingLock
+import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -132,8 +133,8 @@ internal class TurnCameraTrial(
 internal fun canCalibrateTurnCamera(parkedFrameAtMs: Long, nowMs: Long): Boolean =
     parkedFrameAtMs > 0L && nowMs - parkedFrameAtMs in 0L..1_000L
 
-internal fun LiveCanBus.isParkedForTurnCamera(): Boolean =
-    !reversing && canCalibrateTurnCamera(lock.parkedFrameAtMs.value, SystemClock.elapsedRealtime())
+internal fun isParkedForTurnCamera(gearSource: GearSource, drivingLock: DrivingLock): Boolean =
+    !gearSource.reversing && canCalibrateTurnCamera(drivingLock.parkedFrameAtMs.value, SystemClock.elapsedRealtime())
 
 /**
  * Shares active Camera2 dimensions, canonical routing, and preview requests with the service and UI.

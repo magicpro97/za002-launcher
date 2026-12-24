@@ -40,8 +40,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.ui.LauncherPalette
-import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.ui.LocalLauncherPalette
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.ui.DrivingStatusBar
@@ -79,12 +79,12 @@ internal fun decideDrivingBubble(
  * Floating driving strip shown over another app while the launcher is paused. Reuses the existing
  * `TYPE_APPLICATION_OVERLAY` + `SYSTEM_ALERT_WINDOW` permission (same as the camera overlays).
  * Visible state is driven by the Activity foreground lifecycle ([LauncherWindow] `foreground`) and
- * reverse gear ([LiveCanBus] `reverseChanges`); no polling.
+ * reverse gear ([GearSource] `reverseChanges`); no polling.
  */
 internal class DrivingBubbleHost(
     private val context: Context,
     private val launcherWindow: LauncherWindow,
-    private val liveCanBus: LiveCanBus,
+    private val gearSource: GearSource,
     private val scope: CoroutineScope,
     private val sample: StateFlow<DrivingStatusSnapshot>,
 ) {
@@ -98,7 +98,7 @@ internal class DrivingBubbleHost(
     private val job = scope.launch {
         combine(
             launcherWindow.foreground,
-            liveCanBus.reverseChanges,
+            gearSource.reverseChanges,
             dismissed,
         ) { foreground, reversing, isDismissed ->
             decideDrivingBubble(

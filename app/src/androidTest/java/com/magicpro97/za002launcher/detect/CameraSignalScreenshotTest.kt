@@ -21,7 +21,7 @@ import org.junit.runner.RunWith
 /**
  * Captures the three vehicle-signal camera states for review: hazard → full-screen 4 Cam,
  * reverse → full-screen REAR, and camera-in-use → the explicit message (never a black screen).
- * Signal inputs are injected in-process: LiveCanBus for gear/reverse, and the activity's own
+ * Signal inputs are injected in-process: GearSource for gear/reverse, and the activity's own
  * `evaluateTurnSignalOverlay` for the blinker pair (it is private; called by reflection so no
  * production entry point exists only for tests).
  */
@@ -35,7 +35,7 @@ class CameraSignalScreenshotTest {
         val detectionBus = context.appEntryPoints().detectionBus()
         val cameraPreviewBridge = context.appEntryPoints().cameraPreviewBridge()
         val detectGate = context.appEntryPoints().detectGate()
-        val liveCanBus = context.appEntryPoints().liveCanBus()
+        val gearSource = context.appEntryPoints().gearSource()
         val prefs = DefaultCarPrefsRepository(context)
         val before = runBlocking { prefs.preferences.first() }
         // The real TYPE_APPLICATION_OVERLAY path (not the in-activity fallback) needs the appop.
@@ -83,8 +83,8 @@ class CameraSignalScreenshotTest {
             signal(activity, left = false, right = false, hazard = false)
             SystemClock.sleep(2000)
             instrumentation.runOnMainSync {
-                liveCanBus.gear = "R"
-                liveCanBus.setMcuReverse(true)
+                gearSource.gear = "R"
+                gearSource.setMcuReverse(true)
             }
             SystemClock.sleep(2500)
             capture(instrumentation, context, "signal-reverse-rear.png")
@@ -95,8 +95,8 @@ class CameraSignalScreenshotTest {
             capture(instrumentation, context, "signal-camera-busy.png")
         } finally {
             instrumentation.runOnMainSync {
-                liveCanBus.setMcuReverse(false)
-                liveCanBus.gear = "P"
+                gearSource.setMcuReverse(false)
+                gearSource.gear = "P"
             }
             SystemClock.sleep(500)
             instrumentation.runOnMainSync { activity.finish() }

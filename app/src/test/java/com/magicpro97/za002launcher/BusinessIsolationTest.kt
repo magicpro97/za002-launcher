@@ -37,7 +37,7 @@ class BusinessIsolationTest {
         files.filterKeys { it.startsWith("$layer/") }.values.sumOf { text -> imports(text).count(target::containsMatchIn) }
 
     @Test fun debtOnlyShrinks() {
-        assertEquals("files using LiveCanBus", 17, files.values.count { Regex("""\b[lL]iveCanBus\b""").containsMatchIn(it) })
+        assertEquals("files using LiveCanBus", 11, files.values.count { Regex("""\b[lL]iveCanBus\b""").containsMatchIn(it) })
         assertEquals("data imports detect", 17, importsFrom("data", Regex("""^detect\.""")))
         assertEquals("data imports the root package", 31, importsFrom("data", Regex("""^[A-Za-z]\w*$""")))
         for ((path, limit) in mapOf("CarSignals.kt" to 425, "Vf3UsbCan.kt" to 760, "MainActivity.kt" to 2080, "CarProbe.kt" to 1397)) {

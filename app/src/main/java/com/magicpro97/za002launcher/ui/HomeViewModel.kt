@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher.ui
 
 import com.magicpro97.za002launcher.data.SourceLog
 import com.magicpro97.za002launcher.data.driving.DrivingLock
+import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.data.speed.TileSpeed
 import com.magicpro97.za002launcher.domain.Reading
 import com.magicpro97.za002launcher.domain.Source
@@ -31,7 +32,6 @@ import com.magicpro97.za002launcher.BuildConfig
 import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.FloatingPaneState
 import com.magicpro97.za002launcher.ImportedModel
-import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.PaneLaunchMode
 import com.magicpro97.za002launcher.PaneSlot
 import com.magicpro97.za002launcher.QuickLaunchSlot
@@ -128,7 +128,7 @@ class HomeViewModel @Inject internal constructor(
     private val launcherWindow: LauncherWindow,
     private val cameraPreviewBridge: CameraPreviewBridge,
     private val detectGate: DetectGate,
-    private val liveCanBus: LiveCanBus,
+    private val gearSource: GearSource,
     private val drivingLock: DrivingLock,
 ) : ViewModel() {
 
@@ -229,7 +229,7 @@ class HomeViewModel @Inject internal constructor(
     private val rawVehicleFlow = combine(
         baseVehicleFlow,
         carSignals.usbFrame,
-        liveCanBus.reverseChanges,
+        gearSource.reverseChanges,
     ) { base, usb, reversing ->
         val vehicle = mergeVehicleWithUsb(base, usb, sourceLog::update)
         if (reversing) vehicle.copy(gear = "R") else vehicle
@@ -361,7 +361,7 @@ class HomeViewModel @Inject internal constructor(
             hasFineLocation = loc.hasFineLocation,
         )
     }.combine(combine(drivingLock.driving, carSignals.canSpeed,
-        liveCanBus.reverseChanges) { _, _, _ -> drivingStateNow() }
+        gearSource.reverseChanges) { _, _, _ -> drivingStateNow() }
         .distinctUntilChanged()) { state, driving ->
             state.copy(drivingState = driving)
         }.combine(detectGate.thermalTier) { state, tier ->
@@ -818,10 +818,10 @@ class HomeViewModel @Inject internal constructor(
 
     internal fun confirmTurnCameraLayout(trial: TurnCameraTrial) {
         if (drivingStateNow() != DrivingState.PARKED) return
-        if (!liveCanBus.isParkedForTurnCamera()) return
+        if (!isParkedForTurnCamera(gearSource, drivingLock)) return
         viewModelScope.launch {
             carPrefs.confirmTurnCameraLayout(trial.dvrLayout) {
-                liveCanBus.isParkedForTurnCamera() && !cameraPreviewBridge.fullScreen360Open &&
+                isParkedForTurnCamera(gearSource, drivingLock) && !cameraPreviewBridge.fullScreen360Open &&
                     cameraPreviewBridge.turnCameraTrial.value === trial
             }
         }

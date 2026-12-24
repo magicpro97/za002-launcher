@@ -43,7 +43,7 @@ class CameraUnifiedSyncScreenshotTest {
         val detectionBus = context.appEntryPoints().detectionBus()
         val cameraPreviewBridge = context.appEntryPoints().cameraPreviewBridge()
         val detectGate = context.appEntryPoints().detectGate()
-        val liveCanBus = context.appEntryPoints().liveCanBus()
+        val gearSource = context.appEntryPoints().gearSource()
         val prefs = DefaultCarPrefsRepository(context)
         val before = runBlocking { prefs.preferences.first() }
         val ui = instrumentation.uiAutomation
@@ -161,8 +161,8 @@ class CameraUnifiedSyncScreenshotTest {
 
                 signal(activity, left = false, right = false, hazard = false)
                 instrumentation.runOnMainSync {
-                    liveCanBus.gear = "R"
-                    liveCanBus.setMcuReverse(true)
+                    gearSource.gear = "R"
+                    gearSource.setMcuReverse(true)
                 }
                 feedOes()
                 capture(instrumentation, "sync-6-reverse-auto360.png")
@@ -206,8 +206,8 @@ class CameraUnifiedSyncScreenshotTest {
             }
 
             instrumentation.runOnMainSync {
-                liveCanBus.setMcuReverse(false)
-                liveCanBus.gear = "P"
+                gearSource.setMcuReverse(false)
+                gearSource.gear = "P"
             }
             closeFull360(activity)
             // Let the automatic reverse hold expire before opening the next manual view.
@@ -238,8 +238,8 @@ class CameraUnifiedSyncScreenshotTest {
             }
         } finally {
             instrumentation.runOnMainSync {
-                liveCanBus.setMcuReverse(false)
-                liveCanBus.gear = "P"
+                gearSource.setMcuReverse(false)
+                gearSource.gear = "P"
             }
             SystemClock.sleep(400)
             engine.setCameraStreaming(false)

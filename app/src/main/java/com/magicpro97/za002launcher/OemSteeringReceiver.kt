@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.data.AppLog
+import com.magicpro97.za002launcher.data.gear.GearSource
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -55,7 +56,7 @@ internal class OemSteeringReceiver(
     context: Context,
     private val appLog: AppLog,
     private val session: ReverseSteeringSession,
-    private val liveCanBus: LiveCanBus,
+    private val gearSource: GearSource,
 ) : AutoCloseable {
     private val context = context.applicationContext
     private var registered = false
@@ -66,13 +67,13 @@ internal class OemSteeringReceiver(
             if (intent.action != ACTION || isInitialStickyBroadcast) return
             val now = SystemClock.elapsedRealtime()
             val packet = SteeringPacket.parse(runCatching { intent.getStringExtra(EXTRA) }.getOrNull())
-            val reversing = liveCanBus.reversing
+            val reversing = gearSource.reversing
             session.updateReverse(reversing, now)
             session.accept(packet, now)
             val previous = lastLogMs
             if (packet != null && (previous == null || now - previous >= 1_000)) {
                 lastLogMs = now
-                appLog.writeProbe("steer rx rawAngle=${packet.rawAngle} speed=${packet.speed} gear=${if (reversing) "R" else liveCanBus.gear}")
+                appLog.writeProbe("steer rx rawAngle=${packet.rawAngle} speed=${packet.speed} gear=${if (reversing) "R" else gearSource.gear}")
             }
         }
     }

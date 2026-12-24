@@ -59,7 +59,8 @@ class MemoryLeakInstrumentationTest {
     private val engine = context.appEntryPoints().cameraGlEngine()
     private val cameraPreviewBridge = context.appEntryPoints().cameraPreviewBridge()
     private val detectGate = context.appEntryPoints().detectGate()
-    private val liveCanBus = context.appEntryPoints().liveCanBus()
+    private val gearSource = context.appEntryPoints().gearSource()
+    private val drivingLock = context.appEntryPoints().drivingLock()
     private val overlayTelemetry = MutableStateFlow(TelemetryState())
 
     @Test
@@ -230,7 +231,7 @@ class MemoryLeakInstrumentationTest {
         val prefs = DefaultCarPrefsRepository(context)
         val original = runBlocking { prefs.preferences.first() }
         val watch = WatchedReferences()
-        val previousGear = liveCanBus.gear
+        val previousGear = gearSource.gear
         val previousMirroredGear = context.readSettingsInt(GEAR_KEY)
         val originalLive = detectGate.live
         val originalSource = detectGate.source
@@ -245,8 +246,8 @@ class MemoryLeakInstrumentationTest {
                     this[19] = 0xec.toByte()
                 }
                 val frame = checkNotNull(com.magicpro97.za002launcher.domain.parseVf3CanFrame(bytes))
-                liveCanBus.lock.updateDriving(frame, frame, now)
-                liveCanBus.lock.updateParkedFrame("P", 0, now)
+                drivingLock.updateDriving(frame, frame, now)
+                drivingLock.updateParkedFrame("P", 0, now)
                 parkedHandler.postDelayed(this, 150)
             }
         }
@@ -272,7 +273,7 @@ class MemoryLeakInstrumentationTest {
                         telemetry = ViewModelProvider(it)[HomeViewModel::class.java].telemetry
                     }
                     await("parked telemetry (cycle $cycle)", 5_000) {
-                        telemetry.value.gear == "P" && liveCanBus.isParkedForTurnCamera()
+                        telemetry.value.gear == "P" && isParkedForTurnCamera(gearSource, drivingLock)
                     }
                     click(Rail.LAUNCHER_SETTINGS.label)
                     watchWindow("settings-$cycle", watch)
@@ -314,9 +315,9 @@ class MemoryLeakInstrumentationTest {
             }
             instrumentation.runOnMainSync {
                 parkedHandler.removeCallbacks(parked)
-                liveCanBus.gear = previousGear
-                liveCanBus.setMirroredGear(previousMirroredGear?.let(::gearText))
-                liveCanBus.lock.updateParkedFrame(null, 0, 0)
+                gearSource.gear = previousGear
+                gearSource.setMirroredGear(previousMirroredGear?.let(::gearText))
+                drivingLock.updateParkedFrame(null, 0, 0)
                 detectGate.live = originalLive
                 detectGate.source = originalSource
             }
@@ -425,7 +426,7 @@ class MemoryLeakInstrumentationTest {
 
     @Test
     fun rapidUsbRestartKeepsTheOldWorkerUntilItsSessionExits() {
-        val usb = Vf3UsbCan(context, liveCanBus)
+        val usb = Vf3UsbCan(context, context.appEntryPoints().liveCanBus())
         val workerField = Vf3UsbCan::class.java.getDeclaredField("worker").apply { isAccessible = true }
         val receiverField = Vf3UsbCan::class.java.getDeclaredField("receiverRegistered").apply { isAccessible = true }
         var owner: Thread? = null
