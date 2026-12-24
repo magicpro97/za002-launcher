@@ -14,6 +14,7 @@ import com.magicpro97.za002launcher.data.procGroupsLine
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.data.logChunkName
+import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.domain.climate.RANK_POLL
 import com.magicpro97.za002launcher.domain.climate.RANK_PUSH
 import android.Manifest
@@ -45,6 +46,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import io.ktor.http.HttpMethod
 import java.net.DatagramSocket
 import java.io.FileInputStream
@@ -581,7 +584,7 @@ class CarProbe(
                 // this file never declared still gets called and logged.
                 handler?.post {
                     inspectBinder(appContext, b, DATA_IFACE, remote, ::log) { key, value ->
-                        carSignals.absorbCan(key, value, RANK_POLL)
+                        carSignals.climateSource.absorb(key, value, RANK_POLL)
                     }
                 }
             } catch (e: Exception) {
@@ -659,7 +662,7 @@ class CarProbe(
         discoverCan()
         climateJob = scope.launch {
             var initial = true
-            carSignals.climate.collect { climate ->
+            carSignals.climate.map { it.value ?: ClimateState() }.distinctUntilChanged().collect { climate ->
                 // StateFlow replays its initial value immediately on subscribe; don't count that as a push.
                 if (initial) {
                     initial = false
@@ -985,7 +988,7 @@ class CarProbe(
             pushCount++
             log(canPushLine(key, value))
         }
-        carSignals.absorbCan(key, value, RANK_PUSH)
+        carSignals.climateSource.absorb(key, value, RANK_PUSH)
     }
 
     /** One frame line, with the gap since the previous frame so the idle cadence is visible. */

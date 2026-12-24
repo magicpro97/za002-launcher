@@ -38,11 +38,11 @@ class CarSignalsBroadcastTest {
             "KEY_VALUE_WIND_LEVEL" to 3, "KEY_VALUE_WINDMODE" to 2, "KEY_VALUE_ACFLAG" to 1,
         )
         val pushed = ClimateState(true, "22.5", "HI", 3, 2)
-        assertEquals(pushed, car.signals.climate.value)
+        assertEquals(pushed, (car.signals.climate.value.value ?: ClimateState()))
         assertEquals("true|22.5|HI|3|2", car.prefs["car_climate_last/frame"])
         assertEquals(1, car.probed("air broadcast").size)
-        car.signals.absorbCan("windLevel", "7", RANK_POLL)
-        assertEquals("a poll never overwrites a push", pushed, car.signals.climate.value)
+        car.signals.climateSource.absorb("windLevel", "7", RANK_POLL)
+        assertEquals("a poll never overwrites a push", pushed, (car.signals.climate.value.value ?: ClimateState()))
     }
 
     @Test

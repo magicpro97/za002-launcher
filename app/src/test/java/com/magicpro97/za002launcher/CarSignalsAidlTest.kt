@@ -28,18 +28,18 @@ class CarSignalsAidlTest {
         thread {
             vendor = Thread.currentThread()
             callback.CallBackEvent(air(3))
-            seenOnReturn = car.signals.climate.value.fanLevel
+            seenOnReturn = (car.signals.climate.value.value ?: ClimateState()).fanLevel
         }.join()
         assertEquals(3, seenOnReturn)
-        assertEquals(ClimateState(true, "22.5", "24.0", 3, 2), car.signals.climate.value)
+        assertEquals(ClimateState(true, "22.5", "24.0", 3, 2), (car.signals.climate.value.value ?: ClimateState()))
         assertEquals("true|22.5|24.0|3|2", car.prefs["car_climate_last/frame"])
         assertEquals(setOf(vendor), car.probeThreads("air first callback"))
         callback.CallBackEvent(null)
         callback.CallBackEvent(air(4))
-        assertEquals(4, car.signals.climate.value.fanLevel)
+        assertEquals(4, (car.signals.climate.value.value ?: ClimateState()).fanLevel)
         assertEquals("the first callback is logged once", 1, car.probed("air first callback").size)
-        car.signals.absorbCan("windLevel", "7", RANK_POLL)
-        assertEquals("a poll never overwrites a push", 4, car.signals.climate.value.fanLevel)
+        car.signals.climateSource.absorb("windLevel", "7", RANK_POLL)
+        assertEquals("a poll never overwrites a push", 4, (car.signals.climate.value.value ?: ClimateState()).fanLevel)
     }
 
     @Test
@@ -49,10 +49,10 @@ class CarSignalsAidlTest {
         val callback = checkNotNull(car.air.callback)
         val blank = AIR(0, 0, 0, null, null)
         callback.CallBackEvent(blank)
-        assertEquals(ClimateState(acOn = false, fanLevel = 0, airFlow = 0), car.signals.climate.value)
+        assertEquals(ClimateState(acOn = false, fanLevel = 0, airFlow = 0), (car.signals.climate.value.value ?: ClimateState()))
         callback.CallBackEvent(air(3))
         callback.CallBackEvent(blank)
-        assertEquals(3, car.signals.climate.value.fanLevel)
+        assertEquals(3, (car.signals.climate.value.value ?: ClimateState()).fanLevel)
         assertEquals(1, car.probed("air blank reset").size)
     }
 
@@ -63,7 +63,7 @@ class CarSignalsAidlTest {
         val callback = checkNotNull(car.air.callback)
         repeat(1_000) { i ->
             callback.CallBackEvent(air(i))
-            assertEquals(i, car.signals.climate.value.fanLevel)
+            assertEquals(i, (car.signals.climate.value.value ?: ClimateState()).fanLevel)
         }
     }
 
@@ -76,7 +76,7 @@ class CarSignalsAidlTest {
         runCatching { callback.CallBackEvent(air(3)) }
         car.prefsFailure = null
         callback.CallBackEvent(air(4))
-        assertEquals(4, car.signals.climate.value.fanLevel)
+        assertEquals(4, (car.signals.climate.value.value ?: ClimateState()).fanLevel)
         assertEquals("true|22.5|24.0|4|2", car.prefs["car_climate_last/frame"])
     }
 
@@ -86,7 +86,7 @@ class CarSignalsAidlTest {
         car.connectAir()
         checkNotNull(car.air.callback).CallBackEvent(air(3))
         car.airBinds.last().onServiceDisconnected(null)
-        assertEquals(ClimateState(), car.signals.climate.value)
+        assertEquals(ClimateState(), (car.signals.climate.value.value ?: ClimateState()))
         car.clock.advance(999)
         assertEquals(1, car.airBinds.size)
         car.clock.advance(1)
@@ -95,7 +95,7 @@ class CarSignalsAidlTest {
         car.connectAir()
         assertEquals(2, car.air.registers)
         checkNotNull(car.air.callback).CallBackEvent(air(5))
-        assertEquals(5, car.signals.climate.value.fanLevel)
+        assertEquals(5, (car.signals.climate.value.value ?: ClimateState()).fanLevel)
     }
 
     @Test

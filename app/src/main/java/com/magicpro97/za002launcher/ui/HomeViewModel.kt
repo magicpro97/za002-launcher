@@ -224,7 +224,7 @@ class HomeViewModel @Inject internal constructor(
         carSignals.gear,
         carSignals.parking,
     ) { climate, battery, canSpeed, gear, parking ->
-        VehicleFallback(climate, battery, canSpeed, gear, parking)
+        VehicleFallback(climate.value ?: ClimateState(), battery, canSpeed, gear, parking)
     }
 
     private val rawVehicleFlow = combine(

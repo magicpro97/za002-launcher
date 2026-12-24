@@ -112,10 +112,10 @@ class CarSignalsPollTest {
     fun accessibilityClimateFillsGapsAndIsCached() = CarSignalsHarness().use { car ->
         car.prefs["car_climate_last/frame"] = "true|22.5|?|3|2"
         car.start()
-        assertEquals(ClimateState(true, "22.5", null, 3, 2), car.signals.climate.value)
+        assertEquals(ClimateState(true, "22.5", null, 3, 2), (car.signals.climate.value.value ?: ClimateState()))
         car.a11y.publish(ClimateState(rightTemp = "24.0", fanLevel = 4), null)
         car.clock.advance(1_000)
-        assertEquals(ClimateState(true, "22.5", "24.0", 4, 2), car.signals.climate.value)
+        assertEquals(ClimateState(true, "22.5", "24.0", 4, 2), (car.signals.climate.value.value ?: ClimateState()))
         assertEquals("true|22.5|24.0|4|2", car.prefs["car_climate_last/frame"])
     }
 

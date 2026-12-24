@@ -5,6 +5,7 @@ import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
 import com.magicpro97.za002launcher.data.CAR_LOG
 import com.magicpro97.za002launcher.data.battery.BatterySource
 import com.magicpro97.za002launcher.data.binderCallLine
+import com.magicpro97.za002launcher.data.climate.ClimateSource
 import com.magicpro97.za002launcher.data.parking.ACTION_MCU_PARKING
 import com.magicpro97.za002launcher.data.parking.ParkingSource
 import com.magicpro97.za002launcher.domain.Reading
@@ -18,19 +19,12 @@ import com.hcn.autocan.hiworld.gm.air.AIR
 import com.magicpro97.za002launcher.data.AirEvent
 import com.magicpro97.za002launcher.data.AutoCanLink
 import com.magicpro97.za002launcher.data.broadcastFlow
-import com.magicpro97.za002launcher.data.readClimateFrame
 import com.magicpro97.za002launcher.data.readSettingsInt
-import com.magicpro97.za002launcher.data.saveClimateFrame
-import com.magicpro97.za002launcher.domain.climate.CanField
 import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.domain.climate.RANK_POLL
 import com.magicpro97.za002launcher.domain.climate.RANK_PUSH
-import com.magicpro97.za002launcher.domain.climate.applyCanField
-import com.magicpro97.za002launcher.domain.climate.canField
-import com.magicpro97.za002launcher.domain.climate.decodeClimate
 import com.magicpro97.za002launcher.domain.drivingState
-import com.magicpro97.za002launcher.domain.climate.encodeClimate
 import com.magicpro97.za002launcher.domain.gearText
 import com.magicpro97.za002launcher.domain.mirrorPollMs
 import com.magicpro97.za002launcher.domain.resolveCanSpeed
@@ -42,7 +36,6 @@ import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 internal const val CAN_SPEED_KEY = "car_speed_value"
@@ -87,9 +80,6 @@ class CarSignals internal constructor(
     private val probe: (String) -> Unit = {},
 ) {
 
-    private val _climate = MutableStateFlow(ClimateState())
-    val climate: StateFlow<ClimateState> = _climate.asStateFlow()
-
     /** Speed AutoCan mirrors from the CAN bus, null when the key is absent (the pane falls back to GPS). */
     private val _canSpeed = MutableStateFlow<Int?>(null)
     val canSpeed: StateFlow<Int?> = _canSpeed.asStateFlow()
@@ -102,6 +92,8 @@ class CarSignals internal constructor(
     val parking: StateFlow<Reading<Boolean>> = parkingSource.reading
 
     private val appContext: Context = context.applicationContext
+    internal val climateSource = ClimateSource(appContext, probe)
+    val climate: StateFlow<Reading<ClimateState>> = climateSource.reading
     private val usbCan = Vf3UsbCan(appContext, liveCanBus, probe)
 
     /** Live VF3 CAN frame from the ZA002 internal USB-Serial adapter (19200 8N1), null if absent. */
@@ -120,10 +112,6 @@ class CarSignals internal constructor(
     @Volatile private var airReported = false
     @Volatile private var active = false
 
-    /** Which source last set each climate field, so a poll never overwrites a fresher push. */
-    private val fieldRank = java.util.concurrent.ConcurrentHashMap<CanField, Int>()
-
-
     private val poll = Runnable { readMirrors() }
 
     private val airEvents = object : FlowCollector<AirEvent> {
@@ -131,14 +119,14 @@ class CarSignals internal constructor(
             val air = when (value) {
                 is AirEvent.Frame -> value.air
                 is AirEvent.Linked -> return inspectAir(value)
-                AirEvent.Lost -> { _climate.value = ClimateState(); return }
+                AirEvent.Lost -> { climateSource.clear(keepRanks = true); return }
             }
             // CansetActivity.clearStatus() sends a blank `new AIR()` with every field zero/null.
             // Ignore empty reset frames so a cached or live climate state is not wiped.
             val blankReset = air.powerFlag == 0 && air.acFlag == 0 && air.windLevel == 0 &&
                 air.windMode == 0 && air.leftTempNum.isNullOrBlank() && air.rightTempNum.isNullOrBlank() &&
                 air.leftTempValue == 0f && air.rightTempValue == 0f
-            if (blankReset && !_climate.value.isEmpty()) {
+            if (blankReset && !climateSource.isEmpty()) {
                 probe("air blank reset frame ignored")
                 return
             }
@@ -152,15 +140,13 @@ class CarSignals internal constructor(
                 )
             }
             lastLogged = next
-            CanField.entries.forEach { fieldRank[it] = RANK_PUSH }
-            _climate.value = next
-            appContext.saveClimateFrame(encodeClimate(next))
+            climateSource.push(next)
         }
     }
 
     /** The unit's own AIDL, not this app's copy: every getter once. Blocking calls, so off the main thread. */
     private fun inspectAir(air: AirEvent.Linked) = Thread({
-        if (active) inspectBinder(appContext, air.binder, AIR_IFACE, air.remote, probe) { k, v -> absorbCan(k, v, RANK_POLL) }
+        if (active) inspectBinder(appContext, air.binder, AIR_IFACE, air.remote, probe) { k, v -> climateSource.absorb(k, v, RANK_POLL) }
     }, "air-inspect").start()
 
     private val batterySource = BatterySource(appContext, a11y.battery, probe) { readMirrors() }
@@ -178,7 +164,7 @@ class CarSignals internal constructor(
                 val fields = airBroadcastFields(intent)
                 if (fields.isEmpty()) return
                 probe("air broadcast ${fields.entries.joinToString(" ") { "${it.key}=${it.value}" }}")
-                for ((name, value) in fields) absorbCan(name, value, RANK_PUSH)
+                for ((name, value) in fields) climateSource.absorb(name, value, RANK_PUSH)
             }
 
             ACTION_MCU_PARKING -> parkingSource.onBroadcast(intent)
@@ -192,10 +178,7 @@ class CarSignals internal constructor(
 
     private val startTask = Runnable {
         if (!active) return@Runnable
-        if (_climate.value.isEmpty()) {
-            val cached = decodeClimate(appContext.readClimateFrame())
-            if (!cached.isEmpty()) _climate.value = cached
-        }
+        climateSource.restore()
         if (airJob?.isActive == true) link.bind() else airJob = signalScope.launch {
             // Binder used to hand a failed callback back to the vendor; it must not crash the launcher.
             link.events.collect { try { airEvents.emit(it) } catch (e: Exception) { probe(binderCallLine("air event", e)) } }
@@ -230,10 +213,9 @@ class CarSignals internal constructor(
             broadcastJob?.cancel()
             workerThread.quitSafely()
         }
-        fieldRank.clear()
         liveCanBus.updateMotion(null, leftSignal = false, rightSignal = false)
         liveCanBus.gear = null
-        _climate.value = ClimateState()
+        climateSource.clear()
         batterySource.clear()
         _canSpeed.value = null
         _gear.value = null
@@ -247,24 +229,6 @@ class CarSignals internal constructor(
      */
     internal fun drivingState(now: Long): DrivingState =
         liveCanBus.driving.value.drivingState(now, liveCanBus.reversing, _canSpeed.value)
-
-    fun absorbCan(name: String, value: String, rank: Int) {
-        val field = canField(name) ?: return
-        var updated = false
-        _climate.update { state ->
-            val current = fieldRank[field]
-            if (current != null && current < rank) return@update state
-            val next = applyCanField(state, field, value)
-            if (next != state) {
-                fieldRank[field] = rank
-                updated = true
-            }
-            next
-        }
-        if (updated) {
-            appContext.saveClimateFrame(encodeClimate(_climate.value))
-        }
-    }
 
     /**
      * Settings.System is where AutoCan puts speed, gear and battery (`Settings$System.putInt` in its
@@ -289,14 +253,7 @@ class CarSignals internal constructor(
         _canSpeed.value = resolveCanSpeed(rawSpeed, speedShow)
 
         batterySource.poll()
-        // Absorb any climate reading published by CanAccessibilityService on VF3 builds.
-        a11y.climate.value?.let { scraped ->
-            val merged = _climate.value.mergeWith(scraped)
-            if (merged != _climate.value) {
-                _climate.value = merged
-                appContext.saveClimateFrame(encodeClimate(merged))
-            }
-        }
+        a11y.climate.value?.let(climateSource::fillFrom)
         handler.removeCallbacks(poll)
         handler.postDelayed(poll, mirrorPollMs(usbLive = false))
     }
