@@ -72,7 +72,7 @@ import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
 import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
-import com.magicpro97.za002launcher.detect.BodyLine
+import com.magicpro97.za002launcher.domain.camera.BodyLine
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.detect.QuadTileCalibration
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
