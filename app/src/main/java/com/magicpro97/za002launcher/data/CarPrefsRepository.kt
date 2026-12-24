@@ -41,12 +41,12 @@ import com.magicpro97.za002launcher.detect.BodyLine
 import com.magicpro97.za002launcher.detect.QuadTileInset
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.domain.camera.encodeQuadFlips
-import com.magicpro97.za002launcher.detect.encodeQuadOrder
-import com.magicpro97.za002launcher.detect.encodeQuadRotations
+import com.magicpro97.za002launcher.domain.camera.encodeQuadOrder
+import com.magicpro97.za002launcher.domain.camera.encodeQuadRotations
 import com.magicpro97.za002launcher.domain.camera.normalizeQuadRotation
 import com.magicpro97.za002launcher.domain.camera.parseQuadFlipsOrNull
-import com.magicpro97.za002launcher.detect.parseQuadOrderOrNull
-import com.magicpro97.za002launcher.detect.parseQuadRotationsOrNull
+import com.magicpro97.za002launcher.domain.camera.parseQuadOrderOrNull
+import com.magicpro97.za002launcher.domain.camera.parseQuadRotationsOrNull
 import com.magicpro97.za002launcher.encodeFullscreenQuickSlots
 import com.magicpro97.za002launcher.encodeImportedModels
 import com.magicpro97.za002launcher.importedFile

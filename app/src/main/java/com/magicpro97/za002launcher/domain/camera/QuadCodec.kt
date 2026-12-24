@@ -36,3 +36,46 @@ internal fun isValidQuadOrder(order: List<Int>?): Boolean {
     if (q0 !in 0..3 || q1 !in 0..3 || q2 !in 0..3 || q3 !in 0..3) return false
     return ((1 shl q0) or (1 shl q1) or (1 shl q2) or (1 shl q3)) == 0b1111
 }
+
+internal val DEFAULT_QUAD_ORDER_LIST get() = CameraMap.DEFAULT.order()
+internal val DEFAULT_QUAD_ROTATIONS_LIST get() = CameraMap.DEFAULT.rotations()
+internal val DEFAULT_QUAD_ORDER get() = DEFAULT_QUAD_ORDER_LIST.toIntArray()
+internal val DEFAULT_QUAD_ROTATIONS get() = DEFAULT_QUAD_ROTATIONS_LIST.toIntArray()
+
+/** Encodes a 4-angle `[FRONT, REAR, LEFT, RIGHT]` rotation list as `"r0:r1:r2:r3"`. */
+internal fun encodeQuadRotations(rotations: List<Int>): String {
+    val clean = if (isValidQuadRotations(rotations)) rotations else DEFAULT_QUAD_ROTATIONS_LIST
+    return "${clean[0]}:${clean[1]}:${clean[2]}:${clean[3]}"
+}
+
+/** Decodes a persisted `"r0:r1:r2:r3"` rotation string, or returns `null` when absent or malformed. */
+internal fun parseQuadRotationsOrNull(raw: String?): List<Int>? {
+    if (raw.isNullOrBlank()) return null
+    val parts = raw.trim().split(':')
+    if (parts.size != 4) return null
+    val parsed = ArrayList<Int>(4)
+    for (p in parts) {
+        val v = p.trim().toIntOrNull() ?: return null
+        parsed.add(v)
+    }
+    return if (isValidQuadRotations(parsed)) parsed else null
+}
+
+/** Encodes a 4-angle `[FRONT, REAR, LEFT, RIGHT]` quadrant mapping as `"q0:q1:q2:q3"`. */
+internal fun encodeQuadOrder(order: List<Int>): String {
+    val clean = if (isValidQuadOrder(order)) order else DEFAULT_QUAD_ORDER_LIST
+    return "${clean[0]}:${clean[1]}:${clean[2]}:${clean[3]}"
+}
+
+/** Decodes a persisted `"q0:q1:q2:q3"` mapping, or returns `null` when absent or malformed. */
+internal fun parseQuadOrderOrNull(raw: String?): List<Int>? {
+    if (raw.isNullOrBlank()) return null
+    val parts = raw.trim().split(':')
+    if (parts.size != 4) return null
+    val parsed = ArrayList<Int>(4)
+    for (p in parts) {
+        val v = p.trim().toIntOrNull() ?: return null
+        parsed.add(v)
+    }
+    return if (isValidQuadOrder(parsed)) parsed else null
+}

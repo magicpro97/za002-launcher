@@ -9,9 +9,8 @@ import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraMap
 import com.magicpro97.za002launcher.domain.camera.CameraMapping
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.DEFAULT_QUAD_ORDER
 import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
-import com.magicpro97.za002launcher.domain.camera.isValidQuadOrder
-import com.magicpro97.za002launcher.domain.camera.isValidQuadRotations
 import com.magicpro97.za002launcher.domain.camera.normalizeQuadRotation
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -85,30 +84,6 @@ data class QuadViewportTransform(
     /** Pure JVM 2D affine evaluation matching `TextureView.setTransform(applyTo(matrix))` 1:1. */
     fun mapTexturePoint(x: Float, y: Float): Pair<Float, Float> =
         (m00 * x + m01 * y + m02) to (m10 * x + m11 * y + m12)
-}
-
-internal val DEFAULT_QUAD_ORDER_LIST get() = CameraMap.DEFAULT.order()
-internal val DEFAULT_QUAD_ROTATIONS_LIST get() = CameraMap.DEFAULT.rotations()
-internal val DEFAULT_QUAD_ORDER get() = DEFAULT_QUAD_ORDER_LIST.toIntArray()
-internal val DEFAULT_QUAD_ROTATIONS get() = DEFAULT_QUAD_ROTATIONS_LIST.toIntArray()
-
-/** Encodes a 4-angle `[FRONT, REAR, LEFT, RIGHT]` rotation list as `"r0:r1:r2:r3"`. */
-internal fun encodeQuadRotations(rotations: List<Int>): String {
-    val clean = if (isValidQuadRotations(rotations)) rotations else DEFAULT_QUAD_ROTATIONS_LIST
-    return "${clean[0]}:${clean[1]}:${clean[2]}:${clean[3]}"
-}
-
-/** Decodes a persisted `"r0:r1:r2:r3"` rotation string, or returns `null` when absent or malformed. */
-internal fun parseQuadRotationsOrNull(raw: String?): List<Int>? {
-    if (raw.isNullOrBlank()) return null
-    val parts = raw.trim().split(':')
-    if (parts.size != 4) return null
-    val parsed = ArrayList<Int>(4)
-    for (p in parts) {
-        val v = p.trim().toIntOrNull() ?: return null
-        parsed.add(v)
-    }
-    return if (isValidQuadRotations(parsed)) parsed else null
 }
 
 /**
@@ -226,25 +201,6 @@ internal class IviCameraMapResult(
     val order: IntArray,
     val pathStatuses: List<String> = emptyList(),
 )
-
-/** Encodes a 4-angle `[FRONT, REAR, LEFT, RIGHT]` quadrant mapping as `"q0:q1:q2:q3"`. */
-internal fun encodeQuadOrder(order: List<Int>): String {
-    val clean = if (isValidQuadOrder(order)) order else DEFAULT_QUAD_ORDER_LIST
-    return "${clean[0]}:${clean[1]}:${clean[2]}:${clean[3]}"
-}
-
-/** Decodes a persisted `"q0:q1:q2:q3"` mapping, or returns `null` when absent or malformed. */
-internal fun parseQuadOrderOrNull(raw: String?): List<Int>? {
-    if (raw.isNullOrBlank()) return null
-    val parts = raw.trim().split(':')
-    if (parts.size != 4) return null
-    val parsed = ArrayList<Int>(4)
-    for (p in parts) {
-        val v = p.trim().toIntOrNull() ?: return null
-        parsed.add(v)
-    }
-    return if (isValidQuadOrder(parsed)) parsed else null
-}
 
 /**
  * Safely parses `ivi_camera_map.txt` mirroring `ivicar.apk`'s `HCNUtils.getDetailsInfo`:
