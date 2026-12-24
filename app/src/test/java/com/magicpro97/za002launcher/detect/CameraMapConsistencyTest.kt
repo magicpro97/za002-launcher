@@ -8,11 +8,11 @@ import com.magicpro97.za002launcher.data.applyCameraSlotSwap
 import com.magicpro97.za002launcher.data.CameraMapMigration
 import com.magicpro97.za002launcher.data.applyLauncherConfig
 import com.magicpro97.za002launcher.data.exportLauncherConfig
-import com.magicpro97.za002launcher.data.readCameraMap
+import com.magicpro97.za002launcher.data.camera.readCameraMap
 import com.magicpro97.za002launcher.data.readQuadTileCalibration
-import com.magicpro97.za002launcher.data.setCameraSlot
+import com.magicpro97.za002launcher.data.camera.setCameraSlot
 import com.magicpro97.za002launcher.data.swapCameraSlots
-import com.magicpro97.za002launcher.data.writeCameraMap
+import com.magicpro97.za002launcher.data.camera.writeCameraMap
 import com.magicpro97.za002launcher.data.writeQuadTileCalibration
 import com.magicpro97.za002launcher.domain.camera.CameraMap
 import com.magicpro97.za002launcher.domain.camera.CameraMapping

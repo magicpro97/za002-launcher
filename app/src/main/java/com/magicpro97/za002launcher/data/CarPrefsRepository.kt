@@ -22,14 +22,22 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CAMERA_ANGLE_SHARED
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CAMERA_FEED_MODE_SHARED
+import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED
+import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_SURROUND_ENABLED_SHARED
 import com.magicpro97.za002launcher.data.camera.bodyKeys
+import com.magicpro97.za002launcher.data.camera.decodeCameraMap
+import com.magicpro97.za002launcher.data.camera.mapKeys
 import com.magicpro97.za002launcher.data.camera.parseCameraFeedMode
 import com.magicpro97.za002launcher.data.camera.parseCameraViewAngle
 import com.magicpro97.za002launcher.data.camera.putRearCameraTrim
 import com.magicpro97.za002launcher.data.camera.readBodyLines
+import com.magicpro97.za002launcher.data.camera.readCameraMap
 import com.magicpro97.za002launcher.data.camera.readRearCameraTrim
+import com.magicpro97.za002launcher.data.camera.rotateCamera
+import com.magicpro97.za002launcher.data.camera.setCameraSlot
 import com.magicpro97.za002launcher.data.camera.writeBodyLine
+import com.magicpro97.za002launcher.data.camera.writeCameraMap
 import com.magicpro97.za002launcher.domain.CAR_MODELS
 import com.magicpro97.za002launcher.domain.CarColor
 import com.magicpro97.za002launcher.domain.DEFAULT_PLATE
@@ -50,13 +58,7 @@ import com.magicpro97.za002launcher.domain.camera.QuadTileField
 import com.magicpro97.za002launcher.domain.camera.BodyLine
 import com.magicpro97.za002launcher.domain.camera.QuadTileInset
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
-import com.magicpro97.za002launcher.domain.camera.encodeQuadFlips
-import com.magicpro97.za002launcher.domain.camera.encodeQuadOrder
-import com.magicpro97.za002launcher.domain.camera.encodeQuadRotations
 import com.magicpro97.za002launcher.domain.camera.normalizeQuadRotation
-import com.magicpro97.za002launcher.domain.camera.parseQuadFlipsOrNull
-import com.magicpro97.za002launcher.domain.camera.parseQuadOrderOrNull
-import com.magicpro97.za002launcher.domain.camera.parseQuadRotationsOrNull
 import com.magicpro97.za002launcher.encodeFullscreenQuickSlots
 import com.magicpro97.za002launcher.encodeImportedModels
 import com.magicpro97.za002launcher.importedFile
@@ -231,9 +233,6 @@ private const val PREFS_LOG = "Za002Prefs"
 private val KEY_NIGHT_MODE = stringPreferencesKey("night_mode")
 
 private val KEY_ADAS_ENABLED_SHARED = booleanPreferencesKey("capture_enabled")
-private val KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED = stringPreferencesKey("adas_custom_quad_order")
-private val KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED = stringPreferencesKey("adas_custom_quad_rotations")
-private val KEY_ADAS_CUSTOM_QUAD_FLIPS_SHARED = stringPreferencesKey("adas_custom_quad_flips")
 internal fun parseCameraQuadrantOrNull(raw: String?): CameraQuadrant? = when (raw) {
     CameraQuadrant.TOP_LEFT.name -> CameraQuadrant.TOP_LEFT
     CameraQuadrant.TOP_RIGHT.name -> CameraQuadrant.TOP_RIGHT
@@ -247,11 +246,6 @@ private val cameraStringPrefs = mapOf<Preferences.Key<String>, (String) -> Boole
     KEY_ADAS_CAMERA_ANGLE_SHARED to { value -> CameraViewAngle.entries.any { it.name == value } },
 ) + bodyKeys.values.associateWith { { value: String -> BodyLine.decode(value) != null } }
 
-private val mapKeys = listOf(
-    KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED,
-    KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED,
-    KEY_ADAS_CUSTOM_QUAD_FLIPS_SHARED,
-)
 private val legacyFront = stringPreferencesKey("adas_front_quadrant")
 private val legacySides = listOf("left", "right").map { side ->
     intPreferencesKey("turn_signal_${side}_cam_index") to intPreferencesKey("turn_signal_${side}_rotation")
@@ -274,14 +268,6 @@ private val legacyTileMirrorYKeys = QuadTileCalibration.slots.associateWith { an
 }
 private val legacyOrientationKeys: List<Preferences.Key<*>> =
     legacyTileRotKeys.values.toList() + legacyTileMirrorXKeys.values.toList() + legacyTileMirrorYKeys.values.toList()
-
-internal fun Preferences.readCameraMap(): CameraMap = decodeCameraMap(asMap()::get)
-
-private fun decodeCameraMap(get: (Preferences.Key<*>) -> Any?): CameraMap = CameraMap.from(
-    parseQuadOrderOrNull(get(KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED) as? String),
-    parseQuadRotationsOrNull(get(KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED) as? String),
-    parseQuadFlipsOrNull(get(KEY_ADAS_CUSTOM_QUAD_FLIPS_SHARED) as? String),
-)
 
 private fun decodeLegacyCameraMap(get: (Preferences.Key<*>) -> Any?): CameraMap {
     val (left, right) = legacySides.map { (index, rotation) -> get(index) as? Int to (get(rotation) as? Int) }
@@ -310,40 +296,6 @@ private fun mergeLegacyOrientationKeys(base: CameraMap, get: (Preferences.Key<*>
         }
     }
     return result
-}
-
-internal fun MutablePreferences.writeCameraMap(map: CameraMap) {
-    if (map == CameraMap.DEFAULT) {
-        mapKeys.forEach { remove(it) }
-    } else {
-        this[KEY_ADAS_CUSTOM_QUAD_ORDER_SHARED] = encodeQuadOrder(map.order())
-        this[KEY_ADAS_CUSTOM_QUAD_ROTATIONS_SHARED] = encodeQuadRotations(map.rotations())
-        val flips = map.flips()
-        if (flips.all { it == 0 }) {
-            remove(KEY_ADAS_CUSTOM_QUAD_FLIPS_SHARED)
-        } else {
-            this[KEY_ADAS_CUSTOM_QUAD_FLIPS_SHARED] = encodeQuadFlips(flips)
-        }
-    }
-}
-
-internal suspend fun DataStore<Preferences>.setCameraSlot(
-    angle: CameraViewAngle,
-    quadrant: Int,
-    rotationDeg: Int,
-    flipX: Boolean? = null,
-    flipY: Boolean? = null,
-) {
-    edit { prefs ->
-        val map = prefs.readCameraMap()
-        val cur = map.slot(angle)
-        prefs.writeCameraMap(map.withSlot(angle, quadrant, rotationDeg, flipX ?: cur.flipX, flipY ?: cur.flipY))
-    }
-}
-
-internal suspend fun DataStore<Preferences>.rotateCamera(angle: CameraViewAngle, deltaDeg: Int) {
-    if (angle == CameraViewAngle.ALL_4) return
-    edit { it.writeCameraMap(it.readCameraMap().withRotationStep(angle, deltaDeg)) }
 }
 
 internal suspend fun DataStore<Preferences>.toggleCameraFlipX(angle: CameraViewAngle) {

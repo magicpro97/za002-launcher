@@ -10,10 +10,10 @@ import com.magicpro97.za002launcher.data.applyCameraSlotSwap
 import com.magicpro97.za002launcher.data.applyLauncherConfig
 import com.magicpro97.za002launcher.data.clearAllQuadTileCalibrations
 import com.magicpro97.za002launcher.data.exportLauncherConfig
-import com.magicpro97.za002launcher.data.readCameraMap
+import com.magicpro97.za002launcher.data.camera.readCameraMap
 import com.magicpro97.za002launcher.data.readQuadTileCalibration
 import com.magicpro97.za002launcher.data.readQuadTileCalibrations
-import com.magicpro97.za002launcher.data.writeCameraMap
+import com.magicpro97.za002launcher.data.camera.writeCameraMap
 import com.magicpro97.za002launcher.data.writeQuadTileCalibration
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
