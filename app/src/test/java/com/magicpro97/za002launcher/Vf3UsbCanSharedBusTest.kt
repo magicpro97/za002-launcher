@@ -53,7 +53,7 @@ class Vf3UsbCanSharedBusTest {
         var reads = 0
         starved.pump {
             // The read result of the previous round must have left the bus alone.
-            if (reads > 0) assertNotNull("wiped after ${reads - 1} reads", bus.driving.value)
+            if (reads > 0) assertNotNull("wiped after ${reads - 1} reads", bus.lock.driving.value)
             if (reads++ == 100) throw EndOfStream()
             now += 100
             fed.receive(2)
@@ -76,7 +76,7 @@ class Vf3UsbCanSharedBusTest {
                 now += USB_CAN_STALE_TIMEOUT_MS / 4
                 null
             }
-            assertNull(bus.driving.value)
+            assertNull(bus.lock.driving.value)
             assertNull(bus.gear)
             assertEquals(round + 1, staleLines)
         }

@@ -186,7 +186,7 @@ class HiltSingletonsTest {
     fun liveCanBusKeepsReverseAndDrivingStateOnTheInstance() {
         val bus = LiveCanBus()
         assertFalse(bus.reversing)
-        assertNull(bus.driving.value)
+        assertNull(bus.lock.driving.value)
 
         bus.setMirroredGear("R")
         assertTrue("Settings mirror alone reverses", bus.reversing)
@@ -198,10 +198,10 @@ class HiltSingletonsTest {
         bus.setMcuReverse(false)
         assertFalse(runBlocking { bus.reverseChanges.first() })
 
-        bus.updateParkedFrame("P", 0, 100L)
-        assertEquals(100L, bus.parkedFrameAtMs.value)
-        bus.updateParkedFrame("P", 3, 120L)
-        assertEquals(0L, bus.parkedFrameAtMs.value)
+        bus.lock.updateParkedFrame("P", 0, 100L)
+        assertEquals(100L, bus.lock.parkedFrameAtMs.value)
+        bus.lock.updateParkedFrame("P", 3, 120L)
+        assertEquals(0L, bus.lock.parkedFrameAtMs.value)
 
         val frame = Vf3CanFrame(
             speedKmh = 4, gear = "D", parkingBrake = false, doorMask = 0, trunkOpen = false,
@@ -209,9 +209,9 @@ class HiltSingletonsTest {
             eco = false, batteryPercent = null, rangeKm = null, powerPercent = null, turnLeft = true,
             turnRight = false, hazard = false, highBeam = false, lowBeam = false, fogLight = false,
         )
-        bus.updateDriving(frame, null, 200L)
-        assertEquals("unconfirmed gear is dropped", null, bus.driving.value?.gear)
-        assertEquals(4, bus.driving.value?.speedKmh)
+        bus.lock.updateDriving(frame, null, 200L)
+        assertEquals("unconfirmed gear is dropped", null, bus.lock.driving.value?.gear)
+        assertEquals(4, bus.lock.driving.value?.speedKmh)
         bus.updateLaneDriving(frame, 200L)
         assertTrue(checkNotNull(bus.laneDriving.value).left)
         bus.updateMotion(4, leftSignal = true, rightSignal = false)
@@ -221,12 +221,12 @@ class HiltSingletonsTest {
         assertNull(other.speed.kmh.value)
 
         bus.clear()
-        assertNull(bus.driving.value)
+        assertNull(bus.lock.driving.value)
         assertNull(bus.laneDriving.value)
         assertNull(bus.gear)
         assertNull(bus.speed.kmh.value)
         assertFalse(bus.signals.left.value)
-        assertEquals(0L, bus.parkedFrameAtMs.value)
+        assertEquals(0L, bus.lock.parkedFrameAtMs.value)
         assertTrue("clear keeps the Settings mirror, as before", bus.reversing)
     }
 }

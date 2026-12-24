@@ -39,8 +39,8 @@ class UsbFrameRoutingTest {
             fun send(vararg frame: ByteArray) = frame.forEach { emit.invoke(usb, it, it.size) }
             fun took(): List<String> = events.toList().also { events.clear() }
 
-            watch("driving", bus.driving) { s -> s?.let { "${it.gear} ${it.speedKmh} ${it.parkedConfirmed}" } }
-            watch("parkedAt", bus.parkedFrameAtMs)
+            watch("driving", bus.lock.driving) { s -> s?.let { "${it.gear} ${it.speedKmh} ${it.parkedConfirmed}" } }
+            watch("parkedAt", bus.lock.parkedFrameAtMs)
             watch("lane", bus.laneDriving) { s -> s?.let { "${it.gear} ${it.speedKmh} ${it.left}${it.right}${it.hazard}" } }
             watch("speed", bus.speed.kmh)
             watch("left", bus.signals.left)

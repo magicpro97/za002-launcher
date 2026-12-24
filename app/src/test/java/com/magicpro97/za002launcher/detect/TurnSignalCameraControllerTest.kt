@@ -16,15 +16,15 @@ class TurnSignalCameraControllerTest {
         val liveCanBus = LiveCanBus()
         try {
             liveCanBus.clear()
-            assertFalse(canCalibrateTurnCamera(liveCanBus.parkedFrameAtMs.value, 100L))
-            liveCanBus.updateParkedFrame("P", 0, 100L)
-            assertTrue(canCalibrateTurnCamera(liveCanBus.parkedFrameAtMs.value, 1_100L))
-            assertFalse(canCalibrateTurnCamera(liveCanBus.parkedFrameAtMs.value, 1_101L))
-            assertFalse(canCalibrateTurnCamera(liveCanBus.parkedFrameAtMs.value, 99L))
+            assertFalse(canCalibrateTurnCamera(liveCanBus.lock.parkedFrameAtMs.value, 100L))
+            liveCanBus.lock.updateParkedFrame("P", 0, 100L)
+            assertTrue(canCalibrateTurnCamera(liveCanBus.lock.parkedFrameAtMs.value, 1_100L))
+            assertFalse(canCalibrateTurnCamera(liveCanBus.lock.parkedFrameAtMs.value, 1_101L))
+            assertFalse(canCalibrateTurnCamera(liveCanBus.lock.parkedFrameAtMs.value, 99L))
             for ((gear, speed) in listOf("R" to 0, "D" to 0, "P" to 1, null to 0)) {
-                liveCanBus.updateParkedFrame("P", 0, 100L)
-                liveCanBus.updateParkedFrame(gear, speed, 101L)
-                assertFalse(canCalibrateTurnCamera(liveCanBus.parkedFrameAtMs.value, 101L))
+                liveCanBus.lock.updateParkedFrame("P", 0, 100L)
+                liveCanBus.lock.updateParkedFrame(gear, speed, 101L)
+                assertFalse(canCalibrateTurnCamera(liveCanBus.lock.parkedFrameAtMs.value, 101L))
             }
         } finally {
             liveCanBus.clear()

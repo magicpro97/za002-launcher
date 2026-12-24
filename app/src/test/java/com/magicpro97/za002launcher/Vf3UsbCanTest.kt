@@ -311,23 +311,23 @@ class Vf3UsbCanTest {
 
             // First P frame alone is unconfirmed -> still IDLING (locked).
             val f1 = filter.accept(park, 100L)
-            liveCanBus.updateDriving(park, f1, 100L)
-            assertEquals(DrivingState.IDLING, liveCanBus.driving.value.drivingState(100L, reverse = false))
+            liveCanBus.lock.updateDriving(park, f1, 100L)
+            assertEquals(DrivingState.IDLING, liveCanBus.lock.driving.value.drivingState(100L, reverse = false))
 
             // Second consecutive P+0 frame confirms PARKED -> unlocks.
             val f2 = filter.accept(park, 150L)
-            liveCanBus.updateDriving(park, f2, 150L)
-            assertEquals(DrivingState.PARKED, liveCanBus.driving.value.drivingState(150L, reverse = false))
+            liveCanBus.lock.updateDriving(park, f2, 150L)
+            assertEquals(DrivingState.PARKED, liveCanBus.lock.driving.value.drivingState(150L, reverse = false))
 
             // First valid non-P candidate immediately locks conservatively.
             val f3 = filter.accept(drive, 200L)
-            liveCanBus.updateDriving(drive, f3, 200L)
-            assertEquals(DrivingState.IDLING, liveCanBus.driving.value.drivingState(200L, reverse = false))
+            liveCanBus.lock.updateDriving(drive, f3, 200L)
+            assertEquals(DrivingState.IDLING, liveCanBus.lock.driving.value.drivingState(200L, reverse = false))
 
             // Positive raw speed locks immediately as MOVING.
             val f4 = filter.accept(moving, 250L)
-            liveCanBus.updateDriving(moving, f4, 250L)
-            assertEquals(DrivingState.MOVING, liveCanBus.driving.value.drivingState(250L, reverse = false))
+            liveCanBus.lock.updateDriving(moving, f4, 250L)
+            assertEquals(DrivingState.MOVING, liveCanBus.lock.driving.value.drivingState(250L, reverse = false))
         } finally {
             liveCanBus.clear()
         }

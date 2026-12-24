@@ -10,7 +10,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.magicpro97.za002launcher.data.AppLog
-import com.magicpro97.za002launcher.LiveCanBus
+import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.domain.USB_CAN_STALE_TIMEOUT_MS
 import com.magicpro97.za002launcher.activitycenter.VehicleAlerts.Alert
 import com.magicpro97.za002launcher.activitycenter.VehicleAlerts.Id
@@ -23,7 +23,7 @@ private const val NOTIFICATION_ID = 58197
 internal class VehicleAlertMonitor(
     private val context: Context,
     private val log: AppLog,
-    private val liveCanBus: LiveCanBus,
+    private val drivingLock: DrivingLock,
 ) {
     private val manager = NotificationManagerCompat.from(context)
     private var readings = VehicleAlerts.Readings()
@@ -41,7 +41,7 @@ internal class VehicleAlertMonitor(
                 ?.let { position to (it * 100).roundToInt() }
         }.toMap()
         readings = readings.poll(now, health, pressures, free)
-        val driving = liveCanBus.driving.value?.let {
+        val driving = drivingLock.driving.value?.let {
             now - it.atMs in 0 until USB_CAN_STALE_TIMEOUT_MS &&
                 (it.speedKmh > 0 || it.gear == "D" || it.gear == "R")
         } == true

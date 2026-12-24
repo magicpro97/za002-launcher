@@ -245,8 +245,8 @@ class MemoryLeakInstrumentationTest {
                     this[19] = 0xec.toByte()
                 }
                 val frame = checkNotNull(com.magicpro97.za002launcher.domain.parseVf3CanFrame(bytes))
-                liveCanBus.updateDriving(frame, frame, now)
-                liveCanBus.updateParkedFrame("P", 0, now)
+                liveCanBus.lock.updateDriving(frame, frame, now)
+                liveCanBus.lock.updateParkedFrame("P", 0, now)
                 parkedHandler.postDelayed(this, 150)
             }
         }
@@ -316,7 +316,7 @@ class MemoryLeakInstrumentationTest {
                 parkedHandler.removeCallbacks(parked)
                 liveCanBus.gear = previousGear
                 liveCanBus.setMirroredGear(previousMirroredGear?.let(::gearText))
-                liveCanBus.updateParkedFrame(null, 0, 0)
+                liveCanBus.lock.updateParkedFrame(null, 0, 0)
                 detectGate.live = originalLive
                 detectGate.source = originalSource
             }

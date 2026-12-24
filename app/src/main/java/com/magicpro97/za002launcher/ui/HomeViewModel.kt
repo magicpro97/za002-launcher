@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher.ui
 
 import com.magicpro97.za002launcher.data.SourceLog
+import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.speed.TileSpeed
 import com.magicpro97.za002launcher.domain.Reading
 import com.magicpro97.za002launcher.domain.Source
@@ -128,6 +129,7 @@ class HomeViewModel @Inject internal constructor(
     private val cameraPreviewBridge: CameraPreviewBridge,
     private val detectGate: DetectGate,
     private val liveCanBus: LiveCanBus,
+    private val drivingLock: DrivingLock,
 ) : ViewModel() {
 
     private val _pendingPaneRestore = MutableStateFlow<Pair<ComponentName, PaneSlot>?>(null)
@@ -358,7 +360,7 @@ class HomeViewModel @Inject internal constructor(
             columnTaken = chrome.columnTaken,
             hasFineLocation = loc.hasFineLocation,
         )
-    }.combine(combine(liveCanBus.driving, carSignals.canSpeed,
+    }.combine(combine(drivingLock.driving, carSignals.canSpeed,
         liveCanBus.reverseChanges) { _, _, _ -> drivingStateNow() }
         .distinctUntilChanged()) { state, driving ->
             state.copy(drivingState = driving)
@@ -427,7 +429,7 @@ class HomeViewModel @Inject internal constructor(
 
     init {
         carSignals.start()
-        val alerts = VehicleAlertMonitor(context, appLog, liveCanBus)
+        val alerts = VehicleAlertMonitor(context, appLog, drivingLock)
         val tripActive = tripLog.start(context, viewModelScope, _health, tpmsRepo) { alerts.diskLow }
         viewModelScope.launch(Dispatchers.IO) {
             combine(healthPanelVisible, tripActive) { visible, driving -> visible || driving }

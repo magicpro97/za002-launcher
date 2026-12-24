@@ -161,7 +161,7 @@ class CarSignals internal constructor(
     }
 
     internal fun drivingState(now: Long): DrivingState =
-        liveCanBus.driving.value.drivingState(now, liveCanBus.reversing, _canSpeed.value)
+        liveCanBus.lock.driving.value.drivingState(now, liveCanBus.reversing, _canSpeed.value)
 
     /**
      * Settings.System is where AutoCan puts speed, gear and battery (`Settings$System.putInt` in its

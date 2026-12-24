@@ -5,12 +5,12 @@ import android.content.ContentValues
 import android.content.Context
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
+import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.domain.DrivingSample
 import com.magicpro97.za002launcher.work.OwnedMedia
 import android.os.SystemClock
 import android.util.Log
 import com.magicpro97.za002launcher.BuildConfig
-import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.domain.USB_CAN_STALE_TIMEOUT_MS
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -224,7 +224,7 @@ internal class TripStorage(private val logs: File, private val summaries: TripRe
 
 /** One Hilt `@Singleton`; [HomeViewModel][com.magicpro97.za002launcher.ui.HomeViewModel] gets it injected. */
 @Singleton
-internal class TripLog @Inject constructor(private val liveCanBus: LiveCanBus) {
+internal class TripLog @Inject constructor(private val drivingLock: DrivingLock) {
     fun start(ctx: Context, scope: CoroutineScope, health: StateFlow<VehicleHealthSnapshot>,
               tpms: TpmsRepository, diskLow: () -> Boolean): StateFlow<Boolean> {
         val active = MutableStateFlow(false)
@@ -235,7 +235,7 @@ internal class TripLog @Inject constructor(private val liveCanBus: LiveCanBus) {
             var nextPrune = 0L
             var nextTick = SystemClock.elapsedRealtime()
             while (isActive) {
-                val frame = liveCanBus.driving.value
+                val frame = drivingLock.driving.value
                 val now = SystemClock.elapsedRealtime()
                 var row: TripSample? = null
                 val completed = tracker.tick(now, frame) {

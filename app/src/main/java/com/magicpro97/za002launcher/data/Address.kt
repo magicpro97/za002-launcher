@@ -1,7 +1,7 @@
 package com.magicpro97.za002launcher.data
 
 import com.magicpro97.za002launcher.BuildConfig
-import com.magicpro97.za002launcher.LiveCanBus
+import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.domain.USB_CAN_STALE_TIMEOUT_MS
 import com.magicpro97.za002launcher.domain.GpsMotionFilter
 import com.magicpro97.za002launcher.domain.LocationRequestGate
@@ -443,7 +443,7 @@ class AddressProvider internal constructor(
     context: Context,
     private val appLog: AppLog,
     private val http: Http,
-    private val liveCanBus: LiveCanBus,
+    private val drivingLock: DrivingLock,
     private val trimCallbacks: TrimCallbacks,
     /** Shows one error line on the UI thread; the activity passes its own `Toast` helper. */
     private val onToast: (String) -> Unit = {},
@@ -590,7 +590,7 @@ class AddressProvider internal constructor(
             .orEmpty()
         val bearing = location.bearing.toDouble().takeIf { location.hasBearing() }
         val now = SystemClock.elapsedRealtime()
-        val usb = liveCanBus.driving.value?.takeIf { now - it.atMs in 0 until USB_CAN_STALE_TIMEOUT_MS }
+        val usb = drivingLock.driving.value?.takeIf { now - it.atMs in 0 until USB_CAN_STALE_TIMEOUT_MS }
         val moving = if (usb != null) {
             gpsMotion.reset()
             usb.speedKmh > 0

@@ -26,6 +26,7 @@ import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
 import com.magicpro97.za002launcher.data.DefaultWeatherRepository
 import com.magicpro97.za002launcher.data.TrimCallbacks
 import com.magicpro97.za002launcher.data.WeatherRepository
+import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gpsSpeed
 import dagger.Module
 import dagger.Provides
@@ -142,6 +143,7 @@ object AppModule {
         http: Http,
         a11yBridge: CanAccessibilityBridge,
         liveCanBus: LiveCanBus,
+        drivingLock: DrivingLock,
         trimCallbacks: TrimCallbacks,
         usbCan: Vf3UsbCan,
     ): VehicleRuntimeFactory = object : VehicleRuntimeFactory {
@@ -150,7 +152,7 @@ object AppModule {
         override fun createCarProbe(signals: CarSignals): CarProbe = CarProbe(context, appLog, http, signals)
         override fun createMediaWatcher(): MediaWatcher = MediaWatcher(context)
         override fun createAddressProvider(onToast: (String) -> Unit): AddressProvider =
-            AddressProvider(context, appLog, http, liveCanBus, trimCallbacks, onToast)
+            AddressProvider(context, appLog, http, drivingLock, trimCallbacks, onToast)
         override fun gpsSpeedFlow(): Flow<Int> = context.gpsSpeed()
     }
 }

@@ -19,9 +19,9 @@ import com.hoho.android.usbserial.driver.UsbSerialDriver
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import com.magicpro97.za002launcher.data.CAR_LOG
+import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.signals.TurnSignals
 import com.magicpro97.za002launcher.data.speed.UsbSpeed
-import com.magicpro97.za002launcher.domain.DrivingSample
 import com.magicpro97.za002launcher.domain.ReverseCanLogBudget
 import com.magicpro97.za002launcher.domain.VF3_USB_HEADER_BYTES
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
@@ -70,6 +70,7 @@ data class UsbCanStatus(
 internal class LiveCanBus @Inject constructor(
     val speed: UsbSpeed,
     val signals: TurnSignals,
+    val lock: DrivingLock,
 ) {
     /** The reader whose frames are on the bus now. Only it may clear them; null once cleared. */
     @Volatile var writer: Any? = null
@@ -80,26 +81,6 @@ internal class LiveCanBus @Inject constructor(
     fun updateLaneDriving(frame: Vf3CanFrame, now: Long) {
         _laneDriving.value = com.magicpro97.za002launcher.detect.LaneDrivingSnapshot(
             frame.gear, frame.speedKmh, frame.turnLeft, frame.turnRight, frame.hazard, now,
-        )
-    }
-
-    private val _parkedFrameAtMs = MutableStateFlow(0L)
-    val parkedFrameAtMs: StateFlow<Long> = _parkedFrameAtMs.asStateFlow()
-
-    fun updateParkedFrame(gear: String?, speedKmh: Int, nowMs: Long) {
-        _parkedFrameAtMs.value = if (gear == "P" && speedKmh == 0) nowMs else 0L
-    }
-
-    private val _driving = MutableStateFlow<DrivingSample?>(null)
-    val driving = _driving.asStateFlow()
-
-    fun updateDriving(raw: Vf3CanFrame, confirmed: Vf3CanFrame?, now: Long) {
-        _driving.value = DrivingSample(
-            gear = raw.gear.takeIf { it == confirmed?.gear },
-            speedKmh = maxOf(raw.speedKmh, confirmed?.speedKmh ?: 0),
-            parkedConfirmed = raw.gear == "P" && confirmed?.gear == "P" &&
-                raw.speedKmh == 0 && confirmed.speedKmh == 0,
-            atMs = now,
         )
     }
 
@@ -141,8 +122,7 @@ internal class LiveCanBus @Inject constructor(
         nearFieldGate.reset()
         _nearField.value = NearField.NONE
         _laneDriving.value = null
-        _driving.value = null
-        _parkedFrameAtMs.value = 0L
+        lock.clear()
         updateMotion(null, leftSignal = false, rightSignal = false)
         gear = null
     }
@@ -643,12 +623,12 @@ class Vf3UsbCan internal constructor(
         lastFrameAtMs = now
         val filtered = plausibility.accept(raw, now)
         liveCanBus.writer = this
-        liveCanBus.updateDriving(raw, filtered, now)
+        liveCanBus.lock.updateDriving(raw, filtered, now)
         val previousRawGear = lastRawGear
         lastRawGear = raw.gear
         if (raw.gear == "R") liveCanBus.gear = "R"
         val parsed = filtered ?: return
-        liveCanBus.updateParkedFrame(parsed.gear.takeIf { raw.gear == it }, maxOf(raw.speedKmh, parsed.speedKmh), now)
+        liveCanBus.lock.updateParkedFrame(parsed.gear.takeIf { raw.gear == it }, maxOf(raw.speedKmh, parsed.speedKmh), now)
         liveCanBus.updateLaneDriving(parsed, now)
         liveCanBus.updateMotion(
             parsed.speedKmh,
