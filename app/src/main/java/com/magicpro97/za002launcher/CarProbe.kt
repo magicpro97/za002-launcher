@@ -157,10 +157,6 @@ internal fun netDiagLine(
     "netdiag uid=$uid inet=${if (inet) "granted" else "denied"} " +
         "aid_inet=${if (aidInet) "yes" else "no"} net=$net groups=$groups dns=$dns tcp=$tcp"
 
-/** One tap that can open another app: the component and the route inside the launcher. */
-internal fun paneTapLine(pkg: String?, act: String?, path: String): String =
-    "pane tap ${if (pkg == null) "none" else "$pkg/$act"} path=$path"
-
 /** The failed attempt: exception class, message and the URL it asked, cut at 120 chars. */
 internal fun appHttpFailLine(error: Throwable, url: String): String =
     "app http failed ${error.javaClass.name}: ${error.message} url=${url.take(120)}"
@@ -225,11 +221,6 @@ internal fun cacheNote(ageMs: Long): String = when {
     ageMs < 24 * 3_600_000L -> "${ageMs / 3_600_000L} giờ trước"
     else -> "${ageMs / (24 * 3_600_000L)} ngày trước"
 }
-
-/** What this build can do with windows, measured once at start instead of assumed. */
-internal fun paneFeatureLine(freeform: Boolean, secondaryDisplays: Boolean): String =
-    "pane features freeform=$freeform secondaryDisplays=$secondaryDisplays embed=removed:" +
-        "ActivityView.StateCallback is an abstract class a Proxy cannot implement"
 
 /**
  * Every open of another app, one line: which app, which route inside the launcher, whether the
@@ -376,22 +367,6 @@ private fun vendorProxy(context: Context, binder: IBinder, iface: String): Any? 
     cls.getDeclaredConstructor(IBinder::class.java).newInstance(binder)
 }.getOrNull()
 
-
-internal fun openLine(
-    pkg: String,
-    act: String,
-    from: String,
-    launch: String,
-    resolve: String?,
-    exported: Boolean?,
-): String =
-    "open $pkg/$act from=$from launch=$launch" +
-        (resolve?.let { " resolve=$it" } ?: "") +
-        (exported?.let { " exported=$it" } ?: "")
-
-/** Attempt A, the stock launcher's own path: bounds + FLAG_ACTIVITY_NEW_TASK|LAUNCH_ADJACENT. */
-internal fun paneStockLine(l: Int, t: Int, r: Int, b: Int): String =
-    "pane A stock bounds=$l,$t,$r,$b flags=10001000"
 
 /** Attempt B: the old path, which also names the @hide freeform windowing mode. */
 internal fun paneLaunchLine(l: Int, t: Int, r: Int, b: Int, reflection: String, reason: String?): String =

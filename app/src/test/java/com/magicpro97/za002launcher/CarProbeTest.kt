@@ -12,6 +12,10 @@ import com.magicpro97.za002launcher.domain.climate.CanField
 import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.domain.climate.applyCanField
 import com.magicpro97.za002launcher.domain.climate.canField
+import com.magicpro97.za002launcher.domain.pane.openLine
+import com.magicpro97.za002launcher.domain.pane.paneFeatureLine
+import com.magicpro97.za002launcher.domain.pane.paneStockLine
+import com.magicpro97.za002launcher.domain.pane.paneTapLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

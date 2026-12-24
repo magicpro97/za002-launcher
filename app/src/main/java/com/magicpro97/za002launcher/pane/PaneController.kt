@@ -28,13 +28,13 @@ import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
 import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
 import com.magicpro97.za002launcher.fullScreenLaunchIntent
 import com.magicpro97.za002launcher.isDefaultHome
-import com.magicpro97.za002launcher.openLine
+import com.magicpro97.za002launcher.domain.pane.openLine
 import com.magicpro97.za002launcher.paneFallbackLine
 import com.magicpro97.za002launcher.paneLaunchIntent
 import com.magicpro97.za002launcher.paneLaunchOptions
 import com.magicpro97.za002launcher.paneModeLine
 import com.magicpro97.za002launcher.paneSlotBounds
-import com.magicpro97.za002launcher.paneTapLine
+import com.magicpro97.za002launcher.domain.pane.paneTapLine
 import com.magicpro97.za002launcher.resolveNotificationLaunchMode
 import com.magicpro97.za002launcher.resolveQuickSlotTarget
 import com.magicpro97.za002launcher.shouldRestoreFloatingPane
