@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher.ui
 
 import com.magicpro97.za002launcher.data.SourceLog
 import com.magicpro97.za002launcher.domain.Reading
+import com.magicpro97.za002launcher.domain.Source
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import com.magicpro97.za002launcher.domain.SPEED_HOLD_MS
 import com.magicpro97.za002launcher.domain.SpeedHold
@@ -224,7 +225,7 @@ class HomeViewModel @Inject internal constructor(
         carSignals.gear,
         carSignals.parking,
     ) { climate, battery, canSpeed, gear, parking ->
-        VehicleFallback(climate.value ?: ClimateState(), battery, canSpeed, gear, parking)
+        VehicleFallback(climate, battery, canSpeed, gear, parking)
     }
 
     private val rawVehicleFlow = combine(
@@ -1133,7 +1134,7 @@ class HomeViewModel @Inject internal constructor(
 
 /** What the car says without the USB bus. */
 internal data class VehicleFallback(
-    val climate: ClimateState,
+    val climate: Reading<ClimateState>,
     val battery: Reading<Int>,
     val canSpeed: Int?,
     val gear: String?,
@@ -1152,18 +1153,21 @@ internal fun mergeVehicleWithUsb(
 ): TelemetryState {
     val battery = usbOr(usb?.batteryPercent, base.battery).also { note("battery", it) }.value
     val parking = usbOr(usb?.parkingBrake, base.parking).also { note("parking", it) }.value
+    val fallbackClimate = base.climate.value ?: ClimateState()
     if (usb == null) {
-        return TelemetryState(climate = base.climate, battery = battery, canSpeed = base.canSpeed, gear = base.gear, parkingOn = parking)
+        note("climate", base.climate)
+        return TelemetryState(climate = fallbackClimate, battery = battery, canSpeed = base.canSpeed, gear = base.gear, parkingOn = parking)
     }
     // USB CAN is the authoritative climate source on VF3: when the blower is switched OFF
     // (`usb.fanLevel == null`), do NOT resurrect a stale `base.climate.fanLevel` via mergeWith().
     val liveClimate = ClimateState(
         acOn = usb.acOn,
-        leftTemp = base.climate.leftTemp,
-        rightTemp = base.climate.rightTemp,
+        leftTemp = fallbackClimate.leftTemp,
+        rightTemp = fallbackClimate.rightTemp,
         fanLevel = usb.fanLevel,
         airFlow = usb.climateFlow,
     )
+    note("climate", Reading(liveClimate, Source.USB))
     return TelemetryState(
         climate = liveClimate,
         battery = battery,

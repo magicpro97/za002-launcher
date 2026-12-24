@@ -28,6 +28,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.FlowCollector
+internal const val ACTION_AIR_INFO = "ACTION_AIR_INFO"
+
 /** Climate without the USB bus: AutoCan's pushes, the values polled off its AIDL, the scraped screen and the last frame. */
 internal class ClimateSource(
     private val context: Context,
@@ -116,6 +118,24 @@ internal class ClimateSource(
         }
     }
 
+    /**
+     * The vendor's climate broadcast, the one channel that needs no binder and no signature. AutoCan
+     * only sends it under `Util.isPort()` (`Util.java:301,393`), so this landscape build never sees
+     * one - a unit whose car model is wired portrait does, and then this reads climate without AIDL.
+     */
+    fun onBroadcast(intent: Intent) {
+        val fields = airBroadcastFields(intent)
+        if (fields.isEmpty()) return
+        probe("air broadcast ${fields.entries.joinToString(" ") { "${it.key}=${it.value}" }}")
+        for ((name, value) in fields) absorb(name, value, RANK_PUSH)
+    }
+
+    /**
+     * One value the probe read off the vendor AIDL or a pushed key: a name that matches a climate
+     * key updates the pane unless a higher-ranked source set that field last ([RANK_PUSH] beats
+     * [RANK_POLL]). A name that is not a climate key, or a value that cannot be read, changes
+     * nothing. Called from the probe thread, so the state flow is updated atomically.
+     */
     fun absorb(name: String, value: String, rank: Int) {
         val field = canField(name) ?: return
         var updated = false

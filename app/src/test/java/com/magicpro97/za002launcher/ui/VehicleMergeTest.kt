@@ -13,7 +13,7 @@ class VehicleMergeTest {
 
     private fun merge(usb: Vf3CanFrame?, battery: Int? = 60, speed: Int? = 12, gear: String? = "P", parking: Boolean? = true) =
         mergeVehicleWithUsb(
-            VehicleFallback(fallbackClimate, Reading(battery, Source.SETTINGS), speed, gear, Reading(parking, Source.BROADCAST)), usb,
+            VehicleFallback(Reading(fallbackClimate, Source.AIDL), Reading(battery, Source.SETTINGS), speed, gear, Reading(parking, Source.BROADCAST)), usb,
         )
 
     private fun frame(battery: Int? = 71, gear: String? = "D", fan: Int? = 1, flow: Int? = 4) = Vf3CanFrame(

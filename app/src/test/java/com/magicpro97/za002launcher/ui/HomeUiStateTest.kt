@@ -59,7 +59,7 @@ class HomeUiStateTest {
     @Test
     fun mergeVehicleWithUsbUpdatesTelemetryAndRevertsCleanlyToFallbackOnNull() {
         val fallback = VehicleFallback(
-            climate = ClimateState(acOn = false, leftTemp = "23.0", fanLevel = 2),
+            climate = Reading(ClimateState(acOn = false, leftTemp = "23.0", fanLevel = 2), Source.AIDL),
             battery = Reading(80, Source.SETTINGS),
             canSpeed = null,
             gear = "P",

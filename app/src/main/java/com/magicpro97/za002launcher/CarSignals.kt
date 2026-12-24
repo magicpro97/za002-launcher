@@ -5,8 +5,8 @@ import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
 import com.magicpro97.za002launcher.data.CAR_LOG
 import com.magicpro97.za002launcher.data.battery.BatterySource
 import com.magicpro97.za002launcher.data.binderCallLine
+import com.magicpro97.za002launcher.data.climate.ACTION_AIR_INFO
 import com.magicpro97.za002launcher.data.climate.ClimateSource
-import com.magicpro97.za002launcher.data.climate.airBroadcastFields
 import com.magicpro97.za002launcher.data.parking.ACTION_MCU_PARKING
 import com.magicpro97.za002launcher.data.parking.ParkingSource
 import com.magicpro97.za002launcher.domain.Reading
@@ -19,8 +19,6 @@ import com.magicpro97.za002launcher.data.broadcastFlow
 import com.magicpro97.za002launcher.data.readSettingsInt
 import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.domain.DrivingState
-import com.magicpro97.za002launcher.domain.climate.RANK_POLL
-import com.magicpro97.za002launcher.domain.climate.RANK_PUSH
 import com.magicpro97.za002launcher.domain.drivingState
 import com.magicpro97.za002launcher.domain.gearText
 import com.magicpro97.za002launcher.domain.mirrorPollMs
@@ -114,20 +112,9 @@ class CarSignals internal constructor(
     private val batterySource = BatterySource(appContext, a11y.battery, probe) { readMirrors() }
     val battery: StateFlow<Reading<Int>> = batterySource.reading
 
-    /**
-     * The vendor's climate broadcast, the one channel that needs no binder and no signature. AutoCan
-     * only sends it under `Util.isPort()` (`Util.java:301,393`), so this landscape build never sees
-     * one - a unit whose car model is wired portrait does, and then this reads climate without AIDL.
-     */
     private fun onVendorBroadcast(intent: Intent) {
         when (intent.action) {
-            "ACTION_AIR_INFO" -> {
-                val fields = airBroadcastFields(intent)
-                if (fields.isEmpty()) return
-                probe("air broadcast ${fields.entries.joinToString(" ") { "${it.key}=${it.value}" }}")
-                for ((name, value) in fields) climateSource.absorb(name, value, RANK_PUSH)
-            }
-
+            ACTION_AIR_INFO -> climateSource.onBroadcast(intent)
             ACTION_MCU_PARKING -> parkingSource.onBroadcast(intent)
         }
     }
@@ -143,7 +130,7 @@ class CarSignals internal constructor(
         readMirrors()
         if (broadcastJob?.isActive != true) {
             broadcastJob = signalScope.launch {
-                appContext.broadcastFlow("ACTION_AIR_INFO", ACTION_MCU_PARKING) {
+                appContext.broadcastFlow(ACTION_AIR_INFO, ACTION_MCU_PARKING) {
                     probe(binderCallLine("air broadcast register", it))
                 }.collect(::onVendorBroadcast)
             }
@@ -177,12 +164,6 @@ class CarSignals internal constructor(
         _gear.value = null
     }
 
-    /**
-     * One value the probe read off the vendor AIDL or a pushed key: a name that matches a climate
-     * key updates the pane unless a higher-ranked source set that field last ([RANK_PUSH] beats
-     * [RANK_POLL]). A name that is not a climate key, or a value that cannot be read, changes
-     * nothing. Called from the probe thread, so the state flow is updated atomically.
-     */
     internal fun drivingState(now: Long): DrivingState =
         liveCanBus.driving.value.drivingState(now, liveCanBus.reversing, _canSpeed.value)
 
