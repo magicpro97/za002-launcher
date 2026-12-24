@@ -1,6 +1,8 @@
 package com.magicpro97.za002launcher.data
 
 import android.os.Bundle
+import android.content.Context
+import android.os.IBinder
 import kotlinx.coroutines.flow.map
 
 /** A Settings value is cut at this many chars; a long blob is not worth the log line. */
@@ -45,3 +47,22 @@ internal fun canPushLine(key: String, value: String): String =
 internal fun bundlePairs(bundle: Bundle): List<Pair<String, String>> = bundle.keySet()
     .sorted()
     .map { key -> key to runCatching { bundle.get(key)?.toString().orEmpty() }.getOrDefault("") }
+
+/** Return types the poll reads once; anything else (void, an interface, a parcelable) is skipped. */
+internal val CAN_GETTER_TYPES = listOf<Class<*>>(
+    Int::class.javaPrimitiveType!!,
+    Long::class.javaPrimitiveType!!,
+    Boolean::class.javaPrimitiveType!!,
+    Float::class.javaPrimitiveType!!,
+    Double::class.javaPrimitiveType!!,
+    String::class.java,
+    Bundle::class.java,
+    ByteArray::class.java,
+)
+
+/** The vendor's own proxy built on [binder], when its APK ships that class on this build. */
+internal fun vendorProxy(context: Context, binder: IBinder, iface: String): Any? = runCatching {
+    val loader = context.createPackageContext(AUTOCAN_PACKAGE, 0).classLoader
+    val cls = Class.forName("$iface\$Stub\$Proxy", false, loader)
+    cls.getDeclaredConstructor(IBinder::class.java).newInstance(binder)
+}.getOrNull()

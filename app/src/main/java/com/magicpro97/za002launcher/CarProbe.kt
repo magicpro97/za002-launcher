@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
 import com.magicpro97.za002launcher.data.AUTOCAN_SERVICE
+import com.magicpro97.za002launcher.data.CAN_GETTER_TYPES
 import com.magicpro97.za002launcher.data.PROBE_FRAME_MAX
 import com.magicpro97.za002launcher.data.PROBE_KEY_MAX
 import com.magicpro97.za002launcher.data.PROBE_VALUE_MAX
@@ -23,6 +24,7 @@ import com.magicpro97.za002launcher.data.procGroupsLine
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.data.logChunkName
+import com.magicpro97.za002launcher.data.vendorProxy
 import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.domain.climate.RANK_POLL
 import com.magicpro97.za002launcher.domain.climate.RANK_PUSH
@@ -132,18 +134,6 @@ internal fun printablePairs(bytes: ByteArray): List<Pair<String, String>> =
         emptyList()
     }
 
-/** Return types the poll reads once; anything else (void, an interface, a parcelable) is skipped. */
-private val CAN_GETTER_TYPES = listOf<Class<*>>(
-    Int::class.javaPrimitiveType!!,
-    Long::class.javaPrimitiveType!!,
-    Boolean::class.javaPrimitiveType!!,
-    Float::class.javaPrimitiveType!!,
-    Double::class.javaPrimitiveType!!,
-    String::class.java,
-    Bundle::class.java,
-    ByteArray::class.java,
-)
-
 /**
  * Reads the vendor AIDL behind [binder] without its `.aidl` file, which this build does not have:
  * the proxy the vendor's own APK ships (`Iface$Stub$Proxy(IBinder)`, loaded from its class loader)
@@ -206,13 +196,6 @@ internal fun inspectBinder(
     }
     log(canLayerLine("poll", if (answered > 0) "ok" else if (failed > 0) "err" else "empty"))
 }
-
-/** The vendor's own proxy built on [binder], when its APK ships that class on this build. */
-private fun vendorProxy(context: Context, binder: IBinder, iface: String): Any? = runCatching {
-    val loader = context.createPackageContext(AUTOCAN_PACKAGE, 0).classLoader
-    val cls = Class.forName("$iface\$Stub\$Proxy", false, loader)
-    cls.getDeclaredConstructor(IBinder::class.java).newInstance(binder)
-}.getOrNull()
 
 
 /** One property line as `key=value`, from either `key=value` or `getprop`'s `[key]: [value]`. */
