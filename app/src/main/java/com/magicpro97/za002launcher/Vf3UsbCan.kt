@@ -24,7 +24,6 @@ import com.magicpro97.za002launcher.domain.ReverseCanLogBudget
 import com.magicpro97.za002launcher.domain.VF3_USB_HEADER_BYTES
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import com.magicpro97.za002launcher.domain.Vf3FrameAssembler
-import com.magicpro97.za002launcher.domain.Vf3Plausibility
 import com.magicpro97.za002launcher.domain.isUsbCanFrameStale
 import com.magicpro97.za002launcher.domain.parseVf3CanFrame
 import kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
@@ -33,7 +32,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import java.io.IOException
 
 internal fun vf3FrameFlow() =
@@ -105,11 +103,12 @@ internal inline fun <Port> useVf3UsbPort(
  */
 class Vf3UsbCan internal constructor(
     context: Context,
-    private val router: UsbFrameRouter,
+    router: UsbFrameRouter,
     private val probe: (String) -> Unit = {},
     private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val appContext = context.applicationContext
+    private val bus = router.Session()
     @Volatile private var running = false
     @Volatile private var generation = 0L
 
@@ -271,7 +270,7 @@ class Vf3UsbCan internal constructor(
 
     private fun clearLiveTelemetry() {
         if (_frame.value != null) _frame.value = null
-        if (router.writer === this) router.clear()
+        bus.clear()
     }
 
     private fun registerUsbReceiver() {
@@ -442,8 +441,7 @@ class Vf3UsbCan internal constructor(
                     withCurrentSession(session) { portActive = true }
                     backoffMs = RETRY_MIN_MS
                     assembler.reset()
-                    plausibility.reset()
-                    lastRawGear = null
+                    bus.restart()
                     reportStatus {
                         it.copy(
                             detectedDevices = summary,
@@ -501,10 +499,9 @@ class Vf3UsbCan internal constructor(
                 } else {
                     assembler.onBytes(readBuf, n, now, ::emitDecoded)
                 }
-                if (router.writer === this && isUsbCanFrameStale(lastFrameAtMs, now)) {
+                if (bus.live && isUsbCanFrameStale(lastFrameAtMs, now)) {
                     probe("usb can stale timeout ageMs=${now - lastFrameAtMs} frames=$totalFramesReceived")
-                    plausibility.reset()
-                    lastRawGear = null
+                    bus.restart()
                     clearLiveTelemetry()
                 }
                 if (now - lastHeartbeatAtMs >= HEARTBEAT_LOG_MS) {
@@ -513,7 +510,7 @@ class Vf3UsbCan internal constructor(
                     probe(
                         "usb can hb vid=$vidPid perm=true conn=true rxBytes=${assembler.rxBytes} " +
                             "frames=$totalFramesReceived ageMs=$age syncRejects=${assembler.syncRejects} " +
-                            "checksumRejects=${assembler.checksumRejects} plausibilityRejects=${plausibility.rejects} " +
+                            "checksumRejects=${assembler.checksumRejects} plausibilityRejects=${bus.rejects} " +
                             "resets=${assembler.resets}",
                     )
                     updateStatus {
@@ -529,8 +526,6 @@ class Vf3UsbCan internal constructor(
 
     private val reverseCanLogBudget = ReverseCanLogBudget()
 
-    private val plausibility = Vf3Plausibility()
-    private var lastRawGear: String? = null
 
     private fun emitDecoded(buf: ByteArray, len: Int) {
         val raw = parseVf3CanFrame(buf, len) ?: return
@@ -538,28 +533,12 @@ class Vf3UsbCan internal constructor(
         val now = clock()
         totalFramesReceived++
         lastFrameAtMs = now
-        val filtered = plausibility.accept(raw, now)
-        router.writer = this
-        router.lock.updateDriving(raw, filtered, now)
-        val previousRawGear = lastRawGear
-        lastRawGear = raw.gear
-        if (raw.gear == "R") router.gear.gear = "R"
-        val parsed = filtered ?: return
-        router.lock.updateParkedFrame(parsed.gear.takeIf { raw.gear == it }, maxOf(raw.speedKmh, parsed.speedKmh), now)
-        router.adas.updateLaneDriving(parsed, now)
-        router.speed.update(parsed.speedKmh)
-        router.signals.update(left = parsed.turnLeft && !parsed.hazard, right = parsed.turnRight && !parsed.hazard)
-        if (raw.gear != "R" && (router.gear.gear != "R" || previousRawGear == raw.gear)) {
-            router.gear.gear = parsed.gear
-        }
-        reverseCanLogBudget.transition(if (router.gear.reversing) "R" else parsed.gear, buf, len)?.let(probe)
-        router.adas.updateNearField(
-            buf[VF3_USB_HEADER_BYTES + 4].toInt() and 0xFF,
-            buf[VF3_USB_HEADER_BYTES + 5].toInt() and 0xFF,
-            if (router.gear.reversing) "R" else parsed.gear,
-            maxOf(raw.speedKmh, parsed.speedKmh),
+        val parsed = bus.accept(
+            raw,
+            radarFront = buf[VF3_USB_HEADER_BYTES + 4].toInt() and 0xFF,
+            radarRear = buf[VF3_USB_HEADER_BYTES + 5].toInt() and 0xFF,
             now,
-        )
+        ) { shownGear -> reverseCanLogBudget.transition(shownGear, buf, len)?.let(probe) } ?: return
         val b6 = buf[VF3_USB_HEADER_BYTES + 6].toInt() and 0xFF
         val b8 = buf[VF3_USB_HEADER_BYTES + 8].toInt() and 0xFF
         val b9 = buf[VF3_USB_HEADER_BYTES + 9].toInt() and 0xFF
