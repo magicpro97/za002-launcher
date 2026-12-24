@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher.domain
 
 import java.io.File
+import java.io.FileInputStream
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.Base64
@@ -20,9 +21,17 @@ internal fun sshFingerprint(key: String): String {
 
 internal fun sshEnabled(enabled: Boolean, approved: String?) = enabled && approved == HERMES
 
+/** Read-only view of one shared-storage folder: only the files this app put there. */
+internal interface SshShared {
+    /** Paths relative to the folder, such as `logs/app.log`. Empty when the folder does not exist. */
+    fun files(): List<String>
+    fun open(path: String): FileInputStream
+}
+
 /** Virtual roots only. Never interpret a command using a shell. */
 internal class SshDiagnostics(
     private val roots: Map<String, File>,
+    private val shared: Map<String, SshShared>,
     private val state: () -> List<String>,
     private val snapshot: (List<String>) -> File,
     private val screenshot: () -> Unit,
@@ -42,29 +51,49 @@ internal class SshDiagnostics(
             screenshot()
             return line("screenshot requested")
         }
-        if (cmd == "ls") return roots.keys.forEach { line(it) }
+        if (cmd == "ls") return (roots.keys + shared.keys).forEach { line(it) }
         val verb = cmd.substringBefore(' ')
         require(verb in listOf("ls", "cat", "tail"))
         val path = cmd.substringAfter(' ', "").trim().trimEnd('/')
-        val root = roots.getValue(path.substringBefore('/')).canonicalFile
+        val name = path.substringBefore('/')
         val relative = path.substringAfter('/', "")
         require(relative.split('/').none { it == ".." || it == "." })
+        val media = shared[name]
+        if (media != null) {
+            val files = media.files()
+            if (verb == "ls") {
+                require(relative !in files)
+                val folder = if (relative.isEmpty()) "" else "$relative/"
+                files.filter { it.startsWith(folder) }.map { it.removePrefix(folder).substringBefore('/') }
+                    .distinct().sorted().forEach { line(it) }
+            } else {
+                require(relative in files)
+                media.open(relative).use { send(verb, it, out) }
+            }
+            return
+        }
+        val root = roots.getValue(name).canonicalFile
         val file = File(root, relative).canonicalFile
         require(file == root || file.path.startsWith(root.path + File.separator))
         if (verb == "ls") {
-            requireNotNull(file.list()).sorted().forEach { line(it) }
+            if (file.exists()) requireNotNull(file.list()).sorted().forEach { line(it) }
         } else {
             require(file.isFile)
-            if (verb == "tail") {
-                // Bound memory even for a binary file or a very long line.
-                java.io.RandomAccessFile(file, "r").use { input ->
-                    val bytes = ByteArray(minOf(input.length(), 65536L).toInt())
-                    input.seek(input.length() - bytes.size)
-                    input.readFully(bytes)
-                    val text = bytes.toString(Charsets.UTF_8).removeSuffix("\n")
-                    if (bytes.isNotEmpty()) text.lines().takeLast(10).forEach { line(it) }
-                }
-            } else file.inputStream().use { it.copyTo(out) }
+            file.inputStream().use { send(verb, it, out) }
         }
+    }
+
+    private fun send(verb: String, input: FileInputStream, out: OutputStream) {
+        if (verb == "cat") {
+            input.copyTo(out)
+            return
+        }
+        // Bound memory even for a binary file or a very long line.
+        val length = input.channel.size()
+        val bytes = ByteArray(minOf(length, 65536L).toInt())
+        input.channel.position(length - bytes.size)
+        java.io.DataInputStream(input).readFully(bytes)
+        val text = bytes.toString(Charsets.UTF_8).removeSuffix("\n")
+        if (bytes.isNotEmpty()) text.lines().takeLast(10).forEach { out.write((it + "\n").toByteArray()) }
     }
 }

@@ -24,7 +24,7 @@ class SshDiagnosticsTest {
         tmp.newFile("secret")
         var count = 0
         val state = listOf("versionCode=195", "gear=unavailable", "ssh=On")
-        val diag = SshDiagnostics(mapOf("logs" to logs), { state }, {
+        val diag = SshDiagnostics(mapOf("logs" to logs), emptyMap(), { state }, {
             assertEquals(state, it)
             logs
         }) { count++ }
@@ -43,10 +43,38 @@ class SshDiagnosticsTest {
         assertEquals(1, count)
     }
 
+    @Test fun sharedFoldersListAndReadOnlyWhatTheAppPublished() {
+        val dir = tmp.newFolder("shared")
+        dir.resolve("a.png").writeBytes(byteArrayOf(-119, 80, 78, 71))
+        dir.resolve("logs").mkdir()
+        dir.resolve("logs/app.log").writeText((1..12).joinToString("\n", postfix = "\n"))
+        dir.resolve("foreign.png").writeText("not ours")
+        fun folder(vararg names: String) = object : SshShared {
+            override fun files() = names.toList()
+            override fun open(path: String) = dir.resolve(path).inputStream()
+        }
+        val diag = SshDiagnostics(
+            mapOf("logs" to tmp.root.resolve("missing")),
+            mapOf("pictures" to folder("a.png", "logs/app.log"), "download" to folder()),
+            { emptyList() }, { dir },
+        ) {}
+        fun run(cmd: String) = ByteArrayOutputStream().also { diag.execute(cmd, it) }
+        assertEquals("logs\npictures\ndownload\n", run("ls").toString())
+        assertEquals("a.png\nlogs\n", run("ls pictures").toString())
+        assertEquals("app.log\n", run("ls pictures/logs/").toString())
+        assertEquals("a folder that does not exist yet is empty", "", run("ls download").toString())
+        assertEquals("", run("ls logs").toString())
+        assertArrayEquals(dir.resolve("a.png").readBytes(), run("cat pictures/a.png").toByteArray())
+        assertEquals((3..12).joinToString("\n", postfix = "\n"), run("tail pictures/logs/app.log").toString())
+        for (cmd in listOf("cat pictures/foreign.png", "cat pictures/../shared/a.png", "cat pictures", "ls pictures/a.png", "ls other")) {
+            assertTrue(cmd, runCatching { run(cmd) }.isFailure)
+        }
+    }
+
     @Test fun snapshotReadsFreshStateAfterStateCommand() {
         var gear = "P"
         val file = tmp.newFile("snapshot")
-        val diag = SshDiagnostics(emptyMap(), { listOf("gear=$gear") }, {
+        val diag = SshDiagnostics(emptyMap(), emptyMap(), { listOf("gear=$gear") }, {
             file.apply { writeText(it.single()) }
         }) { fail("unexpected screenshot") }
         val out = ByteArrayOutputStream()

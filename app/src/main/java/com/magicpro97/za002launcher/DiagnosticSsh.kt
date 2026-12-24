@@ -1,23 +1,31 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.activitycenter.SCREENSHOT_RELATIVE_DIR
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.BugSnapshot
 import com.magicpro97.za002launcher.domain.HERMES
 import com.magicpro97.za002launcher.domain.SshDiagnostics
+import com.magicpro97.za002launcher.domain.SshShared
 import com.magicpro97.za002launcher.domain.sshEnabled
 import com.magicpro97.za002launcher.domain.sshFingerprint
 import javax.inject.Inject
 import javax.inject.Singleton
 import dagger.hilt.android.qualifiers.ApplicationContext
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserManager
+import android.provider.MediaStore
+import android.provider.MediaStore.MediaColumns
 import android.util.Log
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import java.io.File
+import java.io.FileInputStream
 import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +37,36 @@ import org.apache.sshd.server.auth.pubkey.UserAuthPublicKeyFactory
 import org.apache.sshd.server.command.AbstractCommandSupport
 import org.apache.sshd.server.forward.RejectAllForwardingFilter
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider
+
+/**
+ * Files this app published under [path]. Scoped storage on Android 10 hides /sdcard from
+ * [java.io.File], while MediaStore opens an app's own rows without any storage permission.
+ */
+internal class MediaFolder(ctx: Context, private val collection: Uri, private val path: String) : SshShared {
+    private val resolver = ctx.contentResolver
+    private val owner = ctx.packageName
+
+    override fun files() = rows().keys.toList()
+
+    override fun open(path: String): FileInputStream = ParcelFileDescriptor.AutoCloseInputStream(
+        checkNotNull(resolver.openFileDescriptor(rows().getValue(path), "r")),
+    )
+
+    private fun rows(): Map<String, Uri> = buildMap {
+        checkNotNull(resolver.query(
+            collection, arrayOf(MediaColumns._ID, MediaColumns.DISPLAY_NAME, MediaColumns.RELATIVE_PATH),
+            "(${MediaColumns.RELATIVE_PATH} = ? OR ${MediaColumns.RELATIVE_PATH} LIKE ?) AND " +
+                "owner_package_name = ? AND ${MediaColumns.IS_PENDING} = 0",
+            arrayOf(path, "$path/%", owner), null,
+        )).use { row ->
+            while (row.moveToNext()) {
+                val name = row.getString(1) ?: continue
+                val folder = row.getString(2).removePrefix(path).trim('/')
+                put(if (folder.isEmpty()) name else "$folder/$name", ContentUris.withAppendedId(collection, row.getLong(0)))
+            }
+        }
+    }
+}
 
 internal class DiagnosticState @Inject constructor(
     @ApplicationContext private val ctx: Context,
@@ -129,8 +167,9 @@ internal class DiagnosticSsh @Inject constructor(
                     _status.value = "Starting"
                     val diagnostics = SshDiagnostics(mapOf(
                         "logs" to File(ctx.filesDir, "logs"),
-                        "download" to File("/sdcard/Download/za002-launcher"),
-                        "pictures" to File("/sdcard/Pictures/ZA002-Screenshots"),
+                    ), mapOf(
+                        "download" to MediaFolder(ctx, MediaStore.Downloads.EXTERNAL_CONTENT_URI, "Download/za002-launcher"),
+                        "pictures" to MediaFolder(ctx, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, SCREENSHOT_RELATIVE_DIR),
                     ), state = ::state, snapshot = { bugSnapshot.write(ctx, it, "ssh") }) {
                         appLog.writeProbe("ssh screenshot requested")
                         Log.i("DiagnosticSsh", "ssh screenshot requested")
