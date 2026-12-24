@@ -9,6 +9,7 @@ import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.BugSnapshot
 import com.magicpro97.za002launcher.data.logPipCapability
 import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
+import com.magicpro97.za002launcher.domain.pane.ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.domain.pane.opposite

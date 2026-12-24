@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.domain.Home
+import com.magicpro97.za002launcher.domain.pane.FULLSCREEN_PREFERRED_PACKAGES
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.domain.pane.opposite
