@@ -1,5 +1,12 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
+import com.magicpro97.za002launcher.data.AUTOCAN_SERVICE
+import com.magicpro97.za002launcher.data.binderCall
+import com.magicpro97.za002launcher.data.binderCallLine
+import com.magicpro97.za002launcher.data.binderMatches
+import com.magicpro97.za002launcher.data.canLayerLine
+import com.magicpro97.za002launcher.data.causeChain
 import com.magicpro97.za002launcher.domain.ClimateState
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.Http
@@ -159,53 +166,6 @@ internal fun netDiagLine(
 ): String =
     "netdiag uid=$uid inet=${if (inet) "granted" else "denied"} " +
         "aid_inet=${if (aidInet) "yes" else "no"} net=$net groups=$groups dns=$dns tcp=$tcp"
-
-/** A vendor binder that answers as another interface: what it said, what the AIDL expects. */
-internal fun binderIfaceLine(actual: String, expected: String): String =
-    "binder iface=$actual expected=$expected mismatch"
-
-/** A vendor binder call that failed: its name, the exception class and message, verbatim. */
-internal fun binderCallLine(name: String, error: Throwable): String =
-    "binder call $name err=${error.javaClass.name}: ${error.message}${causeChain(error)}"
-
-/**
- * The wrapped causes, so a `SecurityException` whose real reason is a nested `EPERM` is not read as
- * the top message alone. Empty when the throwable has no cause.
- */
-internal fun causeChain(error: Throwable): String {
-    val causes = generateSequence(error.cause) { it.cause }.take(4).toList()
-    if (causes.isEmpty()) return ""
-    return " cause=" + causes.joinToString(" <- ") { "${it.javaClass.name}: ${it.message}" }
-}
-
-/**
- * True only when [binder] answers as [iface]. The vendor's `CanService` decides which binder to hand
- * back from the Intent action, so a bind that names the wrong interface gets a live binder of another
- * type; calling a method on it throws a SecurityException the platform raises, not the vendor. Every
- * vendor bind checks this first and skips the binder instead of calling it.
- */
-internal fun binderMatches(binder: IBinder?, iface: String, log: (String) -> Unit): Boolean {
-    val actual = runCatching { binder?.interfaceDescriptor }.getOrNull().orEmpty()
-    if (binder != null && actual == iface) return true
-    log(binderIfaceLine(actual.ifBlank { "none" }, iface))
-    return false
-}
-
-/**
- * One vendor binder call, with the four failures such a call can raise - SecurityException,
- * RemoteException, DeadObjectException (a RemoteException) and IllegalArgumentException - logged by
- * [binderCallLine] and swallowed. A refused or dead call must never take down the caller: the binder
- * answers on the main looper, so an exception here is a process crash. A call that returns logs
- * `binder call <name> ok`, so a silent method and a never-reached method are told apart.
- */
-internal fun binderCall(name: String, log: (String) -> Unit, block: () -> Unit) {
-    try {
-        block()
-        log("binder call $name ok")
-    } catch (e: Exception) {
-        log(binderCallLine(name, e))
-    }
-}
 
 /** One tap that can open another app: the component and the route inside the launcher. */
 internal fun paneTapLine(pkg: String?, act: String?, path: String): String =
@@ -391,9 +351,6 @@ internal fun canCallErrLine(name: String, error: Throwable): String =
 /** One pushed key from the callback, or one key inside a Bundle a getter returned. */
 internal fun canPushLine(key: String, value: String): String =
     "can push key=${key.take(PROBE_KEY_MAX)} value=${value.take(PROBE_VALUE_MAX)}"
-
-/** One source layer's verdict: the order push > poll > settings > mcu is what decides a value. */
-internal fun canLayerLine(layer: String, result: String): String = "can layer=$layer result=$result"
 
 /** Value from a Bundle the vendor handed back: key and its `toString`, keys sorted for a stable log. */
 @Suppress("DEPRECATION")
@@ -1125,8 +1082,6 @@ private const val DATA_CTRL_ACTION = "com.hcn.autocan.action.DATA_CTRL_SERVICE"
 
 /** The two vendor interfaces this unit answers on CanService; named for the proxy lookup. */
 internal const val DATA_IFACE = "com.hcn.autocan.aidl.ICustomDataServices"
-internal const val AIR_IFACE = "com.hcn.autocan.aidl.IAirCtrlServices"
-
 /**
  * Source order for one climate field: a pushed value beats a polled getter. Settings.System and the
  * MCU service carry speed, gear and battery only - never a climate field - so they rank no climate

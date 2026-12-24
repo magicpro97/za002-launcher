@@ -1,5 +1,12 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.data.AIR_IFACE
+import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
+import com.magicpro97.za002launcher.data.CAR_LOG
+import com.magicpro97.za002launcher.data.MCU_IFACE
+import com.magicpro97.za002launcher.data.binderCallLine
+import com.magicpro97.za002launcher.data.binderMatches
+import com.magicpro97.za002launcher.data.canLayerLine
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import android.content.ComponentName
 import android.content.Context
@@ -40,13 +47,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-internal const val CAR_LOG = "Za002Car"
-
-/** AutoCan's package and the one service that answers both bind actions; the probe binds too. */
-internal const val AUTOCAN_PACKAGE = "com.hcn.autocan"
-internal const val AUTOCAN_SERVICE = "com.hcn.autocan.service.CanService"
-/** The AIDL descriptor of the vendor MCU battery binder (`android.carsource.IMcuManager`). */
-internal const val MCU_IFACE = "android.carsource.IMcuManager"
 private const val MCU_ACTION = "android.carsource.IMcuManager"
 internal const val CAN_SPEED_KEY = "car_speed_value"
 internal const val CAN_SPEED_SHOW_KEY = "car_speed_show"

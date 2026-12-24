@@ -10,13 +10,6 @@ import android.util.Log
 import com.hcn.autocan.aidl.IAirCallBack
 import com.hcn.autocan.aidl.IAirCtrlServices
 import com.hcn.autocan.hiworld.gm.air.AIR
-import com.magicpro97.za002launcher.AIR_IFACE
-import com.magicpro97.za002launcher.AUTOCAN_PACKAGE
-import com.magicpro97.za002launcher.AUTOCAN_SERVICE
-import com.magicpro97.za002launcher.CAR_LOG
-import com.magicpro97.za002launcher.binderCall
-import com.magicpro97.za002launcher.binderCallLine
-import com.magicpro97.za002launcher.binderMatches
 import com.magicpro97.za002launcher.procGroupsLine
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow

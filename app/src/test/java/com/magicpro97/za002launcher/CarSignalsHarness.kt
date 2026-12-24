@@ -17,6 +17,8 @@ import android.os.IBinder
 import android.provider.Settings
 import com.hcn.autocan.aidl.IAirCallBack
 import com.hcn.autocan.aidl.IAirCtrlServices
+import com.magicpro97.za002launcher.data.AIR_IFACE
+import com.magicpro97.za002launcher.data.MCU_IFACE
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import java.lang.reflect.Proxy
 import java.util.Collections

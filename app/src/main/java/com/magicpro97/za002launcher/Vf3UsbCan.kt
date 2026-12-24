@@ -18,6 +18,7 @@ import com.hoho.android.usbserial.driver.ProbeTable
 import com.hoho.android.usbserial.driver.UsbSerialDriver
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
+import com.magicpro97.za002launcher.data.CAR_LOG
 import com.magicpro97.za002launcher.domain.DrivingSample
 import com.magicpro97.za002launcher.domain.ReverseCanLogBudget
 import com.magicpro97.za002launcher.domain.VF3_USB_HEADER_BYTES
