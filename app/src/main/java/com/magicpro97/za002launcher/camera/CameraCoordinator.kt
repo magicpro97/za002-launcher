@@ -203,7 +203,7 @@ internal class CameraCoordinator(
 
     fun open360Entry() {
         if (gearSource.reversing) return
-        mainHandler.removeCallbacks(activity.restorePaneRunnable)
+        mainHandler.removeCallbacks(activity.panes.restorePaneRunnable)
         if (viewModel.uiState.value.replaceStock360Enabled) {
             openFullScreen360(CameraViewAngle.ALL_4)
         } else {
@@ -288,7 +288,7 @@ internal class CameraCoordinator(
         val before = screen
         screen = screen.closed().copy(side = SideCamOverlay.NONE)
         cameraPreviewBridge.setTurnCameraTrial(null)
-        mainHandler.removeCallbacks(activity.restorePaneRunnable)
+        mainHandler.removeCallbacks(activity.panes.restorePaneRunnable)
         applyCameraOverlayVisibility()
 
         val restore = {

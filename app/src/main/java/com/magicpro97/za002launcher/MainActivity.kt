@@ -10,7 +10,6 @@ import com.magicpro97.za002launcher.data.BugSnapshot
 import com.magicpro97.za002launcher.data.logPipCapability
 import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
-import com.magicpro97.za002launcher.domain.pane.isAutoRestoreBlockedPackage
 import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
 import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
 import com.magicpro97.za002launcher.pane.PaneController
@@ -174,45 +173,6 @@ class MainActivity : AppCompatActivity() {
     private fun applyCameraOverlayVisibility() = cameras.applyCameraOverlayVisibility()
     private fun evaluateTurnSignalOverlay(leftSignal: Boolean, rightSignal: Boolean, hazard: Boolean) = cameras.evaluateTurnSignalOverlay(leftSignal, rightSignal, hazard)
 
-    internal val restorePaneRunnable = Runnable {
-        if (gearSource.reversing || !hasWindowFocus() || !launcherWindow.visible ||
-            bootHomeGuard.observing.value
-        ) return@Runnable
-        val restoreActive = panes.restoreActivePane
-        panes.restoreActivePane = false
-        if (panes.restorePendingPane() || !restoreActive) return@Runnable
-        val comp = viewModel.activePaneComponent
-        val slot = viewModel.activePaneSlot
-        if (!shouldRestoreFloatingPane(
-                launcherVisible = launcherWindow.visible,
-                paneUp = viewModel.paneUp,
-                hasActiveTarget = comp != null && slot != null,
-                isDefaultHome = isDefaultHome(this),
-                imeVisible = isImeVisible(),
-            )
-        ) {
-            return@Runnable
-        }
-        val activeComp = comp ?: return@Runnable
-        val activeSlot = slot ?: return@Runnable
-        if (isAutoRestoreBlockedPackage(
-                activeComp.packageName,
-                viewModel.uiState.value.quickApps.extraFullscreenPackages(),
-            )
-        ) {
-            appLog.writeProbe("pane auto-restore blocked pkg=${activeComp.packageName}")
-            viewModel.onActivePaneChanged(null, null, persist = true)
-            return@Runnable
-        }
-        appLog.writeProbe("pane auto-restore ${activeComp.packageName} slot=$activeSlot")
-        panes.launchPane(
-            activeComp,
-            if (activeSlot == PaneSlot.RIGHT) "widget" else "rail",
-            activeSlot,
-            userInitiated = false,
-            source = "active",
-        )
-    }
     internal val rehideSystemBarsRunnable = Runnable {
         val imeVisible = isImeVisible()
         if (shouldRehideSystemBars(
@@ -710,7 +670,7 @@ class MainActivity : AppCompatActivity() {
         if (!isLive) return super.onPause()
         if (resourceManager.resumed.get() === this) resourceManager.resumed.clear()
         pausedByExternalApp = true
-        mainHandler.removeCallbacks(restorePaneRunnable)
+        mainHandler.removeCallbacks(panes.restorePaneRunnable)
         mainHandler.removeCallbacks(rehideSystemBarsRunnable)
         launcherWindow.setForeground(false)
         glEngine.get().setLauncherVisible(false)
@@ -808,7 +768,7 @@ class MainActivity : AppCompatActivity() {
     private fun isNightConfig(config: Configuration): Boolean =
         (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
-    private fun isImeVisible(): Boolean =
+    internal fun isImeVisible(): Boolean =
         ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1023,7 +983,7 @@ class MainActivity : AppCompatActivity() {
         }
         val fallbackIntent = packageManager.getLaunchIntentForPackage(CAR_SETTINGS_PACKAGE)
         if (fallbackIntent != null) {
-            mainHandler.removeCallbacks(restorePaneRunnable)
+            mainHandler.removeCallbacks(panes.restorePaneRunnable)
             fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
                 startActivity(fallbackIntent)

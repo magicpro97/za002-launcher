@@ -20,6 +20,7 @@ import com.magicpro97.za002launcher.domain.pane.ALWAYS_FULLSCREEN_CAMERA_360_PAC
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.domain.pane.isAlwaysFullscreenPackage
+import com.magicpro97.za002launcher.domain.pane.isAutoRestoreBlockedPackage
 import com.magicpro97.za002launcher.domain.pane.opposite
 import com.magicpro97.za002launcher.domain.pane.toLaunchMode
 import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
@@ -34,6 +35,7 @@ import com.magicpro97.za002launcher.paneModeLine
 import com.magicpro97.za002launcher.paneSlotBounds
 import com.magicpro97.za002launcher.paneTapLine
 import com.magicpro97.za002launcher.resolveQuickSlotTarget
+import com.magicpro97.za002launcher.shouldRestoreFloatingPane
 import com.magicpro97.za002launcher.ui.HomeViewModel
 import androidx.lifecycle.lifecycleScope
 import android.graphics.Rect
@@ -108,7 +110,7 @@ internal class PaneController(
             return "handover"
         }
         bootHomeGuard.onUserOpenedApp()
-        mainHandler.removeCallbacks(activity.restorePaneRunnable)
+        mainHandler.removeCallbacks(restorePaneRunnable)
         mainHandler.removeCallbacks(activity.rehideSystemBarsRunnable)
         appLog.writeProbe(paneFallbackLine("$from $why"))
         val outcome = startOpen(component, from, options = null, pane = false, stockCommit = stockCommit)
@@ -178,7 +180,7 @@ internal class PaneController(
             openFullScreen(component, from, "always-fullscreen", clearPersistedPane = true)
             return
         }
-        mainHandler.removeCallbacks(activity.restorePaneRunnable)
+        mainHandler.removeCallbacks(restorePaneRunnable)
         mainHandler.removeCallbacks(activity.rehideSystemBarsRunnable)
         appLog.writeProbe(paneTapLine(component.packageName, component.className, from))
         val defaultHome = isDefaultHome(activity)
@@ -205,7 +207,7 @@ internal class PaneController(
     }
 
     fun closeActivePane() {
-        mainHandler.removeCallbacks(activity.restorePaneRunnable)
+        mainHandler.removeCallbacks(restorePaneRunnable)
         val wasPaneUp = viewModel.paneUp
         pipActive = false
         viewModel.paneRect = null
@@ -329,9 +331,9 @@ internal class PaneController(
     }
 
     internal fun schedulePaneRestore() {
-        mainHandler.removeCallbacks(activity.restorePaneRunnable)
+        mainHandler.removeCallbacks(restorePaneRunnable)
         if (launcherWindow.visible && activity.hasWindowFocus() && !bootHomeGuard.observing.value) {
-            mainHandler.postDelayed(activity.restorePaneRunnable, 400L)
+            mainHandler.postDelayed(restorePaneRunnable, 400L)
         }
     }
 
@@ -343,5 +345,45 @@ internal class PaneController(
             return true
         }
         return false
+    }
+
+    internal val restorePaneRunnable = Runnable {
+        if (gearSource.reversing || !activity.hasWindowFocus() || !launcherWindow.visible ||
+            bootHomeGuard.observing.value
+        ) return@Runnable
+        val restoreActive = restoreActivePane
+        restoreActivePane = false
+        if (restorePendingPane() || !restoreActive) return@Runnable
+        val comp = viewModel.activePaneComponent
+        val slot = viewModel.activePaneSlot
+        if (!shouldRestoreFloatingPane(
+                launcherVisible = launcherWindow.visible,
+                paneUp = viewModel.paneUp,
+                hasActiveTarget = comp != null && slot != null,
+                isDefaultHome = isDefaultHome(activity),
+                imeVisible = activity.isImeVisible(),
+            )
+        ) {
+            return@Runnable
+        }
+        val activeComp = comp ?: return@Runnable
+        val activeSlot = slot ?: return@Runnable
+        if (isAutoRestoreBlockedPackage(
+                activeComp.packageName,
+                viewModel.uiState.value.quickApps.extraFullscreenPackages(),
+            )
+        ) {
+            appLog.writeProbe("pane auto-restore blocked pkg=${activeComp.packageName}")
+            viewModel.onActivePaneChanged(null, null, persist = true)
+            return@Runnable
+        }
+        appLog.writeProbe("pane auto-restore ${activeComp.packageName} slot=$activeSlot")
+        launchPane(
+            activeComp,
+            if (activeSlot == PaneSlot.RIGHT) "widget" else "rail",
+            activeSlot,
+            userInitiated = false,
+            source = "active",
+        )
     }
 }
