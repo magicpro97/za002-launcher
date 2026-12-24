@@ -7,8 +7,8 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import androidx.core.graphics.drawable.toBitmap
+import com.magicpro97.za002launcher.SKIN_ACTIVITIES
 import com.magicpro97.za002launcher.domain.quickapps.NAV_PACKAGES
-import com.magicpro97.za002launcher.mainScreen
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -148,3 +148,11 @@ internal class DefaultAppGridRepository(
         )
     }
 }
+
+/**
+ * Which of a package's MAIN+LAUNCHER activities to open: the app's own screen, i.e. the first whose
+ * class name is not a skin / widget / config screen.
+ */
+internal fun mainScreen(names: List<String>): String? =
+    names.firstOrNull { name -> SKIN_ACTIVITIES.none { name.contains(it, ignoreCase = true) } }
+        ?: names.firstOrNull()

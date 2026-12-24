@@ -1112,12 +1112,4 @@ internal fun restoreActivePaneOnResume(
     return returningFromExternal && paneUp && (cameraPriority || !freshOverlayReturn)
 }
 
-private val SKIN_ACTIVITIES = listOf("skin", "widget", "config", "setting")
-
-/**
- * Which of a package's MAIN+LAUNCHER activities to open: the app's own screen, i.e. the first whose
- * class name is not a skin / widget / config screen.
- */
-internal fun mainScreen(names: List<String>): String? =
-    names.firstOrNull { name -> SKIN_ACTIVITIES.none { name.contains(it, ignoreCase = true) } }
-        ?: names.firstOrNull()
+internal val SKIN_ACTIVITIES = listOf("skin", "widget", "config", "setting")
