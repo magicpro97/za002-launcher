@@ -10,7 +10,6 @@ import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.BugSnapshot
 import com.magicpro97.za002launcher.data.logPipCapability
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
-import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
 import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
 import com.magicpro97.za002launcher.home.HomeRole
 import com.magicpro97.za002launcher.home.SystemScreens
@@ -20,7 +19,6 @@ import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -65,7 +63,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.magicpro97.za002launcher.activitycenter.ActivityNotification
 import com.magicpro97.za002launcher.activitycenter.SCREENSHOT_MODAL_DISMISS_DELAY_MS
 import com.magicpro97.za002launcher.activitycenter.requiredTpmsPermissions
 import com.magicpro97.za002launcher.data.AppGridRepository
@@ -549,7 +546,7 @@ class MainActivity : AppCompatActivity() {
                     onToggleAutoClear = viewModel::toggleNotificationAutoClear,
                     onClearAllNotifications = viewModel::clearAllNotifications,
                     onDismissNotification = viewModel::dismissNotification,
-                    onClickNotification = ::openNotification,
+                    onClickNotification = panes::openNotification,
                     onGrantNotificationAccess = systemScreens::openNotificationSettings,
                     onToggleTpmsScan = viewModel::toggleTpmsScan,
                     onToggleTpmsDiagnostics = viewModel::toggleTpmsDiagnostics,
@@ -959,60 +956,6 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Throwable) {
                 systemScreens.openSystemSettings()
             }
-        }
-    }
-
-    private fun openNotification(item: ActivityNotification) {
-        viewModel.dismissActivityCenter()
-        val launchMode = resolveNotificationLaunchMode(
-            packageName = item.packageName,
-            activeSlot = if (viewModel.paneUp) viewModel.activePaneSlot else null,
-            targetMode = viewModel.uiState.value.targetPane,
-            extraFullscreenPackages = viewModel.uiState.value.quickApps.extraFullscreenPackages(),
-        )
-        val slot = launchMode.toPaneSlotOrNull()
-        val pi = viewModel.notificationPendingIntent(item.key)
-        if (pi != null) {
-            val boundsOptions = if (slot != null && isDefaultHome(this)) {
-                paneLaunchOptions(this, paneSlotBounds(slot))
-            } else {
-                null
-            }
-            val sent = try {
-                if (boundsOptions != null) {
-                    pi.send(this, 0, null, null, null, null, boundsOptions)
-                } else {
-                    pi.send()
-                }
-                true
-            } catch (_: PendingIntent.CanceledException) {
-                false
-            } catch (_: Throwable) {
-                try {
-                    pi.send()
-                    true
-                } catch (_: Throwable) {
-                    false
-                }
-            }
-            if (sent) return
-        }
-        val info = appGrid.mainActivity(item.packageName)
-        if (info != null) {
-            val component = ComponentName(info.packageName, info.name)
-            if (slot == null) {
-                panes.openFullScreen(component, "notif", "mode-fullscreen", clearPersistedPane = true)
-            } else {
-                panes.launchPane(component, "notif", slot)
-            }
-            return
-        }
-        val launch = packageManager.getLaunchIntentForPackage(item.packageName)
-        if (launch != null) {
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            try { startActivity(launch) } catch (_: Throwable) {}
-        } else {
-            toast("Không mở được ${item.appName}")
         }
     }
 

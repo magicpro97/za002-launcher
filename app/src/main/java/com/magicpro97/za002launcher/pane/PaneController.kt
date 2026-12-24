@@ -8,6 +8,7 @@ import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.LAUNCH_GRACE_MS
 import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.R
+import com.magicpro97.za002launcher.activitycenter.ActivityNotification
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.AppGridRepository
 import com.magicpro97.za002launcher.data.AppLog
@@ -34,11 +35,13 @@ import com.magicpro97.za002launcher.paneLaunchOptions
 import com.magicpro97.za002launcher.paneModeLine
 import com.magicpro97.za002launcher.paneSlotBounds
 import com.magicpro97.za002launcher.paneTapLine
+import com.magicpro97.za002launcher.resolveNotificationLaunchMode
 import com.magicpro97.za002launcher.resolveQuickSlotTarget
 import com.magicpro97.za002launcher.shouldRestoreFloatingPane
 import com.magicpro97.za002launcher.ui.HomeViewModel
 import androidx.lifecycle.lifecycleScope
 import android.graphics.Rect
+import android.app.PendingIntent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -385,5 +388,59 @@ internal class PaneController(
             userInitiated = false,
             source = "active",
         )
+    }
+
+    fun openNotification(item: ActivityNotification) {
+        viewModel.dismissActivityCenter()
+        val launchMode = resolveNotificationLaunchMode(
+            packageName = item.packageName,
+            activeSlot = if (viewModel.paneUp) viewModel.activePaneSlot else null,
+            targetMode = viewModel.uiState.value.targetPane,
+            extraFullscreenPackages = viewModel.uiState.value.quickApps.extraFullscreenPackages(),
+        )
+        val slot = launchMode.toPaneSlotOrNull()
+        val pi = viewModel.notificationPendingIntent(item.key)
+        if (pi != null) {
+            val boundsOptions = if (slot != null && isDefaultHome(activity)) {
+                paneLaunchOptions(activity, activity.paneSlotBounds(slot))
+            } else {
+                null
+            }
+            val sent = try {
+                if (boundsOptions != null) {
+                    pi.send(activity, 0, null, null, null, null, boundsOptions)
+                } else {
+                    pi.send()
+                }
+                true
+            } catch (_: PendingIntent.CanceledException) {
+                false
+            } catch (_: Throwable) {
+                try {
+                    pi.send()
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+            if (sent) return
+        }
+        val info = appGrid.mainActivity(item.packageName)
+        if (info != null) {
+            val component = ComponentName(info.packageName, info.name)
+            if (slot == null) {
+                openFullScreen(component, "notif", "mode-fullscreen", clearPersistedPane = true)
+            } else {
+                launchPane(component, "notif", slot)
+            }
+            return
+        }
+        val launch = activity.packageManager.getLaunchIntentForPackage(item.packageName)
+        if (launch != null) {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try { activity.startActivity(launch) } catch (_: Throwable) {}
+        } else {
+            activity.toast("Không mở được ${item.appName}")
+        }
     }
 }
