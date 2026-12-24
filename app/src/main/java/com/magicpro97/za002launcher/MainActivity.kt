@@ -69,7 +69,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.magicpro97.za002launcher.activitycenter.ActivityNotification
 import com.magicpro97.za002launcher.activitycenter.SCREENSHOT_MODAL_DISMISS_DELAY_MS
-import com.magicpro97.za002launcher.activitycenter.ScreenToolsService
 import com.magicpro97.za002launcher.activitycenter.requiredTpmsPermissions
 import com.magicpro97.za002launcher.data.AppGridRepository
 import com.magicpro97.za002launcher.detect.CameraOverlayHost
@@ -221,14 +220,11 @@ class MainActivity : AppCompatActivity() {
         else if (granted) toast(getString(R.string.turn_cam_permission_ready))
     }
 
-    /** Pending ScreenTools MediaProjection action awaiting Android user consent. */
-    private var pendingScreenToolAction: String? = null
-
-    private val screenToolsProjectionConsent = registerForActivityResult(
+    internal val screenToolsProjectionConsent = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        val action = pendingScreenToolAction
-        pendingScreenToolAction = null
+        val action = screenTools.pendingScreenToolAction
+        screenTools.pendingScreenToolAction = null
         val data = result.data
         if (action == null) return@registerForActivityResult
         if (result.resultCode == Activity.RESULT_OK && data != null) {
@@ -547,9 +543,9 @@ class MainActivity : AppCompatActivity() {
                 ActivityCenterActions(
                     onOpen = viewModel::openActivityCenter,
                     onDismiss = viewModel::dismissActivityCenter,
-                    onQuickScreenshot = ::triggerQuickScreenshot,
+                    onQuickScreenshot = screenTools::triggerQuickScreenshot,
                     onBugSnapshot = ::recordBug,
-                    onToggleScreenRecord = ::toggleQuickScreenRecord,
+                    onToggleScreenRecord = screenTools::toggleQuickScreenRecord,
                     onStopScreenRecord = screenTools::stopQuickScreenRecord,
                     onToggleAutoClear = viewModel::toggleNotificationAutoClear,
                     onClearAllNotifications = viewModel::clearAllNotifications,
@@ -604,7 +600,7 @@ class MainActivity : AppCompatActivity() {
         logHomeLifecycle("onResume")
         if (diagnosticSsh.consume(this, intent)) {
             appLog.writeProbe("ssh triggerQuickScreenshot")
-            triggerQuickScreenshot()
+            screenTools.triggerQuickScreenshot()
         }
         resourceManager.resumed = WeakReference(this)
         fullscreenHome.dismiss("home-resume")
@@ -1108,31 +1104,6 @@ class MainActivity : AppCompatActivity() {
             }
             Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
         }
-    }
-
-    private fun triggerQuickScreenshot() {
-        viewModel.dismissActivityCenter()
-        requestScreenToolsProjection(ScreenToolsService.ACTION_SCREENSHOT)
-    }
-
-    private fun toggleQuickScreenRecord() {
-        if (viewModel.activityCenter.value.screenTools.isRecording) {
-            screenTools.stopQuickScreenRecord()
-            return
-        }
-        viewModel.dismissActivityCenter()
-        requestScreenToolsProjection(ScreenToolsService.ACTION_START_RECORD)
-    }
-
-    private fun requestScreenToolsProjection(action: String) {
-        val manager = getSystemService(MediaProjectionManager::class.java)
-        val capture = manager?.createScreenCaptureIntent()
-        if (capture == null) {
-            toast("Thiết bị không hỗ trợ chụp/quay màn hình")
-            return
-        }
-        pendingScreenToolAction = action
-        screenToolsProjectionConsent.launch(capture)
     }
 
     private fun openTimeSettings() {

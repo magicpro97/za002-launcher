@@ -6,6 +6,8 @@ import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.ui.HomeViewModel
 import androidx.core.content.ContextCompat
+import android.media.projection.MediaProjectionManager
+import kotlinx.coroutines.launch
 
 /** Asks for screen-capture consent and starts the screenshot or recording service. */
 internal class ScreenToolsLauncher(
@@ -44,5 +46,33 @@ internal class ScreenToolsLauncher(
             )
         } catch (_: Throwable) {
         }
+    }
+
+    /** Pending ScreenTools MediaProjection action awaiting Android user consent. */
+    var pendingScreenToolAction: String? = null
+
+    fun triggerQuickScreenshot() {
+        viewModel.dismissActivityCenter()
+        requestScreenToolsProjection(ScreenToolsService.ACTION_SCREENSHOT)
+    }
+
+    fun toggleQuickScreenRecord() {
+        if (viewModel.activityCenter.value.screenTools.isRecording) {
+            stopQuickScreenRecord()
+            return
+        }
+        viewModel.dismissActivityCenter()
+        requestScreenToolsProjection(ScreenToolsService.ACTION_START_RECORD)
+    }
+
+    private fun requestScreenToolsProjection(action: String) {
+        val manager = activity.getSystemService(MediaProjectionManager::class.java)
+        val capture = manager?.createScreenCaptureIntent()
+        if (capture == null) {
+            activity.toast("Thiết bị không hỗ trợ chụp/quay màn hình")
+            return
+        }
+        pendingScreenToolAction = action
+        activity.screenToolsProjectionConsent.launch(capture)
     }
 }
