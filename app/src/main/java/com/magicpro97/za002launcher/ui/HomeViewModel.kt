@@ -1,10 +1,10 @@
 package com.magicpro97.za002launcher.ui
 
 import com.magicpro97.za002launcher.data.SourceLog
+import com.magicpro97.za002launcher.data.speed.TileSpeed
 import com.magicpro97.za002launcher.domain.Reading
 import com.magicpro97.za002launcher.domain.Source
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
-import com.magicpro97.za002launcher.domain.speed.SPEED_HOLD_MS
 import com.magicpro97.za002launcher.domain.speed.SpeedHold
 import com.magicpro97.za002launcher.domain.CarSign
 import com.magicpro97.za002launcher.domain.carColor
@@ -150,8 +150,6 @@ class HomeViewModel @Inject internal constructor(
     private val _activePane = MutableStateFlow<Pair<PaneSlot?, String?>>(null to null)
     private val _hasFineLocation = MutableStateFlow(false)
     private val _hasCoarseLocation = MutableStateFlow(false)
-    private val _gpsSpeed = MutableStateFlow<Int?>(null)
-    private val _displaySpeed = MutableStateFlow<Int?>(null)
     private val _clock = MutableStateFlow(currentClock())
     val clock: StateFlow<ClockNow> = _clock.asStateFlow()
 
@@ -159,9 +157,6 @@ class HomeViewModel @Inject internal constructor(
     private val _health = MutableStateFlow(VehicleHealthSnapshot())
     private val _overlayFallback = MutableStateFlow(OverlayFallbackSnapshot())
 
-    private val speedHold = SpeedHold()
-    private var gpsJob: Job? = null
-    private var speedExpiryJob: Job? = null
     private var weatherJob: Job? = null
     private val healthPanelVisible = MutableStateFlow(false)
     @Volatile private var foreground = false
@@ -217,6 +212,7 @@ class HomeViewModel @Inject internal constructor(
         )
 
     private val sourceLog = SourceLog(appLog::writeProbe)
+    private val tileSpeed = TileSpeed(viewModelScope, runtimeFactory::gpsSpeedFlow, sourceLog)
 
     private val baseVehicleFlow = combine(
         carSignals.climate,
@@ -240,7 +236,7 @@ class HomeViewModel @Inject internal constructor(
     /** Dedicated high-frequency telemetry StateFlow collected ONLY by [CarStatusPane] / Settings. */
     val telemetry: StateFlow<TelemetryState> = combine(
         rawVehicleFlow,
-        _displaySpeed,
+        tileSpeed.display,
         carSignals.usbStatus,
     ) { vehicle, displaySpeed, usbStatus ->
         if (BuildConfig.FAKE_SIGNALS) {
@@ -452,7 +448,7 @@ class HomeViewModel @Inject internal constructor(
         carProbe?.start()
         refreshTiles()
         startClockTicker()
-        observeSpeedSources()
+        tileSpeed.start(rawVehicleFlow.map { Reading(it.canSpeed, if (it.usbCanLive) Source.USB else Source.SETTINGS) }, _hasFineLocation)
         viewModelScope.launch {
             screenToolsRepo.toastMessages.collect { msg ->
                 _events.emit(HomeEvent.Toast(msg))
@@ -471,46 +467,6 @@ class HomeViewModel @Inject internal constructor(
         viewModelScope.launch {
             _weather.value = weatherRepo.cachedWeather()
             restartWeatherLoop()
-        }
-    }
-
-    /**
-     * Owns GPS fallback collection + [SpeedHold] in the ViewModel so [CarStatusPane] has zero
-     * `produceState` / `LaunchedEffect` churn on every CAN speed update. GPS stays subscribed
-     * while fine location is granted even when CAN is present: CAN frames drop intermittently,
-     * and restarting GPS after each gap left the tile on a dash once the 10 s hold expired.
-     */
-    private fun observeSpeedSources() {
-        viewModelScope.launch {
-            _hasFineLocation.collect { fine ->
-                    gpsJob?.cancel()
-                    gpsJob = null
-                    if (fine) {
-                        gpsJob = viewModelScope.launch {
-                            runtimeFactory.gpsSpeedFlow().collect { _gpsSpeed.value = it }
-                        }
-                    } else {
-                        _gpsSpeed.value = null
-                    }
-                }
-        }
-        viewModelScope.launch {
-            combine(
-                rawVehicleFlow.map { it.canSpeed }.distinctUntilChanged(),
-                _gpsSpeed,
-            ) { canSpeed, gps -> canSpeed to gps }
-                .collect { (canSpeed, gps) ->
-                    val now = SystemClock.elapsedRealtime()
-                    val held = speedHold.sample(canSpeed, gps, now)
-                    _displaySpeed.value = held
-                    speedExpiryJob?.cancel()
-                    if (canSpeed == null && gps == null && held != null) {
-                        speedExpiryJob = viewModelScope.launch {
-                            delay(SPEED_HOLD_MS + 50L)
-                            _displaySpeed.value = speedHold.display(SystemClock.elapsedRealtime())
-                        }
-                    }
-                }
         }
     }
 
@@ -1070,8 +1026,7 @@ class HomeViewModel @Inject internal constructor(
 
     override fun onCleared() {
         tpmsRepo.stopScan() // process singleton: close() is final and would leave the next Home without TPMS
-        gpsJob?.cancel()
-        speedExpiryJob?.cancel()
+        tileSpeed.stop()
         address.close()
         media.close()
         carProbe?.stop()

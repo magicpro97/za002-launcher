@@ -1,0 +1,70 @@
+package com.magicpro97.za002launcher.data.speed
+
+import com.magicpro97.za002launcher.data.SourceLog
+import com.magicpro97.za002launcher.domain.Reading
+import com.magicpro97.za002launcher.domain.Source
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TileSpeedTest {
+    private val can = MutableStateFlow(Reading<Int>(null, null))
+    private val fine = MutableStateFlow(false)
+    private val gps = MutableStateFlow(0)
+    private var subscriptions = 0
+    private var releases = 0
+    private val lines = mutableListOf<String>()
+
+    private fun TestScope.tile() = TileSpeed(
+        backgroundScope,
+        { flow { subscriptions++; try { gps.collect { emit(it) } } finally { releases++ } } },
+        SourceLog { lines += it },
+        { currentTime },
+    ).also { it.start(can, fine); runCurrent() }
+
+    @Test fun canThenGpsThenTheHeldNumberThenADash() = runTest {
+        val tile = tile()
+        assertNull(tile.display.value)
+        can.value = Reading(42, Source.USB); runCurrent()
+        assertEquals(42, tile.display.value)
+        gps.value = 40; fine.value = true; runCurrent()
+        assertEquals("CAN wins while both speak", 42, tile.display.value)
+        can.value = Reading(null, Source.SETTINGS); runCurrent()
+        assertEquals(40, tile.display.value)
+        can.value = Reading(39, Source.SETTINGS); runCurrent()
+        assertEquals(39, tile.display.value)
+        assertEquals("GPS is never restarted by a CAN gap", 1, subscriptions)
+        can.value = Reading(null, null); runCurrent()
+        fine.value = false; runCurrent()
+        assertEquals("the last number is held", 40, tile.display.value)
+        assertEquals(1, releases)
+        advanceTimeBy(10_050); runCurrent()
+        assertNull("never a frozen or invented speed", tile.display.value)
+        assertEquals(
+            listOf(
+                "src speed none->usb value=42", "src speed usb->gps value=40", "src speed gps->settings value=39",
+                "src speed settings->gps value=40", "src speed gps->held value=40", "src speed held->none value=-",
+            ),
+            lines.filter { it.startsWith("src speed") },
+        )
+    }
+
+    @Test fun aSpeedThatComesBackCancelsTheDash() = runTest {
+        val tile = tile()
+        can.value = Reading(10, Source.USB); runCurrent()
+        can.value = Reading(null, null); runCurrent()
+        advanceTimeBy(9_000)
+        can.value = Reading(11, Source.USB); runCurrent()
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals("a steady speed never expires", 11, tile.display.value)
+    }
+}
