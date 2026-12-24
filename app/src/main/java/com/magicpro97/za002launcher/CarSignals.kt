@@ -1,11 +1,9 @@
 package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
-import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.os.Handler
 import android.os.HandlerThread
@@ -13,10 +11,10 @@ import android.os.IBinder
 import android.os.RemoteException
 import android.util.Log
 import android.carsource.IMcuManager
-import androidx.core.content.ContextCompat
 import com.hcn.autocan.aidl.IAirCallBack
 import com.hcn.autocan.aidl.IAirCtrlServices
 import com.hcn.autocan.hiworld.gm.air.AIR
+import com.magicpro97.za002launcher.data.broadcastFlow
 import com.magicpro97.za002launcher.data.readBatteryPercent
 import com.magicpro97.za002launcher.data.readClimateFrame
 import com.magicpro97.za002launcher.data.readSettingsInt
@@ -32,10 +30,14 @@ import com.magicpro97.za002launcher.domain.mcuFlag
 import com.magicpro97.za002launcher.domain.mirrorPollMs
 import com.magicpro97.za002launcher.domain.resolveCanSpeed
 import com.magicpro97.za002launcher.domain.tempText
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 internal const val CAR_LOG = "Za002Car"
 
@@ -243,27 +245,28 @@ class CarSignals internal constructor(
      * only sends it under `Util.isPort()` (`Util.java:301,393`), so this landscape build never sees
      * one - a unit whose car model is wired portrait does, and then this reads climate without AIDL.
      */
-    private val airBroadcast = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            when (intent?.action) {
-                "ACTION_AIR_INFO" -> {
-                    val fields = airBroadcastFields(intent)
-                    if (fields.isEmpty()) return
-                    probe("air broadcast ${fields.entries.joinToString(" ") { "${it.key}=${it.value}" }}")
-                    for ((name, value) in fields) absorbCan(name, value, RANK_PUSH)
-                }
+    private fun onVendorBroadcast(intent: Intent) {
+        when (intent.action) {
+            "ACTION_AIR_INFO" -> {
+                val fields = airBroadcastFields(intent)
+                if (fields.isEmpty()) return
+                probe("air broadcast ${fields.entries.joinToString(" ") { "${it.key}=${it.value}" }}")
+                for ((name, value) in fields) absorbCan(name, value, RANK_PUSH)
+            }
 
-                ACTION_MCU_PARKING -> {
-                    val park = intent.readMcuFlag()
-                    if (park != null) {
-                        _parking.value = park
-                        probe("mcu parking=$park")
-                    }
+            ACTION_MCU_PARKING -> {
+                val park = intent.readMcuFlag()
+                if (park != null) {
+                    _parking.value = park
+                    probe("mcu parking=$park")
                 }
             }
         }
     }
-    private var airBroadcastOn = false
+
+    /** Unconfined: an event is handled on the thread that delivered it, before the callback returns. */
+    private val signalScope = CoroutineScope(Dispatchers.Unconfined)
+    private var broadcastJob: Job? = null
 
     private val startTask = Runnable {
         if (!active) return@Runnable
@@ -274,22 +277,11 @@ class CarSignals internal constructor(
         bind()
         bindMcu()
         readMirrors()
-        if (!airBroadcastOn) {
-            airBroadcastOn = runCatching {
-                val filter = IntentFilter().apply {
-                    addAction("ACTION_AIR_INFO")
-                    addAction(ACTION_MCU_PARKING)
-                }
-                ContextCompat.registerReceiver(
-                    appContext,
-                    airBroadcast,
-                    filter,
-                    ContextCompat.RECEIVER_EXPORTED,
-                )
-                true
-            }.getOrElse {
-                probe(binderCallLine("air broadcast register", it))
-                false
+        if (broadcastJob?.isActive != true) {
+            broadcastJob = signalScope.launch {
+                appContext.broadcastFlow("ACTION_AIR_INFO", ACTION_MCU_PARKING) {
+                    probe(binderCallLine("air broadcast register", it))
+                }.collect(::onVendorBroadcast)
             }
         }
     }
@@ -310,10 +302,7 @@ class CarSignals internal constructor(
         handler.post {
             unbind()
             unbindMcu()
-            if (airBroadcastOn) {
-                try { appContext.unregisterReceiver(airBroadcast) } catch (_: Throwable) {}
-                airBroadcastOn = false
-            }
+            broadcastJob?.cancel()
             workerThread.quitSafely()
         }
         fieldRank.clear()

@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 internal class CarSignalsHarness : AutoCloseable {
     val clock = Handler.Clock().also { Handler.clock = it }
     val probes: MutableList<String> = Collections.synchronizedList(mutableListOf<String>())
+    private val threads: MutableMap<String, Thread> = Collections.synchronizedMap(mutableMapOf<String, Thread>())
     val prefs = mutableMapOf<String, String>()
     val bus = LiveCanBus()
     val a11y = CanAccessibilityBridge()
@@ -78,7 +79,10 @@ internal class CarSignalsHarness : AutoCloseable {
         override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = prefsFile(name)
     }
 
-    val signals: CarSignals = CarSignals(context, a11y, bus) { probes += it }
+    val signals: CarSignals = CarSignals(context, a11y, bus) {
+        probes += it
+        threads["${probes.size} $it"] = Thread.currentThread()
+    }
 
     /** Runs what start() posted, without letting the 1 s poll come round again. */
     fun start() { signals.start(); clock.advance(0) }
@@ -111,6 +115,10 @@ internal class CarSignalsHarness : AutoCloseable {
     fun connectAir(iface: String = AIR_IFACE) = airBinds.last().onServiceConnected(null, binder(iface, air))
 
     fun probed(prefix: String) = synchronized(probes) { probes.filter { it.startsWith(prefix) } }
+
+    fun probeThreads(prefix: String) = synchronized(threads) {
+        threads.filterKeys { it.substringAfter(' ').startsWith(prefix) }.values.toSet()
+    }
 
     override fun close() {
         signals.stop()
