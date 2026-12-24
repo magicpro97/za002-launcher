@@ -7,8 +7,6 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.datastore.core.DataStore
-import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
-import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -17,9 +15,6 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
-import com.magicpro97.za002launcher.data.camera.CameraMapMigration
-import com.magicpro97.za002launcher.data.camera.CameraOrientationMigration
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CAMERA_ANGLE_SHARED
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CAMERA_FEED_MODE_SHARED
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_SURROUND_ENABLED_SHARED
@@ -238,7 +233,6 @@ interface CarPrefsRepository {
     suspend fun decodeModelBitmap(file: File): Bitmap?
 }
 
-private const val PREFS_LOG = "Za002Prefs"
 private val KEY_NIGHT_MODE = stringPreferencesKey("night_mode")
 
 private val KEY_ADAS_ENABLED_SHARED = booleanPreferencesKey("capture_enabled")
@@ -325,25 +319,6 @@ internal fun applyLauncherConfig(prefs: MutablePreferences, json: JSONObject): I
     }
     return restored
 }
-
-private val Context.launcherDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "launcher_prefs",
-    corruptionHandler = ReplaceFileCorruptionHandler { err ->
-        Log.w(PREFS_LOG, "launcher_prefs corrupted (ACC power loss?), resetting cleanly", err)
-        emptyPreferences()
-    },
-    produceMigrations = { context ->
-        // Migrate existing SharedPreferences cleanly on upgrade without losing owner settings.
-        listOf(
-            SharedPreferencesMigration(context, "car"),
-            SharedPreferencesMigration(context, "widgets"),
-            SharedPreferencesMigration(context, "windows"),
-            SharedPreferencesMigration(context, "detect"),
-            CameraMapMigration,
-            CameraOrientationMigration,
-        )
-    },
-)
 
 /** Reads the authoritative persisted ADAS toggle from DataStore (used by START_STICKY restarts). */
 internal suspend fun Context.readPersistedAdasEnabled(): Boolean = withContext(Dispatchers.IO) {
