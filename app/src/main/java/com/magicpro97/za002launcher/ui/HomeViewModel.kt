@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.data.SourceLog
+import com.magicpro97.za002launcher.domain.Reading
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import com.magicpro97.za002launcher.domain.SPEED_HOLD_MS
 import com.magicpro97.za002launcher.domain.SpeedHold
@@ -34,6 +36,7 @@ import com.magicpro97.za002launcher.QuickLaunchSlot
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.afterFloatingLaunch
 import com.magicpro97.za002launcher.afterFullScreenTransition
+import com.magicpro97.za002launcher.domain.usbOr
 import com.magicpro97.za002launcher.isAutoRestoreBlockedPackage
 import com.magicpro97.za002launcher.resolveActivePaneLabel
 import com.magicpro97.za002launcher.resolveFloatingLaunchSlot
@@ -212,6 +215,8 @@ class HomeViewModel @Inject internal constructor(
             initialValue = false,
         )
 
+    private val sourceLog = SourceLog(appLog::writeProbe)
+
     private val baseVehicleFlow = combine(
         carSignals.climate,
         carSignals.battery,
@@ -219,13 +224,7 @@ class HomeViewModel @Inject internal constructor(
         carSignals.gear,
         carSignals.parking,
     ) { climate, battery, canSpeed, gear, parking ->
-        TelemetryState(
-            climate = climate,
-            battery = battery.value,
-            canSpeed = canSpeed,
-            gear = gear,
-            parkingOn = parking,
-        )
+        VehicleFallback(climate, battery, canSpeed, gear, parking)
     }
 
     private val rawVehicleFlow = combine(
@@ -233,7 +232,7 @@ class HomeViewModel @Inject internal constructor(
         carSignals.usbFrame,
         liveCanBus.reverseChanges,
     ) { base, usb, reversing ->
-        val vehicle = mergeVehicleWithUsb(base, usb)
+        val vehicle = mergeVehicleWithUsb(base, usb, sourceLog::update)
         if (reversing) vehicle.copy(gear = "R") else vehicle
     }
 
@@ -1132,13 +1131,30 @@ class HomeViewModel @Inject internal constructor(
     }
 }
 
+/** What the car says without the USB bus. */
+internal data class VehicleFallback(
+    val climate: ClimateState,
+    val battery: Reading<Int>,
+    val canSpeed: Int?,
+    val gear: String?,
+    val parking: Reading<Boolean>,
+)
+
 /**
  * Pure telemetry merger combining AutoCan/Settings/MCU fallback [base] with a live VF3 USB-CAN
  * [usb] frame. When [usb] is `null` (USB detached or stale), cleanly yields back to [base] so
  * Settings.System gear/battery and GPS speed fallback resume immediately.
  */
-internal fun mergeVehicleWithUsb(base: TelemetryState, usb: Vf3CanFrame?): TelemetryState {
-    if (usb == null) return base
+internal fun mergeVehicleWithUsb(
+    base: VehicleFallback,
+    usb: Vf3CanFrame?,
+    note: (String, Reading<*>) -> Unit = { _, _ -> },
+): TelemetryState {
+    val battery = usbOr(usb?.batteryPercent, base.battery).also { note("battery", it) }.value
+    val parking = usbOr(usb?.parkingBrake, base.parking).also { note("parking", it) }.value
+    if (usb == null) {
+        return TelemetryState(climate = base.climate, battery = battery, canSpeed = base.canSpeed, gear = base.gear, parkingOn = parking)
+    }
     // USB CAN is the authoritative climate source on VF3: when the blower is switched OFF
     // (`usb.fanLevel == null`), do NOT resurrect a stale `base.climate.fanLevel` via mergeWith().
     val liveClimate = ClimateState(
@@ -1150,11 +1166,11 @@ internal fun mergeVehicleWithUsb(base: TelemetryState, usb: Vf3CanFrame?): Telem
     )
     return TelemetryState(
         climate = liveClimate,
-        battery = usb.batteryPercent ?: base.battery,
+        battery = battery,
         rangeKm = usb.rangeKm,
         canSpeed = usb.speedKmh,
         gear = usb.gear ?: base.gear,
-        parkingOn = usb.parkingBrake,
+        parkingOn = parking,
         doorMask = usb.doorMask,
         doorOpen = usb.doorOpen,
         trunkOpen = usb.trunkOpen,

@@ -1,6 +1,8 @@
 package com.magicpro97.za002launcher.ui
 
 import com.magicpro97.za002launcher.domain.ClimateState
+import com.magicpro97.za002launcher.domain.Reading
+import com.magicpro97.za002launcher.domain.Source
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -11,7 +13,7 @@ class VehicleMergeTest {
 
     private fun merge(usb: Vf3CanFrame?, battery: Int? = 60, speed: Int? = 12, gear: String? = "P", parking: Boolean? = true) =
         mergeVehicleWithUsb(
-            TelemetryState(climate = fallbackClimate, battery = battery, canSpeed = speed, gear = gear, parkingOn = parking), usb,
+            VehicleFallback(fallbackClimate, Reading(battery, Source.SETTINGS), speed, gear, Reading(parking, Source.BROADCAST)), usb,
         )
 
     private fun frame(battery: Int? = 71, gear: String? = "D", fan: Int? = 1, flow: Int? = 4) = Vf3CanFrame(

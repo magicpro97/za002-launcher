@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.domain.Reading
+import com.magicpro97.za002launcher.domain.Source
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import com.magicpro97.za002launcher.domain.ClimateState
 import org.junit.Assert.assertEquals
@@ -56,13 +58,12 @@ class HomeUiStateTest {
 
     @Test
     fun mergeVehicleWithUsbUpdatesTelemetryAndRevertsCleanlyToFallbackOnNull() {
-        val fallback = TelemetryState(
+        val fallback = VehicleFallback(
             climate = ClimateState(acOn = false, leftTemp = "23.0", fanLevel = 2),
-            battery = 80,
+            battery = Reading(80, Source.SETTINGS),
             canSpeed = null,
             gear = "P",
-            parkingOn = true,
-            usbCanLive = false,
+            parking = Reading(true, Source.BROADCAST),
         )
         val liveUsb = Vf3CanFrame(
             speedKmh = 49,

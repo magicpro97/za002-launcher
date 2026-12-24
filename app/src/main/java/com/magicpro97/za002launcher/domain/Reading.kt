@@ -12,3 +12,6 @@ data class Reading<out T>(val value: T?, val source: Source?)
 /** The first candidate that has a value wins, so the call site reads as the priority order. */
 internal fun <T> firstReading(vararg candidates: Pair<Source, T?>): Reading<T> =
     candidates.firstOrNull { it.second != null }?.let { Reading(it.second, it.first) } ?: Reading(null, null)
+
+/** A live USB frame beats any fallback, but only for a field it actually carries. */
+internal fun <T> usbOr(usb: T?, fallback: Reading<T>): Reading<T> = if (usb != null) Reading(usb, Source.USB) else fallback

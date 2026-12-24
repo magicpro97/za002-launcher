@@ -12,12 +12,12 @@ class ReadingTest {
 
     @Test fun onlyAChangeOfSourceIsLogged() {
         val lines = mutableListOf<String>()
-        val log = SourceLog("speed") { lines += it }
-        log.update(Reading(null, null))
-        log.update(Reading(40, Source.USB))
-        log.update(Reading(41, Source.USB))
-        log.update(Reading(35, Source.GPS), "age=1")
-        log.update(Reading(null, null))
+        val log = SourceLog { lines += it }
+        log.update("speed", Reading(null, null))
+        log.update("speed", Reading(40, Source.USB))
+        log.update("speed", Reading(41, Source.USB))
+        log.update("speed", Reading(35, Source.GPS), "age=1")
+        log.update("speed", Reading(null, null))
         assertEquals(
             listOf("src speed none->usb value=40", "src speed usb->gps value=35 age=1", "src speed gps->none value=-"),
             lines,

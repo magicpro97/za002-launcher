@@ -32,17 +32,5 @@ internal fun gearText(raw: Int): String? = when (raw) {
 internal fun tempText(num: String?, value: Float): String? =
     num?.trim()?.takeIf { it.isNotEmpty() } ?: value.takeIf { it > 0f }?.let { String.format(Locale.US, "%.1f", it) }
 
-/** Null lets the receiver continue looking through the remaining broadcast extras. */
-internal fun mcuFlag(value: Any?): Boolean? = when (value) {
-    is Boolean -> value
-    is Int -> value != 0
-    is String -> when (value.trim().lowercase()) {
-        "1", "true", "on" -> true
-        "0", "false", "off" -> false
-        else -> null
-    }
-    else -> null
-}
-
 /** Delay to the next mirror read; live USB frames carry the same telemetry, so the poll slows down. */
 internal fun mirrorPollMs(usbLive: Boolean): Long = if (usbLive) 2_000L else 1_000L

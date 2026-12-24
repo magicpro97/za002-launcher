@@ -5,6 +5,8 @@ import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
 import com.magicpro97.za002launcher.data.CAR_LOG
 import com.magicpro97.za002launcher.data.battery.BatterySource
 import com.magicpro97.za002launcher.data.binderCallLine
+import com.magicpro97.za002launcher.data.parking.ACTION_MCU_PARKING
+import com.magicpro97.za002launcher.data.parking.ParkingSource
 import com.magicpro97.za002launcher.domain.Reading
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import android.content.Context
@@ -25,7 +27,6 @@ import com.magicpro97.za002launcher.domain.decodeClimate
 import com.magicpro97.za002launcher.domain.drivingState
 import com.magicpro97.za002launcher.domain.encodeClimate
 import com.magicpro97.za002launcher.domain.gearText
-import com.magicpro97.za002launcher.domain.mcuFlag
 import com.magicpro97.za002launcher.domain.mirrorPollMs
 import com.magicpro97.za002launcher.domain.resolveCanSpeed
 import com.magicpro97.za002launcher.domain.tempText
@@ -43,7 +44,6 @@ internal const val CAN_SPEED_KEY = "car_speed_value"
 internal const val CAN_SPEED_SHOW_KEY = "car_speed_show"
 internal const val GEAR_KEY = "key_can_gear"
 internal const val ACTION_MCU_REVSTATUS = "android.mcu.device.action.REVSTATUS"
-private const val ACTION_MCU_PARKING = "android.mcu.device.action.PARKING"
 private const val ACTION_START_AIR = "StartAirCondition"
 
 /**
@@ -93,9 +93,8 @@ class CarSignals internal constructor(
     private val _gear = MutableStateFlow<String?>(null)
     val gear: StateFlow<String?> = _gear.asStateFlow()
 
-    /** Parking brake telltale from MCU broadcast (`android.mcu.device.action.PARKING`). */
-    private val _parking = MutableStateFlow<Boolean?>(null)
-    val parking: StateFlow<Boolean?> = _parking.asStateFlow()
+    private val parkingSource = ParkingSource(probe)
+    val parking: StateFlow<Reading<Boolean>> = parkingSource.reading
 
     private val appContext: Context = context.applicationContext
     private val usbCan = Vf3UsbCan(appContext, liveCanBus, probe)
@@ -177,13 +176,7 @@ class CarSignals internal constructor(
                 for ((name, value) in fields) absorbCan(name, value, RANK_PUSH)
             }
 
-            ACTION_MCU_PARKING -> {
-                val park = intent.readMcuFlag()
-                if (park != null) {
-                    _parking.value = park
-                    probe("mcu parking=$park")
-                }
-            }
+            ACTION_MCU_PARKING -> parkingSource.onBroadcast(intent)
         }
     }
 
@@ -302,16 +295,6 @@ class CarSignals internal constructor(
         handler.removeCallbacks(poll)
         handler.postDelayed(poll, mirrorPollMs(usbLive = false))
     }
-}
-
-/** Extract boolean state from an HCN MCU broadcast intent (may carry boolean or int 0/1 extra). */
-private fun Intent.readMcuFlag(): Boolean? {
-    val e = extras ?: return null
-    for (key in e.keySet()) {
-        @Suppress("DEPRECATION")
-        mcuFlag(e.get(key))?.let { return it }
-    }
-    return null
 }
 
 /** Only the values the car pane prints; the vendor sends every field on each callback. */

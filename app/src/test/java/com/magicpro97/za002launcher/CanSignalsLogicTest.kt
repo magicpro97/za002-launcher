@@ -1,7 +1,7 @@
 package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.domain.ClimateState
-import com.magicpro97.za002launcher.domain.mcuFlag
+import com.magicpro97.za002launcher.domain.parking.mcuFlag
 import com.magicpro97.za002launcher.domain.resolveCanSpeed
 import com.magicpro97.za002launcher.domain.tempText
 import com.hcn.autocan.hiworld.gm.air.AIR

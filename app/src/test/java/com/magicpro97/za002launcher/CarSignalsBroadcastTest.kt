@@ -15,15 +15,15 @@ class CarSignalsBroadcastTest {
     @Test
     fun parkingFollowsTheFirstReadableExtraAndKeepsTheLastState() = CarSignalsHarness().use { car ->
         car.start()
-        assertNull(car.signals.parking.value)
+        assertNull(car.signals.parking.value.value)
         car.broadcast(PARKING, "junk" to "?", "state" to 1)
-        assertEquals(true, car.signals.parking.value)
+        assertEquals(true, car.signals.parking.value.value)
         car.broadcast(PARKING, "junk" to "?")
-        assertEquals("unreadable extras change nothing", true, car.signals.parking.value)
+        assertEquals("unreadable extras change nothing", true, car.signals.parking.value.value)
         car.broadcast(PARKING, "state" to false)
-        assertEquals(false, car.signals.parking.value)
+        assertEquals(false, car.signals.parking.value.value)
         car.broadcast("other.ACTION", "state" to true)
-        assertEquals(false, car.signals.parking.value)
+        assertEquals(false, car.signals.parking.value.value)
         assertEquals(listOf("mcu parking=true", "mcu parking=false"), car.probed("mcu parking"))
     }
 
@@ -49,7 +49,7 @@ class CarSignalsBroadcastTest {
         car.start()
         repeat(1_000) { i ->
             car.broadcast(PARKING, "state" to (i % 2))
-            assertEquals(i % 2 == 1, car.signals.parking.value)
+            assertEquals(i % 2 == 1, car.signals.parking.value.value)
         }
         assertEquals(List(1_000) { "mcu parking=${it % 2 == 1}" }, car.probed("mcu parking"))
         assertEquals(setOf(Thread.currentThread()), car.probeThreads("mcu parking"))
@@ -86,7 +86,7 @@ class CarSignalsBroadcastTest {
                 car.registerResult = {}
                 car.start()
                 car.broadcast(PARKING, "state" to true)
-                assertEquals(true, car.signals.parking.value)
+                assertEquals(true, car.signals.parking.value.value)
                 assertEquals(2, car.registrations)
             }
         }
