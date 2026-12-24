@@ -10,11 +10,8 @@ import com.magicpro97.za002launcher.data.BugSnapshot
 import com.magicpro97.za002launcher.data.logPipCapability
 import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
 import com.magicpro97.za002launcher.domain.pane.ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES
-import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.domain.pane.isAutoRestoreBlockedPackage
-import com.magicpro97.za002launcher.domain.pane.opposite
-import com.magicpro97.za002launcher.domain.pane.toLaunchMode
 import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
 import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
 import com.magicpro97.za002launcher.pane.PaneController
@@ -532,9 +529,9 @@ class MainActivity : AppCompatActivity() {
                     onSelectPane = viewModel::selectTargetPane,
                     onRequestDefaultHome = ::requestDefaultHome,
                     onOpenSystemSettings = ::openSystemSettings,
-                    onSwapPane = ::swapPane,
-                    onExpandPane = ::expandActivePane,
-                    onClosePane = ::closeActivePane,
+                    onSwapPane = panes::swapPane,
+                    onExpandPane = panes::expandActivePane,
+                    onClosePane = panes::closeActivePane,
                     onMedia = ::mediaKey,
                     onVolume = ::volume,
                     onGrantMedia = ::openNotificationSettings,
@@ -993,12 +990,12 @@ class MainActivity : AppCompatActivity() {
             Rail.VOICE -> launchQuickSlot(QuickLaunchSlot.VOICE, fallbackSlot = PaneSlot.LEFT)
             Rail.SOUND -> launchQuickSlot(QuickLaunchSlot.AUDIO, fallbackSlot = PaneSlot.LEFT)
             Rail.GRID -> {
-                closeActivePane()
+                panes.closeActivePane()
                 viewModel.refreshTiles()
             }
-            Rail.SWAP_PANE -> swapPane()
-            Rail.EXPAND_PANE -> expandActivePane()
-            Rail.CLOSE_PANE -> closeActivePane()
+            Rail.SWAP_PANE -> panes.swapPane()
+            Rail.EXPAND_PANE -> panes.expandActivePane()
+            Rail.CLOSE_PANE -> panes.closeActivePane()
             Rail.MAP -> launchQuickSlot(QuickLaunchSlot.NAV, fallbackSlot = PaneSlot.LEFT)
             Rail.YOUTUBE -> launchQuickSlot(QuickLaunchSlot.MEDIA1, fallbackSlot = PaneSlot.LEFT)
             Rail.CHROME -> launchQuickSlot(QuickLaunchSlot.BROWSER, fallbackSlot = PaneSlot.LEFT)
@@ -1041,7 +1038,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (viewModel.paneUp && viewModel.activePaneComponent?.packageName == pkg) {
-            closeActivePane()
+            panes.closeActivePane()
             return
         }
         val targetSlot = viewModel.resolveFloatingSlot(fallbackSlot)
@@ -1113,58 +1110,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
         openSystemSettings()
-    }
-
-    private fun closeActivePane() {
-        mainHandler.removeCallbacks(restorePaneRunnable)
-        val wasPaneUp = viewModel.paneUp
-        panes.pipActive = false
-        viewModel.paneRect = null
-        launcherWindow.appPane = null
-        viewModel.onColumnTakenChanged(false)
-        viewModel.onActivePaneChanged(null, null, persist = true)
-        if (wasPaneUp && isDefaultHome(this)) {
-            try {
-                moveTaskToBack(false)
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    private fun swapPane() {
-        val currentSlot = viewModel.activePaneSlot
-        val currentComp = viewModel.activePaneComponent
-        if (viewModel.paneUp && currentSlot != null && currentComp != null) {
-            val opposite = currentSlot.opposite()
-            panes.launchPane(currentComp, if (opposite == PaneSlot.RIGHT) "widget" else "rail", opposite)
-            return
-        }
-        // No active pane yet: switch target slot (and re-open its remembered app if one exists).
-        val nextSlot = if (viewModel.uiState.value.targetPane == PaneLaunchMode.LEFT) PaneSlot.RIGHT else PaneSlot.LEFT
-        viewModel.selectTargetPane(nextSlot.toLaunchMode())
-        val remembered = if (nextSlot == PaneSlot.LEFT) viewModel.leftPaneComponent else viewModel.rightPaneComponent
-        if (remembered != null) {
-            panes.launchPane(remembered, if (nextSlot == PaneSlot.RIGHT) "widget" else "rail", nextSlot)
-        }
-    }
-
-    /**
-     * 1-tap expand: relaunches the active floating-pane app in clean full-screen mode (no bounds,
-     * `FLAG_ACTIVITY_NEW_TASK` only) and clears active floating-pane state so IME / full keyboard
-     * works comfortably and the floating pane will not re-cover it on return.
-     */
-    private fun expandActivePane() {
-        val active = viewModel.activePaneComponent ?: return
-        if (!viewModel.paneUp || gearSource.reversing || cameras.fullScreen360Open || stock360.blocked()) return
-        val missingPermission = fullscreenHome.unavailableMessage()
-        missingPermission?.let { toast(getString(it)) }
-        val launchTimeMs = System.currentTimeMillis()
-        appLog.writeProbe("pane expand-fullscreen ${active.packageName}")
-        when (panes.openFullScreen(active, "rail", "expand-fullscreen", clearPersistedPane = true)) {
-            "ok" -> if (missingPermission == null) fullscreenHome.show(active.packageName, launchTimeMs)
-            "reverse", "handover" -> Unit
-            else -> toast(getString(R.string.fullscreen_expand_failed))
-        }
     }
 
     internal fun returnFromExpandedApp(): Boolean =

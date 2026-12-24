@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.MainActivity
+import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.data.AppEntry
 import com.magicpro97.za002launcher.data.AppGridRepository
 import com.magicpro97.za002launcher.data.AppLog
@@ -18,6 +19,8 @@ import com.magicpro97.za002launcher.domain.pane.ALWAYS_FULLSCREEN_CAMERA_360_PAC
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.domain.pane.isAlwaysFullscreenPackage
+import com.magicpro97.za002launcher.domain.pane.opposite
+import com.magicpro97.za002launcher.domain.pane.toLaunchMode
 import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
 import com.magicpro97.za002launcher.fullScreenLaunchIntent
 import com.magicpro97.za002launcher.isDefaultHome
@@ -196,5 +199,57 @@ internal class PaneController(
         launcherWindow.appPane = Rect(bounds)
         viewModel.onActivePaneChanged(slot, component, persist = true)
         appLog.writeProbe(launcherWindowLine(route, launcherWindow.appPane))
+    }
+
+    fun closeActivePane() {
+        mainHandler.removeCallbacks(activity.restorePaneRunnable)
+        val wasPaneUp = viewModel.paneUp
+        pipActive = false
+        viewModel.paneRect = null
+        launcherWindow.appPane = null
+        viewModel.onColumnTakenChanged(false)
+        viewModel.onActivePaneChanged(null, null, persist = true)
+        if (wasPaneUp && isDefaultHome(activity)) {
+            try {
+                activity.moveTaskToBack(false)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun swapPane() {
+        val currentSlot = viewModel.activePaneSlot
+        val currentComp = viewModel.activePaneComponent
+        if (viewModel.paneUp && currentSlot != null && currentComp != null) {
+            val opposite = currentSlot.opposite()
+            launchPane(currentComp, if (opposite == PaneSlot.RIGHT) "widget" else "rail", opposite)
+            return
+        }
+        // No active pane yet: switch target slot (and re-open its remembered app if one exists).
+        val nextSlot = if (viewModel.uiState.value.targetPane == PaneLaunchMode.LEFT) PaneSlot.RIGHT else PaneSlot.LEFT
+        viewModel.selectTargetPane(nextSlot.toLaunchMode())
+        val remembered = if (nextSlot == PaneSlot.LEFT) viewModel.leftPaneComponent else viewModel.rightPaneComponent
+        if (remembered != null) {
+            launchPane(remembered, if (nextSlot == PaneSlot.RIGHT) "widget" else "rail", nextSlot)
+        }
+    }
+
+    /**
+     * 1-tap expand: relaunches the active floating-pane app in clean full-screen mode (no bounds,
+     * `FLAG_ACTIVITY_NEW_TASK` only) and clears active floating-pane state so IME / full keyboard
+     * works comfortably and the floating pane will not re-cover it on return.
+     */
+    fun expandActivePane() {
+        val active = viewModel.activePaneComponent ?: return
+        if (!viewModel.paneUp || gearSource.reversing || activity.cameras.fullScreen360Open || stock360.blocked()) return
+        val missingPermission = activity.fullscreenHome.unavailableMessage()
+        missingPermission?.let { activity.toast(activity.getString(it)) }
+        val launchTimeMs = System.currentTimeMillis()
+        appLog.writeProbe("pane expand-fullscreen ${active.packageName}")
+        when (openFullScreen(active, "rail", "expand-fullscreen", clearPersistedPane = true)) {
+            "ok" -> if (missingPermission == null) activity.fullscreenHome.show(active.packageName, launchTimeMs)
+            "reverse", "handover" -> Unit
+            else -> activity.toast(activity.getString(R.string.fullscreen_expand_failed))
+        }
     }
 }
