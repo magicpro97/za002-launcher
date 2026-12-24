@@ -91,7 +91,7 @@ import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.NowPlaying
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
-import com.magicpro97.za002launcher.QuickAppsConfig
+import com.magicpro97.za002launcher.domain.quickapps.QuickAppsConfig
 import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.activitycenter.formatUnreadBadge

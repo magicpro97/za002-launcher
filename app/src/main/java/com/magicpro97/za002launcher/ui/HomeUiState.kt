@@ -14,7 +14,7 @@ import com.magicpro97.za002launcher.ImportedModel
 import com.magicpro97.za002launcher.NowPlaying
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
-import com.magicpro97.za002launcher.QuickAppsConfig
+import com.magicpro97.za002launcher.domain.quickapps.QuickAppsConfig
 import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
 import com.magicpro97.za002launcher.UsbCanStatus
 import com.magicpro97.za002launcher.data.NightMode
