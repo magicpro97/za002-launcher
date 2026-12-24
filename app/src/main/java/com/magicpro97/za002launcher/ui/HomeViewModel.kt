@@ -4,8 +4,8 @@ import com.magicpro97.za002launcher.data.SourceLog
 import com.magicpro97.za002launcher.domain.Reading
 import com.magicpro97.za002launcher.domain.Source
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
-import com.magicpro97.za002launcher.domain.SPEED_HOLD_MS
-import com.magicpro97.za002launcher.domain.SpeedHold
+import com.magicpro97.za002launcher.domain.speed.SPEED_HOLD_MS
+import com.magicpro97.za002launcher.domain.speed.SpeedHold
 import com.magicpro97.za002launcher.domain.CarSign
 import com.magicpro97.za002launcher.domain.carColor
 import com.magicpro97.za002launcher.domain.carModel

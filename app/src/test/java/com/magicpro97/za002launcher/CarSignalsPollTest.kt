@@ -1,6 +1,8 @@
 package com.magicpro97.za002launcher
 
 import android.os.RemoteException
+import com.magicpro97.za002launcher.data.speed.CAN_SPEED_KEY
+import com.magicpro97.za002launcher.data.speed.CAN_SPEED_SHOW_KEY
 import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.domain.parseVf3CanFrame
 import org.junit.Assert.assertEquals

@@ -9,6 +9,7 @@ import com.magicpro97.za002launcher.data.climate.ACTION_AIR_INFO
 import com.magicpro97.za002launcher.data.climate.ClimateSource
 import com.magicpro97.za002launcher.data.parking.ACTION_MCU_PARKING
 import com.magicpro97.za002launcher.data.parking.ParkingSource
+import com.magicpro97.za002launcher.data.speed.readMirroredSpeed
 import com.magicpro97.za002launcher.domain.Reading
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import android.content.Context
@@ -22,7 +23,6 @@ import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.domain.drivingState
 import com.magicpro97.za002launcher.domain.gearText
 import com.magicpro97.za002launcher.domain.mirrorPollMs
-import com.magicpro97.za002launcher.domain.resolveCanSpeed
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,8 +31,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-internal const val CAN_SPEED_KEY = "car_speed_value"
-internal const val CAN_SPEED_SHOW_KEY = "car_speed_show"
 internal const val GEAR_KEY = "key_can_gear"
 internal const val ACTION_MCU_REVSTATUS = "android.mcu.device.action.REVSTATUS"
 private const val ACTION_START_AIR = "StartAirCondition"
@@ -183,9 +181,7 @@ class CarSignals internal constructor(
             handler.postDelayed(poll, mirrorPollMs(usbLive = true))
             return
         }
-        val rawSpeed = appContext.readSettingsInt(CAN_SPEED_KEY)
-        val speedShow = appContext.readSettingsInt(CAN_SPEED_SHOW_KEY)
-        _canSpeed.value = resolveCanSpeed(rawSpeed, speedShow)
+        _canSpeed.value = appContext.readMirroredSpeed()
 
         batterySource.poll()
         a11y.climate.value?.let(climateSource::fillFrom)

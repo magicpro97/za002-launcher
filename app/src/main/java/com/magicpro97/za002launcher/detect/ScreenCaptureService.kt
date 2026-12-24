@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.data.speed.readMirroredSpeed
 import com.magicpro97.za002launcher.domain.adas.AdasFrame
 import com.magicpro97.za002launcher.domain.adas.FarCrop
 import com.magicpro97.za002launcher.domain.adas.Ghost
@@ -63,12 +64,9 @@ import android.util.Range
 import android.view.View
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
-import com.magicpro97.za002launcher.CAN_SPEED_KEY
-import com.magicpro97.za002launcher.CAN_SPEED_SHOW_KEY
 import com.magicpro97.za002launcher.data.readPersistedAdasEnabled
 import com.magicpro97.za002launcher.data.readPersistedQuadCameraPrefs
-import com.magicpro97.za002launcher.data.readSettingsInt
-import com.magicpro97.za002launcher.domain.resolveCanSpeed
+import com.magicpro97.za002launcher.domain.speed.adasSpeed
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.thermal.AndroidThermalMonitor
 import com.magicpro97.za002launcher.thermal.ThermalTier
@@ -1320,11 +1318,7 @@ class ScreenCaptureService : Service() {
             }
             lastSurroundActive = surroundActive
 
-            val speedKmh = liveSpeed?.toFloat()
-                ?: resolveCanSpeed(
-                    readSettingsInt(CAN_SPEED_KEY),
-                    readSettingsInt(CAN_SPEED_SHOW_KEY),
-                )?.toFloat()
+            val speedKmh = adasSpeed(liveSpeed) { readMirroredSpeed() }?.toFloat()
             val leftSig = liveCanBus.leftSignal.value
             val rightSig = liveCanBus.rightSignal.value
             val signalBits = (if (leftSig) 1 else 0) or (if (rightSig) 2 else 0)
@@ -1889,11 +1883,7 @@ class ScreenCaptureService : Service() {
 
         val started = SystemClock.elapsedRealtime()
         // Prefer live VF3 USB-CAN speed; fall back to AutoCan Settings.System (ignoring static 0).
-        val speedKmh = liveCanBus.speedKmh.value?.toFloat()
-            ?: resolveCanSpeed(
-                readSettingsInt(CAN_SPEED_KEY),
-                readSettingsInt(CAN_SPEED_SHOW_KEY),
-            )?.toFloat()
+        val speedKmh = adasSpeed(liveCanBus.speedKmh.value) { readMirroredSpeed() }?.toFloat()
         val bandM = speedBand.update(speedKmh, now)
         val crop = farCropForBand(bandM)
         val warnings = detector?.detect(
