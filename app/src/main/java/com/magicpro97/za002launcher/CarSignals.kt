@@ -5,25 +5,22 @@ import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
 import com.magicpro97.za002launcher.data.CAR_LOG
 import com.magicpro97.za002launcher.data.battery.BatterySource
 import com.magicpro97.za002launcher.data.binderCallLine
-import com.magicpro97.za002launcher.data.canLayerLine
+import com.magicpro97.za002launcher.domain.Reading
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.HandlerThread
-import android.os.RemoteException
 import android.util.Log
 import com.hcn.autocan.hiworld.gm.air.AIR
 import com.magicpro97.za002launcher.data.AirEvent
 import com.magicpro97.za002launcher.data.AutoCanLink
 import com.magicpro97.za002launcher.data.broadcastFlow
-import com.magicpro97.za002launcher.data.readBatteryPercent
 import com.magicpro97.za002launcher.data.readClimateFrame
 import com.magicpro97.za002launcher.data.readSettingsInt
 import com.magicpro97.za002launcher.data.saveClimateFrame
 import com.magicpro97.za002launcher.domain.ClimateState
 import com.magicpro97.za002launcher.domain.DrivingState
-import com.magicpro97.za002launcher.domain.batteryReading
 import com.magicpro97.za002launcher.domain.decodeClimate
 import com.magicpro97.za002launcher.domain.drivingState
 import com.magicpro97.za002launcher.domain.encodeClimate
@@ -88,10 +85,6 @@ class CarSignals internal constructor(
     private val _climate = MutableStateFlow(ClimateState())
     val climate: StateFlow<ClimateState> = _climate.asStateFlow()
 
-    /** Battery percent from a real source, or null when neither one answers (the pane shows a dash). */
-    private val _battery = MutableStateFlow<Int?>(null)
-    val battery: StateFlow<Int?> = _battery.asStateFlow()
-
     /** Speed AutoCan mirrors from the CAN bus, null when the key is absent (the pane falls back to GPS). */
     private val _canSpeed = MutableStateFlow<Int?>(null)
     val canSpeed: StateFlow<Int?> = _canSpeed.asStateFlow()
@@ -126,7 +119,6 @@ class CarSignals internal constructor(
     /** Which source last set each climate field, so a poll never overwrites a fresher push. */
     private val fieldRank = java.util.concurrent.ConcurrentHashMap<CanField, Int>()
 
-    private var mcuLayerLogged = false
 
     private val poll = Runnable { readMirrors() }
 
@@ -167,7 +159,8 @@ class CarSignals internal constructor(
         if (active) inspectBinder(appContext, air.binder, AIR_IFACE, air.remote, probe) { k, v -> absorbCan(k, v, RANK_POLL) }
     }, "air-inspect").start()
 
-    private val batterySource = BatterySource(appContext, probe) { readMirrors() }
+    private val batterySource = BatterySource(appContext, a11y.battery, probe) { readMirrors() }
+    val battery: StateFlow<Reading<Int>> = batterySource.reading
     private val link = AutoCanLink(appContext, handler, probe)
 
     /**
@@ -240,11 +233,10 @@ class CarSignals internal constructor(
             workerThread.quitSafely()
         }
         fieldRank.clear()
-        mcuLayerLogged = false
         liveCanBus.updateMotion(null, leftSignal = false, rightSignal = false)
         liveCanBus.gear = null
         _climate.value = ClimateState()
-        _battery.value = null
+        batterySource.clear()
         _canSpeed.value = null
         _gear.value = null
     }
@@ -298,25 +290,7 @@ class CarSignals internal constructor(
         val speedShow = appContext.readSettingsInt(CAN_SPEED_SHOW_KEY)
         _canSpeed.value = resolveCanSpeed(rawSpeed, speedShow)
 
-        val fromSettings = appContext.readBatteryPercent()
-        val fromMcu = try {
-            batterySource.mcu?.getBattery()?.takeIf { it in 0..100 }
-        } catch (e: SecurityException) {
-            mcuLayer("err")
-            null // A normal app does not hold uid system; the vendor service refuses it.
-        } catch (e: RemoteException) {
-            null // The MCU service died between the bind and the call.
-        } catch (e: Throwable) {
-            // Binder can propagate remote NPE / BadParcelableException / IllegalStateException on
-            // transaction mismatch; never let a vendor binder crash the launcher main thread.
-            probe(binderCallLine("mcu getBattery", e))
-            mcuLayer("err")
-            batterySource.mcu = null
-            null
-        }
-        if (fromMcu != null) mcuLayer("ok")
-        val fromA11yBat = a11y.battery.value
-        _battery.value = batteryReading(fromSettings, fromMcu, fromA11yBat)
+        batterySource.poll()
         // Absorb any climate reading published by CanAccessibilityService on VF3 builds.
         a11y.climate.value?.let { scraped ->
             val merged = _climate.value.mergeWith(scraped)
@@ -327,13 +301,6 @@ class CarSignals internal constructor(
         }
         handler.removeCallbacks(poll)
         handler.postDelayed(poll, mirrorPollMs(usbLive = false))
-    }
-
-    /** The MCU layer's verdict, logged once: the read runs every second and must not repeat it. */
-    private fun mcuLayer(result: String) {
-        if (mcuLayerLogged) return
-        mcuLayerLogged = true
-        probe(canLayerLine("mcu", result))
     }
 }
 

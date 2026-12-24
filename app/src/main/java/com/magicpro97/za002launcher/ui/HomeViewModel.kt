@@ -221,7 +221,7 @@ class HomeViewModel @Inject internal constructor(
     ) { climate, battery, canSpeed, gear, parking ->
         TelemetryState(
             climate = climate,
-            battery = battery,
+            battery = battery.value,
             canSpeed = canSpeed,
             gear = gear,
             parkingOn = parking,

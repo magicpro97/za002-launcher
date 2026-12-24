@@ -55,7 +55,7 @@ class CarSignalsPollTest {
         car.clock.advance(1_000)
         assertTrue("R is mirrored before the USB shortcut", car.bus.reversing)
         assertEquals("USB speed owns the tile, the mirror is not read", 10, car.signals.canSpeed.value)
-        assertEquals(50, car.signals.battery.value)
+        assertEquals(50, car.signals.battery.value.value)
 
         car.setting(GEAR_KEY, 100)
         car.clock.advance(1_999)
@@ -66,7 +66,7 @@ class CarSignalsPollTest {
         car.usbFrame(null)
         car.clock.advance(2_000)
         assertEquals("the fallback resumes once USB goes quiet", 20, car.signals.canSpeed.value)
-        assertEquals(60, car.signals.battery.value)
+        assertEquals(60, car.signals.battery.value.value)
     }
 
     @Test
@@ -74,17 +74,17 @@ class CarSignalsPollTest {
         car.mcuInstalled = true
         car.a11y.publish(null, 30)
         car.start()
-        assertEquals(30, car.signals.battery.value)
+        assertEquals(30, car.signals.battery.value.value)
         var mcu = 55
         car.connectMcu { mcu }
-        assertEquals("a connected MCU is read at once", 55, car.signals.battery.value)
+        assertEquals("a connected MCU is read at once", 55, car.signals.battery.value.value)
         car.setting("car_battery_volume", 80)
         car.clock.advance(1_000)
-        assertEquals(80, car.signals.battery.value)
+        assertEquals(80, car.signals.battery.value.value)
         car.setting("car_battery_volume", 101)
         mcu = 120
         car.clock.advance(1_000)
-        assertEquals("out of range is no reading", 30, car.signals.battery.value)
+        assertEquals("out of range is no reading", 30, car.signals.battery.value.value)
         assertEquals("one verdict, not one line per second", 1, car.probed("can layer=mcu").size)
     }
 
@@ -103,7 +103,7 @@ class CarSignalsPollTest {
         assertEquals(3, calls)
         car.clock.advance(5_000)
         assertEquals("a transaction mismatch is never retried on this binder", 3, calls)
-        assertNull(car.signals.battery.value)
+        assertNull(car.signals.battery.value.value)
         assertEquals(1, car.probed("binder call mcu getBattery").size)
         assertEquals(1, car.probed("can layer=mcu result=err").size)
     }
@@ -128,7 +128,7 @@ class CarSignalsPollTest {
             car.start()
             car.signals.stop()
             assertNull(car.signals.canSpeed.value)
-            assertNull(car.signals.battery.value)
+            assertNull(car.signals.battery.value.value)
             assertNull(car.signals.gear.value)
             car.clock.advance(60_000)
             assertNull(car.signals.canSpeed.value)
