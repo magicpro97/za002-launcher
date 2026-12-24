@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -22,15 +21,9 @@ import com.magicpro97.za002launcher.data.camera.KEY_REPLACE_STOCK_360_ENABLED
 import com.magicpro97.za002launcher.data.camera.KEY_TURN_CAMERA_DVR_LAYOUT
 import com.magicpro97.za002launcher.data.camera.KEY_TURN_SIGNAL_CAM_ENABLED
 import com.magicpro97.za002launcher.data.camera.clearAllQuadTileCalibrations
-import com.magicpro97.za002launcher.data.camera.decodeLegacyCameraMap
-import com.magicpro97.za002launcher.data.camera.legacyCameraKeys
-import com.magicpro97.za002launcher.data.camera.legacyOrientationKeys
-import com.magicpro97.za002launcher.data.camera.mapKeys
-import com.magicpro97.za002launcher.data.camera.mergeLegacyOrientationKeys
 import com.magicpro97.za002launcher.data.camera.parseCameraFeedMode
 import com.magicpro97.za002launcher.data.camera.parseCameraViewAngle
 import com.magicpro97.za002launcher.data.camera.putRearCameraTrim
-import com.magicpro97.za002launcher.data.camera.quadTileCalibrationKeys
 import com.magicpro97.za002launcher.data.camera.quadTileInsetKeys
 import com.magicpro97.za002launcher.data.camera.readBodyLines
 import com.magicpro97.za002launcher.data.camera.readCameraMap
@@ -101,7 +94,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import com.magicpro97.za002launcher.domain.camera.RearCameraTrim
-import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -234,44 +226,6 @@ interface CarPrefsRepository {
 internal val KEY_NIGHT_MODE = stringPreferencesKey("night_mode")
 
 private val KEY_ADAS_ENABLED_SHARED = booleanPreferencesKey("capture_enabled")
-internal fun applyLauncherConfig(prefs: MutablePreferences, json: JSONObject): Int {
-    val mode = if (json.has(KEY_NIGHT_MODE.name)) {
-        requireNotNull(parseNightMode(json.opt(KEY_NIGHT_MODE.name))) { "Invalid night_mode" }
-    } else {
-        NightMode.AUTO
-    }
-    prefs[KEY_NIGHT_MODE] = mode.name
-    var restored = 1
-    fun <T> restore(key: Preferences.Key<T>, validate: (Any) -> T?) {
-        val raw = json.opt(key.name) ?: return
-        if (raw === JSONObject.NULL) {
-            prefs.remove(key)
-        } else {
-            prefs[key] = validate(raw) ?: return
-        }
-        restored++
-    }
-    cameraStringPrefs.forEach { (key, valid) -> restore(key) { (it as? String)?.takeIf(valid) } }
-    val suppliedMapKeys = (mapKeys + legacyCameraKeys).filter { json.has(it.name) }
-    val suppliedLegacyOrientKeys = legacyOrientationKeys.filter { json.has(it.name) }
-    if (suppliedMapKeys.isNotEmpty() || suppliedLegacyOrientKeys.isNotEmpty()) {
-        val jsonGet: (Preferences.Key<*>) -> Any? = { key -> json.opt(key.name).takeUnless { it === JSONObject.NULL } }
-        val baseMap = if (suppliedMapKeys.isNotEmpty()) decodeLegacyCameraMap(jsonGet) else prefs.readCameraMap()
-        val mergedMap = if (suppliedLegacyOrientKeys.isNotEmpty()) mergeLegacyOrientationKeys(baseMap, jsonGet) else baseMap
-        prefs.writeCameraMap(mergedMap)
-        legacyOrientationKeys.forEach { prefs.remove(it) }
-        restored += suppliedMapKeys.size + suppliedLegacyOrientKeys.size
-    }
-    for (key in cameraBooleanPrefs) restore(key) { it as? Boolean }
-    for (key in quadTileInsetKeys.values) restore(key) {
-        (it as? String)?.takeIf { value -> QuadTileInset.decode(value) != null }
-    }
-    for (keys in quadTileCalibrationKeys.values) for ((field, key) in keys) {
-        restore(key) { (it as? Number)?.toFloat()?.let(field::clamp) }
-    }
-    return restored
-}
-
 /** Reads the authoritative persisted ADAS toggle from DataStore (used by START_STICKY restarts). */
 internal suspend fun Context.readPersistedAdasEnabled(): Boolean = withContext(Dispatchers.IO) {
     runCatching {
