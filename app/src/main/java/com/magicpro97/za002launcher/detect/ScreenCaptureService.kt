@@ -393,6 +393,9 @@ class ScreenCaptureService : Service() {
     private var lastLeftTracks: List<Track> = emptyList()
     private var lastRightTracks: List<Track> = emptyList()
     private var lastRearTracks: List<Track> = emptyList()
+
+    /** Last reverse frame as published (capped) and as measured. Detect thread only. */
+    private var reverseFrame: Pair<Frame, Frame>? = null
     private var lastFrontLane: LaneFit? = null
     private var lastFrontRangeM: Float = 55f
     private var frontFrames: Long = 0L
@@ -577,6 +580,9 @@ class ScreenCaptureService : Service() {
         cameraPreviewBridge.reconcileCamera = ::reconcileCameraDemand
         screenOff = getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
         glEngine.setScreenOff(screenOff)
+        serviceScope.launch {
+            liveCanBus.reverseChanges.collect { reversing -> if (!reversing) handler.post(::releaseRearCap) }
+        }
         serviceScope.launch {
             adasInputs.laneDriving.collect { refreshLaneDeparture() }
         }
@@ -1589,10 +1595,7 @@ class ScreenCaptureService : Service() {
                     dimRearFrames++
                     dimRearBoxes += warnings.count { it.confidence < NEAR_THRESHOLD }
                 }
-                // Cap only the report. The tracker needs uncapped deltas for closing speed and TTC.
-                lastRearTracks = rearTracker.update(warnings, now, fw, nearEvidence).tracks.map { track ->
-                    track.copy(warning = track.warning.rearReport())
-                }
+                lastRearTracks = rearTracker.update(warnings, now, fw, nearEvidence).tracks
             }
         }
         sideUpdatedMs[sideIdx] = now
@@ -1621,13 +1624,20 @@ class ScreenCaptureService : Service() {
         lastIncludedFar = detector?.lastIncludedFar == true
         lastSrc = "cam"
 
+        // Cap only the report. lastRearTracks and the tracker keep the original distances.
+        val rearReports = lastRearTracks.rearReports(reversing = reverse)
         if (reverse) {
-            val risk = evaluateSideRisk(SurroundSide.REAR, lastRearTracks, now)
-            publishFrame(Frame(
-                bitmap = null, tracks = emptyList(), ghosts = emptyList(), lane = null,
-                detectMs = detectMs, capturedAtMs = now, frameWidth = bitmap.width, frameHeight = bitmap.height,
-                surround = SurroundSnapshot(rear = risk, highestRiskSide = SurroundSide.REAR, highestRiskLevel = risk.level),
-            ), reverse = true)
+            fun rearFrame(tracks: List<Track>): Frame {
+                val risk = evaluateSideRisk(SurroundSide.REAR, tracks, now)
+                return Frame(
+                    bitmap = null, tracks = emptyList(), ghosts = emptyList(), lane = null,
+                    detectMs = detectMs, capturedAtMs = now, frameWidth = bitmap.width, frameHeight = bitmap.height,
+                    surround = SurroundSnapshot(rear = risk, highestRiskSide = SurroundSide.REAR, highestRiskLevel = risk.level),
+                )
+            }
+            val capped = rearFrame(rearReports)
+            reverseFrame = capped to rearFrame(lastRearTracks)
+            publishFrame(capped, reverse = true)
             return
         }
 
@@ -1650,7 +1660,7 @@ class ScreenCaptureService : Service() {
         )
         val rearSummary = evaluateSideRisk(
             side = SurroundSide.REAR,
-            tracks = lastRearTracks,
+            tracks = rearReports,
             updatedAtMs = sideUpdatedMs[SurroundSide.REAR.ordinal],
         )
         val surroundSnapshot = buildSurroundSnapshot(
@@ -1693,6 +1703,13 @@ class ScreenCaptureService : Service() {
                     "pacerMs=${pacer.intervalMs} previewPresents=${glEngine.presentedFrames}",
             )
         }
+    }
+
+    /** The bus holds its last frame, so leaving R must replace a capped one still on it. */
+    private fun releaseRearCap() {
+        val (capped, original) = reverseFrame ?: return
+        reverseFrame = null
+        if (detectionBus.latest === capped) detectionBus.publish(detectionGeneration, original)
     }
 
     private fun publishFrame(frame: Frame, reverse: Boolean = false) {

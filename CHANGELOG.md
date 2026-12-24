@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Rear camera distances show `?` until a measured calibration exists. The temporary 2 m ceiling applies only while
+  reversing; driving forward keeps the previous rear warnings. See [rear range](docs/rear-range-fix.md).
+
 - Enabling SSH also starts a read-only HTTP browser on port 8080 for published launcher screenshots and recordings.
   Anyone who can reach the port can view or download this media without authentication.
 

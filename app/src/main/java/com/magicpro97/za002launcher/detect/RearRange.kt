@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher.detect
 
 import android.util.Log
+import com.magicpro97.za002launcher.domain.adas.Track
 import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.warnLevel
 
@@ -11,6 +12,13 @@ internal fun Warning.rearReport(): Warning {
     if (fisheyeEstimate != null || distanceM <= REAR_MAX_REPORT_M) return this
     return copy(distanceM = REAR_MAX_REPORT_M, level = warnLevel(REAR_MAX_REPORT_M, ttcS))
 }
+
+/**
+ * The ceiling applies only while [reversing]. Driving forward, a far follower must keep its own level.
+ * An unknown or expired gear counts as not reversing: capping on a lost signal would hold RED on the road.
+ */
+internal fun List<Track>.rearReports(reversing: Boolean): List<Track> =
+    if (reversing) map { it.copy(warning = it.warning.rearReport()) } else this
 
 internal object RearRange {
     @Volatile

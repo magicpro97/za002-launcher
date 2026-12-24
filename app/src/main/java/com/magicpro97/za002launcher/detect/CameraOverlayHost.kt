@@ -51,6 +51,7 @@ import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.domain.adas.SideRiskSummary
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import com.magicpro97.za002launcher.domain.adas.WarnLevel
+import com.magicpro97.za002launcher.domain.adas.unmeasuredOn
 import com.magicpro97.za002launcher.ui.DrivingStatusBar
 import com.magicpro97.za002launcher.ui.TelemetryState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1266,7 +1267,7 @@ internal class FullScreen360OverlayView(
                             val bb = (image?.top ?: (tmpRect.top + tx.offsetY)) + tr.bottom * sy
                             strokePaint.color = col
                             drawRoundRect(bl, bt, br, bb, 8f * hudDensity, 8f * hudDensity, strokePaint)
-                            val metres = if (activeSide == SurroundSide.REAR && tr.fisheyeEstimate == null) {
+                            val metres = if (tr.unmeasuredOn(activeSide)) {
                                 "?"
                             } else "${tr.distanceM.roundToInt()}m"
                             val tag = "${tr.objectClass.displayName} $metres"
@@ -1310,7 +1311,9 @@ internal class FullScreen360OverlayView(
             // Corner angle badge drawn outside clipPath so HWUI never culls text/pill over clipPath.
             val angleLabel = when (activeAngle) {
                 CameraViewAngle.FRONT -> "CAMERA TRƯỚC"
-                CameraViewAngle.REAR -> danger?.let { "CẢNH BÁO SAU · ${it.label}" } ?: "CAMERA SAU · LÙI XE"
+                CameraViewAngle.REAR -> danger?.let {
+                    "CẢNH BÁO SAU · " + if (it.unmeasuredOn(SurroundSide.REAR)) "${it.objectClass.displayName} ?" else it.label
+                } ?: "CAMERA SAU · LÙI XE"
                 CameraViewAngle.LEFT -> "CAMERA TRÁI"
                 CameraViewAngle.RIGHT -> "CAMERA PHẢI"
                 CameraViewAngle.ALL_4 -> "4 CAMERA"

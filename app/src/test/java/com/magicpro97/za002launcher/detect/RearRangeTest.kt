@@ -1,8 +1,15 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.domain.adas.FisheyeEstimate
 import com.magicpro97.za002launcher.domain.adas.ObjectClass
+import com.magicpro97.za002launcher.domain.adas.SURROUND_HOLD_MS
+import com.magicpro97.za002launcher.domain.adas.SURROUND_MIN_CONF
+import com.magicpro97.za002launcher.domain.adas.SURROUND_MIN_HITS
+import com.magicpro97.za002launcher.domain.adas.SideRiskSummary
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
+import com.magicpro97.za002launcher.domain.adas.Track
+import com.magicpro97.za002launcher.domain.adas.Tracker
 import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.calibrated
@@ -40,6 +47,57 @@ class RearRangeTest {
         assertEquals(WarnLevel.RED, hit.level)
         assertEquals(5.13f, hit.rawDistanceM, 0f)
         assertEquals(1.4f, car.copy(distanceM = 1.4f).rearReport().distanceM, 0f)
+    }
+
+    private fun track(warning: Warning) = Track(1, warning, 0f, 0f, emptyList())
+
+    /** Steady 15 m follower through the real rear tracker settings and summary. */
+    private fun followerSummary(reversing: Boolean): SideRiskSummary {
+        val tracker = Tracker(holdMs = SURROUND_HOLD_MS, minHits = SURROUND_MIN_HITS, minConfidence = SURROUND_MIN_CONF)
+        val hit = car.copy(distanceM = 15f).calibrated(SurroundSide.REAR)
+        var tracks = emptyList<Track>()
+        for (i in 0..4) tracks = tracker.update(listOf(hit), 1_000L + i * 400L, 1600f).tracks
+        assertEquals(1, tracks.size)
+        val summary = evaluateSideRisk(SurroundSide.REAR, tracks.rearReports(reversing), 2_600L)
+        assertEquals(15f, tracks.single().warning.distanceM, .01f) // the tracker keeps the original
+        return summary
+    }
+
+    @Test fun reversingCapsFarRearCar() {
+        val summary = followerSummary(reversing = true)
+        assertEquals(WarnLevel.RED, summary.level)
+        assertEquals(2f, summary.closestDistanceM, 0f)
+    }
+
+    @Test fun forwardDrivingKeepsFarFollowerOutOfRed() {
+        val summary = followerSummary(reversing = false)
+        assertEquals(WarnLevel.YELLOW, summary.level)
+        assertEquals(15f, summary.closestDistanceM, .01f)
+    }
+
+    @Test fun lostGearIsNotReversing() {
+        val bus = LiveCanBus()
+        fun reversing() = reverseAnalysisEnabled(bus.reversing, true, CameraViewAngle.REAR, CameraFeedMode.QUAD_2X2)
+        assertEquals(WarnLevel.YELLOW, followerSummary(reversing()).level)
+        bus.gear = "R"
+        assertEquals(WarnLevel.RED, followerSummary(reversing()).level)
+        bus.clear() // what the USB reader does once its last frame is stale
+        assertEquals(WarnLevel.YELLOW, followerSummary(reversing()).level)
+        bus.setMcuReverse(true) // the head unit's own reverse line does not need USB
+        assertEquals(WarnLevel.RED, followerSummary(reversing()).level)
+    }
+
+    @Test fun uncalibratedRearShowsQuestionMark() {
+        for (reversing in listOf(true, false)) {
+            val rear = followerSummary(reversing)
+            assertEquals("?", rear.closestText)
+            assertNull(rear.closestRoundedM)
+        }
+        val track = track(car)
+        assertEquals("5m", SideRiskSummary(SurroundSide.LEFT, closestDistanceM = 5.13f, topTracks = listOf(track)).closestText)
+        val measured = track(car.copy(fisheyeEstimate = FisheyeEstimate(5.13f, 1f, FisheyeEstimate.Source.CSV)))
+        assertEquals("5m", SideRiskSummary(SurroundSide.REAR, closestDistanceM = 5.13f, topTracks = listOf(measured)).closestText)
+        assertNull(SideRiskSummary(SurroundSide.REAR).closestText)
     }
 
     @Test fun measuredCsvBypassesCeilingAndNeverExtrapolates() {

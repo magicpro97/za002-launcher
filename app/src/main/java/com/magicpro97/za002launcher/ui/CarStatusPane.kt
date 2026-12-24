@@ -146,6 +146,7 @@ import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import com.magicpro97.za002launcher.domain.adas.SurroundSnapshot
 import com.magicpro97.za002launcher.domain.adas.Track
 import com.magicpro97.za002launcher.domain.adas.WarnLevel
+import com.magicpro97.za002launcher.domain.adas.unmeasuredOn
 import com.magicpro97.za002launcher.detect.displayBlobBoost
 import com.magicpro97.za002launcher.detect.displayMapRangeM
 import com.magicpro97.za002launcher.detect.mapBlob
@@ -1319,11 +1320,11 @@ private fun QuadRegionBadge(
     modifier: Modifier = Modifier,
     nearField: Boolean = false,
 ) {
-    val distM = summary.closestRoundedM
+    val distText = summary.closestText
     // CAN radar near-field: a red chip without a number, it never carries a distance.
     val badgeText = when {
         nearField -> "$label · ${stringResource(R.string.adas_near_field)}"
-        distM != null && summary.level >= WarnLevel.YELLOW -> "$label · ${distM}m"
+        distText != null && summary.level >= WarnLevel.YELLOW -> "$label · $distText"
         else -> label
     }
     val badgeBorder = if (nearField) Home.red else when (summary.level) {
@@ -1632,7 +1633,9 @@ private fun DrawScope.drawArOverlay(
         // Crisp bold white 15sp distance tag with collision avoidance in dense traffic.
         if (w.displayDistanceM.isFinite() && w.displayDistanceM > 0f) {
             val approximate = if (w.fisheyeEstimate != null) "≈" else ""
-            val tag = "${arClassShortLabel(w.objectClass)} $approximate${w.displayDistanceM.roundToInt()}m"
+            val metres = if (effectiveAngle == CameraViewAngle.REAR && w.unmeasuredOn(SurroundSide.REAR)) "?"
+                else "$approximate${w.displayDistanceM.roundToInt()}m"
+            val tag = "${arClassShortLabel(w.objectClass)} $metres"
             val textW = textPaint.measureText(tag)
             val pillW = textW + padX * 2f
             val pillX = l.coerceIn(6f * densityScale, (size.width - pillW - 6f * densityScale).coerceAtLeast(6f * densityScale))
@@ -1740,7 +1743,7 @@ private fun DrawScope.drawQuadAll4Tracks(
             )
             if (w.displayDistanceM.isFinite() && w.displayDistanceM > 0f) {
                 val approximate = if (w.fisheyeEstimate != null) "≈" else ""
-                val tag = "$approximate${w.displayDistanceM.roundToInt()}m"
+                val tag = if (w.unmeasuredOn(side)) "?" else "$approximate${w.displayDistanceM.roundToInt()}m"
                 val pillW = textPaint.measureText(tag) + padX * 2f
                 val pillX = l.coerceIn(4f * densityScale, (size.width - pillW - 4f * densityScale).coerceAtLeast(4f * densityScale))
                 val pillY = (top - pillH - 2f * densityScale).coerceIn(4f * densityScale, (size.height - pillH - 4f * densityScale).coerceAtLeast(4f * densityScale))
@@ -1813,8 +1816,8 @@ private fun DrawScope.drawArPeripheralAlerts(
             Size(stripW, 4.5f * densityScale),
             CornerRadius(3f * densityScale),
         )
-        val dist = surround.rear.closestRoundedM
-        val label = if (dist != null) "▼ ${dist}m" else "▼"
+        val dist = surround.rear.closestText
+        val label = if (dist != null) "▼ $dist" else "▼"
         val pillW = textPaint.measureText(label) + padX * 2f
         drawEdgePill(label, (size.width - pillW) * 0.5f, hoodPillY, ink)
     }
@@ -2104,7 +2107,7 @@ private fun DrawScope.drawSimulationSurroundArcs(
             drawSurroundVehicleGlyph(track, cx, (rearArcCenterY + 18f * sy).coerceAtMost(size.height - 64f * sy), ink)
         }
         if (strong) {
-            val label = surround.rear.closestRoundedM?.let { "▼ ${it}m" } ?: "▼ SAU"
+            val label = surround.rear.closestText?.let { "▼ $it" } ?: "▼ SAU"
             val pillTop = (size.height - 56f * sy - pillH).coerceAtLeast(rearArcCenterY + 6f * sy)
             drawSurroundPill(label, cx, pillTop, ink)
         }
@@ -2128,7 +2131,7 @@ private fun AdasEmergencyBanner(
         AdasAlertKind.COLLISION -> stringResource(R.string.adas_alert_collision, alert.distanceM ?: 0)
         AdasAlertKind.BLIND_SPOT_LEFT -> stringResource(R.string.adas_alert_blindspot_left, alert.distanceM ?: 0)
         AdasAlertKind.BLIND_SPOT_RIGHT -> stringResource(R.string.adas_alert_blindspot_right, alert.distanceM ?: 0)
-        AdasAlertKind.REAR_WARNING -> stringResource(R.string.adas_alert_rear, alert.distanceM ?: 0)
+        AdasAlertKind.REAR_WARNING -> stringResource(R.string.adas_alert_rear, alert.distanceM?.let { "${it}m" } ?: "?")
         AdasAlertKind.BLIND_SPOT -> when (alert.side) {
             SurroundSide.LEFT -> stringResource(R.string.adas_alert_blindspot_left, alert.distanceM ?: 0)
             SurroundSide.RIGHT -> stringResource(R.string.adas_alert_blindspot_right, alert.distanceM ?: 0)

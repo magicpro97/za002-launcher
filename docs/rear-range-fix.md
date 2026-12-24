@@ -1,10 +1,10 @@
-# Item 61 · VF3 REAR · v208
+# Item 61 · VF3 REAR · v208, sửa trên nền v246
 
 **Chờ đo trên xe.** Owner báo 5 m khi còn dưới 2 m (sai lệch biểu kiến trên 2,5 lần nếu lấy 5 m làm giá trị danh định). Chưa có box đồng bộ với thước của lần đó. Không thể suy ra tiêu cự, độ cao hay góc chúc camera từ một nhãn đã làm tròn.
 
 ## Bằng chứng
 
-Đường dẫn Kotlin tính từ app/src/main/java/com/magicpro97/za002launcher. Replay JVM trong detect/RearRangeTest.kt:18 của source set test dùng tọa độ nguyên trong detect-proof/logs/car-near.log và kích thước JPEG ở detect-proof/in. Không thấy clip REAR có thước trong worktree. Hai ảnh kiểm tra phép tính, chưa xác định được khoảng cách thật hoặc camera REAR.
+Số dòng trong bảng là của v208 (75444d0). Đường dẫn Kotlin tính từ app/src/main/java/com/magicpro97/za002launcher. Replay JVM trong detect/RearRangeTest.kt:18 của source set test dùng tọa độ nguyên trong detect-proof/logs/car-near.log và kích thước JPEG ở detect-proof/in. Không thấy clip REAR có thước trong worktree. Hai ảnh kiểm tra phép tính, chưa xác định được khoảng cách thật hoặc camera REAR.
 
 | Nguồn | Box CAR | boxH px | frameW px | Pinhole m | Fit REAR m | Fit FRONT CAR m | Báo REAR nội bộ m |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -20,9 +20,13 @@
 
 ## Giới hạn tạm
 
-detect/RearRange.kt:7–13 và detect/ScreenCaptureService.kt:1573–1575 kẹp báo cáo REAR chưa hiệu chuẩn ở 2 m theo mốc trên của sự cố. Tracker vẫn dùng chuỗi gốc để tính tốc độ và TTC. Giữ ngưỡng 20/10/5 m và FRONT. Mọi track REAR chưa hiệu chuẩn đều có thể gây báo đỏ, kể cả ở xa và khi chạy tiến. Kẹp vẫn có thể lớn hơn khoảng cách thật dưới 2 m. HUD dùng dấu ? và ẩn số tổng hợp (detect/CameraOverlayHost.kt:1258, detect/SurroundAdasScheduler.kt:49). Không dùng để canh khoảng hở.
+**Khác v208:** `rearReports` trong detect/RearRange.kt chỉ kẹp báo cáo REAR chưa hiệu chuẩn ở 2 m khi đang phân tích hình lùi (`LiveCanBus.reversing`, màn 360 toàn màn hình, góc REAR, chế độ 4 camera). v208 kẹp mọi lúc nên khi chạy tiến, xe sau ở xa vẫn báo đỏ. Khi không lùi, mức cảnh báo giữ như v246. Tracker luôn dùng chuỗi gốc để tính tốc độ và TTC. Giữ ngưỡng 20/10/5 m, FRONT, LEFT, RIGHT và điểm mù.
 
-detect/FrameDetector.kt:390,481 và DiagnosticSsh.kt:34 ghi logcat RearRange mỗi lượt sau NMS/lọc, state giữ lượt cuối kể cả hits=0. boxHpx trước cắt biên, bottomFrac sau cắt, frameW/H, slot, centreFrac, pinholeM, fitM trước kẹp và source=pinhole. Chưa nạp CSV REAR. V1 cần y2/y5/y10 và không ngoại suy dưới 2 m. Sáu mốc giúp khảo sát vùng gần, cần thêm mốc 10 m nếu giữ nguyên v1. Chưa có ảnh đo thực địa. Script đã thử với SSH giả lập, ảnh màn hình có zoom nên lấy tọa độ từ TXT.
+Tín hiệu lùi không biết hoặc đã cũ được coi là không lùi. USB im 5 giây thì bộ đọc xoá số, sau đó chỉ còn số chép từ Settings hoặc tín hiệu lùi của MCU mới giữ mức kẹp. Nếu kẹp cả khi mất tín hiệu thì lỗi báo đỏ liên tục của v208 sẽ quay lại mỗi lần USB-CAN mất giữa đường. Đổi lại, khi lùi mà mất cả ba nguồn thì cảnh báo dùng khoảng cách gốc, có thể xa hơn thật. Khi rời số R, khung hình đã kẹp cuối cùng được thay bằng bản gốc.
+
+Khi lùi, mọi track REAR chưa hiệu chuẩn đều báo đỏ, kể cả ở xa. Kẹp vẫn có thể lớn hơn khoảng cách thật dưới 2 m. Mọi nơi hiển thị REAR (khung AR, 4 camera, nhãn lùi, viên cảnh báo, banner) dùng dấu ? thay cho số mét, dù có lùi hay không. Không dùng để canh khoảng hở.
+
+FrameDetector.kt và DiagnosticSsh.kt ghi logcat RearRange mỗi lượt sau NMS/lọc, state giữ lượt cuối kể cả hits=0. boxHpx trước cắt biên, bottomFrac sau cắt, frameW/H, slot, centreFrac, pinholeM, fitM trước kẹp và source=pinhole. Chưa nạp CSV REAR. V1 cần y2/y5/y10 và không ngoại suy dưới 2 m. Sáu mốc giúp khảo sát vùng gần, cần thêm mốc 10 m nếu giữ nguyên v1. Chưa có ảnh đo thực địa. Script đã thử với SSH giả lập, ảnh màn hình có zoom nên lấy tọa độ từ TXT.
 
 ## Đo trên xe
 
