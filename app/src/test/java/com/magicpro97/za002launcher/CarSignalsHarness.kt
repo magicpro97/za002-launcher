@@ -85,7 +85,7 @@ internal class CarSignalsHarness : AutoCloseable {
         }
     }
 
-    val signals: CarSignals = CarSignals(context, a11y, bus) {
+    val signals: CarSignals = CarSignals(context, a11y, bus, Vf3UsbCan(context, bus)) {
         probes += it
         threads["${probes.size} $it"] = Thread.currentThread()
     }

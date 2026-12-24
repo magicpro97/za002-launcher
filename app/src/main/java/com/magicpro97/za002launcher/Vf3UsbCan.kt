@@ -66,6 +66,9 @@ data class UsbCanStatus(
  */
 @Singleton
 internal class LiveCanBus @Inject constructor() {
+    /** The reader whose frames are on the bus now. Only it may clear them; null once cleared. */
+    @Volatile var writer: Any? = null
+
     private val _laneDriving = MutableStateFlow<com.magicpro97.za002launcher.detect.LaneDrivingSnapshot?>(null)
     val laneDriving = _laneDriving.asStateFlow()
 
@@ -137,6 +140,7 @@ internal class LiveCanBus @Inject constructor() {
     }
 
     fun clear() {
+        writer = null
         nearFieldGate.reset()
         _nearField.value = NearField.NONE
         _laneDriving.value = null
@@ -200,6 +204,8 @@ internal inline fun <Port> useVf3UsbPort(
  *
  * - Runs on a single daemon I/O thread with a 250 ms blocking read timeout (zero busy-spin).
  * - Deduplicates identical consecutive frames so Compose only recomposes on actual vehicle changes.
+ * - One instance per process (Hilt singleton): the port has one byte stream, and a second reader
+ *   would steal half of it. [start] and [stop] count owners, so an old one cannot stop a new one.
  * - Reconnects automatically on USB attach/detach or transient I/O errors with exponential backoff
  *   (3 s → 30 s) and releases both the [UsbSerialPort] and [UsbDeviceConnection] cleanly on [stop].
  */
@@ -207,6 +213,7 @@ class Vf3UsbCan internal constructor(
     context: Context,
     private val liveCanBus: LiveCanBus,
     private val probe: (String) -> Unit = {},
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val appContext = context.applicationContext
     @Volatile private var running = false
@@ -232,6 +239,7 @@ class Vf3UsbCan internal constructor(
     @Volatile private var lastFrameAtMs = 0L
     @Volatile private var lastHeartbeatAtMs = 0L
     private var receiverRegistered = false
+    private val owners = mutableSetOf<Any>()
     private val wakeLockMonitor = Any()
 
     private val customProber: UsbSerialProber by lazy {
@@ -277,7 +285,8 @@ class Vf3UsbCan internal constructor(
     }
 
     @Synchronized
-    fun start() {
+    fun start(owner: Any = this) {
+        owners += owner
         if (running) return
         running = true
         ++generation
@@ -315,10 +324,7 @@ class Vf3UsbCan internal constructor(
      */
     @Synchronized
     fun requestReconnect(forcePermissionPrompt: Boolean = false) {
-        if (!running) {
-            start()
-            return
-        }
+        if (!running) return
         val now = SystemClock.elapsedRealtime()
         if (forcePermissionPrompt) {
             permissionRequestedFor = null
@@ -342,8 +348,9 @@ class Vf3UsbCan internal constructor(
     }
 
     @Synchronized
-    fun stop() {
-        if (!running) return
+    fun stop(owner: Any = this) {
+        owners -= owner
+        if (!running || owners.isNotEmpty()) return
         running = false
         ++generation
         unregisterUsbReceiver()
@@ -370,7 +377,7 @@ class Vf3UsbCan internal constructor(
 
     private fun clearLiveTelemetry() {
         if (_frame.value != null) _frame.value = null
-        liveCanBus.clear()
+        if (liveCanBus.writer === this) liveCanBus.clear()
     }
 
     private fun registerUsbReceiver() {
@@ -583,7 +590,7 @@ class Vf3UsbCan internal constructor(
         }
     }
 
-    private fun readStream(
+    internal fun readStream(
         session: Long,
         port: UsbSerialPort,
         readBuf: ByteArray,
@@ -594,13 +601,13 @@ class Vf3UsbCan internal constructor(
             val timeoutMs = if (assembler.hasBufferedBytes) FRAME_END_TIMEOUT_MS else READ_TIMEOUT_MS
             val n = port.read(readBuf, timeoutMs)
             withCurrentSession(session) {
-                val now = SystemClock.elapsedRealtime()
+                val now = clock()
                 if (n <= 0) {
                     assembler.expire(now)
                 } else {
                     assembler.onBytes(readBuf, n, now, ::emitDecoded)
                 }
-                if (liveCanBus.driving.value != null && isUsbCanFrameStale(lastFrameAtMs, now)) {
+                if (liveCanBus.writer === this && isUsbCanFrameStale(lastFrameAtMs, now)) {
                     probe("usb can stale timeout ageMs=${now - lastFrameAtMs} frames=$totalFramesReceived")
                     plausibility.reset()
                     lastRawGear = null
@@ -634,10 +641,11 @@ class Vf3UsbCan internal constructor(
     private fun emitDecoded(buf: ByteArray, len: Int) {
         val raw = parseVf3CanFrame(buf, len) ?: return
         _frames.tryEmit(raw)
-        val now = SystemClock.elapsedRealtime()
+        val now = clock()
         totalFramesReceived++
         lastFrameAtMs = now
         val filtered = plausibility.accept(raw, now)
+        liveCanBus.writer = this
         liveCanBus.updateDriving(raw, filtered, now)
         val previousRawGear = lastRawGear
         lastRawGear = raw.gear

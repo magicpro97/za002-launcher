@@ -1069,7 +1069,7 @@ class HomeViewModel @Inject internal constructor(
     }
 
     override fun onCleared() {
-        tpmsRepo.close()
+        tpmsRepo.stopScan() // process singleton: close() is final and would leave the next Home without TPMS
         gpsJob?.cancel()
         speedExpiryJob?.cancel()
         address.close()

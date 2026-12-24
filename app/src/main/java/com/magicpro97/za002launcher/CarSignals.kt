@@ -69,6 +69,7 @@ class CarSignals internal constructor(
     context: Context,
     private val a11y: CanAccessibilityBridge,
     private val liveCanBus: LiveCanBus,
+    private val usbCan: Vf3UsbCan,
     /** Same file probe as [CarProbe]: a bind that never delivers must be visible off-device. */
     private val probe: (String) -> Unit = {},
 ) {
@@ -85,7 +86,6 @@ class CarSignals internal constructor(
     val parking: StateFlow<Reading<Boolean>> = parkingSource.reading
 
     private val appContext: Context = context.applicationContext
-    private val usbCan = Vf3UsbCan(appContext, liveCanBus, probe)
 
     /** Live VF3 CAN frame from the ZA002 internal USB-Serial adapter (19200 8N1), null if absent. */
     val usbFrame: StateFlow<Vf3CanFrame?> = usbCan.frame
@@ -139,14 +139,14 @@ class CarSignals internal constructor(
 
     fun start() {
         active = true
-        usbCan.start()
+        usbCan.start(this)
         handler.removeCallbacks(startTask)
         handler.post(startTask)
     }
 
     fun stop() {
         active = false
-        usbCan.stop()
+        usbCan.stop(this)
         handler.removeCallbacks(startTask)
         climateSource.cancelRetry()
         handler.removeCallbacks(poll)
@@ -156,8 +156,6 @@ class CarSignals internal constructor(
             broadcastJob?.cancel()
             workerThread.quitSafely()
         }
-        liveCanBus.updateMotion(null, leftSignal = false, rightSignal = false)
-        liveCanBus.gear = null
         climateSource.clear()
         batterySource.clear()
         _canSpeed.value = null

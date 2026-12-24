@@ -34,6 +34,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.core.net.toUri
@@ -94,8 +95,10 @@ import com.magicpro97.za002launcher.ui.Rail
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
 import javax.inject.Inject
 
 /**
@@ -132,8 +135,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Prevents spamming `cap idle` on every resume before MediaProjection consent is granted. */
 
-    /** Prevents re-dispatching CATEGORY_HOME in a loop if the ROM ignores it. */
-    private var homeRedirectAttempted = false
+    private val isLive get() = live.get() === this
 
     private var policyJob: Job? = null
     /** Remember once if non-system install is denied writing global policy_control. */
@@ -362,6 +364,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (redirectToHomeStack(intent)) {
+            finishAndRemoveTask()
+            return
+        }
+        live.get()?.retire()
+        live = WeakReference(this)
         onBackPressedDispatcher.addCallback(this) {
             // The 360 window is non-focusable. Handle Back if it reaches HOME, otherwise stay here.
             if (fullScreen360Open) closeFullScreen360()
@@ -469,7 +477,6 @@ class MainActivity : AppCompatActivity() {
         syncLocationPermissions()
         syncHomeRole()
         viewModel.onStartupNavigatorChanged(readStartupNavigatorEnabled(this))
-        ensureHomeStackIfDefault(intent)
         appLog.writeProbe(
             paneFeatureLine(
                 packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT),
@@ -724,7 +731,7 @@ class MainActivity : AppCompatActivity() {
             appLog.writeProbe("ssh triggerQuickScreenshot")
             triggerQuickScreenshot()
         }
-        resourceManager.resumed = java.lang.ref.WeakReference(this)
+        resourceManager.resumed = WeakReference(this)
         fullscreenHome.dismiss("home-resume")
         if (!isImeVisible()) {
             applyStatusBar(statusBarOnly = viewModel.paneUp)
@@ -786,6 +793,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         logHomeLifecycle("onPause")
+        if (!isLive) return super.onPause()
         if (resourceManager.resumed.get() === this) resourceManager.resumed.clear()
         pausedByExternalApp = true
         mainHandler.removeCallbacks(restorePaneRunnable)
@@ -801,6 +809,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         logHomeLifecycle("onStop")
+        if (!isLive) return super.onStop()
         viewModel.onForegroundStop()
         super.onStop()
         val pkg = viewModel.activePaneComponent?.packageName ?: return
@@ -823,6 +832,32 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        logHomeLifecycle("onDestroy")
+        // Android can destroy a finished activity ten seconds late. By then the shared camera state
+        // belongs to its replacement, which already released this one in [retire].
+        if (isLive) {
+            release()
+            live.clear()
+        }
+        super.onDestroy()
+    }
+
+    /**
+     * HOME intents never reuse a task started from the icon, even with singleInstance, so a second
+     * activity can still appear (e.g. this app becomes the default home while open). The new one
+     * calls this before it creates anything, so the two never own the car signals together.
+     */
+    private fun retire() {
+        appLog.writeProbe("home retire taskId=$taskId homeId=${System.identityHashCode(this)}")
+        release()
+        // Leave the composition now: its disposers also reset shared camera state.
+        findViewById<ViewGroup>(android.R.id.content).removeAllViews()
+        lifecycleScope.cancel()
+        viewModelStore.clear()
+        finishAndRemoveTask()
+    }
+
+    private fun release() {
         fullscreenHome.dismiss("destroy")
         oemSteeringReceiver.close()
         cameraPreviewBridge.verifiedReverseSteering.updateReverse(false, android.os.SystemClock.elapsedRealtime())
@@ -845,7 +880,6 @@ class MainActivity : AppCompatActivity() {
             try { unregisterReceiver(packageReceiver) } catch (_: Throwable) {}
             packageReceiverRegistered = false
         }
-        super.onDestroy()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -866,6 +900,7 @@ class MainActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         logHomeLifecycle("focus ${if (hasFocus) "gained" else "lost"}")
+        if (!isLive) return
         bootHomeGuard.onFocusChanged(hasFocus)
         schedulePaneRestore()
         viewModel.onColumnTakenChanged(viewModel.paneUp && viewModel.activePaneSlot == PaneSlot.RIGHT)
@@ -928,20 +963,24 @@ class MainActivity : AppCompatActivity() {
      * so Android moves [MainActivity] into `homeStack` (`ACTIVITY_TYPE_HOME`). ZA002's
      * `ActivityStarter` requires `getHomeStack().shouldBeVisible(null) == true` for bounded
      * floating pane apps.
+     *
+     * Returns true when HOME was started: it is a separate activity, so the caller must finish
+     * without creating a view model, or both would run.
      */
-    private fun ensureHomeStackIfDefault(launchIntent: Intent?) {
-        if (homeRedirectAttempted) return
-        if (!isDefaultHome(this)) return
-        if (launchIntent?.hasCategory(Intent.CATEGORY_HOME) == true) return
-        homeRedirectAttempted = true
+    private fun redirectToHomeStack(launchIntent: Intent?): Boolean {
+        if (!isDefaultHome(this)) return false
+        if (launchIntent?.hasCategory(Intent.CATEGORY_HOME) == true) return false
         appLog.writeProbe("home redirect to CATEGORY_HOME")
-        try {
+        return try {
             startActivity(
                 Intent(Intent.ACTION_MAIN)
                     .addCategory(Intent.CATEGORY_HOME)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .apply { launchIntent?.getStringExtra("sshScreenshot")?.let { putExtra("sshScreenshot", it) } },
             )
+            true
         } catch (_: Throwable) {
+            false
         }
     }
 
@@ -1982,6 +2021,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private companion object {
+        /** The one activity that owns the view model, the overlays and the shared camera state. */
+        var live = WeakReference<MainActivity>(null)
+
         const val POLICY_CONTROL = "policy_control"
         val LOCATION_PERMISSIONS = arrayOf(
             Manifest.permission.ACCESS_FINE_LOCATION,

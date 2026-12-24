@@ -8,6 +8,7 @@ import com.magicpro97.za002launcher.CanAccessibilityBridge
 import com.magicpro97.za002launcher.CarProbe
 import com.magicpro97.za002launcher.CarSignals
 import com.magicpro97.za002launcher.LiveCanBus
+import com.magicpro97.za002launcher.Vf3UsbCan
 import com.magicpro97.za002launcher.MediaWatcher
 import com.magicpro97.za002launcher.activitycenter.ActivityCenterNotificationRepository
 import com.magicpro97.za002launcher.activitycenter.DefaultActivityCenterNotificationRepository
@@ -127,6 +128,14 @@ object AppModule {
 
     @Provides
     @Singleton
+    internal fun provideVf3UsbCan(
+        @ApplicationContext context: Context,
+        appLog: AppLog,
+        liveCanBus: LiveCanBus,
+    ): Vf3UsbCan = Vf3UsbCan(context, liveCanBus, appLog::writeProbe)
+
+    @Provides
+    @Singleton
     internal fun provideVehicleRuntimeFactory(
         @ApplicationContext context: Context,
         appLog: AppLog,
@@ -134,8 +143,10 @@ object AppModule {
         a11yBridge: CanAccessibilityBridge,
         liveCanBus: LiveCanBus,
         trimCallbacks: TrimCallbacks,
+        usbCan: Vf3UsbCan,
     ): VehicleRuntimeFactory = object : VehicleRuntimeFactory {
-        override fun createCarSignals(): CarSignals = CarSignals(context, a11yBridge, liveCanBus, appLog::writeProbe)
+        override fun createCarSignals(): CarSignals =
+            CarSignals(context, a11yBridge, liveCanBus, usbCan, appLog::writeProbe)
         override fun createCarProbe(signals: CarSignals): CarProbe = CarProbe(context, appLog, http, signals)
         override fun createMediaWatcher(): MediaWatcher = MediaWatcher(context)
         override fun createAddressProvider(onToast: (String) -> Unit): AddressProvider =
