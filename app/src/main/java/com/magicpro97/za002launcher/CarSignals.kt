@@ -15,10 +15,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.HandlerThread
-import android.util.Log
-import com.hcn.autocan.hiworld.gm.air.AIR
-import com.magicpro97.za002launcher.data.climate.AirEvent
-import com.magicpro97.za002launcher.data.climate.AutoCanLink
 import com.magicpro97.za002launcher.data.broadcastFlow
 import com.magicpro97.za002launcher.data.readSettingsInt
 import com.magicpro97.za002launcher.domain.climate.ClimateState
@@ -29,11 +25,9 @@ import com.magicpro97.za002launcher.domain.drivingState
 import com.magicpro97.za002launcher.domain.gearText
 import com.magicpro97.za002launcher.domain.mirrorPollMs
 import com.magicpro97.za002launcher.domain.resolveCanSpeed
-import com.magicpro97.za002launcher.domain.climate.tempText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -93,8 +87,6 @@ class CarSignals internal constructor(
     val parking: StateFlow<Reading<Boolean>> = parkingSource.reading
 
     private val appContext: Context = context.applicationContext
-    internal val climateSource = ClimateSource(appContext, probe)
-    val climate: StateFlow<Reading<ClimateState>> = climateSource.reading
     private val usbCan = Vf3UsbCan(appContext, liveCanBus, probe)
 
     /** Live VF3 CAN frame from the ZA002 internal USB-Serial adapter (19200 8N1), null if absent. */
@@ -109,50 +101,18 @@ class CarSignals internal constructor(
     }
     private val workerThread = HandlerThread("car-signals").apply { start() }
     private val handler = Handler(workerThread.looper)
-    @Volatile private var lastLogged: ClimateState? = null
-    @Volatile private var airReported = false
     @Volatile private var active = false
 
     private val poll = Runnable { readMirrors() }
 
-    private val airEvents = object : FlowCollector<AirEvent> {
-        override suspend fun emit(value: AirEvent) {
-            val air = when (value) {
-                is AirEvent.Frame -> value.air
-                is AirEvent.Linked -> return inspectAir(value)
-                AirEvent.Lost -> { climateSource.clear(keepRanks = true); return }
-            }
-            // CansetActivity.clearStatus() sends a blank `new AIR()` with every field zero/null.
-            // Ignore empty reset frames so a cached or live climate state is not wiped.
-            val blankReset = air.powerFlag == 0 && air.acFlag == 0 && air.windLevel == 0 &&
-                air.windMode == 0 && air.leftTempNum.isNullOrBlank() && air.rightTempNum.isNullOrBlank() &&
-                air.leftTempValue == 0f && air.rightTempValue == 0f
-            if (blankReset && !climateSource.isEmpty()) {
-                probe("air blank reset frame ignored")
-                return
-            }
-            val next = air.climate()
-            if (next != lastLogged) Log.i(CAR_LOG, "air $next")
-            if (!airReported) {
-                airReported = true
-                probe(
-                    "air first callback ac=${next.acOn} left=${next.leftTemp} right=${next.rightTemp} " +
-                        "fan=${next.fanLevel} flow=${next.airFlow}",
-                )
-            }
-            lastLogged = next
-            climateSource.push(next)
-        }
-    }
-
     /** The unit's own AIDL, not this app's copy: every getter once. Blocking calls, so off the main thread. */
-    private fun inspectAir(air: AirEvent.Linked) = Thread({
-        if (active) inspectBinder(appContext, air.binder, AIR_IFACE, air.remote, probe) { k, v -> climateSource.absorb(k, v, RANK_POLL) }
-    }, "air-inspect").start()
+    internal val climateSource = ClimateSource(appContext, handler, probe) { air, onValue ->
+        Thread({ if (active) inspectBinder(appContext, air.binder, AIR_IFACE, air.remote, probe, onValue) }, "air-inspect").start()
+    }
+    val climate: StateFlow<Reading<ClimateState>> = climateSource.reading
 
     private val batterySource = BatterySource(appContext, a11y.battery, probe) { readMirrors() }
     val battery: StateFlow<Reading<Int>> = batterySource.reading
-    private val link = AutoCanLink(appContext, handler, probe)
 
     /**
      * The vendor's climate broadcast, the one channel that needs no binder and no signature. AutoCan
@@ -175,15 +135,10 @@ class CarSignals internal constructor(
     /** Unconfined: an event is handled on the thread that delivered it, before the callback returns. */
     private val signalScope = CoroutineScope(Dispatchers.Unconfined)
     private var broadcastJob: Job? = null
-    private var airJob: Job? = null
 
     private val startTask = Runnable {
         if (!active) return@Runnable
-        climateSource.restore()
-        if (airJob?.isActive == true) link.bind() else airJob = signalScope.launch {
-            // Binder used to hand a failed callback back to the vendor; it must not crash the launcher.
-            link.events.collect { try { airEvents.emit(it) } catch (e: Exception) { probe(binderCallLine("air event", e)) } }
-        }
+        climateSource.start(signalScope)
         batterySource.bind()
         readMirrors()
         if (broadcastJob?.isActive != true) {
@@ -206,10 +161,10 @@ class CarSignals internal constructor(
         active = false
         usbCan.stop()
         handler.removeCallbacks(startTask)
-        link.cancelRetry()
+        climateSource.cancelRetry()
         handler.removeCallbacks(poll)
         handler.post {
-            airJob?.cancel()
+            climateSource.unlink()
             batterySource.unbind()
             broadcastJob?.cancel()
             workerThread.quitSafely()
@@ -259,12 +214,3 @@ class CarSignals internal constructor(
         handler.postDelayed(poll, mirrorPollMs(usbLive = false))
     }
 }
-
-/** Only the values the car pane prints; the vendor sends every field on each callback. */
-private fun AIR.climate() = ClimateState(
-    acOn = acFlag != 0 || powerFlag != 0,
-    leftTemp = tempText(leftTempNum, leftTempValue),
-    rightTemp = tempText(rightTempNum, rightTempValue),
-    fanLevel = windLevel,
-    airFlow = windMode,
-)
