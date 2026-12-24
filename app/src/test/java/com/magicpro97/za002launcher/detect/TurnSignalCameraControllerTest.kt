@@ -3,6 +3,7 @@ package com.magicpro97.za002launcher.detect
 import android.view.WindowManager
 import com.magicpro97.za002launcher.TestBus
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.SideCamOverlay
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

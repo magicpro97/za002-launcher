@@ -1,10 +1,11 @@
 package com.magicpro97.za002launcher.detect
 
 import android.view.WindowManager
-import com.magicpro97.za002launcher.domain.Home
 import com.magicpro97.za002launcher.PaneSlot
+import com.magicpro97.za002launcher.domain.Home
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.SideCamOverlay
 import com.magicpro97.za002launcher.paneSlotEdges
 import kotlin.math.roundToInt
 
@@ -26,31 +27,6 @@ internal const val TURN_CAM_OVERLAY_WINDOW_FLAGS: Int =
         WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
         WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
-
-/** Active side-camera overlay driven by the vehicle's left/right turn signals. */
-enum class SideCamOverlay {
-    NONE,
-    LEFT,
-    RIGHT;
-
-    fun toSurroundSideOrNull(): SurroundSide? = when (this) {
-        LEFT -> SurroundSide.LEFT
-        RIGHT -> SurroundSide.RIGHT
-        NONE -> null
-    }
-
-    fun toCameraViewAngleOrNull(): CameraViewAngle? = when (this) {
-        LEFT -> CameraViewAngle.LEFT
-        RIGHT -> CameraViewAngle.RIGHT
-        NONE -> null
-    }
-
-    fun toPaneSlotOrNull(): PaneSlot? = when (this) {
-        LEFT -> PaneSlot.LEFT
-        RIGHT -> PaneSlot.RIGHT
-        NONE -> null
-    }
-}
 
 /**
  * Pure, deterministic, flicker-proof turn-signal camera state machine (100% JVM unit-testable):
@@ -234,4 +210,16 @@ internal fun sideCamOverlayBounds(
 ): IntArray? {
     val slot = side.toPaneSlotOrNull() ?: return null
     return paneSlotEdges(slot, density, screenWidthPx, screenHeightPx)
+}
+
+internal fun SideCamOverlay.toSurroundSideOrNull(): SurroundSide? = when (this) {
+    SideCamOverlay.LEFT -> SurroundSide.LEFT
+    SideCamOverlay.RIGHT -> SurroundSide.RIGHT
+    SideCamOverlay.NONE -> null
+}
+
+internal fun SideCamOverlay.toPaneSlotOrNull(): PaneSlot? = when (this) {
+    SideCamOverlay.LEFT -> PaneSlot.LEFT
+    SideCamOverlay.RIGHT -> PaneSlot.RIGHT
+    SideCamOverlay.NONE -> null
 }

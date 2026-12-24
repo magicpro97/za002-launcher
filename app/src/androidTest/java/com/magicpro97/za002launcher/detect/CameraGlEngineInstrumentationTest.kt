@@ -23,6 +23,7 @@ import com.magicpro97.za002launcher.domain.camera.CameraMap
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
 import com.magicpro97.za002launcher.domain.camera.RearCameraTrim
+import com.magicpro97.za002launcher.domain.camera.SideCamOverlay
 import com.magicpro97.za002launcher.ui.TelemetryState
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals

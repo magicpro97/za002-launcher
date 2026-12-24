@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.detect.toSurroundSideOrNull
 import com.magicpro97.za002launcher.domain.CAR_MODELS
 import com.magicpro97.za002launcher.domain.CarColor
 import com.magicpro97.za002launcher.domain.DEFAULT_PLATE
@@ -100,7 +101,7 @@ import com.magicpro97.za002launcher.data.Weather
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.detect.FullScreen360OverlayView
-import com.magicpro97.za002launcher.detect.SideCamOverlay
+import com.magicpro97.za002launcher.domain.camera.SideCamOverlay
 import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.isQuickSlotActive

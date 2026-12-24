@@ -77,7 +77,7 @@ import com.magicpro97.za002launcher.domain.camera.QuadTileInset
 import com.magicpro97.za002launcher.domain.camera.QuadTileCalibration
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.detect.DetectGate
-import com.magicpro97.za002launcher.detect.SideCamOverlay
+import com.magicpro97.za002launcher.domain.camera.SideCamOverlay
 import com.magicpro97.za002launcher.detect.loadIviCameraMapOnce
 import com.magicpro97.za002launcher.di.VehicleRuntimeFactory
 import dagger.hilt.android.lifecycle.HiltViewModel

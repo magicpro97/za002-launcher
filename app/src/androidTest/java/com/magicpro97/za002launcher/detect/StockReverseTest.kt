@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import com.magicpro97.za002launcher.detect.gl.GlTargetId
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.camera.SideCamOverlay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
