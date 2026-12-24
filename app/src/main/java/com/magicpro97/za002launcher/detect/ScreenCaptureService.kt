@@ -313,7 +313,7 @@ class ScreenCaptureService : Service() {
     private val launcherWindow by lazy { appEntryPoints().launcherWindow() }
     private val cameraPreviewBridge by lazy { appEntryPoints().cameraPreviewBridge() }
     private val detectGate by lazy { appEntryPoints().detectGate() }
-    private val liveCanBus by lazy { appEntryPoints().liveCanBus() }
+    private val gearSource by lazy { appEntryPoints().gearSource() }
     private val usbSpeed by lazy { appEntryPoints().usbSpeed() }
     private val turnSignals by lazy { appEntryPoints().turnSignals() }
     private val adasInputs by lazy { appEntryPoints().adasInputs() }
@@ -561,7 +561,7 @@ class ScreenCaptureService : Service() {
         serviceScope.launch {
             while (true) {
                 delay(30_000)
-                if (projectionRequested && !screenOff && !liveCanBus.reversing &&
+                if (projectionRequested && !screenOff && !gearSource.reversing &&
                     overlay?.isAttachedToWindow != true && android.provider.Settings.canDrawOverlays(this@ScreenCaptureService)
                 ) {
                     removeProjectionOverlay("detached")
@@ -581,7 +581,7 @@ class ScreenCaptureService : Service() {
         screenOff = getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
         glEngine.setScreenOff(screenOff)
         serviceScope.launch {
-            liveCanBus.reverseChanges.collect { reversing -> if (!reversing) handler.post(::releaseRearCap) }
+            gearSource.reverseChanges.collect { reversing -> if (!reversing) handler.post(::releaseRearCap) }
         }
         serviceScope.launch {
             adasInputs.laneDriving.collect { refreshLaneDeparture() }
@@ -691,7 +691,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun reverseAnalysis() = reverseAnalysisEnabled(
-        liveCanBus.reversing, cameraPreviewBridge.fullScreen360Open,
+        gearSource.reversing, cameraPreviewBridge.fullScreen360Open,
         cameraPreviewBridge.fullScreen360Angle, cameraPreviewBridge.quadConfig.feedMode,
     )
 
@@ -1272,7 +1272,7 @@ class ScreenCaptureService : Service() {
         if (!cameraWanted() || image.epoch != cameraFrameEpoch || image.generation != cameraOpenGeneration ||
             image.config != cameraPreviewBridge.quadConfig) return
         try {
-            val gear = liveCanBus.gear
+            val gear = gearSource.gear
             val now = SystemClock.elapsedRealtime()
             val quadConfig = image.config ?: return
 
@@ -1280,7 +1280,7 @@ class ScreenCaptureService : Service() {
                 if (uploadFallbackMosaic(image)) lastFallbackMosaicMs = now
             }
             val reverse = reverseAnalysis()
-            if (!reverse && (previewOnlyMode || liveCanBus.reversing || shouldPauseSurroundInference(gear, screenOff))) return
+            if (!reverse && (previewOnlyMode || gearSource.reversing || shouldPauseSurroundInference(gear, screenOff))) return
 
             val liveSpeed = usbSpeed.kmh.value
             val minGapMs = if (reverse) REVERSE_INTERVAL_MS else if (liveSpeed != null && liveSpeed == 0) {
@@ -1806,7 +1806,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun laneDepartureEnabled(): Boolean =
-        !cameraDestroying && !screenOff && !liveCanBus.reversing &&
+        !cameraDestroying && !screenOff && !gearSource.reversing &&
             (projectionRequested || (cameraWanted() && !previewOnlyMode))
 
     private fun refreshLaneDeparture() = synchronized(laneDepartureTracker) {
@@ -1833,7 +1833,7 @@ class ScreenCaptureService : Service() {
         if (cameraDestroying || cameraMode || reader !== imageReader) return
         val image = reader.acquireLatestImage() ?: return
         try {
-            if (liveCanBus.reversing) return  // skip ADAS inference; image closed in finally below
+            if (gearSource.reversing) return  // skip ADAS inference; image closed in finally below
             val now = SystemClock.elapsedRealtime()
             // Frame gap from the last frame's cost: the reader itself fires at screen rate.
             val thermalTier = detectGate.thermalTier.value

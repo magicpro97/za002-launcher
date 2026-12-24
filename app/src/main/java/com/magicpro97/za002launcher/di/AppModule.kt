@@ -27,6 +27,7 @@ import com.magicpro97.za002launcher.data.DefaultWeatherRepository
 import com.magicpro97.za002launcher.data.TrimCallbacks
 import com.magicpro97.za002launcher.data.WeatherRepository
 import com.magicpro97.za002launcher.data.driving.DrivingLock
+import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.data.gpsSpeed
 import dagger.Module
 import dagger.Provides
@@ -121,11 +122,11 @@ object AppModule {
     internal fun provideTpmsRepository(
         @ApplicationContext context: Context,
         appLog: AppLog,
-        liveCanBus: LiveCanBus,
+        gearSource: GearSource,
         debugOverride: TpmsDebugOverride,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
     ): TpmsRepository =
-        DefaultTpmsRepository(context, appLog, liveCanBus, debugOverride, ioDispatcher)
+        DefaultTpmsRepository(context, appLog, gearSource, debugOverride, ioDispatcher)
 
     @Provides
     @Singleton

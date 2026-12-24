@@ -4,6 +4,7 @@ import com.magicpro97.za002launcher.activitycenter.SCREENSHOT_RELATIVE_DIR
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.BugSnapshot
 import com.magicpro97.za002launcher.data.driving.DrivingLock
+import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.data.speed.UsbSpeed
 import com.magicpro97.za002launcher.domain.HERMES
 import com.magicpro97.za002launcher.domain.SshDiagnostics
@@ -74,7 +75,7 @@ internal class DiagnosticState @Inject constructor(
     @ApplicationContext private val ctx: Context,
     private val launcherWindow: LauncherWindow,
     private val cameraPreviewBridge: CameraPreviewBridge,
-    private val liveCanBus: LiveCanBus,
+    private val gearSource: GearSource,
     private val usbSpeed: UsbSpeed,
     private val drivingLock: DrivingLock,
 ) {
@@ -87,9 +88,9 @@ internal class DiagnosticState @Inject constructor(
         field("elapsedMs") { SystemClock.elapsedRealtime() }
         field("canAgeMs") { drivingLock.driving.value?.let { SystemClock.elapsedRealtime() - it.atMs } }
         addAll(com.magicpro97.za002launcher.detect.RearRange.latest)
-        field("gear") { liveCanBus.gear }
+        field("gear") { gearSource.gear }
         field("speed") { usbSpeed.kmh.value }
-        field("reversing") { liveCanBus.reversing }
+        field("reversing") { gearSource.reversing }
         field("screenOn") { ctx.getSystemService(PowerManager::class.java)?.isInteractive }
         field("freeSdcardMb") { File("/sdcard").usableSpace / 1048576 }
         field("freeDataMb") { ctx.filesDir.usableSpace / 1048576 }

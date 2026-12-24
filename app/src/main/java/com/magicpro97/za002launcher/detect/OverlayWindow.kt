@@ -96,10 +96,10 @@ class OverlayWindow @Inject constructor() {
         private val sourcePaint = Paint(Paint.FILTER_BITMAP_FLAG)
         private val launcherWindow = context.appEntryPoints().launcherWindow()
         private val detectionBus = context.appEntryPoints().detectionBus()
-        private val liveCanBus = context.appEntryPoints().liveCanBus()
+        private val gearSource = context.appEntryPoints().gearSource()
 
         override fun onDraw(canvas: Canvas) {
-            if (liveCanBus.reversing) return
+            if (gearSource.reversing) return
             // Never draw full-screen overlay boxes over the launcher UI: on the launcher,
             // DetectMapCanvas renders ADAS strictly clipped inside the center car pane.
             if (launcherWindow.visible && !showSource) return

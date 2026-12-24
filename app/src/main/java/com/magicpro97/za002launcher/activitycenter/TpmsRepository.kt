@@ -28,7 +28,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.BuildConfig
-import com.magicpro97.za002launcher.LiveCanBus
+import com.magicpro97.za002launcher.data.gear.GearSource
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -690,7 +690,7 @@ internal class DefaultTpmsRepository internal constructor(
     constructor(
         context: Context,
         appLog: AppLog,
-        liveCanBus: LiveCanBus,
+        gearSource: GearSource,
         debugOverride: TpmsDebugOverride,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) : this(
@@ -699,7 +699,7 @@ internal class DefaultTpmsRepository internal constructor(
         captureDirectory = java.io.File(context.cacheDir, "tpms-capture"),
         appLog = appLog,
         ioDispatcher = ioDispatcher,
-        gearProvider = { liveCanBus.gear },
+        gearProvider = { gearSource.gear },
         debugOverride = debugOverride,
     )
 

@@ -841,7 +841,7 @@ internal class FullScreen360OverlayView(
     override val statusBarTopDp: Int = 68
 
     private val density = context.resources.displayMetrics.density
-    private val liveCanBus = context.appEntryPoints().liveCanBus()
+    private val gearSource = context.appEntryPoints().gearSource()
     private var activeAngle = initialAngle
     private var rearTrim = RearCameraTrim.ZERO
     private var rearDraft: RearCameraTrim? = null
@@ -863,7 +863,7 @@ internal class FullScreen360OverlayView(
         rearHudJob = CoroutineScope(Dispatchers.Main.immediate).launch {
             launch { cameraTexture.engine.fullSourceSize.collect { invalidate() } }
             launch { cameraPreviewBridge.verifiedReverseSteering.sample.collect { invalidate() } }
-            launch { liveCanBus.reverseChanges.collect { invalidate(); syncHomeButton() } }
+            launch { gearSource.reverseChanges.collect { invalidate(); syncHomeButton() } }
         }
     }
     private var latestDetect: Frame? = null
@@ -908,7 +908,7 @@ internal class FullScreen360OverlayView(
     /**
      * Real [Button] instead of a Canvas-drawn hit rect so TalkBack/UIAutomator see it (role,
      * contentDescription from `fullscreen_home_button`, pressed state list) and it is hidden +
-     * untouchable while [liveCanBus] reports reverse, exactly like the previous canvas hit rect.
+     * untouchable while [gearSource] reports reverse, exactly like the previous canvas hit rect.
      */
     private val homeButton = Button(context).apply {
         text = homeLabel
@@ -927,7 +927,7 @@ internal class FullScreen360OverlayView(
         stateListAnimator = null
         backgroundTintList = null
         isFocusable = false
-        setOnClickListener { if (!liveCanBus.reversing) onHome() }
+        setOnClickListener { if (!gearSource.reversing) onHome() }
     }
 
     private fun homeButtonDrawable(color: Int): GradientDrawable = GradientDrawable().apply {
@@ -960,7 +960,7 @@ internal class FullScreen360OverlayView(
     private fun syncHomeButton(w: Float = width.toFloat()) {
         if (w <= 1f) return
         homeButtonBounds(w, homeRect)
-        val reversing = liveCanBus.reversing
+        val reversing = gearSource.reversing
         homeButton.visibility = if (reversing) View.GONE else View.VISIBLE
         homeButton.isEnabled = !reversing
         val l = homeRect.left.toInt()
@@ -1094,7 +1094,7 @@ internal class FullScreen360OverlayView(
 
     fun updateDetection(frame: Frame?) {
         latestDetect = frame
-        if (liveCanBus.reversing && frame != null) postInvalidateDelayed(REVERSE_FRESH_MS + 1L)
+        if (gearSource.reversing && frame != null) postInvalidateDelayed(REVERSE_FRESH_MS + 1L)
         invalidate()
     }
 
@@ -1138,7 +1138,7 @@ internal class FullScreen360OverlayView(
         val activeCalibrations = draft?.let { warp -> selectedTile?.let { edited + (it to warp) } } ?: edited
         val quadRect = RegionRect(pad, contentTop, pad + leftColW, contentTop + contentH)
         val singleRect = RegionRect(rightColLeft, contentTop, rightColLeft + rightColW, contentTop + contentH)
-        val reversing = liveCanBus.reversing && activeAngle == CameraViewAngle.REAR
+        val reversing = gearSource.reversing && activeAngle == CameraViewAngle.REAR
         val spec = GlRenderSpec(
             when {
                 !all -> GlLayoutMode.FULL360_SPLIT
@@ -1695,7 +1695,7 @@ internal class FullScreen360OverlayView(
             clipRect(tile.left, tile.top, tile.right, tile.bottom)
             drawRearParkingGuides(canvas, fit)
         }
-        if (liveCanBus.reversing) {
+        if (gearSource.reversing) {
             cameraPreviewBridge.reverseDraw = "target=FULL360 rearFit=${fit != null} guides=${fit != null && enabled} freshness=$cameraFreshness"
         }
     }
@@ -1703,7 +1703,7 @@ internal class FullScreen360OverlayView(
     private fun drawRearParkingGuides(canvas: Canvas, fit: RearFit) {
         val image = fit.imageRect
         val rawAngle = cameraPreviewBridge.verifiedReverseSteering.sample.value?.packet?.rawAngle
-            ?.takeIf { liveCanBus.reversing }
+            ?.takeIf { gearSource.reversing }
         val paths = ReverseGuidelineMath.guides(image, rawAngle)
         val guideDensity = density
         canvas.withSave {

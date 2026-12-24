@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.data.AppLog
+import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.domain.ACTION_MCU_ACC
 import com.magicpro97.za002launcher.domain.BootGuardAction
 import com.magicpro97.za002launcher.domain.BootHomeGuardController
@@ -49,7 +50,7 @@ internal class BootHomeGuard @Inject constructor(
     private val appLog: AppLog,
     private val launcherWindow: LauncherWindow,
     private val detectGate: DetectGate,
-    private val liveCanBus: LiveCanBus,
+    private val gearSource: GearSource,
 ) {
 
     private val lock = Any()
@@ -143,7 +144,7 @@ internal class BootHomeGuard @Inject constructor(
     private fun whenNotReversing(action: () -> Unit): Runnable = object : Runnable {
         override fun run() {
             val delay = bootDecisionDelayMs(
-                reversing = liveCanBus.reversing,
+                reversing = gearSource.reversing,
                 visible = launcherWindow.visible,
                 resumedForMs = SystemClock.elapsedRealtime() - resumedAt,
             )
@@ -309,7 +310,7 @@ internal class BootHomeGuard @Inject constructor(
     private fun pullHome(reason: String) {
         val ctx = appContext ?: return
         // CAN input can change off the main thread while PackageManager resolves HOME.
-        if (liveCanBus.reversing || controller.externalCameraActive || !cameraCallbackRegistered) {
+        if (gearSource.reversing || controller.externalCameraActive || !cameraCallbackRegistered) {
             log("boot-guard skipped reason=unsafe-at-dispatch")
             return
         }
@@ -366,7 +367,7 @@ internal class BootHomeGuard @Inject constructor(
         try {
             appLog.writeProbe(
                 "$line elapsedRealtime=${SystemClock.elapsedRealtime()} boot_count=$bootCount " +
-                    "focus=$focused foreground=${launcherWindow.visible} owner=$cameraOwner R=${liveCanBus.reversing}",
+                    "focus=$focused foreground=${launcherWindow.visible} owner=$cameraOwner R=${gearSource.reversing}",
             )
         } catch (_: Throwable) {
         }
