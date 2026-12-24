@@ -18,6 +18,7 @@ import com.magicpro97.za002launcher.domain.pane.opposite
 import com.magicpro97.za002launcher.domain.pane.toLaunchMode
 import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
 import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
+import com.magicpro97.za002launcher.pane.PaneController
 import com.magicpro97.za002launcher.ui.Za002Theme
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import android.Manifest
@@ -165,6 +166,9 @@ class MainActivity : AppCompatActivity() {
             appLog.writeProbe("pane fullscreen-home $it")
         }
     }
+    internal val panes by lazy {
+        PaneController(this, viewModel, appLog, gearSource, stock360, launcherWindow, bootHomeGuard, appGrid, mainHandler)
+    }
     internal val cameras by lazy {
         CameraCoordinator(
             this, viewModel, appLog, gearSource, drivingLock, stock360, launcherWindow, detectGate, cameraPreviewBridge, mainHandler,
@@ -175,7 +179,7 @@ class MainActivity : AppCompatActivity() {
 
     internal var restoreActivePane = false
 
-    private fun launchStock360AppFullScreen(overrideComponent: ComponentName?) = cameras.launchStock360AppFullScreen(overrideComponent)
+    internal fun launchStock360AppFullScreen(overrideComponent: ComponentName?) = cameras.launchStock360AppFullScreen(overrideComponent)
     private fun clearStockHandover() = cameras.clearStockHandover()
     private fun open360Entry() = cameras.open360Entry()
     private fun applyCameraOverlayVisibility() = cameras.applyCameraOverlayVisibility()
@@ -1488,7 +1492,7 @@ class MainActivity : AppCompatActivity() {
         val route = if (slot == PaneSlot.RIGHT) "bounds-right" else "bounds-left"
         appLog.writeProbe(paneModeLine(route, if (options != null) "ok" else "no-options", bounds.left, bounds.top, bounds.right, bounds.bottom))
 
-        val outcome = startOpen(component, from, options, pane = true)
+        val outcome = panes.startOpen(component, from, options, pane = true)
         if (outcome != "ok") {
             openFullScreen(component, from, "bounds start failed: $outcome", clearPersistedPane = false)
             return
@@ -1516,7 +1520,7 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(restorePaneRunnable)
         mainHandler.removeCallbacks(rehideSystemBarsRunnable)
         appLog.writeProbe(paneFallbackLine("$from $why"))
-        val outcome = startOpen(component, from, options = null, pane = false, stockCommit = stockCommit)
+        val outcome = panes.startOpen(component, from, options = null, pane = false, stockCommit = stockCommit)
         // A failed fullscreen start must not discard a usable floating pane.
         if (outcome != "ok") return outcome
         pipActive = false
@@ -1526,43 +1530,6 @@ class MainActivity : AppCompatActivity() {
         viewModel.onActivePaneChanged(null, null, persist = clearPersistedPane)
         return outcome
     }
-
-    private fun startOpen(component: ComponentName, from: String, options: Bundle?, pane: Boolean, stockCommit: Boolean = false): String {
-        fullscreenHome.dismiss("another-launch")
-        if (!stockCommit && component.packageName == DefaultAppGridRepository.CAM360_PACKAGE) {
-            launchStock360AppFullScreen(component)
-            return "handover"
-        }
-        val intent = if (pane) {
-            paneLaunchIntent(component)
-        } else {
-            fullScreenLaunchIntent(component)
-        }
-        val outcome = try {
-            startActivity(intent, options)
-            "ok"
-        } catch (e: Throwable) {
-            "${e.javaClass.name}: ${e.message}"
-        }
-        val vendor = VENDOR_APP_PREFIXES.any { component.packageName.startsWith(it) }
-        lifecycleScope.launch(Dispatchers.IO) {
-            appLog.writeProbe(
-                openLine(
-                    component.packageName, component.className, from, outcome,
-                    resolve = runCatching {
-                        packageManager.resolveActivity(launcherIntent(component), 0)?.activityInfo?.name
-                    }.getOrNull() ?: "none",
-                    exported = if (vendor) {
-                        runCatching { packageManager.getActivityInfo(component, 0).exported }.getOrNull()
-                    } else null,
-                ),
-            )
-        }
-        return outcome
-    }
-
-    private fun launcherIntent(component: ComponentName) =
-        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(component)
 
     private fun toggleAdas() {
         if (detectGate.enabled) {
@@ -1683,7 +1650,6 @@ class MainActivity : AppCompatActivity() {
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
         )
-        val VENDOR_APP_PREFIXES = listOf("com.hcn.", "com.tmas.", "ivicar.")
     }
 }
 
