@@ -27,7 +27,9 @@ import com.hcn.autocan.aidl.IAirCtrlServices
 import com.hcn.autocan.hiworld.gm.air.AIR
 import com.magicpro97.za002launcher.data.listenerFlow
 import com.magicpro97.za002launcher.data.readBatteryPercent
+import com.magicpro97.za002launcher.data.readClimateFrame
 import com.magicpro97.za002launcher.data.readSettingsInt
+import com.magicpro97.za002launcher.data.saveClimateFrame
 import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.domain.displaySpeed
 import com.magicpro97.za002launcher.domain.drivingState
@@ -80,10 +82,6 @@ internal fun decodeClimate(v: String?): ClimateState {
     fun str(i: Int) = f[i].takeIf { it != "?" }
     return ClimateState(f[0].toBooleanStrictOrNull(), str(1), str(2), int(3), int(4))
 }
-
-/** Where the last pushed frame lives; pushes are change-driven, so it stays true until the next one. */
-private const val LAST_PREFS = "car_climate_last"
-private const val LAST_KEY = "frame"
 
 internal const val CAR_LOG = "Za002Car"
 
@@ -218,8 +216,7 @@ class CarSignals internal constructor(
             lastLogged = next
             CanField.entries.forEach { fieldRank[it] = RANK_PUSH }
             _climate.value = next
-            appContext.getSharedPreferences(LAST_PREFS, Context.MODE_PRIVATE).edit()
-                .putString(LAST_KEY, encodeClimate(next)).apply()
+            appContext.saveClimateFrame(encodeClimate(next))
         }
     }
 
@@ -320,9 +317,7 @@ class CarSignals internal constructor(
     private val startTask = Runnable {
         if (!active) return@Runnable
         if (_climate.value.isEmpty()) {
-            val cached = decodeClimate(
-                appContext.getSharedPreferences(LAST_PREFS, Context.MODE_PRIVATE).getString(LAST_KEY, null),
-            )
+            val cached = decodeClimate(appContext.readClimateFrame())
             if (!cached.isEmpty()) _climate.value = cached
         }
         bind()
@@ -403,8 +398,7 @@ class CarSignals internal constructor(
             next
         }
         if (updated) {
-            appContext.getSharedPreferences(LAST_PREFS, Context.MODE_PRIVATE).edit()
-                .putString(LAST_KEY, encodeClimate(_climate.value)).apply()
+            appContext.saveClimateFrame(encodeClimate(_climate.value))
         }
     }
 
@@ -530,8 +524,7 @@ class CarSignals internal constructor(
             val merged = _climate.value.mergeWith(scraped)
             if (merged != _climate.value) {
                 _climate.value = merged
-                appContext.getSharedPreferences(LAST_PREFS, Context.MODE_PRIVATE).edit()
-                    .putString(LAST_KEY, encodeClimate(merged)).apply()
+                appContext.saveClimateFrame(encodeClimate(merged))
             }
         }
         handler.removeCallbacks(poll)

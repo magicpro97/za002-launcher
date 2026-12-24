@@ -21,3 +21,10 @@ internal fun Context.readBatteryPercent(): Int? = try {
 } catch (e: SecurityException) {
     null
 }
+
+/** Where the last pushed frame lives; pushes are change-driven, so it stays true until the next one. */
+private fun Context.climatePrefs() = getSharedPreferences("car_climate_last", Context.MODE_PRIVATE)
+
+internal fun Context.readClimateFrame(): String? = climatePrefs().getString("frame", null)
+
+internal fun Context.saveClimateFrame(frame: String) = climatePrefs().edit().putString("frame", frame).apply()

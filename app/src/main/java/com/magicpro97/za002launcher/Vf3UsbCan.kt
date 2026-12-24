@@ -20,12 +20,10 @@ import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import com.magicpro97.za002launcher.domain.DrivingSample
 import com.magicpro97.za002launcher.domain.VF3_USB_HEADER_BYTES
-import com.magicpro97.za002launcher.domain.VF3_USB_MIN_FRAME
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
-import com.magicpro97.za002launcher.domain.hasVf3Checksum
+import com.magicpro97.za002launcher.domain.Vf3FrameAssembler
 import com.magicpro97.za002launcher.domain.isUsbCanFrameStale
 import com.magicpro97.za002launcher.domain.parseVf3CanFrame
-import com.magicpro97.za002launcher.domain.vf3Sync
 import com.magicpro97.za002launcher.domain.adas.NearField
 import com.magicpro97.za002launcher.domain.adas.NearFieldGate
 import kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
@@ -161,63 +159,6 @@ internal const val VID_PROLIFIC = 1659   // 0x067B
 internal const val VID_CH340_IGNORE = 6790 // 0x1A86 (ignored by TMAS launcher)
 private const val CUSTOM_FTDI_VID = 4660 // 0x1234
 private const val CUSTOM_FTDI_PID = 43981 // 0xABCD
-
-/** One bounded candidate. A bad checksum can contain the beginning of the next frame. */
-internal class Vf3FrameAssembler {
-    private val packet = ByteArray(VF3_USB_MIN_FRAME)
-    private var size = 0
-    private var lastByteAt = 0L
-    var rxBytes = 0L
-        private set
-    var checksumRejects = 0L
-        private set
-    var syncRejects = 0L
-        private set
-    var resets = 0L
-        private set
-    val hasBufferedBytes get() = size != 0
-
-    fun reset() {
-        if (size != 0) resets++
-        size = 0
-    }
-
-    fun expire(nowMs: Long) {
-        if (nowMs - lastByteAt > 250L) reset()
-    }
-
-    fun onBytes(data: ByteArray, length: Int, nowMs: Long, onFrame: (ByteArray, Int) -> Unit) {
-        expire(nowMs)
-        if (length <= 0) return
-        val count = minOf(data.size, length)
-        rxBytes += count
-        lastByteAt = nowMs
-        for (i in 0 until count) {
-            val byte = data[i]
-            if (size < vf3Sync.size && byte != vf3Sync[size]) {
-                syncRejects++
-                size = 0
-                if (byte != vf3Sync[0]) continue
-            }
-            packet[size++] = byte
-            if (size != packet.size) continue
-            if (packet.hasVf3Checksum()) {
-                onFrame(packet, size)
-                size = 0
-            } else {
-                checksumRejects++
-                val start = (1 until size).firstOrNull { offset ->
-                    (0 until minOf(size - offset, vf3Sync.size)).all { packet[offset + it] == vf3Sync[it] }
-                }
-                if (start == null) size = 0
-                else {
-                    packet.copyInto(packet, endIndex = size, startIndex = start)
-                    size -= start
-                }
-            }
-        }
-    }
-}
 
 internal class Vf3Plausibility {
     private var previous: Vf3CanFrame? = null

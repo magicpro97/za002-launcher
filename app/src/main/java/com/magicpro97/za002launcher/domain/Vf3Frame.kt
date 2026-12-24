@@ -127,3 +127,60 @@ internal fun parseVf3CanFrame(raw: ByteArray, length: Int = raw.size): Vf3CanFra
         fogLight = (b12 and 2) != 0,
     )
 }
+
+/** One bounded candidate. A bad checksum can contain the beginning of the next frame. */
+internal class Vf3FrameAssembler {
+    private val packet = ByteArray(VF3_USB_MIN_FRAME)
+    private var size = 0
+    private var lastByteAt = 0L
+    var rxBytes = 0L
+        private set
+    var checksumRejects = 0L
+        private set
+    var syncRejects = 0L
+        private set
+    var resets = 0L
+        private set
+    val hasBufferedBytes get() = size != 0
+
+    fun reset() {
+        if (size != 0) resets++
+        size = 0
+    }
+
+    fun expire(nowMs: Long) {
+        if (nowMs - lastByteAt > 250L) reset()
+    }
+
+    fun onBytes(data: ByteArray, length: Int, nowMs: Long, onFrame: (ByteArray, Int) -> Unit) {
+        expire(nowMs)
+        if (length <= 0) return
+        val count = minOf(data.size, length)
+        rxBytes += count
+        lastByteAt = nowMs
+        for (i in 0 until count) {
+            val byte = data[i]
+            if (size < vf3Sync.size && byte != vf3Sync[size]) {
+                syncRejects++
+                size = 0
+                if (byte != vf3Sync[0]) continue
+            }
+            packet[size++] = byte
+            if (size != packet.size) continue
+            if (packet.hasVf3Checksum()) {
+                onFrame(packet, size)
+                size = 0
+            } else {
+                checksumRejects++
+                val start = (1 until size).firstOrNull { offset ->
+                    (0 until minOf(size - offset, vf3Sync.size)).all { packet[offset + it] == vf3Sync[it] }
+                }
+                if (start == null) size = 0
+                else {
+                    packet.copyInto(packet, endIndex = size, startIndex = start)
+                    size -= start
+                }
+            }
+        }
+    }
+}
