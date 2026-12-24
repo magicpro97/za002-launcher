@@ -1,23 +1,22 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.data.diagnostics
 
 import com.magicpro97.za002launcher.data.AIR_IFACE
 import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
 import com.magicpro97.za002launcher.data.AUTOCAN_SERVICE
 import com.magicpro97.za002launcher.data.binderMatches
+import com.magicpro97.za002launcher.data.broadcastFlow
 import com.magicpro97.za002launcher.data.climate.airBroadcastFields
+import com.magicpro97.za002launcher.data.listenerFlow
 import com.magicpro97.za002launcher.data.readSettingsInt
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.LOG_RESULT_MAX
-import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import androidx.core.content.ContextCompat
 import com.hcn.autocan.aidl.IAirCallBack
 import com.hcn.autocan.aidl.IAirCtrlServices
 import com.hcn.autocan.hiworld.gm.air.AIR
@@ -25,6 +24,14 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.launch
 
 /** One summary line a minute: a 5 s cadence would bury the channel that actually moves. */
 internal const val AIR_SCAN_MS = 60_000L
@@ -95,37 +102,55 @@ internal class AirScan @Inject constructor(
     private val last = ConcurrentHashMap<String, String>()
     private val rounds = AirScanRounds()
     private var running = false
-    private var bound = false
-    private var receiverOn = false
-    private var service: IAirCtrlServices? = null
 
-    private val callback = object : IAirCallBack.Stub() {
-        override fun CallBackEvent(air: AIR?) = note("aidl", airText(air))
-    }
+    /** Unconfined: a hit is counted on the thread that delivered it. */
+    private val scope = CoroutineScope(Dispatchers.Unconfined)
+    private var jobs = emptyList<Job>()
 
-    private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            val channel = airScanChannel(intent?.action) ?: return
-            val fields = airBroadcastFields(intent)
-            note(channel, fields.entries.joinToString(" ") { "${it.key}=${it.value}" })
+    private fun broadcastHits(): Flow<Pair<String, String>> =
+        appContext.broadcastFlow(*AIR_SCAN_ACTIONS.toTypedArray()) { note("airinfo-err", it.javaClass.simpleName) }
+            .mapNotNull { intent ->
+                val channel = airScanChannel(intent.action) ?: return@mapNotNull null
+                channel to airBroadcastFields(intent).entries.joinToString(" ") { "${it.key}=${it.value}" }
+            }
+
+    /** The climate callback, bound once and never retried: a scan measures the link, it does not keep it. */
+    private fun aidlHits(): Flow<Pair<String, String>> = listenerFlow<Pair<String, String>> { sink ->
+        val callback = object : IAirCallBack.Stub() {
+            override fun CallBackEvent(air: AIR?) = sink("aidl" to airText(air))
         }
-    }
+        var service: IAirCtrlServices? = null
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                val b = binder ?: return
+                if (!binderMatches(b, AIR_IFACE, { log?.writeProbe(it) })) return
+                val remote = IAirCtrlServices.Stub.asInterface(b) ?: return
+                runCatching {
+                    remote.registerCallBack(callback)
+                    service = remote
+                }.onFailure { sink("aidl-err" to it.javaClass.simpleName) }
+            }
 
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            val b = binder ?: return
-            if (!binderMatches(b, AIR_IFACE, { log?.writeProbe(it) })) return
-            val remote = IAirCtrlServices.Stub.asInterface(b) ?: return
-            runCatching {
-                remote.registerCallBack(callback)
-                service = remote
-            }.onFailure { note("aidl-err", it.javaClass.simpleName) }
+            override fun onServiceDisconnected(name: ComponentName?) {
+                service = null
+            }
         }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            service = null
+        val bound = runCatching {
+            appContext.bindService(
+                Intent(SCAN_ACTION).setComponent(ComponentName(AUTOCAN_PACKAGE, AUTOCAN_SERVICE)),
+                connection,
+                Context.BIND_AUTO_CREATE,
+            )
+        }.getOrElse {
+            note("aidl-bind-err", it.javaClass.simpleName)
+            false
         }
-    }
+        if (!bound) return@listenerFlow null
+        ({
+            try { service?.unRegisterCallBack(callback) } catch (_: Throwable) {}
+            try { appContext.unbindService(connection) } catch (_: Throwable) {}
+        })
+    }.buffer(Channel.UNLIMITED)
 
     private val tick = object : Runnable {
         override fun run() {
@@ -149,30 +174,8 @@ internal class AirScan @Inject constructor(
         handler = Handler(Looper.getMainLooper()).also {
             it.postDelayed(tick, AIR_SCAN_MS)
         }
-        receiverOn = runCatching {
-            val filter = IntentFilter()
-            AIR_SCAN_ACTIONS.forEach { filter.addAction(it) }
-            ContextCompat.registerReceiver(
-                appContext,
-                receiver,
-                filter,
-                ContextCompat.RECEIVER_EXPORTED,
-            )
-            true
-        }.getOrElse {
-            note("airinfo-err", it.javaClass.simpleName)
-            false
-        }
-        bound = runCatching {
-            appContext.bindService(
-                Intent(SCAN_ACTION).setComponent(ComponentName(AUTOCAN_PACKAGE, AUTOCAN_SERVICE)),
-                connection,
-                Context.BIND_AUTO_CREATE,
-            )
-        }.getOrElse {
-            note("aidl-bind-err", it.javaClass.simpleName)
-            false
-        }
+        jobs = listOf(broadcastHits(), aidlHits()).map { hits -> scope.launch { hits.collect { (channel, payload) -> note(channel, payload) } } }
+        val (receiverOn, bound) = jobs.map { it.isActive }
         note("scan", "start actions=${AIR_SCAN_ACTIONS.size} aidl=$bound receiver=$receiverOn rounds=${this.rounds.limit}")
         return "air-scan started actions=${AIR_SCAN_ACTIONS.size} aidl=$bound receiver=$receiverOn"
     }
@@ -183,16 +186,7 @@ internal class AirScan @Inject constructor(
         running = false
         handler?.removeCallbacks(tick)
         handler = null
-        if (receiverOn) {
-            try { appContext.unregisterReceiver(receiver) } catch (_: Throwable) {}
-            receiverOn = false
-        }
-        if (bound) {
-            try { service?.unRegisterCallBack(callback) } catch (_: Throwable) {}
-            try { appContext.unbindService(connection) } catch (_: Throwable) {}
-        }
-        bound = false
-        service = null
+        jobs.forEach { it.cancel() }
         if (wasRunning) emit()
         hits.clear()
         last.clear()

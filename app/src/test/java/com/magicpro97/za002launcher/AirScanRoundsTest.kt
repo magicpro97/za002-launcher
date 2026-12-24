@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.magicpro97.za002launcher.data.diagnostics.AirScanRounds
 
 class AirScanRoundsTest {
     @Test fun finalSummaryStaysOnLastRound() {

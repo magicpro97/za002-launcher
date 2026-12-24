@@ -2,6 +2,9 @@ package com.magicpro97.za002launcher
 
 import com.hcn.autocan.hiworld.gm.air.AIR
 import com.magicpro97.za002launcher.data.AppLog
+import com.magicpro97.za002launcher.data.diagnostics.AIR_SCAN_ACTIONS
+import com.magicpro97.za002launcher.data.diagnostics.AIR_SCAN_MS
+import com.magicpro97.za002launcher.data.diagnostics.AirScan
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

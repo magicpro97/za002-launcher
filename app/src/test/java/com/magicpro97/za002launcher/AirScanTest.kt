@@ -4,6 +4,9 @@ import com.hcn.autocan.hiworld.gm.air.AIR
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import com.magicpro97.za002launcher.data.climate.airBroadcastFields
+import com.magicpro97.za002launcher.data.diagnostics.AIR_SCAN_ACTIONS
+import com.magicpro97.za002launcher.data.diagnostics.airScanChannel
+import com.magicpro97.za002launcher.data.diagnostics.airText
 
 /**
  * The scan's summary line is only worth reading if each action lands on its own counter: a channel

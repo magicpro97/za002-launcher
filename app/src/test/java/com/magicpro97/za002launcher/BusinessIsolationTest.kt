@@ -15,7 +15,10 @@ class BusinessIsolationTest {
         .associate { it.relativeTo(root).invariantSeparatorsPath to it.readText() }
 
     /** Area -> the areas it may read. */
-    private val mayRead = mapOf<String, Set<String>>()
+    private val mayRead = mapOf(
+        // The scan counts what the climate channels deliver, so it parses the same broadcast.
+        "diagnostics" to setOf("climate"),
+    )
 
     private fun imports(text: String) =
         Regex("""^import com\.magicpro97\.za002launcher\.(\S+)""", RegexOption.MULTILINE).findAll(text).map { it.groupValues[1] }
