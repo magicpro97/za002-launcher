@@ -65,7 +65,7 @@ import android.view.View
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import com.magicpro97.za002launcher.data.readPersistedAdasEnabled
-import com.magicpro97.za002launcher.data.readPersistedQuadCameraPrefs
+import com.magicpro97.za002launcher.data.camera.readPersistedQuadCameraPrefs
 import com.magicpro97.za002launcher.domain.camera.BodyLine
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraMap

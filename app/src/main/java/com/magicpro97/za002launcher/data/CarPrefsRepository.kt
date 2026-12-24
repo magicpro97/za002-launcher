@@ -18,6 +18,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CAMERA_ANGLE_SHARED
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_CAMERA_FEED_MODE_SHARED
 import com.magicpro97.za002launcher.data.camera.KEY_ADAS_SURROUND_ENABLED_SHARED
+import com.magicpro97.za002launcher.data.camera.KEY_AUTO_360_ON_HAZARD
+import com.magicpro97.za002launcher.data.camera.KEY_AUTO_360_ON_REVERSE
+import com.magicpro97.za002launcher.data.camera.KEY_REPLACE_STOCK_360_ENABLED
+import com.magicpro97.za002launcher.data.camera.KEY_TURN_CAMERA_DVR_LAYOUT
+import com.magicpro97.za002launcher.data.camera.KEY_TURN_SIGNAL_CAM_ENABLED
 import com.magicpro97.za002launcher.data.camera.bodyKeys
 import com.magicpro97.za002launcher.data.camera.clearAllQuadTileCalibrations
 import com.magicpro97.za002launcher.data.camera.decodeLegacyCameraMap
@@ -44,6 +49,8 @@ import com.magicpro97.za002launcher.data.camera.toggleCameraFlipY
 import com.magicpro97.za002launcher.data.camera.writeBodyLine
 import com.magicpro97.za002launcher.data.camera.writeCameraMap
 import com.magicpro97.za002launcher.data.camera.writeQuadTileCalibration
+import com.magicpro97.za002launcher.data.camera.writeReplaceStock360Enabled
+import com.magicpro97.za002launcher.data.camera.writeTurnSignalCamEnabled
 import com.magicpro97.za002launcher.domain.CAR_MODELS
 import com.magicpro97.za002launcher.domain.CarColor
 import com.magicpro97.za002launcher.domain.DEFAULT_PLATE
@@ -123,15 +130,6 @@ data class CarPreferences(
     val returnHomeAfterBootEnabled: Boolean = true,
     val quickApps: QuickAppsConfig = QuickAppsConfig(),
     val rearTrim: RearCameraTrim = RearCameraTrim.ZERO,
-)
-
-/** Snapshot of persisted quad-camera preferences used on service cold/sticky restart. */
-internal data class PersistedQuadCameraPrefs(
-    val feedMode: CameraFeedMode = CameraFeedMode.QUAD_2X2,
-    val cameraMap: CameraMap = CameraMap.DEFAULT,
-    val bodyLines: Map<CameraViewAngle, BodyLine> = emptyMap(),
-    val viewAngle: CameraViewAngle = CameraViewAngle.FRONT,
-    val surroundEnabled: Boolean = true,
 )
 
 /** Snapshot of persisted floating-pane state + crash-loop timestamps restored on cold start. */
@@ -336,22 +334,6 @@ internal suspend fun Context.readPersistedReturnHomeAfterBootEnabled(): Boolean 
             .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
             .first()[KEY_RETURN_HOME_AFTER_BOOT_ENABLED] ?: true
     }.getOrDefault(true)
-}
-
-/** Reads persisted quad-camera routing preferences on `Dispatchers.IO` (used on START_STICKY). */
-internal suspend fun Context.readPersistedQuadCameraPrefs(): PersistedQuadCameraPrefs = withContext(Dispatchers.IO) {
-    runCatching {
-        val p = applicationContext.launcherDataStore.data
-            .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
-            .first()
-        PersistedQuadCameraPrefs(
-            feedMode = parseCameraFeedMode(p[KEY_ADAS_CAMERA_FEED_MODE_SHARED]),
-            cameraMap = p.readCameraMap(),
-            bodyLines = p.readBodyLines(),
-            viewAngle = parseCameraViewAngle(p[KEY_ADAS_CAMERA_ANGLE_SHARED]),
-            surroundEnabled = p[KEY_ADAS_SURROUND_ENABLED_SHARED] ?: true,
-        )
-    }.getOrDefault(PersistedQuadCameraPrefs())
 }
 
 /** Writes the authoritative persisted ADAS toggle directly to DataStore (for auxiliary activities). */
@@ -742,11 +724,6 @@ private val KEY_LEFT_PANE_APP = stringPreferencesKey("left_pane_app")
 private val KEY_RIGHT_PANE_APP = stringPreferencesKey("right_pane_app")
 private val KEY_LAST_RESTORE_ATTEMPT_MS = longPreferencesKey("last_restore_attempt_ms")
 private val KEY_LAST_RESTORE_SUCCESS_MS = longPreferencesKey("last_restore_success_ms")
-private val KEY_TURN_SIGNAL_CAM_ENABLED = booleanPreferencesKey("turn_signal_cam_enabled")
-private val KEY_TURN_CAMERA_DVR_LAYOUT = booleanPreferencesKey("turn_camera_dvr_layout")
-private val KEY_REPLACE_STOCK_360_ENABLED = booleanPreferencesKey("replace_stock_360_enabled")
-private val KEY_AUTO_360_ON_HAZARD = booleanPreferencesKey("auto_360_on_hazard")
-private val KEY_AUTO_360_ON_REVERSE = booleanPreferencesKey("auto_360_on_reverse")
 private val KEY_RETURN_HOME_AFTER_BOOT_ENABLED = booleanPreferencesKey("return_home_after_boot_enabled")
 private val KEY_QUICK_NAV_PKG = stringPreferencesKey("quick_slot_nav_pkg")
 private val KEY_QUICK_MEDIA1_PKG = stringPreferencesKey("quick_slot_media1_pkg")
@@ -794,20 +771,6 @@ internal suspend fun readPersistedCam360AndQuickPrefs(
         returnHomeAfterBootEnabled = p[KEY_RETURN_HOME_AFTER_BOOT_ENABLED] ?: true,
         quickApps = readQuickAppsFromPreferences(p),
     )
-}
-
-internal suspend fun writeTurnSignalCamEnabled(
-    dataStore: DataStore<Preferences>,
-    enabled: Boolean,
-) {
-    dataStore.edit { it[KEY_TURN_SIGNAL_CAM_ENABLED] = enabled }
-}
-
-internal suspend fun writeReplaceStock360Enabled(
-    dataStore: DataStore<Preferences>,
-    enabled: Boolean,
-) {
-    dataStore.edit { it[KEY_REPLACE_STOCK_360_ENABLED] = enabled }
 }
 
 internal suspend fun writeReturnHomeAfterBootEnabled(
