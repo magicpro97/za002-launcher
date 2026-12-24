@@ -19,6 +19,8 @@ import com.hoho.android.usbserial.driver.UsbSerialDriver
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import com.magicpro97.za002launcher.data.CAR_LOG
+import com.magicpro97.za002launcher.data.signals.TurnSignals
+import com.magicpro97.za002launcher.data.speed.UsbSpeed
 import com.magicpro97.za002launcher.domain.DrivingSample
 import com.magicpro97.za002launcher.domain.ReverseCanLogBudget
 import com.magicpro97.za002launcher.domain.VF3_USB_HEADER_BYTES
@@ -65,7 +67,10 @@ data class UsbCanStatus(
  * can compute speed-dependent ADAS range bands directly from USB CAN without reading static `Settings.System` keys.
  */
 @Singleton
-internal class LiveCanBus @Inject constructor() {
+internal class LiveCanBus @Inject constructor(
+    val speed: UsbSpeed,
+    val signals: TurnSignals,
+) {
     /** The reader whose frames are on the bus now. Only it may clear them; null once cleared. */
     @Volatile var writer: Any? = null
 
@@ -98,17 +103,9 @@ internal class LiveCanBus @Inject constructor() {
         )
     }
 
-    private val _speedKmh = MutableStateFlow<Int?>(null)
-    val speedKmh: StateFlow<Int?> = _speedKmh.asStateFlow()
-    private val _leftSignal = MutableStateFlow(false)
-    val leftSignal: StateFlow<Boolean> = _leftSignal.asStateFlow()
-    private val _rightSignal = MutableStateFlow(false)
-    val rightSignal: StateFlow<Boolean> = _rightSignal.asStateFlow()
-
     fun updateMotion(speedKmh: Int?, leftSignal: Boolean, rightSignal: Boolean) {
-        _speedKmh.value = speedKmh
-        _leftSignal.value = leftSignal
-        _rightSignal.value = rightSignal
+        speed.update(speedKmh)
+        signals.update(leftSignal, rightSignal)
     }
 
     private val reverseInputs = MutableStateFlow(ReverseInputs())

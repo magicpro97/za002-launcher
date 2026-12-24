@@ -10,6 +10,8 @@ import com.magicpro97.za002launcher.DiagnosticSsh
 import com.magicpro97.za002launcher.LiveCanBus
 import com.magicpro97.za002launcher.activitycenter.ActiveRecording
 import com.magicpro97.za002launcher.activitycenter.TpmsDebugOverride
+import com.magicpro97.za002launcher.data.signals.TurnSignals
+import com.magicpro97.za002launcher.data.speed.UsbSpeed
 import com.magicpro97.za002launcher.detect.OverlayWindow
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.DetectGate
@@ -38,6 +40,8 @@ internal interface AppEntryPoints {
     fun cameraPreviewBridge(): CameraPreviewBridge
     fun detectGate(): DetectGate
     fun liveCanBus(): LiveCanBus
+    fun usbSpeed(): UsbSpeed
+    fun turnSignals(): TurnSignals
     fun overlayWindow(): OverlayWindow
     fun tpmsDebugOverride(): TpmsDebugOverride
     fun activeRecording(): ActiveRecording

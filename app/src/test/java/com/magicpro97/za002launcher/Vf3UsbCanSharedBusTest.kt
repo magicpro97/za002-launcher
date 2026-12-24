@@ -60,7 +60,7 @@ class Vf3UsbCanSharedBusTest {
             null
         }
         assertEquals("D", bus.gear)
-        assertEquals(12, bus.speedKmh.value)
+        assertEquals(12, bus.speed.kmh.value)
         assertEquals(0, staleLines)
     }
 

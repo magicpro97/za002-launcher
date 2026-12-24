@@ -3,6 +3,7 @@ package com.magicpro97.za002launcher
 import com.magicpro97.za002launcher.activitycenter.SCREENSHOT_RELATIVE_DIR
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.BugSnapshot
+import com.magicpro97.za002launcher.data.speed.UsbSpeed
 import com.magicpro97.za002launcher.domain.HERMES
 import com.magicpro97.za002launcher.domain.SshDiagnostics
 import com.magicpro97.za002launcher.domain.SshShared
@@ -73,6 +74,7 @@ internal class DiagnosticState @Inject constructor(
     private val launcherWindow: LauncherWindow,
     private val cameraPreviewBridge: CameraPreviewBridge,
     private val liveCanBus: LiveCanBus,
+    private val usbSpeed: UsbSpeed,
 ) {
     fun read(status: String): List<String> = buildList {
         fun field(key: String, read: () -> Any?) {
@@ -83,7 +85,7 @@ internal class DiagnosticState @Inject constructor(
         field("elapsedMs") { SystemClock.elapsedRealtime() }
         field("canAgeMs") { liveCanBus.driving.value?.let { SystemClock.elapsedRealtime() - it.atMs } }
         field("gear") { liveCanBus.gear }
-        field("speed") { liveCanBus.speedKmh.value }
+        field("speed") { usbSpeed.kmh.value }
         field("reversing") { liveCanBus.reversing }
         field("screenOn") { ctx.getSystemService(PowerManager::class.java)?.isInteractive }
         field("freeSdcardMb") { File("/sdcard").usableSpace / 1048576 }

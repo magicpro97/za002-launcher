@@ -218,14 +218,14 @@ class HiltSingletonsTest {
 
         val other = LiveCanBus()
         assertNull("state is per instance, not static", other.gear)
-        assertNull(other.speedKmh.value)
+        assertNull(other.speed.kmh.value)
 
         bus.clear()
         assertNull(bus.driving.value)
         assertNull(bus.laneDriving.value)
         assertNull(bus.gear)
-        assertNull(bus.speedKmh.value)
-        assertFalse(bus.leftSignal.value)
+        assertNull(bus.speed.kmh.value)
+        assertFalse(bus.signals.left.value)
         assertEquals(0L, bus.parkedFrameAtMs.value)
         assertTrue("clear keeps the Settings mirror, as before", bus.reversing)
     }

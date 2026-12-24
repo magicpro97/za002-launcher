@@ -314,6 +314,8 @@ class ScreenCaptureService : Service() {
     private val cameraPreviewBridge by lazy { appEntryPoints().cameraPreviewBridge() }
     private val detectGate by lazy { appEntryPoints().detectGate() }
     private val liveCanBus by lazy { appEntryPoints().liveCanBus() }
+    private val usbSpeed by lazy { appEntryPoints().usbSpeed() }
+    private val turnSignals by lazy { appEntryPoints().turnSignals() }
     private val overlayWindow by lazy { appEntryPoints().overlayWindow() }
     @Volatile private var cameraMode = false
     @Volatile private var previewOnlyMode = false
@@ -1273,7 +1275,7 @@ class ScreenCaptureService : Service() {
             val reverse = reverseAnalysis()
             if (!reverse && (previewOnlyMode || liveCanBus.reversing || shouldPauseSurroundInference(gear, screenOff))) return
 
-            val liveSpeed = liveCanBus.speedKmh.value
+            val liveSpeed = usbSpeed.kmh.value
             val minGapMs = if (reverse) REVERSE_INTERVAL_MS else if (liveSpeed != null && liveSpeed == 0) {
                 if (zeroSpeedSinceMs == 0L) zeroSpeedSinceMs = now
                 if (now - zeroSpeedSinceMs >= IDLE_ZERO_SPEED_DELAY_MS) {
@@ -1319,8 +1321,8 @@ class ScreenCaptureService : Service() {
             lastSurroundActive = surroundActive
 
             val speedKmh = adasSpeed(liveSpeed) { readMirroredSpeed() }?.toFloat()
-            val leftSig = liveCanBus.leftSignal.value
-            val rightSig = liveCanBus.rightSignal.value
+            val leftSig = turnSignals.left.value
+            val rightSig = turnSignals.right.value
             val signalBits = (if (leftSig) 1 else 0) or (if (rightSig) 2 else 0)
             val signalChanged = signalBits != lastSignalBits
             lastSignalBits = signalBits
@@ -1883,7 +1885,7 @@ class ScreenCaptureService : Service() {
 
         val started = SystemClock.elapsedRealtime()
         // Prefer live VF3 USB-CAN speed; fall back to AutoCan Settings.System (ignoring static 0).
-        val speedKmh = adasSpeed(liveCanBus.speedKmh.value) { readMirroredSpeed() }?.toFloat()
+        val speedKmh = adasSpeed(usbSpeed.kmh.value) { readMirroredSpeed() }?.toFloat()
         val bandM = speedBand.update(speedKmh, now)
         val crop = farCropForBand(bandM)
         val warnings = detector?.detect(
