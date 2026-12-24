@@ -145,9 +145,8 @@ class StockReverseTest {
             "evaluateTurnSignalOverlay", Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
             Boolean::class.javaPrimitiveType,
         ).apply { isAccessible = true }
-        val latestSignal = MainActivity::class.java.getDeclaredField("lastTelemetryTurnLeft").apply { isAccessible = true }
         instrumentation.runOnMainSync {
-            latestSignal.setBoolean(activity, on)
+            activity.cameras.lastTelemetryTurnLeft = on
             method.invoke(activity, on, false, false)
         }
     }

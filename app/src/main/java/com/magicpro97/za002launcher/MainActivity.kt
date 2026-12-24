@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.camera.CameraCoordinator
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.data.hasCoarseLocation
@@ -83,7 +84,6 @@ import com.magicpro97.za002launcher.detect.SideCamOverlay
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
-import com.magicpro97.za002launcher.detect.TurnSignalCameraController
 import com.magicpro97.za002launcher.detect.launcherWindowLine
 import com.magicpro97.za002launcher.detect.CameraDemand
 import com.magicpro97.za002launcher.detect.Stock360Handover
@@ -163,7 +163,11 @@ class MainActivity : AppCompatActivity() {
             appLog.writeProbe("pane fullscreen-home $it")
         }
     }
-    private val turnSignalController = TurnSignalCameraController()
+    internal val cameras by lazy {
+        CameraCoordinator(
+            this, viewModel, appLog, gearSource, drivingLock, stock360, launcherWindow, detectGate, cameraPreviewBridge, mainHandler,
+        )
+    }
     private var cameraOverlayHost: CameraOverlayHost? = null
     private var drivingBubbleHost: DrivingBubbleHost? = null
     private var currentSideOverlay: SideCamOverlay = SideCamOverlay.NONE
@@ -172,16 +176,13 @@ class MainActivity : AppCompatActivity() {
     /** True when fullScreen360 was auto-opened by a vehicle signal (hazard / reverse). */
     private var fullScreen360AutoOpened = false
 
-    private var lastTelemetryTurnLeft = false
-    private var lastTelemetryTurnRight = false
-    private var lastTelemetryHazard = false
     private var stockToken: Long? = null
     private var stockLaunched = false
     private val turnSignalExpiryRunnable = Runnable {
         evaluateTurnSignalOverlay(
-            leftSignal = lastTelemetryTurnLeft,
-            rightSignal = lastTelemetryTurnRight,
-            hazard = lastTelemetryHazard,
+            leftSignal = cameras.lastTelemetryTurnLeft,
+            rightSignal = cameras.lastTelemetryTurnRight,
+            hazard = cameras.lastTelemetryHazard,
         )
     }
     private var restoreActivePane = false
@@ -528,7 +529,7 @@ class MainActivity : AppCompatActivity() {
                 cameraPreviewBridge.verifiedReverseSteering.updateReverse(reversing, android.os.SystemClock.elapsedRealtime())
                 if (reversing && !stockLaunched) clearStockHandover()
                 // Trigger the unified priority evaluation (handles full360 open/close via hold).
-                evaluateTurnSignalOverlay(lastTelemetryTurnLeft, lastTelemetryTurnRight, lastTelemetryHazard)
+                evaluateTurnSignalOverlay(cameras.lastTelemetryTurnLeft, cameras.lastTelemetryTurnRight, cameras.lastTelemetryHazard)
                 if (!reversing && wasReversing && launcherWindow.visible) {
                     // Reverse ended: restore pane that was hidden while fullscreen 360 was up.
                     restoreActivePane = true
@@ -556,9 +557,9 @@ class MainActivity : AppCompatActivity() {
         // Keep observing turn signals even when a floating app has focus.
         lifecycleScope.launch {
             viewModel.telemetry.collect { t ->
-                lastTelemetryTurnLeft = t.turnLeft
-                lastTelemetryTurnRight = t.turnRight
-                lastTelemetryHazard = t.hazard
+                cameras.lastTelemetryTurnLeft = t.turnLeft
+                cameras.lastTelemetryTurnRight = t.turnRight
+                cameras.lastTelemetryHazard = t.hazard
                 if (cameraPreviewBridge.turnCameraTrial.value != null &&
                     (!isParkedForTurnCamera(gearSource, drivingLock) || t.gear != "P" || t.turnLeft || t.turnRight || t.hazard)
                 ) {
@@ -576,9 +577,9 @@ class MainActivity : AppCompatActivity() {
             viewModel.uiState.collect { st ->
                 if (!st.turnSignalCamEnabled && currentSideOverlay != SideCamOverlay.NONE) {
                     evaluateTurnSignalOverlay(
-                        leftSignal = lastTelemetryTurnLeft,
-                        rightSignal = lastTelemetryTurnRight,
-                        hazard = lastTelemetryHazard,
+                        leftSignal = cameras.lastTelemetryTurnLeft,
+                        rightSignal = cameras.lastTelemetryTurnRight,
+                        hazard = cameras.lastTelemetryHazard,
                     )
                 }
             }
@@ -1152,7 +1153,7 @@ class MainActivity : AppCompatActivity() {
         val now = SystemClock.elapsedRealtime()
         val gear = if (gearSource.reversing) "R" else viewModel.telemetry.value.gear
         val uiState = viewModel.uiState.value
-        val next = turnSignalController.update(
+        val next = cameras.turnSignalController.update(
             leftSignal = leftSignal,
             rightSignal = rightSignal,
             hazard = hazard,
@@ -1164,7 +1165,7 @@ class MainActivity : AppCompatActivity() {
             autoOpen360OnReverse = uiState.autoOpen360OnReverse,
         )
         mainHandler.removeCallbacks(turnSignalExpiryRunnable)
-        turnSignalController.nextExpiryDelayMs(now)?.let { delayMs ->
+        cameras.turnSignalController.nextExpiryDelayMs(now)?.let { delayMs ->
             mainHandler.postDelayed(turnSignalExpiryRunnable, delayMs)
         }
         if (next != currentSideOverlay) {
@@ -1176,7 +1177,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Handle full-screen 360 auto-open / auto-close driven by vehicle signals.
-        val requested360 = turnSignalController.requestedFull360
+        val requested360 = cameras.turnSignalController.requestedFull360
         if (requested360 != null &&
             (!fullScreen360Open || !fullScreen360AutoOpened || fullScreen360Angle != requested360)
         ) {
@@ -1200,10 +1201,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun dismissTurnSignalOverlay() {
         val now = SystemClock.elapsedRealtime()
-        turnSignalController.dismissCurrentTurn(now)
+        cameras.turnSignalController.dismissCurrentTurn(now)
         currentSideOverlay = SideCamOverlay.NONE
         mainHandler.removeCallbacks(turnSignalExpiryRunnable)
-        turnSignalController.nextExpiryDelayMs(now)?.let { delayMs ->
+        cameras.turnSignalController.nextExpiryDelayMs(now)?.let { delayMs ->
             mainHandler.postDelayed(turnSignalExpiryRunnable, delayMs)
         }
         applyCameraOverlayVisibility()
@@ -1228,7 +1229,7 @@ class MainActivity : AppCompatActivity() {
 
         // Hide any active turn-signal side overlay while Full-Screen 360 is up.
         currentSideOverlay = SideCamOverlay.NONE
-        turnSignalController.reset()
+        cameras.turnSignalController.reset()
         mainHandler.removeCallbacks(turnSignalExpiryRunnable)
         applyCameraOverlayVisibility()
     }
@@ -1245,9 +1246,9 @@ class MainActivity : AppCompatActivity() {
         fullScreen360AutoOpened = false
         applyCameraOverlayVisibility()
         evaluateTurnSignalOverlay(
-            leftSignal = lastTelemetryTurnLeft,
-            rightSignal = lastTelemetryTurnRight,
-            hazard = lastTelemetryHazard,
+            leftSignal = cameras.lastTelemetryTurnLeft,
+            rightSignal = cameras.lastTelemetryTurnRight,
+            hazard = cameras.lastTelemetryHazard,
         )
     }
 
