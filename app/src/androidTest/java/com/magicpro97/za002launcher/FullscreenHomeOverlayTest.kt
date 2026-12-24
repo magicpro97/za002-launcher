@@ -42,7 +42,7 @@ class FullscreenHomeOverlayTest {
             context = activity,
             scope = scope,
             homeHasFocus = activity::hasWindowFocus,
-            onHome = activity::returnFromExpandedApp,
+            onHome = activity.homeRole::returnFromExpandedApp,
             log = {},
         )
         try {

@@ -12,6 +12,7 @@ import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.domain.pane.toPaneSlotOrNull
 import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
+import com.magicpro97.za002launcher.home.HomeRole
 import com.magicpro97.za002launcher.pane.PaneController
 import com.magicpro97.za002launcher.ui.Za002Theme
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
@@ -148,13 +149,14 @@ class MainActivity : AppCompatActivity() {
     private val overlayReturn = OverlayReturnMarker()
     internal val fullscreenHome: FullscreenHomeOverlay by lazy {
         FullscreenHomeOverlay(this, lifecycleScope, ::hasWindowFocus, onHome = {
-            returnFromExpandedApp().also { started ->
+            homeRole.returnFromExpandedApp().also { started ->
                 overlayReturn.record(started, SystemClock.elapsedRealtime())
             }
         }) {
             appLog.writeProbe("pane fullscreen-home $it")
         }
     }
+    internal val homeRole by lazy { HomeRole(this, viewModel, appLog, gearSource, stock360) }
     internal val panes by lazy {
         PaneController(this, viewModel, appLog, gearSource, stock360, launcherWindow, bootHomeGuard, appGrid, mainHandler)
     }
@@ -383,7 +385,7 @@ class MainActivity : AppCompatActivity() {
             onHomeFromFull360 = {
                 cameras.closeFullScreen360()
                 overlayReturn.clear()
-                requestHome("360", packageName)
+                homeRole.requestHome("360", packageName)
             },
             onHardwareFallback = ::applyCameraOverlayVisibility,
         ).also { host ->
@@ -992,32 +994,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
         openSystemSettings()
-    }
-
-    internal fun returnFromExpandedApp(): Boolean =
-        requestHome("overlay", fullscreenHome.targetPackage ?: "unknown")
-
-    private fun requestHome(source: String, target: String): Boolean {
-        val details = "src=$source target=$target"
-        val guard = when {
-            gearSource.reversing -> "reversing"
-            cameras.fullScreen360Open -> "fullScreen360Open"
-            stock360.blocked() -> "stock360.blocked"
-            else -> null
-        }
-        if (guard != null) {
-            appLog.writeProbe("pane fullscreen-home return $details result=blocked:$guard")
-            return false
-        }
-        return try {
-            startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            appLog.writeProbe("pane fullscreen-home return requested $details result=ok")
-            true
-        } catch (e: RuntimeException) {
-            appLog.writeProbe("pane fullscreen-home return failed ${e.javaClass.simpleName} $details result=failed:${e.javaClass.simpleName}")
-            toast(getString(R.string.fullscreen_home_failed))
-            false
-        }
     }
 
     private fun volume(direction: Int) {
