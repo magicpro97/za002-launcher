@@ -1,6 +1,15 @@
 package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.domain.CAR_MODELS
+import com.magicpro97.za002launcher.domain.carmodel.ImportedModel
+import com.magicpro97.za002launcher.domain.carmodel.MODEL_MAX_BYTES
+import com.magicpro97.za002launcher.domain.carmodel.MODEL_TARGET_PX
+import com.magicpro97.za002launcher.domain.carmodel.decodeImportedModels
+import com.magicpro97.za002launcher.domain.carmodel.encodeImportedModels
+import com.magicpro97.za002launcher.domain.carmodel.importedFile
+import com.magicpro97.za002launcher.domain.carmodel.inSampleSizeFor
+import com.magicpro97.za002launcher.domain.carmodel.modelSizeOk
+import com.magicpro97.za002launcher.domain.carmodel.resolveModelId
 import com.magicpro97.za002launcher.domain.speed.SpeedHold
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

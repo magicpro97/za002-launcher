@@ -31,7 +31,7 @@ import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.BuildConfig
 import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.FloatingPaneState
-import com.magicpro97.za002launcher.ImportedModel
+import com.magicpro97.za002launcher.domain.carmodel.ImportedModel
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot

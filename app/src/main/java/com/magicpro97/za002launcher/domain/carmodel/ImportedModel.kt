@@ -1,7 +1,6 @@
-package com.magicpro97.za002launcher
+package com.magicpro97.za002launcher.domain.carmodel
 
 import com.magicpro97.za002launcher.domain.carModel
-import androidx.compose.runtime.Immutable
 import java.io.File
 
 /** Hard ceiling on one imported model; larger files are refused rather than risking a 4 GB unit. */
@@ -11,7 +10,6 @@ internal const val MODEL_MAX_BYTES = 8L * 1024 * 1024
 internal const val MODEL_TARGET_PX = 512
 
 /** An image the owner imported: [id] names the stored file, [name] is shown back to the owner. */
-@Immutable
 data class ImportedModel(val id: String, val name: String)
 
 /** File name on disk for an imported model, under the app's own `filesDir/models/`. */

@@ -3,7 +3,7 @@ package com.magicpro97.za002launcher.data
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
-import com.magicpro97.za002launcher.ImportedModel
+import com.magicpro97.za002launcher.domain.carmodel.ImportedModel
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.domain.quickapps.QuickAppsConfig

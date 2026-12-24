@@ -111,7 +111,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.withClip
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.magicpro97.za002launcher.ImportedModel
+import com.magicpro97.za002launcher.domain.carmodel.ImportedModel
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.domain.camera.AdasViewMode

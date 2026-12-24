@@ -10,7 +10,7 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import com.magicpro97.za002launcher.domain.Home
 import com.magicpro97.za002launcher.domain.climate.ClimateState
-import com.magicpro97.za002launcher.ImportedModel
+import com.magicpro97.za002launcher.domain.carmodel.ImportedModel
 import com.magicpro97.za002launcher.NowPlaying
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
