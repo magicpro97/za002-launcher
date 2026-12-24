@@ -24,7 +24,7 @@ import com.magicpro97.za002launcher.data.DefaultAppGridRepository
 import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
 import com.magicpro97.za002launcher.data.DefaultWeatherRepository
 import com.magicpro97.za002launcher.data.WeatherRepository
-import com.magicpro97.za002launcher.gpsSpeed
+import com.magicpro97.za002launcher.data.gpsSpeed
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn

@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.data.hasCoarseLocation
+import com.magicpro97.za002launcher.data.hasFineLocation
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.BugSnapshot
 import com.magicpro97.za002launcher.data.logPipCapability

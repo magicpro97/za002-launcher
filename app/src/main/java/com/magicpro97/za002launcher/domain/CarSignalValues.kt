@@ -43,3 +43,9 @@ internal fun mcuFlag(value: Any?): Boolean? = when (value) {
     }
     else -> null
 }
+
+/** Battery percent: the vendor's settings mirror wins, then the MCU, then the scraped screen. */
+internal fun batteryReading(settings: Int?, mcu: Int?, accessibility: Int?): Int? = settings ?: mcu ?: accessibility
+
+/** Delay to the next mirror read; live USB frames carry the same telemetry, so the poll slows down. */
+internal fun mirrorPollMs(usbLive: Boolean): Long = if (usbLive) 2_000L else 1_000L

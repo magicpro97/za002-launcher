@@ -1,0 +1,138 @@
+package com.magicpro97.za002launcher
+
+import android.os.RemoteException
+import com.magicpro97.za002launcher.domain.ClimateState
+import com.magicpro97.za002launcher.domain.parseVf3CanFrame
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The Settings/MCU poll as it ran before round 29: source order, cadence and what a failure does. */
+class CarSignalsPollTest {
+
+    @Test
+    fun mirrorsSpeedAndGearOncePerSecond() = CarSignalsHarness().use { car ->
+        car.setting(CAN_SPEED_KEY, 0)
+        car.setting(CAN_SPEED_SHOW_KEY, 0)
+        car.setting(GEAR_KEY, 100)
+        car.start()
+        assertNull("AutoCan's seeded 0 is not a reading", car.signals.canSpeed.value)
+        assertEquals("D", car.signals.gear.value)
+
+        car.setting(CAN_SPEED_KEY, 42)
+        car.setting(GEAR_KEY, 102)
+        car.clock.advance(999)
+        assertNull(car.signals.canSpeed.value)
+        assertFalse(car.bus.reversing)
+        car.clock.advance(1)
+        assertEquals(42, car.signals.canSpeed.value)
+        assertEquals("R", car.signals.gear.value)
+        assertTrue("the mirrored R opens the reverse camera", car.bus.reversing)
+
+        car.setting(CAN_SPEED_KEY, null)
+        car.setting(GEAR_KEY, -1)
+        car.clock.advance(1_000)
+        assertNull("a lost CAN speed hands over to GPS", car.signals.canSpeed.value)
+        assertNull(car.signals.gear.value)
+        assertFalse(car.bus.reversing)
+    }
+
+    @Test
+    fun liveUsbKeepsTheGearMirrorFreshAndSlowsThePollToTwoSeconds() = CarSignalsHarness().use { car ->
+        car.setting(CAN_SPEED_KEY, 10)
+        car.setting("car_battery_volume", 50)
+        car.start()
+        val frame = ByteArray(20).also {
+            byteArrayOf(0x2e, 0x03, 0x10).copyInto(it)
+            it[19] = 0xec.toByte()
+        }
+        car.usbFrame(checkNotNull(parseVf3CanFrame(frame)))
+        car.setting(CAN_SPEED_KEY, 20)
+        car.setting("car_battery_volume", 60)
+        car.setting(GEAR_KEY, 102)
+        car.clock.advance(1_000)
+        assertTrue("R is mirrored before the USB shortcut", car.bus.reversing)
+        assertEquals("USB speed owns the tile, the mirror is not read", 10, car.signals.canSpeed.value)
+        assertEquals(50, car.signals.battery.value)
+
+        car.setting(GEAR_KEY, 100)
+        car.clock.advance(1_999)
+        assertTrue(car.bus.reversing)
+        car.clock.advance(1)
+        assertFalse(car.bus.reversing)
+
+        car.usbFrame(null)
+        car.clock.advance(2_000)
+        assertEquals("the fallback resumes once USB goes quiet", 20, car.signals.canSpeed.value)
+        assertEquals(60, car.signals.battery.value)
+    }
+
+    @Test
+    fun batteryPrefersSettingsThenMcuThenAccessibility() = CarSignalsHarness().use { car ->
+        car.mcuInstalled = true
+        car.a11y.publish(null, 30)
+        car.start()
+        assertEquals(30, car.signals.battery.value)
+        var mcu = 55
+        car.connectMcu { mcu }
+        assertEquals("a connected MCU is read at once", 55, car.signals.battery.value)
+        car.setting("car_battery_volume", 80)
+        car.clock.advance(1_000)
+        assertEquals(80, car.signals.battery.value)
+        car.setting("car_battery_volume", 101)
+        mcu = 120
+        car.clock.advance(1_000)
+        assertEquals("out of range is no reading", 30, car.signals.battery.value)
+        assertEquals("one verdict, not one line per second", 1, car.probed("can layer=mcu").size)
+    }
+
+    @Test
+    fun refusedMcuIsAskedAgainButABrokenOneIsDropped() = CarSignalsHarness().use { car ->
+        car.mcuInstalled = true
+        car.start()
+        var calls = 0
+        var failure: Throwable = SecurityException("uid")
+        car.connectMcu { calls++; throw failure }
+        failure = RemoteException()
+        car.clock.advance(1_000)
+        assertEquals(2, calls)
+        failure = NullPointerException("remote")
+        car.clock.advance(1_000)
+        assertEquals(3, calls)
+        car.clock.advance(5_000)
+        assertEquals("a transaction mismatch is never retried on this binder", 3, calls)
+        assertNull(car.signals.battery.value)
+        assertEquals(1, car.probed("binder call mcu getBattery").size)
+        assertEquals(1, car.probed("can layer=mcu result=err").size)
+    }
+
+    @Test
+    fun accessibilityClimateFillsGapsAndIsCached() = CarSignalsHarness().use { car ->
+        car.prefs["car_climate_last/frame"] = "true|22.5|?|3|2"
+        car.start()
+        assertEquals(ClimateState(true, "22.5", null, 3, 2), car.signals.climate.value)
+        car.a11y.publish(ClimateState(rightTemp = "24.0", fanLevel = 4), null)
+        car.clock.advance(1_000)
+        assertEquals(ClimateState(true, "22.5", "24.0", 4, 2), car.signals.climate.value)
+        assertEquals("true|22.5|24.0|4|2", car.prefs["car_climate_last/frame"])
+    }
+
+    @Test
+    fun stopEndsThePollAndClearsTheReadings() {
+        val car = CarSignalsHarness()
+        car.use {
+            car.setting(CAN_SPEED_KEY, 42)
+            car.setting("car_battery_volume", 80)
+            car.start()
+            car.signals.stop()
+            assertNull(car.signals.canSpeed.value)
+            assertNull(car.signals.battery.value)
+            assertNull(car.signals.gear.value)
+            car.clock.advance(60_000)
+            assertNull(car.signals.canSpeed.value)
+            assertEquals(0, car.clock.pending())
+        }
+    }
+}

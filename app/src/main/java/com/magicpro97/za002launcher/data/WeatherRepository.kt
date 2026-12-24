@@ -20,8 +20,6 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.magicpro97.za002launcher.WeatherError
 import com.magicpro97.za002launcher.aidInet
 import com.magicpro97.za002launcher.cacheNote
-import com.magicpro97.za002launcher.hasCoarseLocation
-import com.magicpro97.za002launcher.hasFineLocation
 import com.magicpro97.za002launcher.netInfo
 import com.magicpro97.za002launcher.wantedNetwork
 import com.magicpro97.za002launcher.weatherError

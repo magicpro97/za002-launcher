@@ -1,50 +1,40 @@
 package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
-import android.Manifest
-import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
-import android.content.pm.PackageManager
-import android.location.Location
-import android.location.LocationManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
-import android.os.Looper
 import android.os.RemoteException
 import android.util.Log
 import android.carsource.IMcuManager
 import androidx.core.content.ContextCompat
-import androidx.core.location.LocationListenerCompat
 import com.hcn.autocan.aidl.IAirCallBack
 import com.hcn.autocan.aidl.IAirCtrlServices
 import com.hcn.autocan.hiworld.gm.air.AIR
-import com.magicpro97.za002launcher.data.listenerFlow
 import com.magicpro97.za002launcher.data.readBatteryPercent
 import com.magicpro97.za002launcher.data.readClimateFrame
 import com.magicpro97.za002launcher.data.readSettingsInt
 import com.magicpro97.za002launcher.data.saveClimateFrame
 import com.magicpro97.za002launcher.domain.ClimateState
 import com.magicpro97.za002launcher.domain.DrivingState
+import com.magicpro97.za002launcher.domain.batteryReading
 import com.magicpro97.za002launcher.domain.decodeClimate
-import com.magicpro97.za002launcher.domain.displaySpeed
 import com.magicpro97.za002launcher.domain.drivingState
 import com.magicpro97.za002launcher.domain.encodeClimate
 import com.magicpro97.za002launcher.domain.gearText
 import com.magicpro97.za002launcher.domain.mcuFlag
+import com.magicpro97.za002launcher.domain.mirrorPollMs
 import com.magicpro97.za002launcher.domain.resolveCanSpeed
 import com.magicpro97.za002launcher.domain.tempText
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
 internal const val CAR_LOG = "Za002Car"
@@ -57,8 +47,6 @@ internal const val MCU_IFACE = "android.carsource.IMcuManager"
 private const val AUTOCAN_ACTION = "com.hcn.autocan.CanService"
 private const val RETRY_MIN_MS = 1_000L
 private const val RETRY_MAX_MS = 30_000L
-private const val SPEED_CORRECTION = "speed_correction_value"
-private const val SPEED_UNIT = "preferred_speed_unit"
 private const val MCU_ACTION = "android.carsource.IMcuManager"
 internal const val CAN_SPEED_KEY = "car_speed_value"
 internal const val CAN_SPEED_SHOW_KEY = "car_speed_show"
@@ -66,7 +54,6 @@ internal const val GEAR_KEY = "key_can_gear"
 internal const val ACTION_MCU_REVSTATUS = "android.mcu.device.action.REVSTATUS"
 private const val ACTION_MCU_PARKING = "android.mcu.device.action.PARKING"
 private const val ACTION_START_AIR = "StartAirCondition"
-private const val POLL_MS = 1_000L
 
 /**
  * Opens the vendor's car screen (and triggers stock HLauncher's `StartAirCondition` broadcast).
@@ -457,7 +444,7 @@ class CarSignals internal constructor(
         // and recheck every 2 s so Settings.System fallback resumes promptly if USB detaches or stales.
         if (usbFrame.value != null) {
             handler.removeCallbacks(poll)
-            handler.postDelayed(poll, 2_000L)
+            handler.postDelayed(poll, mirrorPollMs(usbLive = true))
             return
         }
         val rawSpeed = appContext.readSettingsInt(CAN_SPEED_KEY)
@@ -482,7 +469,7 @@ class CarSignals internal constructor(
         }
         if (fromMcu != null) mcuLayer("ok")
         val fromA11yBat = a11y.battery.value
-        _battery.value = fromSettings ?: fromMcu ?: fromA11yBat
+        _battery.value = batteryReading(fromSettings, fromMcu, fromA11yBat)
         // Absorb any climate reading published by CanAccessibilityService on VF3 builds.
         a11y.climate.value?.let { scraped ->
             val merged = _climate.value.mergeWith(scraped)
@@ -492,7 +479,7 @@ class CarSignals internal constructor(
             }
         }
         handler.removeCallbacks(poll)
-        handler.postDelayed(poll, POLL_MS)
+        handler.postDelayed(poll, mirrorPollMs(usbLive = false))
     }
 
     /** The MCU layer's verdict, logged once: the read runs every second and must not repeat it. */
@@ -521,36 +508,3 @@ private fun AIR.climate() = ClimateState(
     fanLevel = windLevel,
     airFlow = windMode,
 )
-
-/** The speed tile is useless without fine location; the value stays a dash until it is granted. */
-internal fun Context.hasFineLocation(): Boolean =
-    ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
-        PackageManager.PERMISSION_GRANTED
-
-/** The weather card works with a coarse fix; asked for when the home starts. */
-internal fun Context.hasCoarseLocation(): Boolean =
-    ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) ==
-        PackageManager.PERMISSION_GRANTED
-
-/** The stock card's own conversion ([displaySpeed]) with the unit and correction read from Settings.System. */
-internal fun Context.speedFrom(metersPerSecond: Float): Int =
-    displaySpeed(metersPerSecond, (readSettingsInt(SPEED_UNIT) ?: 0) != 0, readSettingsInt(SPEED_CORRECTION) ?: 0)
-
-/**
- * GPS at 1 Hz with the stock card's 0.1 m minimum distance. Caller already holds fine location;
- * a revoked one throws SecurityException inside [listenerFlow], which completes the flow empty.
- */
-@SuppressLint("MissingPermission")
-internal fun Context.gpsSpeed(): Flow<Int> {
-    val appCtx = applicationContext
-    val manager = appCtx.getSystemService(LocationManager::class.java) ?: return emptyFlow()
-    // Cache unit & correction settings once per stream instead of 2 Settings.System IPC reads/sec.
-    val useMph = (appCtx.readSettingsInt(SPEED_UNIT) ?: 0) != 0
-    val correction = appCtx.readSettingsInt(SPEED_CORRECTION) ?: 0
-    return listenerFlow<Location> { sink ->
-        // LocationListenerCompat implements API-29 abstract callbacks (onStatusChanged/ProviderEnabled/Disabled).
-        val listener = LocationListenerCompat { sink(it) }
-        manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0.1f, listener, Looper.getMainLooper())
-        ({ manager.removeUpdates(listener) })
-    }.map { displaySpeed(it.speed, useMph, correction) }
-}
