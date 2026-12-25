@@ -87,15 +87,19 @@ v246 (`7ce7b58`, `8836199`), v249 (`77e32cc`, `633b058`, `2ff75d3`), v254 (`f373
 - Dòng `src` không có `ageMs`. `src reverse` ghi riêng với `src gear`.
 - Đã bỏ `NormalizedRoi.writeTo` vì không ai gọi.
 
-## Các điểm lệch chưa sửa, chờ chủ quyết
+## Các điểm lệch chưa sửa
 
-| Điểm | Người lái có thể thấy | Đề nghị |
-|---|---|---|
-| TPMS chỉ biết R từ USB (`TpmsRepository.kt:702`) | Nếu R chỉ tới từ MCU hoặc Settings, TPMS tưởng xe không lùi | Đọc `GearSource.reversing` |
-| `CarSignals.stop()` không xóa phanh tay | Có thể hiện trạng thái cũ sau khi khởi tạo lại | Xóa cùng pin và khí hậu |
-| Xi nhan qua `StateFlow` | Nháy rất ngắn có thể bị gộp, camera hông không bật | Cho `CameraCoordinator` nghe thẳng `TurnSignals` |
-| Camera lùi cần `MainActivity` còn sống | Nếu Activity chưa có, camera chờ tới khi tạo xong | Để service mở lớp phủ. Việc lớn, nên làm riêng |
-| `SpeedHold` tính 10 giây từ lần số **đổi**, không phải lần nhận cuối | Chạy đều rồi mất tín hiệu thì số tắt sớm hơn 10 giây | Tính từ lần nhận cuối |
+Item 69 đã sửa bốn điểm; bản `4b117ab`, versionCode 367, 651 unit test.
+
+| Điểm | Trạng thái |
+|---|---|
+| TPMS chỉ biết R từ USB | Đã sửa, `675d8aa`: đọc `GearSource.reversing` |
+| Xi nhan rất ngắn bị gộp | Đã sửa, `78c0148`: `TurnSignals.changes` xếp hàng mọi lần đổi, `CameraCoordinator` đọc hàng đó |
+| `CarSignals.stop()` không xóa phanh tay | Đã sửa, `07969eb` |
+| `SpeedHold` tính từ lần số đổi | Đã sửa, `6a752f6`: tính từ khung USB cuối. Tầng USB báo mất sau 5 giây, 5 giây đó nằm trong 10 giây |
+| `ThermalAdasPolicyTest` chập chờn | Đã sửa, `4b117ab`: đồng hồ ảo |
+| Camera lùi cần `MainActivity` còn sống | Chưa sửa. Nếu Activity chưa có, camera chờ tới khi tạo xong. Việc lớn, cần kế hoạch riêng |
+| Mất sóng GPS khi không có tốc độ CAN | Chưa sửa, có từ trước. `gpsSpeed()` không báo mất sóng, nên số GPS cuối đứng yên, không tắt sau 10 giây. Không thể chỉ đếm giờ: GPS cũng im khi xe đứng yên (lọc 0,1 m) |
 
 ## Done means của item 59
 
