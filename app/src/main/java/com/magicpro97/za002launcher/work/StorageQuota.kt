@@ -16,6 +16,7 @@ internal enum class StorageQuota(val bytes: Long) {
     ADDRESS(8 * MIB),
     RECORDS(1024 * MIB),
     SCREENSHOTS(256 * MIB),
+    BUGS(10 * MIB),
 }
 
 internal data class QuotaEntry<T>(val key: T, val bytes: Long, val modifiedAt: Long)

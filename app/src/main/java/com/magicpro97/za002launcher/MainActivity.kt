@@ -1101,7 +1101,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val message = withContext(Dispatchers.IO) {
                 runCatching {
-                    bugSnapshot.write(ctx, diagnosticSsh.state(), "activity_center").absolutePath
+                    bugSnapshot.write(ctx, diagnosticSsh.state(), "activity_center")
                 }.getOrDefault(ctx.getString(R.string.ac_bug_failed))
             }
             Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()

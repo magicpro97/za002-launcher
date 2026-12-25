@@ -33,7 +33,7 @@ internal class SshDiagnostics(
     private val roots: Map<String, File>,
     private val shared: Map<String, SshShared>,
     private val state: () -> List<String>,
-    private val snapshot: (List<String>) -> File,
+    private val snapshot: (List<String>) -> String,
     private val screenshot: () -> Unit,
 ) {
     fun execute(command: String, out: OutputStream) {
@@ -44,7 +44,7 @@ internal class SshDiagnostics(
             return out.flush()
         }
         if (cmd == "snapshot") {
-            line(runCatching { snapshot(state()).absolutePath }.getOrDefault("snapshot failed"))
+            line(runCatching { snapshot(state()) }.getOrDefault("snapshot failed"))
             return out.flush()
         }
         if (cmd == "screenshot") {

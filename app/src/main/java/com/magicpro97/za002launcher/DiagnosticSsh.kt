@@ -173,6 +173,8 @@ internal class DiagnosticSsh @Inject constructor(
                     _status.value = "Starting"
                     val diagnostics = SshDiagnostics(mapOf(
                         "logs" to File(ctx.filesDir, "logs"),
+                        // Snapshots that could not reach shared storage, including those from v249 and older.
+                        "bugs" to File(ctx.filesDir, "bugs"),
                     ), mapOf(
                         "download" to MediaFolder(ctx, MediaStore.Downloads.EXTERNAL_CONTENT_URI, "Download/za002-launcher"),
                         "pictures" to MediaFolder(ctx, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, SCREENSHOT_RELATIVE_DIR),

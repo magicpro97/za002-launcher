@@ -26,12 +26,12 @@ class SshDiagnosticsTest {
         val state = listOf("versionCode=195", "gear=unavailable", "ssh=On")
         val diag = SshDiagnostics(mapOf("logs" to logs), emptyMap(), { state }, {
             assertEquals(state, it)
-            logs
+            "download/bugs/20261225-010203"
         }) { count++ }
         fun run(cmd: String) = ByteArrayOutputStream().also { diag.execute(cmd, it) }.toString()
         assertEquals("test\n", run("ls logs"))
         assertEquals("versionCode=195\ngear=unavailable\nssh=On\n", run("state"))
-        assertEquals("${logs.absolutePath}\n", run("snapshot"))
+        assertEquals("download/bugs/20261225-010203\n", run("snapshot"))
         assertTrue(runCatching { run("snapshot now") }.isFailure)
         assertTrue(runCatching { run("state; id") }.isFailure)
         assertEquals("hello", run("cat logs/test"))
@@ -56,7 +56,7 @@ class SshDiagnosticsTest {
         val diag = SshDiagnostics(
             mapOf("logs" to tmp.root.resolve("missing")),
             mapOf("pictures" to folder("a.png", "logs/app.log"), "download" to folder()),
-            { emptyList() }, { dir },
+            { emptyList() }, { "" },
         ) {}
         fun run(cmd: String) = ByteArrayOutputStream().also { diag.execute(cmd, it) }
         assertEquals("logs\npictures\ndownload\n", run("ls").toString())
@@ -75,7 +75,7 @@ class SshDiagnosticsTest {
         var gear = "P"
         val file = tmp.newFile("snapshot")
         val diag = SshDiagnostics(emptyMap(), emptyMap(), { listOf("gear=$gear") }, {
-            file.apply { writeText(it.single()) }
+            file.apply { writeText(it.single()) }.absolutePath
         }) { fail("unexpected screenshot") }
         val out = ByteArrayOutputStream()
         diag.execute("state", out)

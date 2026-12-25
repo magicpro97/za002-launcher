@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Reverse guide lines bend the way the wheel turns, start from the last known steering angle and no longer
+  fall back to the fixed lines on a bad packet or a flickering reverse signal.
+
+- While reversing, a car lost by the detector at the bumper keeps its warning for up to 10 s, the warning box
+  sits on the mirrored picture, close cars beep, and `rear R` log lines say what was analysed.
+  See [rear range](docs/rear-range-fix.md).
+
+- SSH `snapshot` writes to shared storage and prints a path that `ls` and `cat` accept.
+
+- One vehicle shows one box with a steady class instead of overlapping car and truck boxes.
+
 - Rear camera distances show `?` until a measured calibration exists. The temporary 2 m ceiling applies only while
   reversing; driving forward keeps the previous rear warnings. See [rear range](docs/rear-range-fix.md).
 
