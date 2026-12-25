@@ -675,6 +675,9 @@ interface TpmsRepository {
     fun close()
 }
 
+/** The USB gear, unless any source says the car is reversing: MCU and Settings can know that first, or alone. */
+internal fun GearSource.tpmsGear(): String? = if (reversing) "R" else gear
+
 internal class DefaultTpmsRepository internal constructor(
     private val hardware: TpmsHardwareBridge,
     private val persistence: TpmsPersistence,
@@ -699,7 +702,7 @@ internal class DefaultTpmsRepository internal constructor(
         captureDirectory = java.io.File(context.cacheDir, "tpms-capture"),
         appLog = appLog,
         ioDispatcher = ioDispatcher,
-        gearProvider = { gearSource.gear },
+        gearProvider = gearSource::tpmsGear,
         debugOverride = debugOverride,
     )
 

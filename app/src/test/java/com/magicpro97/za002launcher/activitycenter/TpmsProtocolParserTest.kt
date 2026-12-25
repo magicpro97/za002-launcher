@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.activitycenter
 
+import com.magicpro97.za002launcher.data.gear.GearSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -258,6 +259,25 @@ class TpmsProtocolParserTest {
         assertNotNull(parked.pauseReason)
         // Shift out of P -> resumes immediately
         assertTrue(policy.evaluate(monitoringEnabled = true, boundCount = 2, screenOff = false, gear = "D", nowMs = 135_000L).shouldScan)
+    }
+
+    /** The MCU and the Settings mirror can report R while the USB frame still says P, or while there is no USB at all. */
+    @Test
+    fun reverseFromAnySourceEndsTheParkPause() {
+        val gears = GearSource {}
+        val policy = TpmsDutyCyclePolicy(parkPauseMs = 120_000L)
+        fun scans(nowMs: Long) = policy.evaluate(true, boundCount = 4, screenOff = false, gear = gears.tpmsGear(), nowMs = nowMs).shouldScan
+        gears.gear = "P"
+        assertTrue(scans(0L))
+        assertFalse(scans(120_000L))
+        gears.setMcuReverse(true)
+        assertEquals("R", gears.tpmsGear())
+        assertTrue(scans(121_000L))
+        gears.setMcuReverse(false)
+        assertEquals("P", gears.tpmsGear())
+        gears.gear = null
+        gears.setMirroredGear("R")
+        assertEquals("R", gears.tpmsGear())
     }
 
     @Test
