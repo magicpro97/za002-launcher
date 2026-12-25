@@ -7,6 +7,7 @@ import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
+import com.magicpro97.za002launcher.data.signals.TurnSignals
 import com.magicpro97.za002launcher.detect.AdasSource
 import com.magicpro97.za002launcher.detect.CameraDemand
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
@@ -39,6 +40,7 @@ internal class CameraCoordinator(
     private val appLog: AppLog,
     private val gearSource: GearSource,
     private val drivingLock: DrivingLock,
+    private val turnSignals: TurnSignals,
     private val stock360: Stock360Handover,
     private val launcherWindow: LauncherWindow,
     private val detectGate: DetectGate,
@@ -369,21 +371,23 @@ internal class CameraCoordinator(
         }
         // Keep observing turn signals even when a floating app has focus.
         scope.launch {
+            turnSignals.changes.collect { signal ->
+                lastTelemetryTurnLeft = signal.left
+                lastTelemetryTurnRight = signal.right
+                lastTelemetryHazard = signal.hazard
+                evaluateTurnSignalOverlay(signal.left, signal.right, signal.hazard)
+            }
+        }
+        // Telemetry is conflated, so it only brings the gear and ends the trial; the signals come from above.
+        scope.launch {
             viewModel.telemetry.collect { t ->
-                lastTelemetryTurnLeft = t.turnLeft
-                lastTelemetryTurnRight = t.turnRight
-                lastTelemetryHazard = t.hazard
                 if (cameraPreviewBridge.turnCameraTrial.value != null &&
                     (!isParkedForTurnCamera(gearSource, drivingLock) || t.gear != "P" || t.turnLeft || t.turnRight || t.hazard)
                 ) {
                     setTurnCameraTrial(null)
                 }
 
-                evaluateTurnSignalOverlay(
-                    leftSignal = t.turnLeft,
-                    rightSignal = t.turnRight,
-                    hazard = t.hazard,
-                )
+                evaluateTurnSignalOverlay(lastTelemetryTurnLeft, lastTelemetryTurnRight, lastTelemetryHazard)
             }
         }
         scope.launch {

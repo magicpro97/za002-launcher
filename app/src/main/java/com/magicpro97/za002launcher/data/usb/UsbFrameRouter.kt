@@ -43,7 +43,7 @@ internal class UsbFrameRouter @Inject constructor(
             lock.updateParkedFrame(parsed.gear.takeIf { raw.gear == it }, maxOf(raw.speedKmh, parsed.speedKmh), now)
             adas.updateLaneDriving(parsed, now)
             speed.update(parsed.speedKmh)
-            signals.update(left = parsed.turnLeft && !parsed.hazard, right = parsed.turnRight && !parsed.hazard)
+            signals.update(parsed.turnLeft, parsed.turnRight, parsed.hazard)
             if (raw.gear != "R" && (gear.gear != "R" || previousRawGear == raw.gear)) {
                 gear.gear = parsed.gear
             }

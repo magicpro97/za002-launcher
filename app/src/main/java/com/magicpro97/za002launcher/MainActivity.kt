@@ -5,6 +5,7 @@ import com.magicpro97.za002launcher.camera.CameraCoordinator
 import com.magicpro97.za002launcher.data.climate.openVendorCanScreen
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
+import com.magicpro97.za002launcher.data.signals.TurnSignals
 import com.magicpro97.za002launcher.data.hasCoarseLocation
 import com.magicpro97.za002launcher.data.hasFineLocation
 import com.magicpro97.za002launcher.data.AppLog
@@ -118,6 +119,7 @@ class MainActivity : AppCompatActivity() {
     @Inject internal lateinit var detectGate: DetectGate
     @Inject internal lateinit var gearSource: GearSource
     @Inject internal lateinit var drivingLock: DrivingLock
+    @Inject internal lateinit var turnSignals: TurnSignals
     @Inject internal lateinit var bugSnapshot: BugSnapshot
 
     internal val viewModel: HomeViewModel by viewModels()
@@ -160,7 +162,7 @@ class MainActivity : AppCompatActivity() {
     }
     internal val cameras by lazy {
         CameraCoordinator(
-            this, viewModel, appLog, gearSource, drivingLock, stock360, launcherWindow, detectGate, cameraPreviewBridge, mainHandler,
+            this, viewModel, appLog, gearSource, drivingLock, turnSignals, stock360, launcherWindow, detectGate, cameraPreviewBridge, mainHandler,
         )
     }
     internal var cameraOverlayHost: CameraOverlayHost? = null
