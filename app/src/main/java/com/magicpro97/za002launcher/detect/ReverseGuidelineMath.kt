@@ -31,11 +31,16 @@ internal object ReverseGuidelineMath {
     )
 
     /**
-     * Illustrative ground-plane projection in wheelbase units. Positive raw angles bend right
-     * in the fixture. Confirm steering polarity independently of camera orientation on VF3.
+     * Illustrative ground-plane projection in wheelbase units.
+     *
+     * Polarity is measured, do not flip it again (c73e735 and 455d0ef did, by eye). VF3 logs of
+     * 2026-12-24 and 25: the largest rawAngle while signalling in D was positive in 41 of 45 left turns
+     * and negative in 36 of 37 right turns, so POSITIVE = steering LEFT. The reverse picture is
+     * mirrored like a rear-view mirror (588f59a), so the car's left is screen left and a positive
+     * angle must bend LEFT. Only a change of the picture's mirroring may change this sign.
      */
     fun ackermann(rect: RegionRect, rawAngle: Int): List<List<Point2F>> {
-        val curvature = tan(Math.toRadians(rawAngle.coerceIn(-540, 540) / 10.0))
+        val curvature = tan(Math.toRadians(-rawAngle.coerceIn(-540, 540) / 10.0))
         return listOf(-0.30, 0.30).map { side ->
             (0..24).map { step ->
                 val travel = step / 24.0 * 0.85

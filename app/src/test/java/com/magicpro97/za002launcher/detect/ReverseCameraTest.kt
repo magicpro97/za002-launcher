@@ -168,8 +168,9 @@ class ReverseCameraTest {
         val image = CameraGlMath.rearFit(dst, 360f, 640f, RearCameraTrim.ZERO).imageRect
         val static = ReverseGuidelineMath.staticBumper(image)
         assertTrue(static.all { it.y > image.top + image.height * 0.8f })
-        val left = ReverseGuidelineMath.ackermann(image, -350)
-        val right = ReverseGuidelineMath.ackermann(image, 350)
+        // Measured on the car: positive rawAngle = steering left. See ReverseGuidelineMath.ackermann.
+        val left = ReverseGuidelineMath.ackermann(image, 350)
+        val right = ReverseGuidelineMath.ackermann(image, -350)
         val straight = ReverseGuidelineMath.ackermann(image, 0)
         assertTrue(left[0].last().x < straight[0].last().x)
         assertTrue(right[1].last().x > straight[1].last().x)
