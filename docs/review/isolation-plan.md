@@ -189,6 +189,8 @@ Cách làm giữ như vòng 29 đến 32: test chạy trên code cũ và phải 
 
 Không nằm trong kế hoạch: `ui/CarStatusPane.kt` (2 838 dòng), `detect/CameraOverlayHost.kt` (1 867), `detect/ScreenCaptureService.kt` (2 135, trừ phần chọn tốc độ), `TpmsRepository.kt` (1 832). Mỗi file chỉ phục vụ một hoặc hai nghiệp vụ nên lỗi vẫn khoanh được. `ScreenCaptureService` gộp camera và ADAS, nên xét lại sau vòng 42.
 
+`MainActivity` giữ một tham chiếu tĩnh có chủ đích là `companion live` (thêm ở v246): Activity mới phải tìm được Activity đang giữ ViewModel và lớp phủ trước khi tạo ViewModel của mình. Không xóa và không đưa vào DI. Kết quả thực hiện ở `isolation-progress.md`.
+
 ## 7. Cần chủ quyết
 
 1. **Thứ tự.** Đề nghị A, B, C, D như trên. Nếu lỗi hay gặp nhất trên xe là camera thì có thể làm 41 và 42 ngay sau vòng 40, đúng như bảng.
