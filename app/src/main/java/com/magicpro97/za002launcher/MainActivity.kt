@@ -291,7 +291,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    internal lateinit var oemSteeringReceiver: OemSteeringReceiver
 
     private fun logHomeLifecycle(event: String) {
         appLog.writeProbe(
@@ -313,7 +312,6 @@ class MainActivity : AppCompatActivity() {
             if (cameras.fullScreen360Open) cameras.closeFullScreen360()
         }
         logHomeLifecycle("onCreate")
-        oemSteeringReceiver = OemSteeringReceiver(this, appLog, cameraPreviewBridge.verifiedReverseSteering, gearSource).also { it.start() }
         isNight = isNightConfig(resources.configuration)
         enableEdgeToEdge()
         applyStatusBar(statusBarOnly = false)
@@ -734,8 +732,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun release() {
         fullscreenHome.dismiss("destroy")
-        oemSteeringReceiver.close()
-        cameraPreviewBridge.verifiedReverseSteering.updateReverse(false, android.os.SystemClock.elapsedRealtime())
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView, null)
         @Suppress("DEPRECATION")
         window.decorView.setOnSystemUiVisibilityChangeListener(null)

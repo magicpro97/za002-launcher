@@ -340,8 +340,6 @@ internal class CameraCoordinator(
             var wasReversing = false
             gearSource.reverseChanges.collect { reversing ->
                 if (reversing) cameraPreviewBridge.reverseDraw = null
-                activity.oemSteeringReceiver.updateReverse(reversing)
-                cameraPreviewBridge.verifiedReverseSteering.updateReverse(reversing, android.os.SystemClock.elapsedRealtime())
                 if (reversing && !stockLaunched) clearStockHandover()
                 // Trigger the unified priority evaluation (handles full360 open/close via hold).
                 evaluateTurnSignalOverlay(lastTelemetryTurnLeft, lastTelemetryTurnRight, lastTelemetryHazard)

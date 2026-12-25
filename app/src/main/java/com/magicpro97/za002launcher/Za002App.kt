@@ -9,6 +9,7 @@ import android.app.Application
 import android.content.ComponentCallbacks2
 import android.util.Log
 import androidx.work.Configuration
+import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.DetectionBus
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import dagger.hilt.android.HiltAndroidApp
@@ -43,6 +44,7 @@ class Za002App : Application(), Configuration.Provider {
     @Inject lateinit var detectionBus: DetectionBus
     @Inject internal lateinit var gearSource: GearSource
     @Inject internal lateinit var trimCallbacks: TrimCallbacks
+    @Inject internal lateinit var cameraPreviewBridge: CameraPreviewBridge
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -54,6 +56,7 @@ class Za002App : Application(), Configuration.Provider {
         diagnosticSsh.restore(this)
         gearSource.setMirroredGear(readSettingsInt(GEAR_KEY)?.let(::gearText))
         gearSource.listenForReverse(this)
+        OemSteeringReceiver(this, appLog, cameraPreviewBridge.verifiedReverseSteering, gearSource).start()
         bootHomeGuard.install(this)
         resourceManager.start(this)
     }

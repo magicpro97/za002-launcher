@@ -172,17 +172,30 @@ class CameraUnifiedSyncScreenshotTest {
                 }
                 feedOes()
                 capture(instrumentation, "sync-6-reverse-auto360.png")
-                instrumentation.runOnMainSync {
-                    // Positive steering bends the fixture guides toward screen right.
-                    val packet = checkNotNull(SteeringPacket.parse("""{"angle":320,"speed":0}"""))
+                fun steer(angle: Int) = instrumentation.runOnMainSync {
+                    val packet = checkNotNull(SteeringPacket.parse("""{"angle":$angle,"speed":0}"""))
                     cameraPreviewBridge.verifiedReverseSteering.accept(packet, SystemClock.elapsedRealtime())
                 }
+                // Positive steering is a left turn and bends the guides toward screen left.
+                steer(320)
                 feedOes()
                 capture(instrumentation, "sync-6b-reverse-ackermann.png")
+                steer(-320)
+                feedOes()
+                capture(instrumentation, "sync-6d-reverse-right.png")
+                // Leave R, turn the wheel, come back: the guides must already be curved.
+                instrumentation.runOnMainSync {
+                    gearSource.setMcuReverse(false)
+                    gearSource.gear = "D"
+                }
+                steer(200)
+                instrumentation.runOnMainSync { gearSource.gear = "R" }
+                feedOes()
+                capture(instrumentation, "sync-6e-reverse-entry-keeps-angle.png")
 
                 // The default rear orientation is portrait. Verify the full tile and both side bars.
                 instrumentation.runOnMainSync {
-                    cameraPreviewBridge.verifiedReverseSteering.accept(null, SystemClock.elapsedRealtime())
+                    cameraPreviewBridge.verifiedReverseSteering.forget()
                 }
                 val portraitMap = targetMap.withRotationStep(CameraViewAngle.REAR, -90)
                 runBlocking {

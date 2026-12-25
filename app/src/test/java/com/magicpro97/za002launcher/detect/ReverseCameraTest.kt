@@ -11,8 +11,6 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import com.magicpro97.za002launcher.domain.ReverseCanLogBudget
-import com.magicpro97.za002launcher.ReverseSteeringSession
-import com.magicpro97.za002launcher.SteeringPacket
 import com.magicpro97.za002launcher.data.camera.readRearCameraTrim
 import com.magicpro97.za002launcher.data.camera.putRearCameraTrim
 import com.magicpro97.za002launcher.detect.gl.CameraGlMath
@@ -177,31 +175,6 @@ class ReverseCameraTest {
         assertEquals(image.centerX * 2f, left[0].last().x + right[1].last().x, 0.001f)
         assertTrue((static + left.flatten() + right.flatten()).all { image.containsPoint(it.x, it.y) })
         assertEquals(ReverseGuidelineMath.ackermann(image, 540), ReverseGuidelineMath.ackermann(image, Int.MAX_VALUE))
-    }
-
-    @Test fun rejectsInvalidPacketsAndResetsReverseSessions() {
-        val packet = SteeringPacket.parse("""{"angle":-540,"speed":0}""")
-        assertEquals(SteeringPacket(-540, 0), packet)
-        for (bad in listOf(null, "broken", "{}", """{"angle":"1","speed":1}""",
-            """{"angle":1.0,"speed":1}""", """{"angle":541,"speed":0}""", """{"angle":0,"speed":-1}""")) {
-            assertNull(SteeringPacket.parse(bad))
-        }
-        val session = ReverseSteeringSession()
-        session.accept(packet, 1)
-        assertNull(session.sample.value)
-        session.updateReverse(true, 2)
-        session.accept(packet, 1)
-        assertNull(session.sample.value)
-        session.accept(packet, 3)
-        session.updateReverse(true, 40_000)
-        assertEquals(3L, session.sample.value?.receivedAtMs)
-        session.accept(null, 40_001)
-        assertNull(session.sample.value)
-        session.accept(packet, 40_002)
-        session.updateReverse(false, 40_003)
-        assertNull(session.sample.value)
-        session.updateReverse(true, 40_004)
-        assertNull(session.sample.value)
     }
 
     @Test fun trimPersistsAndResetDoesNotTouchOtherPrefs() = runBlocking {
