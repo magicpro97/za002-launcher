@@ -99,7 +99,7 @@ Item 69 đã sửa bốn điểm; bản `4b117ab`, versionCode 367, 651 unit tes
 | `SpeedHold` tính từ lần số đổi | Đã sửa, `6a752f6`: tính từ khung USB cuối. Tầng USB báo mất sau 5 giây, 5 giây đó nằm trong 10 giây |
 | `ThermalAdasPolicyTest` chập chờn | Đã sửa, `4b117ab`: đồng hồ ảo |
 | Camera lùi cần `MainActivity` còn sống | Chưa sửa. Nếu Activity chưa có, camera chờ tới khi tạo xong. Việc lớn, cần kế hoạch riêng |
-| Mất sóng GPS khi không có tốc độ CAN | Chưa sửa, có từ trước. `gpsSpeed()` không báo mất sóng, nên số GPS cuối đứng yên, không tắt sau 10 giây. Không thể chỉ đếm giờ: GPS cũng im khi xe đứng yên (lọc 0,1 m) |
+| Mất sóng GPS khi không có tốc độ CAN | Đã sửa: số GPS tắt 10 giây sau lần nhận cuối. Yêu cầu GPS bỏ lọc 0,1 m, vì có lọc thì xe đứng yên cũng im như mất sóng. Khóa khi lái không đọc GPS nên không đổi; cảnh báo quá tốc độ dựa vào số đang hiện nên tắt cùng số |
 
 ## Done means của item 59
 

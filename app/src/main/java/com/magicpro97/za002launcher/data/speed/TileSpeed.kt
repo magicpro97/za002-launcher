@@ -4,6 +4,7 @@ import android.os.SystemClock
 import com.magicpro97.za002launcher.data.SourceLog
 import com.magicpro97.za002launcher.domain.Reading
 import com.magicpro97.za002launcher.domain.Source
+import com.magicpro97.za002launcher.domain.speed.SPEED_HOLD_MS
 import com.magicpro97.za002launcher.domain.speed.SpeedHold
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -39,6 +41,7 @@ internal class TileSpeed(
     private var speedExpiryJob: Job? = null
     private var canSource = Source.USB
     private var live: Source? = null
+    private var gpsHeardAt = 0L
 
     fun start(can: Flow<Reading<Int>>, fineLocation: Flow<Boolean>) {
         scope.launch {
@@ -46,7 +49,15 @@ internal class TileSpeed(
                 gpsJob?.cancel()
                 gpsJob = null
                 if (fine) {
-                    gpsJob = scope.launch { gpsSpeed().collect { _gpsSpeed.value = it } }
+                    gpsJob = scope.launch {
+                        // GPS never says it lost the sky, it only falls silent; every fix restarts the wait.
+                        gpsSpeed().collectLatest {
+                            gpsHeardAt = clock()
+                            _gpsSpeed.value = it
+                            delay(SPEED_HOLD_MS)
+                            _gpsSpeed.value = null
+                        }
+                    }
                 } else {
                     _gpsSpeed.value = null
                 }
@@ -57,9 +68,11 @@ internal class TileSpeed(
                 .collect { (canSpeed, gps) ->
                     val now = clock()
                     val heardAt = when {
+                        canSpeed != null -> now
+                        gps != null || live == Source.GPS -> gpsHeardAt
                         live == null -> 0L
-                        // The reader gives USB up seconds after its last frame; the others are withdrawn at once.
-                        live != Source.GPS && canSource == Source.USB -> usbHeardAt()
+                        // The reader gives USB up seconds after its last frame; the mirror is withdrawn at once.
+                        canSource == Source.USB -> usbHeardAt()
                         else -> now
                     }
                     live = if (canSpeed != null) canSource else if (gps != null) Source.GPS else null

@@ -4,6 +4,7 @@ import com.magicpro97.za002launcher.data.SourceLog
 import com.magicpro97.za002launcher.domain.Reading
 import com.magicpro97.za002launcher.domain.Source
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.TestScope
@@ -107,6 +108,61 @@ class TileSpeedTest {
         can.value = Reading(null, null); runCurrent()
         assertEquals(60, tile.display.value)
         advanceTimeBy(5_100); runCurrent()
+        assertNull(tile.display.value)
+    }
+
+    private val fixes = MutableSharedFlow<Int>()
+
+    /** Unlike [gps], one emission per fix, so an unchanged speed is still a sign of life. */
+    private fun TestScope.gpsTile() = TileSpeed(backgroundScope, { fixes }, SourceLog { lines += it }, { usbHeardAt }, { currentTime })
+        .also { fine.value = true; it.start(can, fine); runCurrent() }
+
+    private suspend fun TestScope.drive(speed: Int, seconds: Int) = repeat(seconds) {
+        fixes.emit(speed); runCurrent()
+        advanceTimeBy(1_000)
+    }
+
+    @Test fun aLostGpsSignalTakesItsLastNumberAwayAfterTenSecondsAndGivesItBack() = runTest {
+        val tile = gpsTile()
+        drive(50, seconds = 30)
+        advanceTimeBy(8_900); runCurrent()
+        assertEquals("9.9 s after the last fix", 50, tile.display.value)
+        advanceTimeBy(200); runCurrent()
+        assertNull("10.1 s after the last fix", tile.display.value)
+        fixes.emit(50); runCurrent()
+        assertEquals("the same number comes back with the signal", 50, tile.display.value)
+    }
+
+    @Test fun aSteadyOrStandingCarKeepsItsNumberWhileFixesArrive() = runTest {
+        val tile = gpsTile()
+        for (speed in listOf(50, 0)) repeat(60) {
+            drive(speed, seconds = 1); runCurrent()
+            assertEquals(speed, tile.display.value)
+        }
+    }
+
+    @Test fun losingGpsChangesNothingWhileCanSpeaks() = runTest {
+        val tile = gpsTile()
+        drive(48, seconds = 2)
+        can.value = Reading(50, Source.USB); runCurrent()
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(50, tile.display.value)
+        usbHeardAt = currentTime - 5_000
+        can.value = Reading(null, null); runCurrent()
+        assertEquals("the CAN number is held, not a GPS number from a minute ago", 50, tile.display.value)
+        advanceTimeBy(5_100); runCurrent()
+        assertNull(tile.display.value)
+    }
+
+    /** CAN drops while GPS is already silent but not yet given up: its number is as old as its last fix. */
+    @Test fun aGpsNumberTakingOverIsAgedFromItsOwnLastFix() = runTest {
+        val tile = gpsTile()
+        can.value = Reading(50, Source.SETTINGS); runCurrent()
+        fixes.emit(48); runCurrent()
+        advanceTimeBy(8_000)
+        can.value = Reading(null, null); runCurrent()
+        assertEquals(48, tile.display.value)
+        advanceTimeBy(2_100); runCurrent()
         assertNull(tile.display.value)
     }
 }

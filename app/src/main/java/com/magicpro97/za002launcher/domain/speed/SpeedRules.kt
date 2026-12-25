@@ -29,12 +29,12 @@ internal class SpeedHold(private val holdMs: Long = SPEED_HOLD_MS) {
 
     /**
      * Feed the newest CAN/GPS pair at [nowMs]; returns the number to render now. A steady number is not fed again,
-     * so when both are gone [heardAtMs] says when the last one was really received.
+     * so [heardAtMs] says when the number shown, or the last one once both are gone, was really received.
      */
-    fun sample(can: Int?, gps: Int?, nowMs: Long, heardAtMs: Long = 0L): Int? {
+    fun sample(can: Int?, gps: Int?, nowMs: Long, heardAtMs: Long? = null): Int? {
         val live = can ?: gps
         if (live != null) last = live
-        lastAtMs = if (live != null) nowMs else maxOf(lastAtMs, heardAtMs)
+        lastAtMs = if (live != null) heardAtMs ?: nowMs else maxOf(lastAtMs, heardAtMs ?: 0L)
         return display(nowMs)
     }
 

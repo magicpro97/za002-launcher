@@ -28,7 +28,8 @@ internal fun Context.hasCoarseLocation(): Boolean =
         PackageManager.PERMISSION_GRANTED
 
 /**
- * GPS at 1 Hz with the stock card's 0.1 m minimum distance. Caller already holds fine location;
+ * GPS at 1 Hz with no minimum distance: with one, a car standing still is as silent as a lost signal, and
+ * the tile takes silence for a loss. Caller already holds fine location;
  * a revoked one throws SecurityException inside [listenerFlow], which completes the flow empty.
  */
 @SuppressLint("MissingPermission")
@@ -41,7 +42,7 @@ internal fun Context.gpsSpeed(): Flow<Int> {
     return listenerFlow<Location> { sink ->
         // LocationListenerCompat implements API-29 abstract callbacks (onStatusChanged/ProviderEnabled/Disabled).
         val listener = LocationListenerCompat { sink(it) }
-        manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0.1f, listener, Looper.getMainLooper())
+        manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
         ({ manager.removeUpdates(listener) })
     }.map { displaySpeed(it.speed, useMph, correction) }
 }
