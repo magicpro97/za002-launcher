@@ -258,7 +258,12 @@ internal fun buildSurroundSnapshot(
 }
 
 internal const val REVERSE_INTERVAL_MS = 400L
-internal const val REVERSE_FRESH_MS = 3 * REVERSE_INTERVAL_MS
+
+/**
+ * Must outlast the slowest gap between two results or the warning blinks off: REDUCED thermal waits
+ * 800 ms, which the 400 ms camera sampling rounds up to 1200, plus the 982 ms worst inference logged on the car.
+ */
+internal const val REVERSE_FRESH_MS = 2_400L
 
 internal fun SideRiskSummary.isRearDanger() = side == SurroundSide.REAR && level >= WarnLevel.ORANGE
 

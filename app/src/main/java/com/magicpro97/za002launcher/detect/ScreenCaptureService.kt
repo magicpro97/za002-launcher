@@ -402,6 +402,8 @@ class ScreenCaptureService : Service() {
 
     /** Last reverse frame as published (capped) and as measured. Detect thread only. */
     private var reverseFrame: Pair<Frame, Frame>? = null
+    private val rearNearHold = RearNearHold()
+    private val reverseLog = ReverseAnalysisLog(::log)
     private var lastFrontLane: LaneFit? = null
     private var lastFrontRangeM: Float = 55f
     private var frontFrames: Long = 0L
@@ -587,7 +589,9 @@ class ScreenCaptureService : Service() {
         screenOff = getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
         glEngine.setScreenOff(screenOff)
         serviceScope.launch {
-            gearSource.reverseChanges.collect { reversing -> if (!reversing) handler.post(::releaseRearCap) }
+            gearSource.reverseChanges.collect { reversing ->
+                handler.post { if (reversing) reverseLog.begin(SystemClock.elapsedRealtime()) else releaseRearCap() }
+            }
         }
         serviceScope.launch {
             adasInputs.laneDriving.collect { refreshLaneDeparture() }
@@ -1151,6 +1155,7 @@ class ScreenCaptureService : Service() {
         leftTracker.reset()
         rightTracker.reset()
         rearTracker.reset()
+        rearNearHold.reset()
         lanes.reset()
         displayLanes.reset()
         bevLane.reset()
@@ -1543,13 +1548,24 @@ class ScreenCaptureService : Service() {
             fisheyeRange = frontRange,
             frontLens = rangeLens,
             useDefaultFisheyePose = useRangePose,
-            stats = if (config.surroundEnabled && config.feedMode == CameraFeedMode.QUAD_2X2) cameraStats[sideIdx] else null,
+            stats = if (reverse || config.surroundEnabled && config.feedMode == CameraFeedMode.QUAD_2X2) cameraStats[sideIdx] else null,
         ).orEmpty()
 
         if (epoch != cameraFrameEpoch || policyGen != thermalPolicyGen ||
             detectGate.thermalTier.value == ThermalTier.SUSPENDED ||
             config != cameraPreviewBridge.quadConfig || !cameraWanted() || reverse != reverseAnalysis()
-        ) return
+        ) {
+            if (reverse) reverseLog.drop(
+                when {
+                    epoch != cameraFrameEpoch -> "epoch"
+                    config != cameraPreviewBridge.quadConfig -> "config"
+                    !cameraWanted() -> "camera"
+                    !reverseAnalysis() -> "view"
+                    else -> "thermal"
+                },
+            )
+            return
+        }
         val fw = bitmap.width.toFloat()
         val nearEvidence = detector?.lastNearEvidence.orEmpty()
         when (side) {
@@ -1631,7 +1647,8 @@ class ScreenCaptureService : Service() {
         lastSrc = "cam"
 
         // Cap only the report. lastRearTracks and the tracker keep the original distances.
-        val rearReports = lastRearTracks.rearReports(reversing = reverse)
+        val rearTracks = if (reverse) rearNearHold.update(lastRearTracks, now, fw) else lastRearTracks
+        val rearReports = rearTracks.rearReports(reversing = reverse)
         if (reverse) {
             fun rearFrame(tracks: List<Track>): Frame {
                 val risk = evaluateSideRisk(SurroundSide.REAR, tracks, now)
@@ -1644,6 +1661,9 @@ class ScreenCaptureService : Service() {
             val capped = rearFrame(rearReports)
             reverseFrame = capped to rearFrame(lastRearTracks)
             publishFrame(capped, reverse = true)
+            reverseLog.frame(now, detectMs, capped.surround.rear, rearNearHold.holding) {
+                cameraStats[sideIdx].drain(lastRearTracks)
+            }
             return
         }
 
@@ -1713,6 +1733,12 @@ class ScreenCaptureService : Service() {
 
     /** The bus holds its last frame, so leaving R must replace a capped one still on it. */
     private fun releaseRearCap() {
+        rearNearHold.reset()
+        reverseLog.end(
+            SystemClock.elapsedRealtime(),
+            "open=${cameraPreviewBridge.fullScreen360Open} angle=${cameraPreviewBridge.fullScreen360Angle} " +
+                "feed=${cameraPreviewBridge.quadConfig.feedMode} tier=${detectGate.thermalTier.value}",
+        )
         val (capped, original) = reverseFrame ?: return
         reverseFrame = null
         if (detectionBus.latest === capped) detectionBus.publish(detectionGeneration, original)

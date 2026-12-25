@@ -1,8 +1,13 @@
 package com.magicpro97.za002launcher.detect
 
 import android.util.Log
+import com.magicpro97.za002launcher.domain.adas.ObjectClass
+import com.magicpro97.za002launcher.domain.adas.RED_M
+import com.magicpro97.za002launcher.domain.adas.SideRiskSummary
 import com.magicpro97.za002launcher.domain.adas.Track
+import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.adas.Warning
+import com.magicpro97.za002launcher.domain.adas.sameVehicle
 import com.magicpro97.za002launcher.domain.adas.warnLevel
 import com.magicpro97.za002launcher.domain.camera.CameraSlot
 
@@ -20,6 +25,124 @@ internal fun Warning.rearReport(): Warning {
  */
 internal fun List<Track>.rearReports(reversing: Boolean): List<Track> =
     if (reversing) map { it.copy(warning = it.warning.rearReport()) } else this
+
+/** A vehicle this wide, near the middle, is at the bumper: DVR 07-50-30 reads 0.32..0.35 frame widths. */
+internal const val REAR_FILL_WIDTH = 0.30f
+internal const val REAR_NEAR_HOLD_MS = 10_000L
+
+/**
+ * SSD300 loses a car that fills the picture, and the tracker drops it 2.8 s later while it is still at
+ * the bumper. While reversing, the last such vehicle stays on the report until it is seen again (a car
+ * that drives off is seen getting smaller first), reverse ends, or [REAR_NEAR_HOLD_MS] passes.
+ * It cannot help with a car the model never saw.
+ * ponytail: width and time picked from one clip; retune with taped 0.5/1/2 m rear clips.
+ */
+internal class RearNearHold {
+    private var last: Track? = null
+    private var seenAtMs = 0L
+    private var smaller = 0
+
+    /** True when the last [update] reported a vehicle the tracker no longer has. */
+    var holding = false
+        private set
+
+    fun update(tracks: List<Track>, nowMs: Long, frameWidth: Float): List<Track> {
+        holding = false
+        val seen = tracks.filter {
+            it.consecutiveMisses == 0 &&
+                (it.warning.objectClass == ObjectClass.CAR || it.warning.objectClass == ObjectClass.TRUCK)
+        }
+        val near = seen.filter { it.warning.fillsRear(frameWidth) }.maxByOrNull { it.warning.right - it.warning.left }
+        if (near != null) {
+            last = near
+            seenAtMs = nowMs
+            smaller = 0
+            return tracks
+        }
+        val held = last ?: return tracks
+        // One small box may be a fragment of the near car; three in a row mean it is moving away.
+        if (seen.any { (it.warning.left + it.warning.right) / 2f in held.warning.left..held.warning.right }) smaller++
+        if (smaller >= 3 || nowMs - seenAtMs > REAR_NEAR_HOLD_MS) {
+            last = null
+            return tracks
+        }
+        if (tracks.any { it.id == held.id || it.warning.sameVehicle(held.warning) }) return tracks
+        holding = true
+        return tracks + held.copy(consecutiveMisses = 1)
+    }
+
+    fun reset() {
+        last = null
+        smaller = 0
+        holding = false
+    }
+
+    private fun Warning.fillsRear(frameWidth: Float) =
+        right - left >= REAR_FILL_WIDTH * frameWidth && (left + right) / 2f in 0.25f * frameWidth..0.75f * frameWidth
+}
+
+/**
+ * Whether reversing should beep. The 2 m ceiling makes every rear object RED, so the sound uses the
+ * measured box: REAR over-reads (5 m shown under 2 m real), so [RED_M] here is really about 2 m.
+ */
+internal fun SideRiskSummary.rearBeep(): Boolean =
+    level == WarnLevel.RED && topTracks.any { it.warning.rawDistanceM <= RED_M || (it.warning.ttcS ?: 9f) <= 1f }
+
+/**
+ * Horizontal span of an analysis box on screen. The reverse picture is mirrored but the detector reads
+ * the unmirrored camera, so the box has to be mirrored with the picture.
+ */
+internal fun Warning.screenSpan(imageLeft: Float, imageWidth: Float, frameWidth: Float, mirrored: Boolean): Pair<Float, Float> {
+    val scale = imageWidth / frameWidth
+    val from = if (mirrored) frameWidth - right else left
+    return imageLeft + from * scale to imageLeft + (from + right - left) * scale
+}
+
+/**
+ * Probe lines for one reverse. The normal heartbeat is off in PreviewOnly, so without these the car log
+ * cannot tell "never analysed" from "analysed, saw nothing" from "saw it, box rejected".
+ */
+internal class ReverseAnalysisLog(private val log: (String) -> Unit) {
+    private var startedAtMs = 0L
+    private var lastMs = 0L
+    private var active = false
+    private var frames = 0
+    private var held = 0
+    private var worst = WarnLevel.NONE
+    private val dropped = sortedMapOf<String, Int>()
+
+    fun begin(nowMs: Long) {
+        if (active) return
+        active = true
+        startedAtMs = nowMs
+        lastMs = nowMs
+        frames = 0
+        held = 0
+        worst = WarnLevel.NONE
+        dropped.clear()
+    }
+
+    /** [stats] drains the detector counters, so it runs only when a line is written. */
+    fun frame(nowMs: Long, detectMs: Long, risk: SideRiskSummary, holding: Boolean, stats: () -> String) {
+        begin(nowMs)
+        frames++
+        if (holding) held++
+        worst = maxOf(worst, risk.level)
+        if (nowMs - lastMs < 2_000L) return
+        lastMs = nowMs
+        log("rear R frames=$frames ms=$detectMs level=${risk.level} objs=${risk.objectCount} hold=$holding lost=$dropped ssd=${stats()}")
+    }
+
+    fun drop(why: String) {
+        dropped[why] = (dropped[why] ?: 0) + 1
+    }
+
+    fun end(nowMs: Long, context: String) {
+        if (!active) return
+        active = false
+        log("rear R end ms=${nowMs - startedAtMs} frames=$frames worst=$worst held=$held lost=$dropped $context")
+    }
+}
 
 internal object RearRange {
     @Volatile

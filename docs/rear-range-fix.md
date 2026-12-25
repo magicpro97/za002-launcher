@@ -33,3 +33,22 @@ FrameDetector.kt và DiagnosticSsh.kt ghi logcat RearRange mỗi lượt sau NMS
 1. Đỗ cố định, phanh đỗ, mở REAR có ADAS và bật Diagnostic SSH cho Hermes, trải thước từ cản sau dọc tim xe.
 2. Trên máy có khóa Hermes, chạy `python scripts/rear-range.py <ip>` từ thư mục dự án trống mẫu, đặt cùng vật nhận diện được tại 0,5 / 1 / 1,5 / 2 / 3 / 5 m.
 3. Mỗi mốc giữ vật đứng yên, nhấn Enter và cho phép chụp, kiểm tra rồi gửi 6 cặp PNG/TXT (kiểm tra tay bằng `ssh -p 8022 hermes@<ip> state`).
+
+## Lùi sát xe mà không cảnh báo (v250)
+
+Log 24/12 cho thấy phân tích sau có chạy khi lùi: heartbeat đầu tiên sau 28 giây ở số R ghi `dimRear=54`. Log cũ không ghi vật nào được nhận ra, nên chưa biết lần 50 cm bị sót ở bước nào.
+
+- SSD300 mất xe khi xe choán khung, tracker bỏ track sau 2,8 giây. Khi lùi, `RearNearHold` giữ cảnh báo của xe bốn bánh vừa thấy rộng từ 30% khung và nằm giữa, tối đa 10 giây. Thả sớm khi thấy xe nhỏ dần hoặc khi rời R. Có thể báo giả tối đa 10 giây nếu xe kia lách ngang ra khỏi khung.
+- Không giúp được với xe mà model chưa từng nhận ra, tường, cột hoặc vật ngoài lớp COCO.
+- Khung cảnh báo được lật ngang theo ảnh lùi. Trước đó khung nằm ở phía đối diện.
+- Cảnh báo sống 2,4 giây, đủ cho nhịp chậm nhất khi máy nóng.
+- Tiếng bíp khi lùi chỉ kêu với box đo thô từ 5 m trở xuống (thực tế khoảng 2 m), theo công tắc âm thanh ADAS.
+
+Mỗi lần lùi ghi vào log app: `rear R frames=.. level=.. hold=.. lost=.. ssd=..` mỗi 2 giây và một dòng `rear R end`. `cam rear-warn shown=..` ghi lúc màn hình đổi cảnh báo.
+
+| Dòng log | Nghĩa |
+|---|---|
+| `rear R end frames=0` | Không phân tích khung nào, xem `open`, `angle`, `feed`, `tier` |
+| `lost={..}` khác rỗng | Có kết quả nhưng bị bỏ, kèm lý do |
+| `ssd=N/0 v.. a/b/c/d/0` | Có chạy, không giữ vật nào. `v` là điểm xe cao nhất, `drop` là số bị loại theo SMALL/LARGE/EDGE/CURB/BODY |
+| `level=RED` mà `shown=none` | Có kết quả nhưng không hiện |

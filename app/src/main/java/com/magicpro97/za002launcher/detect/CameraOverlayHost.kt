@@ -2,6 +2,8 @@ package com.magicpro97.za002launcher.detect
 
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.di.applicationLog
+import com.magicpro97.za002launcher.domain.adas.AdasAlertKind
+import com.magicpro97.za002launcher.domain.adas.AdasAlertRateLimiter
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -13,6 +15,8 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -133,6 +137,8 @@ internal class CameraOverlayHost(
 
     private var full360View: FullScreen360OverlayView? = null
     private var full360CollectorJob: Job? = null
+    private var rearTone: ToneGenerator? = null
+    private val rearBeepLimiter = AdasAlertRateLimiter()
 
     fun clearDetachedWindows(): Boolean {
         val side = sideView?.parent == null && sideView != null
@@ -357,6 +363,7 @@ internal class CameraOverlayHost(
             launch {
                 detectionBus.frames.collect { frame ->
                     full360View?.updateDetection(frame)
+                    beepRear(frame)
                 }
             }
             launch {
@@ -368,9 +375,22 @@ internal class CameraOverlayHost(
         return true
     }
 
+    /** The home screen's beeper needs live ADAS, which is off while reversing, so R beeps from here. */
+    private fun beepRear(frame: Frame?) {
+        if (frame == null || !context.appEntryPoints().gearSource().reversing || !uiState.value.adasAudioAlert) return
+        if (!frame.surround.rear.rearBeep()) return
+        if (!rearBeepLimiter.shouldBeep(AdasAlertKind.REAR_WARNING, android.os.SystemClock.elapsedRealtime())) return
+        runCatching {
+            val tone = rearTone ?: ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85).also { rearTone = it }
+            tone.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 240)
+        }.onFailure { appLog.writeProbe("rear beep failed: $it") }
+    }
+
     fun hideFull360() {
         full360CollectorJob?.cancel()
         full360CollectorJob = null
+        rearTone?.release()
+        rearTone = null
         val view = full360View ?: return
         full360View = null
         view.visibility = View.GONE
@@ -854,6 +874,7 @@ internal class FullScreen360OverlayView(
     private var rearDraft: RearCameraTrim? = null
     private var rearPending: RearCameraTrim? = null
     private var loggedReverseZoom: Boolean? = null
+    private var loggedDanger: WarnLevel? = null
     private var rearHudJob: Job? = null
     private var rearFit: RearFit? = null
     private val editingRear get() = calibrating && activeAngle == CameraViewAngle.REAR
@@ -1268,9 +1289,11 @@ internal class FullScreen360OverlayView(
                                 WarnLevel.ORANGE -> amberArgb
                                 else -> greenArgb
                             }
-                            val bl = (image?.left ?: (tmpRect.left + tx.offsetX)) + tr.left * sx
+                            val (bl, br) = tr.screenSpan(
+                                image?.left ?: (tmpRect.left + tx.offsetX), det.frameWidth * sx,
+                                det.frameWidth.toFloat(), mirrored = spec.reverseZoom,
+                            )
                             val bt = (image?.top ?: (tmpRect.top + tx.offsetY)) + tr.top * sy
-                            val br = (image?.left ?: (tmpRect.left + tx.offsetX)) + tr.right * sx
                             val bb = (image?.top ?: (tmpRect.top + tx.offsetY)) + tr.bottom * sy
                             strokePaint.color = col
                             drawRoundRect(bl, bt, br, bb, 8f * hudDensity, 8f * hudDensity, strokePaint)
@@ -1314,6 +1337,11 @@ internal class FullScreen360OverlayView(
                 drawReverseHud(canvas, singleRect, fit, !editingRear)
             }
             val danger = rearRisk?.takeIf { it.isRearDanger() }?.topTracks?.firstOrNull()?.warning
+            if (reversing && danger?.level != loggedDanger) {
+                loggedDanger = danger?.level
+                context.applicationLog().writeProbe("cam rear-warn shown=${danger?.level ?: "none"} " +
+                    "ageMs=${latestDetect?.surround?.rear?.updatedAtMs?.let { android.os.SystemClock.elapsedRealtime() - it }}")
+            }
 
             // Corner angle badge drawn outside clipPath so HWUI never culls text/pill over clipPath.
             val angleLabel = when (activeAngle) {
