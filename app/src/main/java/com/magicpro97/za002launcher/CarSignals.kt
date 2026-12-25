@@ -82,7 +82,6 @@ class CarSignals internal constructor(
     private val workerThread = HandlerThread("car-signals").apply { start() }
     private val handler = Handler(workerThread.looper)
     @Volatile private var active = false
-
     private val poll = Runnable { readMirrors() }
 
     /** The unit's own AIDL, not this app's copy: every getter once. Blocking calls, so off the main thread. */
@@ -140,6 +139,7 @@ class CarSignals internal constructor(
         }
         climateSource.clear()
         batterySource.clear()
+        parkingSource.clear()
         _canSpeed.value = null
         _gear.value = null
     }

@@ -22,6 +22,8 @@ internal class ParkingSource(private val probe: (String) -> Unit) {
             probe("mcu parking=$park")
         }
     }
+
+    fun clear() { _reading.value = Reading(null, null) }
 }
 
 /** Extract boolean state from an HCN MCU broadcast intent (may carry boolean or int 0/1 extra). */
