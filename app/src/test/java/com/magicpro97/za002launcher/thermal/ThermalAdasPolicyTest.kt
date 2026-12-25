@@ -2,12 +2,12 @@ package com.magicpro97.za002launcher.thermal
 
 import android.os.PowerManager
 import java.nio.file.Files
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -61,10 +61,9 @@ class ThermalAdasPolicyTest {
         }
     }
 
-    @Test fun monitorFallsBackToSysfsWhenHalUnavailableAndLogsUnavailableOnce() = runBlocking {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun monitorFallsBackToSysfsWhenHalUnavailableAndLogsUnavailableOnce() = runTest {
         val root = Files.createTempDirectory("thermal-monitor").toFile()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        var now = 1_000L
         val logs = mutableListOf<String>()
         val tiers = mutableListOf<ThermalTier>()
         val monitor = AndroidThermalMonitor(
@@ -72,14 +71,13 @@ class ThermalAdasPolicyTest {
             onTier = { tiers += it },
             log = { logs += it },
             root = root,
-            clock = { now },
-            ioDispatcher = Dispatchers.Unconfined,
-            tickMs = 20L,
+            clock = { currentTime },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
         )
         try {
             // Empty sysfs root -> logs "thermal fallback unavailable" once and stays NORMAL.
-            monitor.start(scope)
-            delay(50)
+            monitor.start(backgroundScope)
+            runCurrent()
             assertEquals(ThermalTier.NORMAL, monitor.tierFlow.value)
             assertEquals(1, logs.count { it == "thermal fallback unavailable" })
 
@@ -91,22 +89,24 @@ class ThermalAdasPolicyTest {
             zone.resolve("trip_point_0_temp").writeText("70000")
             zone.resolve("trip_point_1_type").writeText("hot")
             zone.resolve("trip_point_1_temp").writeText("85000")
-            now += THERMAL_SYSFS_POLL_MS
-            delay(60)
+            advanceTimeBy(THERMAL_SYSFS_POLL_MS)
+            assertEquals("not before the poll interval", ThermalTier.NORMAL, monitor.tierFlow.value)
+            runCurrent()
             assertEquals(ThermalTier.SUSPENDED, monitor.tierFlow.value)
             assertEquals("sysfs", monitor.sourceFlow.value)
 
             // HAL reporting MODERATE overrides source back to HAL while cooling obeys 60 s hysteresis.
             monitor.onHalStatusForTest(PowerManager.THERMAL_STATUS_MODERATE)
-            now += 60_000L
-            delay(60)
+            runCurrent()
+            advanceTimeBy(60_000L)
+            assertEquals("not before a full minute", ThermalTier.SUSPENDED, monitor.tierFlow.value)
+            runCurrent()
             assertEquals(ThermalTier.REDUCED, monitor.tierFlow.value)
             assertEquals("hal", monitor.sourceFlow.value)
             assertTrue(tiers.contains(ThermalTier.SUSPENDED))
             assertTrue(tiers.contains(ThermalTier.REDUCED))
         } finally {
             monitor.close()
-            scope.cancel()
             root.deleteRecursively()
         }
     }
