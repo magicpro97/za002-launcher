@@ -5,6 +5,8 @@ import android.os.SystemClock
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.magicpro97.za002launcher.CarSignals
 import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.Vf3UsbCan
@@ -26,11 +28,14 @@ class TurnSignalCameraTest {
         .getDeclaredMethod("emitDecoded", ByteArray::class.java, Int::class.javaPrimitiveType).apply { isAccessible = true }
 
     @Before fun open() {
-        activity = instrumentation.startActivitySync(
+        instrumentation.startActivitySync(
             Intent(instrumentation.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        ) as MainActivity
+        )
         SystemClock.sleep(3_000)
         instrumentation.runOnMainSync {
+            // As the default Home the launcher replaces an activity that was not started as HOME.
+            activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>().single()
             val car = HomeViewModel::class.java.getDeclaredField("carSignals").apply { isAccessible = true }
                 .get(ViewModelProvider(activity)[HomeViewModel::class.java])
             usb = CarSignals::class.java.getDeclaredField("usbCan").apply { isAccessible = true }.get(car)!!
