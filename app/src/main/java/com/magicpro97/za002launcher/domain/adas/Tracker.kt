@@ -75,6 +75,10 @@ const val NEAR_LATCH_M = 3f
  */
 const val NEAR_LATCH_MS = 3_000L
 
+/** Overlap, or share of the smaller box covered, above which two four-wheel boxes are one vehicle. */
+internal const val VEHICLE_IOU = 0.45f
+internal const val VEHICLE_CONTAIN = 0.80f
+
 /** One id this frame, with the velocity the direction arrow is drawn from (frame px / s). */
 data class Track(
     val id: Int,
@@ -109,6 +113,70 @@ fun iou(a: Warning, b: Warning): Float {
     val inter = (r - l) * (btm - t)
     val union = (a.right - a.left) * (a.bottom - a.top) + (b.right - b.left) * (b.bottom - b.top) - inter
     return if (union <= 0f) 0f else inter / union
+}
+
+private val Warning.fourWheeled get() = objectClass == ObjectClass.CAR || objectClass == ObjectClass.TRUCK
+private val Warning.area get() = (right - left) * (bottom - top)
+
+/**
+ * Two boxes of one car or truck. SSD draws a second box on part of a vehicle and flips CAR/TRUCK on it;
+ * in the 2026-12-24/25 logs 66 of 360 FRONT heartbeats showed such a pair. Neighbours and a car partly
+ * hidden behind a nearer one overlap less than this. People and motorcycles never merge into a car.
+ */
+internal fun Warning.sameVehicle(other: Warning): Boolean {
+    if (!fourWheeled || !other.fourWheeled) return false
+    if (iou(this, other) >= VEHICLE_IOU) return true
+    val inter = (min(right, other.right) - max(left, other.left)).coerceAtLeast(0f) *
+        (min(bottom, other.bottom) - max(top, other.top)).coerceAtLeast(0f)
+    val smaller = min(area, other.area)
+    return smaller > 0f && inter >= VEHICLE_CONTAIN * smaller
+}
+
+/**
+ * One output track per vehicle. Only the output is merged: every box keeps its own live track, so
+ * switching between two boxes of one car never looks like closing speed. The result takes the largest
+ * box, the class with the most hits (oldest on a tie, so it does not flip) and the oldest id, and it
+ * is never less severe than any of its parts.
+ */
+private fun List<Track>.onePerVehicle(hits: (Track) -> Int): List<Track> {
+    if (size < 2) return this
+    val groups = ArrayList<MutableList<Track>>(size)
+    for (t in sortedByDescending { it.warning.area }) {
+        val group = groups.firstOrNull { it[0].warning.sameVehicle(t.warning) }
+        if (group == null) groups += mutableListOf(t) else group += t
+    }
+    if (groups.size == size) return this
+    return groups.map { group ->
+        if (group.size == 1) return@map group[0]
+        // The part that raises an alert in selectEmergencyAlert decides ttc and blind together.
+        val alert = group.maxWith(
+            compareBy<Track> {
+                val w = it.warning
+                when {
+                    !w.blind && w.level == WarnLevel.RED && w.ttcS != null && w.ttcS <= COLLISION_TTC_S -> 2
+                    w.blind && w.level >= WarnLevel.ORANGE -> 1
+                    else -> 0
+                }
+            }.thenBy { it.warning.level }.thenByDescending { it.warning.distanceM },
+        )
+        val label = group.sortedBy { it.id }.maxBy(hits).warning.objectClass
+        val nearest = group.minBy { it.warning.distanceM }.warning
+        group[0].copy(
+            id = group.minOf { it.id },
+            warning = group[0].warning.copy(
+                objectClass = label,
+                distanceM = nearest.distanceM,
+                rawDistanceM = nearest.rawDistanceM,
+                fisheyeEstimate = nearest.fisheyeEstimate,
+                level = group.maxOf { it.warning.level },
+                ttcS = alert.warning.ttcS,
+                blind = alert.warning.blind,
+            ),
+            closingMps = alert.closingMps,
+            hold = group.maxOf { it.hold },
+            consecutiveMisses = group.minOf { it.consecutiveMisses },
+        )
+    }.sortedBy { it.id }
 }
 
 /**
@@ -264,11 +332,14 @@ class Tracker(
         lost.removeAll { it.deathMs <= nowMs }
         // Alert-confirmed: needs minHits and hasn't been missed ALERT_EXIT_MISSES consecutive times.
         val confirmed = live.filter { it.hits >= minHits && it.consecutiveMisses < ALERT_EXIT_MISSES }
+        val hits = confirmed.associate { it.id to it.hits }
+        val vehicles = confirmed.map {
+            Track(it.id, it.warning, it.vx, it.vy, it.trail.toList(), it.closing, it.hold, it.consecutiveMisses)
+        }.onePerVehicle { hits.getValue(it.id) }
         return Scene(
-            tracks = confirmed.map {
-                Track(it.id, it.warning, it.vx, it.vy, it.trail.toList(), it.closing, it.hold, it.consecutiveMisses)
-            },
-            ghosts = lost.map { Ghost(it.warning, ((it.deathMs - nowMs).toFloat() / ghostMs).coerceIn(0f, 1f)) },
+            tracks = vehicles,
+            ghosts = lost.filter { gone -> vehicles.none { it.warning.sameVehicle(gone.warning) } }
+                .map { Ghost(it.warning, ((it.deathMs - nowMs).toFloat() / ghostMs).coerceIn(0f, 1f)) },
         )
     }
 
