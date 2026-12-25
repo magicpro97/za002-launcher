@@ -4,6 +4,7 @@ import com.magicpro97.za002launcher.data.SourceLog
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.data.speed.TileSpeed
+import com.magicpro97.za002launcher.data.speed.UsbSpeed
 import com.magicpro97.za002launcher.domain.Reading
 import com.magicpro97.za002launcher.domain.Source
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
@@ -130,6 +131,7 @@ class HomeViewModel @Inject internal constructor(
     private val detectGate: DetectGate,
     private val gearSource: GearSource,
     private val drivingLock: DrivingLock,
+    private val usbSpeed: UsbSpeed,
 ) : ViewModel() {
 
     private val _pendingPaneRestore = MutableStateFlow<Pair<ComponentName, PaneSlot>?>(null)
@@ -214,7 +216,7 @@ class HomeViewModel @Inject internal constructor(
         )
 
     private val sourceLog = SourceLog(appLog::writeProbe)
-    private val tileSpeed = TileSpeed(viewModelScope, runtimeFactory::gpsSpeedFlow, sourceLog)
+    private val tileSpeed = TileSpeed(viewModelScope, runtimeFactory::gpsSpeedFlow, sourceLog, usbSpeed::heardAtMs)
 
     private val baseVehicleFlow = combine(
         carSignals.climate,

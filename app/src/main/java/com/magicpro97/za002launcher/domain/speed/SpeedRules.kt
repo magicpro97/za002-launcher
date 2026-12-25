@@ -17,7 +17,7 @@ internal const val SPEED_HOLD_MS = 10_000L
 
 /**
  * The one speed both tiles read: CAN wins, GPS is only the fallback, and the last number stays for
- * [holdMs] after both sources go quiet, then the tiles draw nothing - never a fabricated 0.
+ * [holdMs] after it was last heard, then the tiles draw nothing - never a fabricated 0.
  *
  * Pure: the caller passes the clock, so the hold rule is unit-tested without an Android runtime.
  */
@@ -25,12 +25,16 @@ internal class SpeedHold(private val holdMs: Long = SPEED_HOLD_MS) {
     private var last: Int? = null
     private var lastAtMs = 0L
 
-    /** Feed the newest CAN/GPS pair at [nowMs]; returns the number to render now. */
-    fun sample(can: Int?, gps: Int?, nowMs: Long): Int? {
-        (can ?: gps)?.let {
-            last = it
-            lastAtMs = nowMs
-        }
+    val expiresAtMs: Long get() = lastAtMs + holdMs
+
+    /**
+     * Feed the newest CAN/GPS pair at [nowMs]; returns the number to render now. A steady number is not fed again,
+     * so when both are gone [heardAtMs] says when the last one was really received.
+     */
+    fun sample(can: Int?, gps: Int?, nowMs: Long, heardAtMs: Long = 0L): Int? {
+        val live = can ?: gps
+        if (live != null) last = live
+        lastAtMs = if (live != null) nowMs else maxOf(lastAtMs, heardAtMs)
         return display(nowMs)
     }
 

@@ -12,5 +12,12 @@ internal class UsbSpeed @Inject constructor() {
     private val _kmh = MutableStateFlow<Int?>(null)
     val kmh: StateFlow<Int?> = _kmh.asStateFlow()
 
-    fun update(speedKmh: Int?) { _kmh.value = speedKmh }
+    /** When the last confirmed frame arrived. Kept once the bus is silent: a held number ages from here. */
+    @Volatile var heardAtMs = 0L
+        private set
+
+    fun update(speedKmh: Int?, atMs: Long? = null) {
+        if (atMs != null) heardAtMs = atMs
+        _kmh.value = speedKmh
+    }
 }

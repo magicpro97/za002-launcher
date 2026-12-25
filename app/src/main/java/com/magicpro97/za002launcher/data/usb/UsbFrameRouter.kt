@@ -42,7 +42,7 @@ internal class UsbFrameRouter @Inject constructor(
             val parsed = filtered ?: return null
             lock.updateParkedFrame(parsed.gear.takeIf { raw.gear == it }, maxOf(raw.speedKmh, parsed.speedKmh), now)
             adas.updateLaneDriving(parsed, now)
-            speed.update(parsed.speedKmh)
+            speed.update(parsed.speedKmh, now)
             signals.update(parsed.turnLeft, parsed.turnRight, parsed.hazard)
             if (raw.gear != "R" && (gear.gear != "R" || previousRawGear == raw.gear)) {
                 gear.gear = parsed.gear

@@ -4,7 +4,6 @@ import android.os.SystemClock
 import com.magicpro97.za002launcher.data.SourceLog
 import com.magicpro97.za002launcher.domain.Reading
 import com.magicpro97.za002launcher.domain.Source
-import com.magicpro97.za002launcher.domain.speed.SPEED_HOLD_MS
 import com.magicpro97.za002launcher.domain.speed.SpeedHold
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -20,7 +19,7 @@ import kotlinx.coroutines.launch
 
 /**
  * The number both speed tiles draw: the CAN speed, GPS while there is none, then the last one for
- * [SPEED_HOLD_MS]. GPS stays subscribed while fine location is granted even when CAN is present: CAN
+ * ten seconds. GPS stays subscribed while fine location is granted even when CAN is present: CAN
  * frames drop intermittently, and restarting GPS after each gap left the tile on a dash once the
  * 10 s hold expired.
  */
@@ -28,6 +27,7 @@ internal class TileSpeed(
     private val scope: CoroutineScope,
     private val gpsSpeed: () -> Flow<Int>,
     private val log: SourceLog,
+    private val usbHeardAt: () -> Long,
     private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val _gpsSpeed = MutableStateFlow<Int?>(null)
@@ -38,6 +38,7 @@ internal class TileSpeed(
     private var gpsJob: Job? = null
     private var speedExpiryJob: Job? = null
     private var canSource = Source.USB
+    private var live: Source? = null
 
     fun start(can: Flow<Reading<Int>>, fineLocation: Flow<Boolean>) {
         scope.launch {
@@ -52,13 +53,21 @@ internal class TileSpeed(
             }
         }
         scope.launch {
-            combine(can.map { canSource = it.source ?: canSource; it.value }.distinctUntilChanged(), _gpsSpeed) { canSpeed, gps -> canSpeed to gps }
+            combine(can.map { if (it.value != null) canSource = it.source ?: canSource; it.value }.distinctUntilChanged(), _gpsSpeed) { canSpeed, gps -> canSpeed to gps }
                 .collect { (canSpeed, gps) ->
-                    show(speedHold.sample(canSpeed, gps, clock()), if (canSpeed != null) canSource else if (gps != null) Source.GPS else Source.HELD)
+                    val now = clock()
+                    val heardAt = when {
+                        live == null -> 0L
+                        // The reader gives USB up seconds after its last frame; the others are withdrawn at once.
+                        live != Source.GPS && canSource == Source.USB -> usbHeardAt()
+                        else -> now
+                    }
+                    live = if (canSpeed != null) canSource else if (gps != null) Source.GPS else null
+                    show(speedHold.sample(canSpeed, gps, now, heardAt), live ?: Source.HELD)
                     speedExpiryJob?.cancel()
                     if (canSpeed == null && gps == null && _display.value != null) {
                         speedExpiryJob = scope.launch {
-                            delay(SPEED_HOLD_MS + 50L)
+                            delay(speedHold.expiresAtMs - now + 50L)
                             show(speedHold.display(clock()), Source.HELD)
                         }
                     }

@@ -20,6 +20,7 @@ class TileSpeedTest {
     private val can = MutableStateFlow(Reading<Int>(null, null))
     private val fine = MutableStateFlow(false)
     private val gps = MutableStateFlow(0)
+    private var usbHeardAt = 0L
     private var subscriptions = 0
     private var releases = 0
     private val lines = mutableListOf<String>()
@@ -28,6 +29,7 @@ class TileSpeedTest {
         backgroundScope,
         { flow { subscriptions++; try { gps.collect { emit(it) } } finally { releases++ } } },
         SourceLog { lines += it },
+        { usbHeardAt },
         { currentTime },
     ).also { it.start(can, fine); runCurrent() }
 
@@ -66,5 +68,45 @@ class TileSpeedTest {
         can.value = Reading(11, Source.USB); runCurrent()
         advanceTimeBy(60_000); runCurrent()
         assertEquals("a steady speed never expires", 11, tile.display.value)
+    }
+
+    /** The reader gives the bus up 5 s after its last frame; those seconds are part of the ten. */
+    @Test fun aSteadyUsbSpeedIsHeldTenSecondsFromItsLastFrame() = runTest {
+        val tile = tile()
+        can.value = Reading(60, Source.USB); runCurrent()
+        advanceTimeBy(30_000)
+        usbHeardAt = currentTime
+        advanceTimeBy(5_000)
+        can.value = Reading(null, Source.SETTINGS); runCurrent()
+        assertEquals("the number had not changed for 35 s, but it was heard 5 s ago", 60, tile.display.value)
+        advanceTimeBy(4_900); runCurrent()
+        assertEquals(60, tile.display.value)
+        advanceTimeBy(200); runCurrent()
+        assertNull("a lost signal never leaves a frozen speed", tile.display.value)
+    }
+
+    @Test fun aSteadyMirroredSpeedIsHeldTenSecondsFromItsLastReading() = runTest {
+        val tile = tile()
+        can.value = Reading(60, Source.SETTINGS); runCurrent()
+        advanceTimeBy(30_000)
+        can.value = Reading(null, Source.SETTINGS); runCurrent()
+        advanceTimeBy(9_900); runCurrent()
+        assertEquals(60, tile.display.value)
+        advanceTimeBy(200); runCurrent()
+        assertNull(tile.display.value)
+    }
+
+    /** The mirror and USB agree on the number, so only the source tells which clock counts. */
+    @Test fun usbTakingOverTheSameNumberIsAgedFromItsOwnFrames() = runTest {
+        val tile = tile()
+        can.value = Reading(60, Source.SETTINGS); runCurrent()
+        can.value = Reading(60, Source.USB); runCurrent()
+        advanceTimeBy(30_000)
+        usbHeardAt = currentTime
+        advanceTimeBy(5_000)
+        can.value = Reading(null, null); runCurrent()
+        assertEquals(60, tile.display.value)
+        advanceTimeBy(5_100); runCurrent()
+        assertNull(tile.display.value)
     }
 }
