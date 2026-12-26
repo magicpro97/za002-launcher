@@ -140,6 +140,17 @@ class CanSignalsLogicTest {
     }
 
     @Test
+    fun theSameScrapedClimateIsNewOnlyOnce() {
+        val bridge = CanAccessibilityBridge()
+        val twenty = ClimateState(leftTemp = "20", rightTemp = "20")
+        assertTrue(bridge.publish(twenty))
+        assertFalse(bridge.publish(twenty.copy()))
+        assertFalse("an empty scan is not a reading", bridge.publish(ClimateState()))
+        assertTrue(bridge.publish(twenty.copy(leftTemp = "21")))
+        assertTrue(bridge.publish(twenty))
+    }
+
+    @Test
     fun parseAccessibilityCanReturnsNullsForUnrelatedUiText() {
         val reading = parseAccessibilityCan(listOf("YouTube", "14:20", "Trang chủ"))
         assertNull(reading)

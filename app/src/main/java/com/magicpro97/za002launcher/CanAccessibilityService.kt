@@ -24,8 +24,11 @@ class CanAccessibilityBridge @Inject constructor() {
     private val _climate = MutableStateFlow<ClimateState?>(null)
     val climate: StateFlow<ClimateState?> = _climate.asStateFlow()
 
-    fun publish(climate: ClimateState) {
-        if (!climate.isEmpty()) _climate.value = climate
+    /** True when the reading is new, so the caller logs a change and not every scan. */
+    fun publish(climate: ClimateState): Boolean {
+        if (climate.isEmpty() || climate == _climate.value) return false
+        _climate.value = climate
+        return true
     }
 }
 
@@ -98,8 +101,7 @@ class CanAccessibilityService : AccessibilityService() {
             try { root.recycle() } catch (_: Throwable) {}
         }
         val climate = parseAccessibilityCan(texts) ?: return
-        bridge.publish(climate)
-        this.applicationLog().writeProbe("can a11y pkg=$pkg climate=$climate")
+        if (bridge.publish(climate)) this.applicationLog().writeProbe("can a11y pkg=$pkg climate=$climate")
     }
 
     override fun onInterrupt() = Unit
