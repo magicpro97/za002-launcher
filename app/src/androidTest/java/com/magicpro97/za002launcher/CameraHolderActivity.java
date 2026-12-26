@@ -22,6 +22,7 @@ public class CameraHolderActivity extends Activity implements SurfaceHolder.Call
 
     @Override protected void onNewIntent(Intent intent) {
         if (intent.getBooleanExtra("release", false)) release();
+        if (intent.getBooleanExtra("finish", false)) finish();
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {

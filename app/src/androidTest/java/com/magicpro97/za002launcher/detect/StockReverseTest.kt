@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.magicpro97.za002launcher.data.gear.ACTION_MCU_REVSTATUS
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.MainActivity
@@ -50,9 +52,7 @@ class StockReverseTest {
             shell("pm grant ${context.packageName} android.permission.ACCESS_COARSE_LOCATION")
             gearSource.gear = "P"
             sendReverse(true) // R already present before launcher Activity starts.
-            activity = instrumentation.startActivitySync(
-                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            ) as MainActivity
+            activity = openLauncher()
             assertRear360()
 
             sendReverse(false)
@@ -168,14 +168,16 @@ class StockReverseTest {
             shell("pm grant ${context.packageName} android.permission.ACCESS_FINE_LOCATION")
             shell("pm grant ${context.packageName} android.permission.CAMERA")
             shell("pm grant $testPackage android.permission.CAMERA")
-            activity = instrumentation.startActivitySync(
-                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            ) as MainActivity
+            activity = openLauncher()
             shell("am start -W -n $holder")
             waitFor("The other app holds the camera") {
                 "Client Package Name: $testPackage" in shell("dumpsys media.camera")
             }
 
+            // A covered activity counts as the top app for about half a second, long enough to win the camera.
+            waitFor("The launcher is no longer the top app") {
+                shell("dumpsys activity lru").lineSequence().none { " TOP " in it && ":${context.packageName}/" in it }
+            }
             sendReverse(true)
             waitFor("R finds the camera taken") { detectGate.source == AdasSource.CAMERA_YIELDED }
             SystemClock.sleep(8_000) // Long enough for the old retry to have backed off to 12 s.
@@ -188,7 +190,7 @@ class StockReverseTest {
             assertTrue("Rear picture came back in ${took}ms", took < 2_500)
             assertEquals("The view is back once the camera is ours", 1, visibleFullOverlays())
         } finally {
-            shell("am start -W -n $holder --ez release true")
+            shell("am start -W -n $holder --ez release true --ez finish true") // Leave nothing for the next test.
             gearSource.setMcuReverse(false)
             instrumentation.runOnMainSync { activity?.finish() }
             context.stopService(Intent(context, ScreenCaptureService::class.java))
@@ -197,6 +199,22 @@ class StockReverseTest {
                 prefs.setAdasEnabled(before.adasEnabled)
             }
         }
+    }
+
+    /** As the default Home the launcher replaces an activity that was not started as HOME. */
+    private fun openLauncher(): MainActivity {
+        instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        var onScreen: MainActivity? = null
+        waitFor("The launcher is on screen") {
+            instrumentation.runOnMainSync {
+                onScreen = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>().firstOrNull { !it.isFinishing }
+            }
+            onScreen != null
+        }
+        return checkNotNull(onScreen)
     }
 
     /** Overlay windows of ours that are on screen and fill the display. */
@@ -270,8 +288,9 @@ class StockReverseTest {
             android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { it.readText() }
         }
 
+    /** The car's API 29 prints "ResumedActivity:" where newer releases print "topResumedActivity=". */
     private fun foregroundIs(pkg: String): Boolean = shell("dumpsys activity activities")
-        .lineSequence().any { "topResumedActivity=" in it && "$pkg/" in it }
+        .lineSequence().any { "ResumedActivity" in it && "$pkg/" in it }
 
     private fun waitFor(label: String, condition: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 12_000
