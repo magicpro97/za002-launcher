@@ -29,11 +29,14 @@ uid on this unit, so the Downloads copy is the primary.
 One line about every 30 seconds while a camera screen shows a picture (`end=tick`), one when it closes or another
 screen covers it (`end=close`), and one when it changes to another camera (`end=switch`):
 
-`camdraw screen=SIDE_CAM/LEFT end=close sec=9.5 fps=24.8 maxGapMs=68 gaps60=1 gaps100=0 maxSwapMs=12 tier=NORMAL`
+`camdraw screen=SIDE_CAM/LEFT end=close sec=9.5 glFps=25.1 fps=24.8 maxGapMs=68 gaps60=1 gaps100=0 maxSwapMs=12 winFps=31.0 maxDrawMs=21 tier=NORMAL`
 
 - `screen`: `HOME_AR`, `SIDE_CAM` (turn signal) or `FULL360`, then the camera; `R` is the reverse view.
-- `fps`: pictures that reached the screen. The car's camera sends 25 a second.
+- `glFps`: pictures the GL thread handed over, redraws included. The car's camera sends 25 a second.
+- `fps`: pictures the window really drew. `glFps` near 25 with a lower `fps` means they are lost after the swap.
 - `maxGapMs`, `gaps60`, `gaps100`: the longest wait for a picture, and how many waits were over 60 and 100 ms.
 - `maxSwapMs`: the longest hand-over from the GL thread. Long swaps mean the GPU or the consumer is behind; short
   swaps with long gaps mean the main or render thread is.
+- `winFps`, `maxDrawMs`: every draw of the window, also without a new picture, and the longest one until its buffer
+  was on its way to the display. What the system's compositor does after that is not seen here.
 - `tier`: the thermal and memory tier. It slows the detector only, never the picture.

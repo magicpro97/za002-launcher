@@ -18,6 +18,7 @@ import com.magicpro97.za002launcher.domain.adas.Track
 import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.warnLevel
 import com.magicpro97.za002launcher.domain.camera.AFTER_REVERSE_MS
+import com.magicpro97.za002launcher.domain.camera.AdasViewMode
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.domain.camera.DRIVER_IDLE_MS
@@ -250,6 +251,8 @@ class Full360BehaviourTest {
 
     /** Drawing Home under a camera window took pictures away from the camera. Nobody sees it, and it must come back. */
     @Test fun homeStandsStillUnderACameraWindowAndComesBackAtOnce() {
+        val prefs = DefaultCarPrefsRepository(context)
+        val before = runBlocking { prefs.preferences.first() }
         val engine = context.appEntryPoints().cameraGlEngine()
         val covered = context.appEntryPoints().cameraPreviewBridge().homeCovered
         fun pictures(): Long {
@@ -257,25 +260,74 @@ class Full360BehaviourTest {
             SystemClock.sleep(1_000)
             return engine.presentedFrames(GlTargetId.HOME_AR) - before
         }
-        assertTrue("Home shows its camera", pictures() > 0)
-        for (round in 1..3) {
-            signal(left = true)
-            SystemClock.sleep(700)
+        try {
+            runBlocking {
+                prefs.setAdasEnabled(true)
+                prefs.setAdasViewMode(AdasViewMode.AR)
+            }
+            SystemClock.sleep(2_500)
+            assertTrue("Home shows its camera", pictures() > 0)
+            for (round in 1..3) {
+                signal(left = true)
+                SystemClock.sleep(700)
+                assertTrue(covered.value)
+                assertEquals("round $round", 0L, pictures())
+                signal()
+                SystemClock.sleep(TURN_SIGNAL_CAMERA_HOLD_MS + 200)
+                assertEquals(SideCamOverlay.NONE, activity.cameras.currentSideOverlay)
+                assertEquals(false, covered.value)
+                assertTrue("round $round", pictures() > 0)
+            }
+            reverse(true)
+            SystemClock.sleep(500)
             assertTrue(covered.value)
-            assertEquals("round $round", 0L, pictures())
+            shell("input tap 1550 46")
+            SystemClock.sleep(500)
+            assertEquals("closed in R", false, covered.value)
+        } finally {
+            runBlocking {
+                prefs.setAdasEnabled(before.adasEnabled)
+                prefs.setAdasViewMode(before.adasViewMode)
+            }
+        }
+    }
+
+    /** Behind another app only a camera screen wants the camera, so a hidden one between two of them closed it. */
+    @Test fun goingFromOneCameraScreenToTheNextKeepsTheCamera() {
+        val bridge = context.appEntryPoints().cameraPreviewBridge()
+        val window = context.appEntryPoints().launcherWindow()
+        shell("am start -a android.settings.SETTINGS")
+        val end = SystemClock.elapsedRealtime() + 10_000
+        while (window.visible) {
+            assertTrue("another app is in front", SystemClock.elapsedRealtime() < end)
+            SystemClock.sleep(100)
+        }
+        signal(left = true)
+        SystemClock.sleep(1_500)
+        val real = checkNotNull(bridge.reconcileCamera)
+        val asked = mutableListOf<CameraDemand>()
+        instrumentation.runOnMainSync { bridge.reconcileCamera = { asked += it; real(it) } }
+        try {
+            reverse(true)
+            assertEquals("signal to R", CameraViewAngle.REAR, shown())
+            signal()
+            SystemClock.sleep(TURN_SIGNAL_CAMERA_HOLD_MS + 200)
+            reverse(false)
+            assertEquals("R to front", CameraViewAngle.FRONT, shown())
+            signal(right = true)
+            assertEquals("front to signal", SideCamOverlay.RIGHT, activity.cameras.currentSideOverlay)
+            instrumentation.runOnMainSync { activity.cameras.openFullScreen360(CameraViewAngle.ALL_4) }
+            instrumentation.runOnMainSync { activity.cameras.closeFullScreen360() }
+            assertEquals("360 to signal", SideCamOverlay.RIGHT, activity.cameras.currentSideOverlay)
+            assertEquals("the camera was wanted all along", emptyList<CameraDemand>(), asked.filter { it == CameraDemand.Idle })
+            assertTrue(asked.isNotEmpty())
             signal()
             SystemClock.sleep(TURN_SIGNAL_CAMERA_HOLD_MS + 200)
             assertEquals(SideCamOverlay.NONE, activity.cameras.currentSideOverlay)
-            assertEquals(false, covered.value)
-            assertTrue("round $round", pictures() > 0)
+            assertEquals("nothing to show any more", CameraDemand.Idle, asked.last())
+        } finally {
+            instrumentation.runOnMainSync { bridge.reconcileCamera = real }
         }
-        reverse(true)
-        SystemClock.sleep(500)
-        assertTrue(covered.value)
-        shell("input tap 1550 46")
-        SystemClock.sleep(500)
-        assertEquals("closed in R", false, covered.value)
-        assertTrue(pictures() > 0)
     }
 
     /** The view keeps its state private; the test reads what it is about to draw. */

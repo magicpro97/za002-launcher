@@ -8,6 +8,7 @@ import android.graphics.SurfaceTexture
 import android.util.Log
 import android.view.TextureView
 import android.view.View
+import android.view.ViewTreeObserver
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -40,6 +41,13 @@ internal class CameraTargetTextureView(
     private var spec: GlRenderSpec? = null
     private var connected: SurfaceTexture? = null
     private val drawStats = CameraDrawStats()
+
+    /** Every draw of this window, until its buffer is on its way to the display. */
+    private val drawTimer = ViewTreeObserver.OnPreDrawListener {
+        val start = SystemClock.elapsedRealtimeNanos()
+        viewTreeObserver.registerFrameCommitCallback { drawStats.drawn(SystemClock.elapsedRealtimeNanos() - start) }
+        true
+    }
     private val detectGate = context.appEntryPoints().detectGate()
 
     /** What the driver sees, for the draw log. */
@@ -56,7 +64,9 @@ internal class CameraTargetTextureView(
 
     /** AppLog writes the line on its own thread. */
     private fun logDraw(end: String) {
-        val line = drawStats.take(SystemClock.elapsedRealtimeNanos(), engine.takeMaxSwapNs(id), end) ?: return
+        val line = drawStats.take(
+            SystemClock.elapsedRealtimeNanos(), engine.presentedFrames(id), engine.takeMaxSwapNs(id), end,
+        ) ?: return
         context.applicationLog().writeProbe("$line tier=${detectGate.thermalTier.value}")
     }
 
@@ -113,8 +123,14 @@ internal class CameraTargetTextureView(
         surfaceTexture?.takeIf { isAvailable }?.let { connect(it, width, height) }
     }
 
+    override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnPreDrawListener(drawTimer)
+        super.onDetachedFromWindow()
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        viewTreeObserver.addOnPreDrawListener(drawTimer)
         if (!isHardwareAccelerated) {
             val line = "ovl-gl target=$id hwAccel=false at attach"
             Log.w("CameraGlEngine", "carprobe $line")
@@ -165,7 +181,7 @@ internal class CameraTargetTextureView(
             logDraw("switch")
             drawStats.screen = screen
         }
-        drawStats.frame(SystemClock.elapsedRealtimeNanos())
+        drawStats.frame(SystemClock.elapsedRealtimeNanos(), engine.presentedFrames(id))
     }
 }
 

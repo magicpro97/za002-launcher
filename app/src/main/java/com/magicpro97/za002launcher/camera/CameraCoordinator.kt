@@ -80,7 +80,28 @@ internal class CameraCoordinator(
         }
     }
 
-    fun evaluateTurnSignalOverlay(
+    private var settling = false
+    private var settledDemand: (() -> Unit)? = null
+
+    /**
+     * Going from one camera screen to the next hides the first before it shows the second. The camera only hears
+     * what is wanted at the end: hearing "nothing" in between closed it, and it took a second to open again.
+     */
+    private fun settle(change: () -> Unit) {
+        if (settling) return change()
+        settling = true
+        try {
+            change()
+        } finally {
+            settling = false
+            settledDemand.also { settledDemand = null }?.invoke()
+        }
+    }
+
+    fun evaluateTurnSignalOverlay(leftSignal: Boolean, rightSignal: Boolean, hazard: Boolean) =
+        settle { followSignals(leftSignal, rightSignal, hazard) }
+
+    private fun followSignals(
         leftSignal: Boolean,
         rightSignal: Boolean,
         hazard: Boolean,
@@ -229,7 +250,8 @@ internal class CameraCoordinator(
                 full360Angle = fullScreen360Angle,
             )
         }
-        reconcileCameraDemand(overlayShown && overlayRequested, overlayRequested)
+        val demand = { reconcileCameraDemand(overlayShown && overlayRequested, overlayRequested) }
+        if (settling) settledDemand = demand else demand()
     }
 
     /** Every way into the 360 ends here in R: only the rear view may open, and only after the driver closed it. */
@@ -275,7 +297,7 @@ internal class CameraCoordinator(
         if (fullScreen360Open) close(screen.closedByDriver())
     }
 
-    private fun close(closed: CameraScreen) {
+    private fun close(closed: CameraScreen) = settle {
         screen = closed
         applyCameraOverlayVisibility()
         evaluateTurnSignalOverlay(
