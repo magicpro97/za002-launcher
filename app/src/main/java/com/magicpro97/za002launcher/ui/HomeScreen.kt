@@ -1,6 +1,5 @@
 package com.magicpro97.za002launcher.ui
 
-import com.magicpro97.za002launcher.detect.toSurroundSideOrNull
 import com.magicpro97.za002launcher.domain.CAR_MODELS
 import com.magicpro97.za002launcher.domain.CarColor
 import com.magicpro97.za002launcher.domain.DEFAULT_PLATE
@@ -12,10 +11,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import com.magicpro97.za002launcher.domain.Home
-import com.magicpro97.za002launcher.detect.gl.CameraGlTextureView
-import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
-import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
-import com.magicpro97.za002launcher.detect.gl.GlTargetId
 import android.media.AudioManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -101,8 +96,8 @@ import com.magicpro97.za002launcher.data.Weather
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.detect.FullScreen360OverlayView
+import com.magicpro97.za002launcher.detect.SideCamOverlayView
 import com.magicpro97.za002launcher.domain.camera.SideCamOverlay
-import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.isQuickSlotActive
 import com.magicpro97.za002launcher.resolveTileLaunchMode
@@ -304,7 +299,8 @@ internal fun HomeScreen(
         // In-activity Compose fallbacks when SYSTEM_ALERT_WINDOW overlay permission is not granted.
         if (state.fallbackSideOverlay != SideCamOverlay.NONE && !state.fallbackFull360Open) {
             SideCamComposeFallback(
-                side = state.fallbackSideOverlay,
+                state = state,
+                telemetryFlow = telemetryFlow,
                 onDismiss = actions.onDismissFallbackSideCam,
                 onExpand360 = actions.onOpenCamera360,
             )
@@ -999,96 +995,30 @@ private fun Car360Bubble(x: Float, y: Float, onMove: (Float, Float) -> Unit, onT
 
 @Composable
 private fun SideCamComposeFallback(
-    side: SideCamOverlay,
+    state: HomeUiState,
+    telemetryFlow: StateFlow<TelemetryState>,
     onDismiss: () -> Unit,
     onExpand360: (CameraViewAngle) -> Unit,
 ) {
-    val palette = launcherPalette(isSystemInDarkTheme())
-    val cameraPreviewBridge = LocalContext.current.appEntryPoints().cameraPreviewBridge()
-    val config by cameraPreviewBridge.quadConfigFlow.collectAsStateWithLifecycle()
-    val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
-    val detect by detectionBus.frames.collectAsStateWithLifecycle()
-    val xDp = if (side == SideCamOverlay.LEFT) Home.RAIL else (Home.RAIL + Home.GRID + Home.CAR)
-    val risk = side.toSurroundSideOrNull()?.let { detect?.surround?.summaryFor(it) }
-    val riskLevel = risk?.level ?: WarnLevel.NONE
-    val borderColor = when (riskLevel) {
-        WarnLevel.RED -> palette.danger
-        WarnLevel.ORANGE -> palette.amber
-        else -> Home.blue
-    }
-    val shape = RoundedCornerShape(18.dp)
-    Box(
-        Modifier
-            .at(xDp, Home.STATUS, Home.GRID, Home.H - Home.STATUS)
-            .clip(shape)
-            .background(Color(0xFF0A1120), shape)
-            .border(if (riskLevel == WarnLevel.RED) 3.dp else 2.dp, borderColor, shape),
-    ) {
-        CameraGlTextureView(
-            GlTargetId.SIDE_CAM,
-            GlRenderSpec(
-                GlLayoutMode.SINGLE, config.feedMode, config.cameraMap,
-                side.toCameraViewAngleOrNull() ?: CameraViewAngle.LEFT,
-            ),
-            Modifier.fillMaxSize().padding(top = 56.dp),
-        )
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .background(Color(0xE60B1221))
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = if (side == SideCamOverlay.LEFT) "◀ CAM TRÁI" else "CAM PHẢI ▶",
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f),
-            )
-            Box(
-                Modifier
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Home.blue, RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Button) {
-                        onExpand360(side.toCameraViewAngleOrNull() ?: CameraViewAngle.FRONT)
-                    }
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("⤢ 360", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-            Box(
-                Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF1C2942), RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Button, onClick = onDismiss),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("×", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        if (risk != null && riskLevel >= WarnLevel.ORANGE) {
-            val dist = risk.closestRoundedM
-            val alertText = buildString {
-                append(if (side == SideCamOverlay.LEFT) "ĐIỂM MÙ TRÁI" else "ĐIỂM MÙ PHẢI")
-                if (dist != null) append(" · ${dist}m")
-            }
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp)
-                    .background(borderColor, RoundedCornerShape(18.dp))
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                Text(alertText, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-    }
+    val detect by LocalContext.current.appEntryPoints().detectionBus().frames.collectAsStateWithLifecycle()
+    val config by LocalContext.current.appEntryPoints().cameraPreviewBridge().quadConfigFlow.collectAsStateWithLifecycle()
+    val systemNight = isSystemInDarkTheme()
+    val homeNight = LocalLauncherPalette.current.isNight
+    AndroidView(
+        factory = { ctx ->
+            SideCamOverlayView(ctx, state.fallbackSideOverlay, systemNight, onDismiss, onExpand360, telemetry = telemetryFlow)
+        },
+        update = { view ->
+            config // The view reads the camera map from the bridge when it draws.
+            view.applyTheme(systemNight)
+            view.setHomeNight(homeNight)
+            view.setSide(state.fallbackSideOverlay)
+            view.updateState(state)
+            view.updateDetection(detect)
+        },
+        onRelease = { view -> view.clearBuffers() },
+        modifier = Modifier.at(0, 0, Home.RAIL + Home.GRID + Home.CAR, Home.H),
+    )
 }
 
 @Composable

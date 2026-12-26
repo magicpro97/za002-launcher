@@ -83,6 +83,8 @@ import com.magicpro97.za002launcher.detect.gl.RearFit
 import com.magicpro97.za002launcher.detect.gl.rearFit
 import kotlinx.coroutines.Dispatchers
 import com.magicpro97.za002launcher.domain.Home
+import com.magicpro97.za002launcher.domain.pane.PaneSlot
+import com.magicpro97.za002launcher.ui.launcherChromePalette
 import com.magicpro97.za002launcher.ui.blue
 import com.magicpro97.za002launcher.ui.swatch
 import com.magicpro97.za002launcher.ui.launcherPalette
@@ -102,8 +104,8 @@ import kotlin.math.roundToInt
 
 /**
  * Manages `TYPE_APPLICATION_OVERLAY` windows for:
- * 1. Turn-signal Side Camera Overlay (`SideCamOverlay.LEFT` / `SideCamOverlay.RIGHT`) floating
- *    cleanly above freeform pane apps (Google Maps / YouTube) without pausing or closing them.
+ * 1. Turn-signal Side Camera Overlay (`SideCamOverlay.LEFT` / `SideCamOverlay.RIGHT`) over
+ *    everything but the right column, without pausing or closing the apps below it.
  * 2. Built-in Full-Screen 360 Camera (`1600×720`) covering both Home and any active freeform app.
  *
  * Each window draws its Canvas HUD above one hardware-accelerated camera TextureView.
@@ -120,6 +122,7 @@ internal class CameraOverlayHost(
     private val onSelectFull360Angle: (CameraViewAngle) -> Unit,
     private val uiState: StateFlow<HomeUiState>,
     private val telemetry: StateFlow<TelemetryState>,
+    private val launcherNight: StateFlow<Boolean>,
     private val onCalibrateTile: (CameraViewAngle, QuadTileCalibration) -> Unit,
     private val onSwapTiles: (CameraViewAngle, CameraViewAngle) -> Unit = { _, _ -> },
     private val onRotateCamera: (CameraViewAngle, Int) -> Unit = { _, _ -> },
@@ -138,7 +141,6 @@ internal class CameraOverlayHost(
     val overlayHardwareUnavailable get() = retry.hardwareUnavailable
 
     private var sideView: SideCamOverlayView? = null
-    private var sideWindowSide: SideCamOverlay = SideCamOverlay.NONE
     private var sideCollectorJob: Job? = null
 
     private var full360View: FullScreen360OverlayView? = null
@@ -217,29 +219,19 @@ internal class CameraOverlayHost(
             hideSideOverlay()
             return false
         }
-        val slot = side.toPaneSlotOrNull() ?: return false
-        val bounds = context.paneSlotBounds(slot)
+        sideView?.let {
+            it.setSide(side)
+            return true
+        }
+        // Both sides use the same window, so left to right is only another picture.
+        val column = context.paneSlotBounds(PaneSlot.RIGHT)
         val params = WindowManager.LayoutParams(
-            bounds.width(),
-            bounds.height(),
+            column.left,
+            column.bottom,
             overlayWindowType(),
             TURN_CAM_OVERLAY_WINDOW_FLAGS,
             PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = bounds.left
-            y = bounds.top
-        }
-
-        val existing = sideView
-        if (existing != null) {
-            existing.setSide(side)
-            if (sideWindowSide != side) {
-                sideWindowSide = side
-                try { manager.updateViewLayout(existing, params) } catch (_: Throwable) {}
-            }
-            return true
-        }
+        ).apply { gravity = Gravity.TOP or Gravity.START }
 
         val view = SideCamOverlayView(
             context = context,
@@ -250,18 +242,21 @@ internal class CameraOverlayHost(
             onSoftwareRendering = { onSoftwareOverlay(GlTargetId.SIDE_CAM) },
             telemetry = telemetry,
         )
-        view.setSpeedLimit(uiState.value.speedLimit)
+        view.updateState(uiState.value)
+        view.setHomeNight(launcherNight.value)
         if (!addWindow(manager, view, params, GlTargetId.SIDE_CAM)) return false
 
         sideView = view
-        sideWindowSide = side
         sideCollectorJob?.cancel()
         sideCollectorJob = scope.launch {
             launch {
                 cameraPreviewBridge.quadConfigFlow.collect { sideView?.invalidate() }
             }
             launch {
-                uiState.collect { sideView?.setSpeedLimit(it.speedLimit) }
+                uiState.collect { sideView?.updateState(it) }
+            }
+            launch {
+                launcherNight.collect { sideView?.setHomeNight(it) }
             }
             launch {
                 detectionBus.frames.collect { frame ->
@@ -275,7 +270,6 @@ internal class CameraOverlayHost(
     fun hideSideOverlay() {
         sideCollectorJob?.cancel()
         sideCollectorJob = null
-        sideWindowSide = SideCamOverlay.NONE
         val view = sideView ?: return
         sideView = null
         view.visibility = View.GONE
@@ -628,9 +622,9 @@ private class CameraHudSource(bridge: CameraPreviewBridge, angle: CameraViewAngl
 }
 
 /**
- * Zero-allocation Canvas overlay for the Left / Right Turn-Signal Side Camera (`464×660` scaled),
- * featuring a `64dp` header with `64×64 dp` touch targets (`⤢ 360`, `×`), live BSD blind-spot flashing red border & badge,
- * and AR track boxes scaled directly over the upright side-camera feed.
+ * Turn signal screen, option A of the approved drawing: the four-camera picture, then the camera of that side
+ * in the rotation the owner fixed, then a strip in the colour of Home for the two buttons. The right column of
+ * Home stays free. The blind-spot warning flashes around the camera of its side.
  */
 @SuppressLint("ViewConstructor")
 internal class SideCamOverlayView(
@@ -657,12 +651,13 @@ internal class SideCamOverlayView(
     }
 
     private var bgArgb = 0xFF0A1120.toInt()
-    private var headerBgArgb = 0xE60B1221.toInt()
-    private var inkArgb = Color.WHITE
-    private var accentArgb = 0xFF3378FF.toInt()
+    private var homeArgb = Color.BLACK
+    private var buttonArgb = Color.DKGRAY
     private var orangeArgb = 0xFFFF9800.toInt()
     private var dangerArgb = 0xFFE53935.toInt()
-    private var btnBgArgb = 0xFF1B2842.toInt()
+    private var calibrations = QuadTileCalibration.defaults
+    private var insets = emptyMap<CameraQuadrant, QuadTileInset>()
+    private var carColor = CarColor.YELLOW
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -674,10 +669,7 @@ internal class SideCamOverlayView(
         typeface = Typeface.DEFAULT_BOLD
         textAlign = Paint.Align.CENTER
     }
-    private val clipPath = Path()
-    private val outerRect = RectF()
-    private val expandBtnRect = RectF()
-    private val closeBtnRect = RectF()
+    private val vf3Paints = Vf3CarPaintSet()
     private val badgeRect = RectF()
     private val boxRect = RectF()
 
@@ -688,18 +680,33 @@ internal class SideCamOverlayView(
     fun applyTheme(night: Boolean) {
         val p = launcherPalette(night)
         bgArgb = if (night) 0xFF0A1120.toInt() else 0xFF10192A.toInt()
-        headerBgArgb = if (night) 0xEB0B1221.toInt() else 0xEB152238.toInt()
-        inkArgb = Color.WHITE
-        accentArgb = Home.blue.toArgb()
         orangeArgb = p.amber.toArgb()
         dangerArgb = p.danger.toArgb()
-        btnBgArgb = if (night) 0xFF1C2942.toInt() else 0xFF223352.toInt()
+        invalidate()
+    }
+
+    /** The strip next to the right column follows the theme of Home, not the system's. */
+    fun setHomeNight(night: Boolean) {
+        val home = launcherChromePalette(night)
+        homeArgb = home.background.toArgb()
+        buttonArgb = home.actionFill.toArgb()
+        invalidate()
+    }
+
+    fun updateState(state: HomeUiState) {
+        setSpeedLimit(state.speedLimit)
+        calibrations = state.quadTileCalibrations
+        insets = state.quadTileInsets
+        carColor = state.carColor
         invalidate()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val left = (MeasureSpec.getSize(widthMeasureSpec) - SPEED_CHIP_W_DP * density) / 2f
-        speedChipAt = IntOffset(left.roundToInt(), (72f * density).roundToInt())
+        val camera = turnPanes(MeasureSpec.getSize(widthMeasureSpec).toFloat(), 0f).camera
+        speedChipAt = IntOffset(
+            (camera.centerX - SPEED_CHIP_W_DP * density / 2f).roundToInt(),
+            (MeasureSpec.getSize(heightMeasureSpec) - 68f * density).roundToInt(),
+        )
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
@@ -742,132 +749,100 @@ internal class SideCamOverlayView(
         val h = height.toFloat()
         if (w <= 1f || h <= 1f) return
 
-        val corner = 18f * density
-        val headerH = 64f * density
-        val btnH = 64f * density
-        val pad = 8f * density
-        outerRect.set(0f, 0f, w, h)
-
-        canvas.save()
-        clipPath.reset()
-        clipPath.addRoundRect(outerRect, corner, corner, Path.Direction.CW)
-        canvas.clipPath(clipPath)
-
-        val vidTop = headerH
-        val vidH = (h - vidTop).coerceAtLeast(1f)
+        val panes = turnPanes(w, h)
+        val camera = panes.camera
         val sideAngle = side.toCameraViewAngleOrNull() ?: CameraViewAngle.LEFT
         val config = cameraPreviewBridge.quadConfig
         renderSpec(GlRenderSpec(
-            GlLayoutMode.SINGLE, config.feedMode, config.cameraMap, sideAngle,
-            primaryRectPx = RegionRect(0f, vidTop, w, h),
-            cornerRadiusPx = corner, bgArgb = 0x00000000, placeholderArgb = bgArgb,
+            GlLayoutMode.FULL360_SPLIT, config.feedMode, config.cameraMap, sideAngle,
+            insets = insets, calibrations = calibrations,
+            primaryRectPx = camera, secondaryRectPx = panes.surround, bgArgb = homeArgb, placeholderArgb = bgArgb,
         ))
-        val source = CameraHudSource(cameraPreviewBridge, sideAngle, w, vidH)
-        val tx = source.crop
-        run {
-            canvas.withClip(0f, vidTop, w, h) {
-                // Draw live ADAS tracks for this side if present.
-                val det = latestDetect
-                val risk = activeRiskSummary()
-                if (!signalMaskActive() && det != null && risk != null && risk.topTracks.isNotEmpty() && det.frameWidth > 0 && det.frameHeight > 0) {
-                    val scaleX = (source.widthPx * tx.scale) / det.frameWidth.toFloat()
-                    val scaleY = (source.heightPx * tx.scale) / det.frameHeight.toFloat()
-                    strokePaint.strokeWidth = 2.5f * density
-                    textPaint.textSize = 13f * density
-                    for (track in risk.topTracks) {
-                        val tr = track.warning
-                        val col = when (tr.level) {
-                            WarnLevel.RED -> dangerArgb
-                            WarnLevel.ORANGE -> orangeArgb
-                            else -> 0xFF4ADE80.toInt()
-                        }
-                        boxRect.set(
-                            tx.offsetX + tr.left * scaleX,
-                            vidTop + tx.offsetY + tr.top * scaleY,
-                            tx.offsetX + tr.right * scaleX,
-                            vidTop + tx.offsetY + tr.bottom * scaleY,
-                        )
-                        strokePaint.color = col
-                        drawRoundRect(boxRect, 6f * density, 6f * density, strokePaint)
-                        val distLabel = "${tr.distanceM.roundToInt()}m"
-                        val tw = textPaint.measureText(distLabel) + 12f * density
-                        val th = 22f * density
-                        badgeRect.set(boxRect.left, (boxRect.top - th).coerceAtLeast(vidTop + 4f), boxRect.left + tw, (boxRect.top).coerceAtLeast(vidTop + 4f + th))
-                        fillPaint.color = col
-                        drawRoundRect(badgeRect, 5f * density, 5f * density, fillPaint)
-                        textPaint.color = Color.WHITE
-                        drawText(distLabel, badgeRect.left + 6f * density, badgeRect.bottom - 5f * density, textPaint)
-                    }
-                }
-            }
-        }
-
-        // Top header bar (64dp with 64x64dp touch buttons)
-        fillPaint.color = headerBgArgb
-        canvas.drawRect(0f, 0f, w, headerH, fillPaint)
-
-        val closeW = 64f * density
-        val expandW = 96f * density
-        val btnTop = (headerH - btnH) * 0.5f
-        closeBtnRect.set(w - pad - closeW, btnTop, w - pad, btnTop + btnH)
-        expandBtnRect.set(closeBtnRect.left - pad - expandW, btnTop, closeBtnRect.left - pad, btnTop + btnH)
-
-        // Header title
-        textPaint.color = inkArgb
-        textPaint.textSize = 16f * density
-        val title = if (side == SideCamOverlay.LEFT) "◀ CAM TRÁI" else "CAM PHẢI ▶"
-        canvas.drawText(title, 14f * density, headerH * 0.5f + 6f * density, textPaint)
-
-        // ⤢ 360 button
-        fillPaint.color = accentArgb
-        canvas.drawRoundRect(expandBtnRect, 12f * density, 12f * density, fillPaint)
-        centerTextPaint.color = Color.WHITE
-        centerTextPaint.textSize = 14f * density
-        canvas.drawText("⤢ 360", expandBtnRect.centerX(), expandBtnRect.centerY() + 5f * density, centerTextPaint)
-
-        // × button
-        fillPaint.color = btnBgArgb
-        canvas.drawRoundRect(closeBtnRect, 12f * density, 12f * density, fillPaint)
-        centerTextPaint.color = Color.WHITE
-        centerTextPaint.textSize = 20f * density
-        canvas.drawText("×", closeBtnRect.centerX(), closeBtnRect.centerY() + 7f * density, centerTextPaint)
-
-        // BSD Blind-spot alert badge & flashing border (suppressed while the signal-lost mask owns
-        // the viewport — lost signal outranks any ADAS warning).
+        // Lost signal outranks any ADAS warning and never shows old tracks.
         val risk = if (signalMaskActive()) null else activeRiskSummary()
-        val riskLevel = risk?.level ?: WarnLevel.NONE
-        if (risk != null && riskLevel >= WarnLevel.ORANGE) {
-            val isRed = riskLevel == WarnLevel.RED
-            val dist = risk.closestRoundedM
-            val badgeText = buildString {
-                append(if (side == SideCamOverlay.LEFT) "ĐIỂM MÙ TRÁI" else "ĐIỂM MÙ PHẢI")
-                if (dist != null) append(" · ${dist}m")
+        val level = risk?.level ?: WarnLevel.NONE
+        if (!signalMaskActive()) {
+            val car = computeCenterCarRect(panes.surround.width, h)
+            drawTopDownVf3Car(
+                canvas, car, carColor.swatch.toArgb(),
+                leftSignal = side == SideCamOverlay.LEFT, rightSignal = side == SideCamOverlay.RIGHT,
+                blinkAlpha = 1f, density = density, paints = vf3Paints,
+            )
+            if (risk != null) canvas.withClip(camera.left, camera.top, camera.right, camera.bottom) {
+                drawTracks(this, risk, sideAngle, camera)
             }
-            val badgeH = 38f * density
-            val badgeW = (centerTextPaint.measureText(badgeText) + 32f * density).coerceAtMost(w - 24f * density)
-            badgeRect.set((w - badgeW) * 0.5f, h - badgeH - 12f * density, (w + badgeW) * 0.5f, h - 12f * density)
-            fillPaint.color = if (isRed) dangerArgb else orangeArgb
-            canvas.drawRoundRect(badgeRect, 19f * density, 19f * density, fillPaint)
-            centerTextPaint.color = Color.WHITE
-            centerTextPaint.textSize = 15f * density
-            canvas.drawText(badgeText, badgeRect.centerX(), badgeRect.centerY() + 5f * density, centerTextPaint)
+            drawCameraLabel(canvas, CAMERA_NAMES.getValue(sideAngle), camera.centerX, 28f * density, density, centerTextPaint)
         }
+        fillPaint.color = bgArgb
+        canvas.drawRect(panes.surround.right, 0f, camera.left, h, fillPaint)
+        fillPaint.color = DOCK_ON_ARGB
+        canvas.drawRect(camera.right, 0f, camera.right + 4f * w / TURN_SCREEN_W, h, fillPaint)
+        if (level >= WarnLevel.ORANGE) drawBlindSpot(canvas, checkNotNull(risk), camera)
 
-        canvas.restore()
+        drawCloseButton(canvas, w, density, fillPaint, strokePaint, buttonArgb)
+        val expand = expandRect(w, density)
+        fillPaint.color = buttonArgb
+        canvas.drawRoundRect(expand.left, expand.top, expand.right, expand.bottom, 16f * density, 16f * density, fillPaint)
+        centerTextPaint.color = Color.WHITE
+        centerTextPaint.textSize = 16f * density
+        canvas.drawText("360", expand.centerX, expand.centerY + 6f * density, centerTextPaint)
+    }
 
-        // Outer border (3dp flashing RED on critical BSD, 2.5dp ORANGE on warning, subtle accent otherwise)
-        val borderColor = when {
-            riskLevel == WarnLevel.RED && blinkOn -> dangerArgb
-            riskLevel == WarnLevel.RED -> 0x44E53935
-            riskLevel == WarnLevel.ORANGE -> orangeArgb
-            else -> accentArgb
+    private fun drawTracks(canvas: Canvas, risk: SideRiskSummary, angle: CameraViewAngle, tile: RegionRect) {
+        val det = latestDetect ?: return
+        if (det.frameWidth <= 0 || det.frameHeight <= 0) return
+        val source = CameraHudSource(cameraPreviewBridge, angle, tile.width, tile.height)
+        val tx = source.crop
+        val scaleX = (source.widthPx * tx.scale) / det.frameWidth.toFloat()
+        val scaleY = (source.heightPx * tx.scale) / det.frameHeight.toFloat()
+        strokePaint.strokeWidth = 2.5f * density
+        textPaint.textSize = 13f * density
+        for (track in risk.topTracks) {
+            val tr = track.warning
+            val col = when (tr.level) {
+                WarnLevel.RED -> dangerArgb
+                WarnLevel.ORANGE -> orangeArgb
+                else -> 0xFF4ADE80.toInt()
+            }
+            boxRect.set(
+                tile.left + tx.offsetX + tr.left * scaleX,
+                tx.offsetY + tr.top * scaleY,
+                tile.left + tx.offsetX + tr.right * scaleX,
+                tx.offsetY + tr.bottom * scaleY,
+            )
+            strokePaint.color = col
+            canvas.drawRoundRect(boxRect, 6f * density, 6f * density, strokePaint)
+            val distLabel = "${tr.distanceM.roundToInt()}m"
+            val tw = textPaint.measureText(distLabel) + 12f * density
+            val bottom = boxRect.top.coerceAtLeast(4f + 22f * density)
+            badgeRect.set(boxRect.left, bottom - 22f * density, boxRect.left + tw, bottom)
+            fillPaint.color = col
+            canvas.drawRoundRect(badgeRect, 5f * density, 5f * density, fillPaint)
+            textPaint.color = Color.WHITE
+            canvas.drawText(distLabel, badgeRect.left + 6f * density, badgeRect.bottom - 5f * density, textPaint)
         }
-        val borderW = if (riskLevel == WarnLevel.RED) 3.5f * density else 2f * density
-        strokePaint.color = borderColor
-        strokePaint.strokeWidth = borderW
-        val inset = borderW * 0.5f
-        outerRect.set(inset, inset, w - inset, h - inset)
-        canvas.drawRoundRect(outerRect, corner, corner, strokePaint)
+    }
+
+    /** Name and distance above the speed, and a frame around the camera that flashes when red. */
+    private fun drawBlindSpot(canvas: Canvas, risk: SideRiskSummary, tile: RegionRect) {
+        val red = risk.level == WarnLevel.RED
+        val text = buildString {
+            append(if (side == SideCamOverlay.LEFT) "ĐIỂM MÙ TRÁI" else "ĐIỂM MÙ PHẢI")
+            risk.closestRoundedM?.let { append(" · ${it}m") }
+        }
+        centerTextPaint.textSize = 18f * density
+        val half = (centerTextPaint.measureText(text) / 2f + 16f * density).coerceAtMost(tile.width / 2f)
+        val bottom = tile.bottom - 80f * density
+        badgeRect.set(tile.centerX - half, bottom - 40f * density, tile.centerX + half, bottom)
+        fillPaint.color = if (red) dangerArgb else orangeArgb
+        canvas.drawRoundRect(badgeRect, 20f * density, 20f * density, fillPaint)
+        centerTextPaint.color = Color.WHITE
+        canvas.drawText(text, badgeRect.centerX(), badgeRect.centerY() + 6f * density, centerTextPaint)
+
+        strokePaint.color = if (red && !blinkOn) 0x44E53935 else fillPaint.color
+        strokePaint.strokeWidth = 6f * density
+        val inset = strokePaint.strokeWidth / 2f
+        canvas.drawRect(tile.left + inset, inset, tile.right - inset, tile.bottom - inset, strokePaint)
     }
 
     override fun performClick(): Boolean {
@@ -880,11 +855,11 @@ internal class SideCamOverlayView(
             performClick()
             val x = event.x
             val y = event.y
-            if (closeBtnRect.contains(x, y)) {
+            if (closeTouchRect(width.toFloat(), density).containsPoint(x, y)) {
                 onDismiss()
                 return true
             }
-            if (expandBtnRect.contains(x, y)) {
+            if (expandRect(width.toFloat(), density).containsPoint(x, y)) {
                 val targetAngle = side.toCameraViewAngleOrNull() ?: CameraViewAngle.FRONT
                 onExpand360(targetAngle)
                 return true

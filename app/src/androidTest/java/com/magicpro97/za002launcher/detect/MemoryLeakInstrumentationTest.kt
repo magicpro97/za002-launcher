@@ -147,14 +147,14 @@ class MemoryLeakInstrumentationTest {
             if (input != null) {
                 val canvas = input.lockCanvas(null)
                 try { canvas.drawColor(Color.GREEN) } finally { input.unlockCanvasAndPost(canvas) }
-                verifyPixel(side, GlLayoutMode.SINGLE, watch, "oes-$cycle", Color.GREEN)
+                verifyPixel(side, GlLayoutMode.FULL360_SPLIT, watch, "oes-$cycle", Color.GREEN)
             }
             // Clear the OES frame so the remaining checks read the fallback upload.
             engine.setCameraStreaming(false)
             engine.setCameraStreaming(true)
             bitmap.eraseColor(Color.GREEN)
             assertTrue(engine.uploadFallbackMosaic(bitmap))
-            verifyPixel(side, GlLayoutMode.SINGLE, watch, "single-$cycle", Color.GREEN)
+            verifyPixel(side, GlLayoutMode.FULL360_SPLIT, watch, "single-$cycle", Color.GREEN)
             instrumentation.runOnMainSync { windows.addView(full, overlayParams(520, 292, 10)) }
             val resized = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
             try {

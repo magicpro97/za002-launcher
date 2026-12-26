@@ -1,13 +1,9 @@
 package com.magicpro97.za002launcher.detect
 
 import android.view.WindowManager
-import com.magicpro97.za002launcher.domain.pane.PaneSlot
-import com.magicpro97.za002launcher.domain.Home
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.domain.camera.SideCamOverlay
-import com.magicpro97.za002launcher.paneSlotEdges
-import kotlin.math.roundToInt
 
 /**
  * Debounce window holding the turn-signal side camera overlay steady across CAN relay blink
@@ -30,8 +26,8 @@ internal const val TURN_CAM_OVERLAY_WINDOW_FLAGS: Int =
 
 /**
  * Pure, deterministic, flicker-proof turn-signal camera state machine (100% JVM unit-testable):
- * - Left turn (`left && !right && !hazard`) → [SideCamOverlay.LEFT] (covers Left Pane).
- * - Right turn (`right && !left && !hazard`) → [SideCamOverlay.RIGHT] (covers Right Pane).
+ * - Left turn (`left && !right && !hazard`) → [SideCamOverlay.LEFT].
+ * - Right turn (`right && !left && !hazard`) → [SideCamOverlay.RIGHT].
  * - Instant `LEFT ↔ RIGHT` switch (**0 ms**) without waiting for the previous side's hold window.
  * - Hazard (`hazard == true` or `left && right`) immediately closes / never activates side overlay.
  * - Relay blink off-pulses (< [holdMs]) keep the overlay rock-steady with zero flicker.
@@ -197,29 +193,8 @@ internal class TurnSignalCameraController(
     }
 }
 
-/**
- * Exact pixel bounds `[left, top, right, bottom]` for the turn-signal side-camera overlay,
- * matching `AppPane.paneSlotEdges` 1:1 (`LEFT`: `96,64,560,720`; `RIGHT`: `1040,64,1504,720`
- * at 1600×720 density 1.0, scaled proportionally to real display metrics).
- */
-internal fun sideCamOverlayBounds(
-    side: SideCamOverlay,
-    density: Float,
-    screenWidthPx: Int = (Home.W * density).roundToInt(),
-    screenHeightPx: Int = (Home.H * density).roundToInt(),
-): IntArray? {
-    val slot = side.toPaneSlotOrNull() ?: return null
-    return paneSlotEdges(slot, density, screenWidthPx, screenHeightPx)
-}
-
 internal fun SideCamOverlay.toSurroundSideOrNull(): SurroundSide? = when (this) {
     SideCamOverlay.LEFT -> SurroundSide.LEFT
     SideCamOverlay.RIGHT -> SurroundSide.RIGHT
-    SideCamOverlay.NONE -> null
-}
-
-internal fun SideCamOverlay.toPaneSlotOrNull(): PaneSlot? = when (this) {
-    SideCamOverlay.LEFT -> PaneSlot.LEFT
-    SideCamOverlay.RIGHT -> PaneSlot.RIGHT
     SideCamOverlay.NONE -> null
 }

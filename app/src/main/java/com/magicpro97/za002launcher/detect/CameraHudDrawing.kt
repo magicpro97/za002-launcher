@@ -11,7 +11,6 @@ import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 internal const val DOCK_ARGB = 0xE110141C.toInt()
 internal const val DOCK_INK_ARGB = 0xFFE8ECF2.toInt()
 internal const val DOCK_ON_ARGB = 0xFFFFB020.toInt()
-private const val BUTTON_ARGB = 0xCD141822.toInt()
 
 internal val CAMERA_NAMES = mapOf(
     CameraViewAngle.FRONT to "Phía trước",
@@ -29,9 +28,9 @@ internal fun drawCameraLabel(canvas: Canvas, text: String, centerX: Float, size:
 }
 
 /** The close button whose right margin starts at [right]. */
-internal fun drawCloseButton(canvas: Canvas, right: Float, d: Float, fill: Paint, stroke: Paint) {
+internal fun drawCloseButton(canvas: Canvas, right: Float, d: Float, fill: Paint, stroke: Paint, argb: Int = 0xCD141822.toInt()) {
     val rect = closeRect(right, d)
-    fill.color = BUTTON_ARGB
+    fill.color = argb
     canvas.drawRoundRect(rect.left, rect.top, rect.right, rect.bottom, 16f * d, 16f * d, fill)
     val arm = 10f * d
     stroke.color = Color.WHITE

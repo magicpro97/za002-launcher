@@ -369,6 +369,7 @@ class MainActivity : AppCompatActivity() {
             onSelectFull360Angle = cameras::selectFullScreen360Angle,
             uiState = viewModel.uiState,
             telemetry = viewModel.telemetry,
+            launcherNight = viewModel.launcherNight,
             onCalibrateTile = { angle, warp -> viewModel.updateQuadTileCalibration(angle) { warp } },
             onSwapTiles = viewModel::swapCameraSlots,
             onRotateCamera = viewModel::rotateCamera,

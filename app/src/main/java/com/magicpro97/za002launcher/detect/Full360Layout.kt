@@ -72,6 +72,21 @@ internal fun closeRect(right: Float, density: Float) =
 internal fun closeTouchRect(right: Float, density: Float) =
     RegionRect(right - 100f * density, 0f, right, 92f * density)
 
+/** Turn signal, option A: everything left of the right column, which starts at 1040 px on the 1600 px panel. */
+internal const val TURN_SCREEN_W = 1040f
+
+internal data class TurnPanes(val surround: RegionRect, val camera: RegionRect)
+
+/** The same places for both sides: only the camera and the lit flank of the car change. */
+internal fun turnPanes(w: Float, h: Float): TurnPanes {
+    fun rect(left: Float, right: Float) = RegionRect(w * left / TURN_SCREEN_W, 0f, w * right / TURN_SCREEN_W, h)
+    return TurnPanes(rect(0f, SURROUND_W), rect(534f, 939f))
+}
+
+/** Opens the full 360, below the close button in the strip next to the pictures. */
+internal fun expandRect(right: Float, density: Float) =
+    RegionRect(right - 84f * density, 92f * density, right - 16f * density, 156f * density)
+
 internal const val DOCK_IDLE_MS = 10_000L
 
 /** What the full screen shows. Every change of it is one of the functions below. */

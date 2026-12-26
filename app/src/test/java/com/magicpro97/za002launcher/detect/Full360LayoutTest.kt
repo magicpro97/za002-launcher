@@ -1,6 +1,8 @@
 package com.magicpro97.za002launcher.detect
 
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.domain.pane.PaneSlot
+import com.magicpro97.za002launcher.paneSlotEdges
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -52,6 +54,21 @@ class Full360LayoutTest {
         val drawn = closeRect(1600f, 1f)
         assertEquals("as drawn", RegionRect(1516f, 16f, 1584f, 76f), drawn)
         assertEquals(640f, dockRect(DockItem.FRONT, 1600f, 720f, 1f).top, 0f)
+    }
+
+    @Test fun turnSignalMatchesOptionAAndLeavesTheRightColumnFree() {
+        val column = paneSlotEdges(PaneSlot.RIGHT, 1f)[0].toFloat()
+        assertEquals(TURN_SCREEN_W, column, 0f)
+        val panes = turnPanes(column, 720f)
+        assertEquals(RegionRect(0f, 0f, 532f, 720f), panes.surround)
+        assertEquals(RegionRect(534f, 0f, 939f, 720f), panes.camera)
+        // The portrait side camera fits its place exactly, so nothing of the owner's rotation is cropped.
+        assertEquals(360f / 640f, panes.camera.width / panes.camera.height, 0.001f)
+        val close = closeTouchRect(column, 1f)
+        val expand = expandRect(column, 1f)
+        assertTrue(close.bottom <= expand.top)
+        for (button in listOf(closeRect(column, 1f), expand)) assertTrue(button.left >= panes.camera.right + 4f)
+        for (touch in listOf(close, expand)) assertTrue(touch.width >= 64f && touch.height >= 64f)
     }
 
     @Test fun thereIsNoButtonForAViewThatDoesNotExist() {
