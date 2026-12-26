@@ -1268,7 +1268,7 @@ internal class FullScreen360OverlayView(
             CameraViewAngle.RIGHT -> SurroundSide.RIGHT
             else -> SurroundSide.FRONT
         }
-        val tracks = if (spec.reverseZoom) rearRisk?.topTracks.orEmpty() else det.surround.summaryFor(side)?.topTracks.orEmpty()
+        val tracks = if (spec.reverseZoom) rearRisk?.topTracks.orEmpty() else det.surround.summaryFor(side).topTracks
         if (tracks.isEmpty() || det.frameWidth <= 0 || det.frameHeight <= 0) return
         if (image != null) {
             canvas.rotate(fit.rollDeg, image.left + image.width / 2f, image.top + image.height / 2f)

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Reverse and the 360 screen follow the drawing the owner approved on 26 December: the four-camera picture on the
+  left, one camera edge to edge on the right, and a bottom bar that hides after ten seconds. Reverse shows only the
+  close button, and closing it lasts until reverse ends. Leaving reverse shows the front camera for five seconds.
+  A 360 screen opened by hand closes after fifteen seconds without a touch. Tap a part of the car to see its camera,
+  tap twice for one camera on the whole screen.
+
+- A turn signal shows the four-camera picture and the camera of that side, and leaves the right column free.
+
 - Reverse guide lines bend the way the wheel turns, start from the last known steering angle and no longer
   fall back to the fixed lines on a bad packet or a flickering reverse signal.
 

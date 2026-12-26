@@ -32,9 +32,7 @@ internal object CameraGlShaders {
         uniform int uMode;                // 0 = Single-Cam, 1 = 2-Piece Feathered 4-Cam, 2 = 4-Cam Calib Sharp, 3 = Rear FIT
         uniform int uHasFrame;            // 0 = placeholder, 1 = sample texture
         uniform vec4 uPlaceholderColor;
-        uniform vec4 uBgColor;
         uniform highp vec2 uViewSize;
-        uniform highp float uCornerRadius; // > 0 để bo góc anti-aliased (VD cột phải Full360 18dp)
 
         // 4 slot: 0=FRONT (hoặc Single active), 1=REAR, 2=LEFT, 3=RIGHT
         uniform highp mat3 uPxToQuad[4];
@@ -75,15 +73,6 @@ internal object CameraGlShaders {
             return sampleCamera(uvTex);
         }
 
-        vec4 applyRoundedCorner(vec4 col) {
-            if (uCornerRadius <= 0.5) return col;
-            highp vec2 halfSz = uViewSize * 0.5;
-            highp vec2 q = abs(vPx - halfSz) - (halfSz - vec2(uCornerRadius));
-            highp float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uCornerRadius;
-            float cov = 1.0 - smoothstep(-0.75, 0.75, dist);
-            return mix(uBgColor, col, cov);
-        }
-
         void main() {
             if (uMode == 3) {
                 highp vec2 uv = (uPxToQuad[0] * vec3(vPx, 1.0)).xy;
@@ -96,13 +85,13 @@ internal object CameraGlShaders {
             }
 
             if (uHasFrame == 0) {
-                gl_FragColor = applyRoundedCorner(uPlaceholderColor);
+                gl_FragColor = uPlaceholderColor;
                 return;
             }
 
             // (a) Mode 0: Đơn-cam (Home single, Full360 cột phải, Xi-nhan, TurnCalib) — 1 texture fetch!
             if (uMode == 0) {
-                gl_FragColor = applyRoundedCorner(sampleSlot(0, vPx));
+                gl_FragColor = sampleSlot(0, vPx);
                 return;
             }
 
@@ -130,7 +119,7 @@ internal object CameraGlShaders {
                 } else if (slot == uSwapDstSlot) {
                     col.rgb = mix(col.rgb, vec3(0.13, 0.77, 0.37), 0.20); // 0x3322C55E
                 }
-                gl_FragColor = applyRoundedCorner(col);
+                gl_FragColor = col;
                 return;
             }
 
@@ -138,7 +127,7 @@ internal object CameraGlShaders {
             highp float halfF = uLayout.w;
             float aFront = 1.0 - smoothstep(frontSplitY - halfF, frontSplitY + halfF, vPx.y);
             if (aFront >= 0.999) {
-                gl_FragColor = applyRoundedCorner(sampleSlot(0, vPx));
+                gl_FragColor = sampleSlot(0, vPx);
                 return;
             }
             float aRear = smoothstep(-halfF, halfF, sDist);
@@ -151,7 +140,7 @@ internal object CameraGlShaders {
                 rearCluster = (aRear <= 0.001) ? sideCol : mix(sideCol, sampleSlot(1, vPx), aRear);
             }
             vec4 finalCol = (aFront <= 0.001) ? rearCluster : mix(rearCluster, sampleSlot(0, vPx), aFront);
-            gl_FragColor = applyRoundedCorner(finalCol);
+            gl_FragColor = finalCol;
         }
     """.trimIndent()
 

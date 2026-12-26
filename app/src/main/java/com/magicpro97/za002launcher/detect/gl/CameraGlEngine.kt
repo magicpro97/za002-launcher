@@ -57,7 +57,6 @@ internal data class GlRenderSpec(
     val bgArgb: Int = 0xFF070C17.toInt(),
     val primaryRectPx: RegionRect? = null,
     val secondaryRectPx: RegionRect? = null,
-    val cornerRadiusPx: Float = 0f,
     val rearTrim: RearCameraTrim = RearCameraTrim.ZERO,
     /** Reverse gear: the rear picture is mirrored and fills its tile. */
     val reverseZoom: Boolean = false,
@@ -107,7 +106,6 @@ internal class CameraGlEngine @Inject constructor() {
         val width: Int,
         val height: Int,
         val mode: Int,
-        val cornerRadius: Float,
         val matrices: FloatArray,
         val rois: FloatArray,
         val layout: FloatArray,
@@ -158,8 +156,8 @@ internal class CameraGlEngine @Inject constructor() {
             }
             position = glGetAttribLocation(id, "aPos")
             uniforms = listOf(
-                "uTex", "uViewSize", "uMode", "uHasFrame", "uPlaceholderColor", "uBgColor",
-                "uCornerRadius", "uPxToQuad[0]", "uQuadRoi[0]", "uHalfTexelQuad",
+                "uTex", "uViewSize", "uMode", "uHasFrame", "uPlaceholderColor",
+                "uPxToQuad[0]", "uQuadRoi[0]", "uHalfTexelQuad",
                 "uRawToTex", "uLayout", "uDiag", "uSelectedSlot", "uSwapSrcSlot", "uSwapDstSlot",
             ).associateWith { glGetUniformLocation(id, it) }
         }
@@ -592,7 +590,6 @@ internal class CameraGlEngine @Inject constructor() {
         glUniform1i(program["uHasFrame"], if (live || fallback) 1 else 0)
         glUniformMatrix3fv(program["uRawToTex"], 1, false, if (live) rawToOes else identity, 0)
         color(spec.placeholderArgb) { r, g, b, a -> glUniform4f(program["uPlaceholderColor"], r, g, b, a) }
-        color(spec.bgArgb) { r, g, b, a -> glUniform4f(program["uBgColor"], r, g, b, a) }
         glUniform1i(program["uSelectedSlot"], CameraMap.angles.indexOf(spec.selectedCalibAngle))
         glUniform1i(program["uSwapSrcSlot"], CameraMap.angles.indexOf(spec.swapSrcAngle))
         glUniform1i(program["uSwapDstSlot"], CameraMap.angles.indexOf(spec.swapDstAngle))
@@ -601,7 +598,6 @@ internal class CameraGlEngine @Inject constructor() {
         for (pass in passes) {
             glViewport(pass.x, target.height - pass.y - pass.height, pass.width, pass.height)
             glUniform2f(program["uViewSize"], pass.width.toFloat(), pass.height.toFloat())
-            glUniform1f(program["uCornerRadius"], pass.cornerRadius)
             glUniform1i(program["uMode"], pass.mode)
             glUniform2f(program["uHalfTexelQuad"], pass.halfU, pass.halfV)
             glUniformMatrix3fv(program["uPxToQuad[0]"], 4, false, pass.matrices, 0)
@@ -688,7 +684,7 @@ internal class CameraGlEngine @Inject constructor() {
         val diagonalLength = hypot(cx, h - cy)
         return Pass(
             rect.left.toInt(), rect.top.toInt(), width, height, if (fit == null) mode else 3,
-            if (spec.layoutMode == GlLayoutMode.FULL360_SPLIT && mode != 0) 0f else spec.cornerRadiusPx, matrices, rois,
+            matrices, rois,
             floatArrayOf(w, h, layout?.frontSplitY ?: 0f, layout?.featherHalfPx ?: 0f),
             floatArrayOf(cx, cy, (h - cy) / diagonalLength, cx / diagonalLength), halfU, halfV,
         )
