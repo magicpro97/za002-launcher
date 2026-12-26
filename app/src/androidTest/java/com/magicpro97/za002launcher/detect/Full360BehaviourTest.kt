@@ -183,7 +183,7 @@ class Full360BehaviourTest {
             for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
                 val event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
                 event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-                assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true))
+                assertTrue(instrumentation.uiAutomation.injectInputEvent(event, false))
                 event.recycle()
             }
             SystemClock.sleep(80)

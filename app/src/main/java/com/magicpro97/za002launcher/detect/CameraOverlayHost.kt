@@ -1821,14 +1821,14 @@ internal class FullScreen360OverlayView(
                     calibrating && flipYRect.contains(x, y) -> onToggleFlipY(target)
                     editingRear && resetRect.contains(x, y) -> commitRearTrim(RearCameraTrim.ZERO)
                     calibrating && resetRect.contains(x, y) -> commitWarp(target, QuadTileCalibration.IDENTITY)
-                    !calibrating -> onTap(x, y)
+                    !calibrating -> onTap(x, y, event.eventTime)
                 }
             }
         }
         return true
     }
 
-    private fun onTap(x: Float, y: Float) {
+    private fun onTap(x: Float, y: Float, atMs: Long) {
         val w = width.toFloat()
         val h = height.toFloat()
         val more = MoreItem.entries.firstOrNull { ui.menu && moreRect(it, w, h, density).containsPoint(x, y) }
@@ -1839,22 +1839,22 @@ internal class FullScreen360OverlayView(
             dock == DockItem.MORE -> ui = ui.copy(menu = !ui.menu)
             dock?.angle != null -> select(ui.show(dock.angle))
             dock?.view != null -> select(ui.toggle(dock.view))
-            else -> onTapPicture(x, y)
+            else -> onTapPicture(x, y, atMs)
         }
     }
 
-    private fun onTapPicture(x: Float, y: Float) {
+    /** [atMs] is when the finger left the screen, so a busy main thread cannot break a double tap. */
+    private fun onTapPicture(x: Float, y: Float, atMs: Long) {
         val panes = full360Panes(ui.view, activeAngle, width.toFloat(), height.toFloat())
         val surround = panes.surround?.takeIf { it.containsPoint(x, y) }
         val angle = surround?.let { surroundAngleAt(x - it.left, y - it.top, it.width, it.height) }
-        val now = android.os.SystemClock.uptimeMillis()
         val first = firstTap
-        if (first != null && now - first.atMs <= DOUBLE_TAP_MS && hypot(x - first.x, y - first.y) <= 48f * density) {
+        if (first != null && atMs - first.atMs <= DOUBLE_TAP_MS && hypot(x - first.x, y - first.y) <= 48f * density) {
             firstTap = null
             select(first.before.zoom(first.angle))
         } else {
             val camera = angle ?: panes.cameras.firstOrNull { it.rect.containsPoint(x, y) }?.angle ?: activeAngle
-            firstTap = FirstTap(x, y, now, camera, ui)
+            firstTap = FirstTap(x, y, atMs, camera, ui)
             if (angle != null) select(ui.show(angle)) else ui = ui.tapPicture()
         }
         if (ui.dock) restartDockTimer()
