@@ -150,6 +150,9 @@ internal class CameraPreviewBridge @Inject constructor() {
 
     @Volatile var fullScreen360Open: Boolean = false
 
+    /** The driver closed the rear view and is still in R: analyse and beep as if it were open. */
+    @Volatile var rearWatch: Boolean = false
+
     /** Currently selected large camera angle inside Full-Screen 360 (`FRONT`/`REAR`/`LEFT`/`RIGHT`). */
     @Volatile var fullScreen360Angle: CameraViewAngle = CameraViewAngle.FRONT
 

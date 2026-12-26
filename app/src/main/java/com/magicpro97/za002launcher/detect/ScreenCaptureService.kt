@@ -705,6 +705,7 @@ class ScreenCaptureService : Service() {
     private fun reverseAnalysis() = reverseAnalysisEnabled(
         gearSource.reversing, cameraPreviewBridge.fullScreen360Open,
         cameraPreviewBridge.fullScreen360Angle, cameraPreviewBridge.quadConfig.feedMode,
+        cameraPreviewBridge.rearWatch,
     )
 
     private fun cameraWanted() = !cameraDestroying && cameraMode && !screenOff &&

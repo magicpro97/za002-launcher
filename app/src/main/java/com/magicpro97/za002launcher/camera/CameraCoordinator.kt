@@ -95,7 +95,7 @@ internal class CameraCoordinator(
             rightSignal = rightSignal,
             hazard = hazard,
             turnSignalCamEnabled = uiState.turnSignalCamEnabled,
-            fullScreen360Open = fullScreen360Open,
+            fullScreen360Open = fullScreen360Open && !screen.afterReverse,
             nowMs = now,
             gear = gear,
             autoOpen360OnHazard = uiState.autoOpen360OnHazard,
@@ -109,7 +109,7 @@ internal class CameraCoordinator(
             appLog.writeProbe(
                 "cam turn left=$leftSignal right=$rightSignal hazard=$hazard gear=$gear side=$next",
             )
-            screen = screen.copy(side = next)
+            screen = screen.showingSide(next)
             applyCameraOverlayVisibility()
         }
 
@@ -117,7 +117,15 @@ internal class CameraCoordinator(
         val before = screen
         val asked = before.follow(turnSignalController.requestedFull360, now) ?: return
         screen = asked
-        if (asked.full360 == before.full360 && asked.angle == before.angle && asked.auto == before.auto) return
+        if (asked.full360 == before.full360 && asked.angle == before.angle && asked.auto == before.auto) {
+            applyCameraOverlayVisibility() // A closed signal view is over: nothing to show, but R stops being watched.
+            return
+        }
+        if (asked.afterReverse) {
+            // A turn signal that is already on goes first; the front camera is then never drawn.
+            evaluateTurnSignalOverlay(leftSignal, rightSignal, hazard)
+            if (screen != asked) return
+        }
         if (asked.full360) {
             appLog.writeProbe("cam auto-360 angle=${asked.angle} gear=$gear hazard=$hazard")
             cameraPreviewBridge.setTurnCameraTrial(null)
@@ -133,13 +141,14 @@ internal class CameraCoordinator(
 
     /** Tells the capture service what the visible surfaces need, starting it when nobody is listening yet. */
     fun reconcileCameraDemand(overlayUp: Boolean, overlayRequested: Boolean) {
+        val rearWatch = cameraPreviewBridge.rearWatch
         val internalReverse = gearSource.reversing && viewModel.uiState.value.autoOpen360OnReverse
         val trial = cameraPreviewBridge.turnCameraTrial.value != null
         val demand = cameraDemand(
             homeVisible = launcherWindow.visible,
             adasEnabled = detectGate.enabled,
             cameraPermission = activity.hasCameraPermission(),
-            overlayVisible = overlayUp || (launcherWindow.visible && (overlayRequested || trial || activity.bodyPreview)),
+            overlayVisible = overlayUp || rearWatch || (launcherWindow.visible && (overlayRequested || trial || activity.bodyPreview)),
             stock = stock360.blocked(),
             oemReverse = gearSource.reversing && !internalReverse,
             internalReverse = internalReverse,
@@ -181,6 +190,7 @@ internal class CameraCoordinator(
         }
         cameraPreviewBridge.requestedSideOverlay = if (fullScreen360Open) SideCamOverlay.NONE else currentSideOverlay
         cameraPreviewBridge.fullScreen360Open = fullScreen360Open
+        cameraPreviewBridge.rearWatch = gearSource.reversing && screen.rearWatch
         cameraPreviewBridge.fullScreen360Angle = fullScreen360Angle
 
         val host = activity.cameraOverlayHost
@@ -202,6 +212,7 @@ internal class CameraCoordinator(
             host.hideFull360()
             host.showOrUpdateSideOverlay(currentSideOverlay)
         }
+        host?.watchRear((overlayShown && fullScreen360Open) || cameraPreviewBridge.rearWatch)
         val overlayRequested = fullScreen360Open || currentSideOverlay != SideCamOverlay.NONE
         appLog.writeProbe(
             "cam overlay apply perm=$hasOverlayPerm hwUnavailable=${host?.overlayHardwareUnavailable} " +
@@ -221,8 +232,15 @@ internal class CameraCoordinator(
         reconcileCameraDemand(overlayShown && overlayRequested, overlayRequested)
     }
 
+    /** Every way into the 360 ends here in R: only the rear view may open, and only after the driver closed it. */
+    private fun reopenReverse() {
+        screen = screen.reopenedInReverse() ?: return
+        appLog.writeProbe("cam reverse reopened by driver")
+        applyCameraOverlayVisibility()
+    }
+
     fun open360Entry() {
-        if (gearSource.reversing) return
+        if (gearSource.reversing) return reopenReverse()
         mainHandler.removeCallbacks(activity.panes.restorePaneRunnable)
         if (viewModel.uiState.value.replaceStock360Enabled) {
             openFullScreen360(CameraViewAngle.FRONT)
@@ -232,7 +250,8 @@ internal class CameraCoordinator(
     }
 
     fun openFullScreen360(angle: CameraViewAngle) {
-        if (gearSource.reversing || stock360.blocked()) return
+        if (gearSource.reversing) return reopenReverse()
+        if (stock360.blocked()) return
         cameraPreviewBridge.setTurnCameraTrial(null)
         screen = screen.openedByDriver(angle, SystemClock.elapsedRealtime())
         turnSignalController.reset()
@@ -304,7 +323,8 @@ internal class CameraCoordinator(
     }
 
     internal fun launchStock360AppFullScreen(overrideComponent: ComponentName?) {
-        if (gearSource.reversing || stock360.blocked()) return
+        if (gearSource.reversing) return reopenReverse()
+        if (stock360.blocked()) return
         val component = overrideComponent ?: activity.appGrid.find360Component()
         if (component == null) {
             activity.toast("Chưa cài camera 360 gốc")
@@ -431,5 +451,8 @@ internal class CameraCoordinator(
     }
 
     /** The Activity is going away: whatever is up no longer closes by itself. */
-    fun forgetAutomatic() { screen = screen.copy(auto = false, closesAtMs = null) }
+    fun forgetAutomatic() {
+        screen = screen.copy(auto = false, closesAtMs = null)
+        cameraPreviewBridge.rearWatch = false
+    }
 }

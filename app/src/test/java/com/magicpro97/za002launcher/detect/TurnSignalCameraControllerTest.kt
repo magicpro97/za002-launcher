@@ -197,7 +197,8 @@ class TurnSignalCameraControllerTest {
         assertEquals(SideCamOverlay.LEFT, controller.update(true, false, false, true, false, 1_000, gear = "D"))
         assertEquals(SideCamOverlay.NONE, controller.update(true, false, false, true, false, 1_050, gear = "R"))
         assertEquals(SideCamOverlay.NONE, controller.update(false, true, false, true, true, 1_100, gear = "R"))
-        assertEquals(SideCamOverlay.NONE, controller.update(false, false, false, true, false, 1_150, gear = "D"))
+        // 50 ms after the last flash the signal is still on, so its camera does not wait for the next one.
+        assertEquals(SideCamOverlay.RIGHT, controller.update(false, false, false, true, false, 1_150, gear = "D"))
         assertEquals(SideCamOverlay.RIGHT, controller.update(false, true, false, true, false, 1_200, gear = "D"))
     }
 
@@ -275,6 +276,25 @@ class TurnSignalCameraControllerTest {
         assertEquals(CameraViewAngle.REAR, at(5_100L, "R"))
         assertEquals("hazard takes over from R", CameraViewAngle.ALL_4, at(5_200L, "D", hazard = true))
         assertEquals("and keeps its hold", CameraViewAngle.ALL_4, at(5_600L, "D"))
+    }
+
+    @Test
+    fun aSignalOnSinceReverseShowsAtOnceEvenBetweenTwoFlashes() {
+        fun leave(offForMs: Long, hazard: Boolean = false): TurnSignalCameraController {
+            val c = TurnSignalCameraController()
+            assertEquals(SideCamOverlay.NONE, c.update(true, hazard, hazard, true, true, 1_000, gear = "R"))
+            c.update(false, false, false, true, true, 1_000 + offForMs, gear = "D") // the rear view is still up
+            c.update(false, false, false, true, false, 1_000 + offForMs, gear = "D")
+            return c
+        }
+        val dark = leave(400)
+        assertEquals(SideCamOverlay.LEFT, dark.activeSide)
+        assertEquals("held from the last flash", SideCamOverlay.NONE, dark.update(false, false, false, true, false, 2_800, gear = "D"))
+        assertEquals("switched off before R ended", SideCamOverlay.NONE, leave(BLINK_GAP_MS + 1).activeSide)
+        assertEquals("hazard is not a turn", SideCamOverlay.NONE, leave(400, hazard = true).activeSide)
+        val lit = TurnSignalCameraController()
+        lit.update(false, true, false, true, true, 1_000, gear = "R")
+        assertEquals(SideCamOverlay.RIGHT, lit.update(false, true, false, true, false, 1_050, gear = "D"))
     }
 
     @Test

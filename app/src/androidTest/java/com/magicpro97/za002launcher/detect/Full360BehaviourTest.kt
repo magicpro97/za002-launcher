@@ -8,11 +8,21 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import com.magicpro97.za002launcher.MainActivity
+import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
 import com.magicpro97.za002launcher.di.appEntryPoints
+import com.magicpro97.za002launcher.domain.adas.ObjectClass
+import com.magicpro97.za002launcher.domain.adas.SurroundSide
+import com.magicpro97.za002launcher.domain.adas.SurroundSnapshot
+import com.magicpro97.za002launcher.domain.adas.Track
+import com.magicpro97.za002launcher.domain.adas.Warning
+import com.magicpro97.za002launcher.domain.adas.warnLevel
 import com.magicpro97.za002launcher.domain.camera.AFTER_REVERSE_MS
+import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.domain.camera.DRIVER_IDLE_MS
 import com.magicpro97.za002launcher.domain.camera.SideCamOverlay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -62,6 +72,103 @@ class Full360BehaviourTest {
         assertEquals("no front camera after a closed reverse", null, shown())
         reverse(true)
         assertEquals(CameraViewAngle.REAR, shown())
+    }
+
+    /** The real camera and detector run; only the close car on the beep's input is made up. */
+    @Test fun aClosedReverseKeepsDetectingAndBeepingAndEveryWayIntoThe360BringsItBack() {
+        val prefs = DefaultCarPrefsRepository(context)
+        val before = runBlocking { prefs.preferences.first() }
+        val bus = context.appEntryPoints().detectionBus()
+        val host = MainActivity::class.java.getDeclaredField("cameraOverlayHost").apply { isAccessible = true }.get(activity)
+        val tone = CameraOverlayHost::class.java.getDeclaredField("rearTone").apply { isAccessible = true }
+        fun freshRear(label: String) {
+            val since = SystemClock.elapsedRealtime()
+            val end = since + 10_000
+            while ((bus.latest?.surround?.rear?.updatedAtMs ?: 0L) <= since) {
+                assertTrue(label, SystemClock.elapsedRealtime() < end)
+                SystemClock.sleep(50)
+            }
+        }
+        try {
+            runBlocking {
+                prefs.setAdasAudioAlert(true)
+                prefs.setAdasCameraFeedMode(CameraFeedMode.QUAD_2X2)
+            }
+            reverse(true)
+            freshRear("the detector runs with the view open")
+            shell("input tap 1550 46")
+            SystemClock.sleep(1_500)
+            assertEquals(null, shown())
+            repeat(3) { freshRear("the detector runs with the view closed") }
+            assertEquals("nothing to beep about yet", null, tone.get(host))
+            val now = SystemClock.elapsedRealtime()
+            val car = Warning(ObjectClass.CAR, 0.95f, 60f, 30f, 260f, 170f, 2f, warnLevel(2f))
+            val rear = evaluateSideRisk(SurroundSide.REAR, listOf(Track(1, car, 0f, 0f, emptyList())), now)
+            assertTrue(rear.rearBeep())
+            bus.latest = Frame(null, emptyList(), emptyList(), null, 0L, capturedAtMs = now, surround = SurroundSnapshot(rear = rear))
+            SystemClock.sleep(300)
+            assertTrue("it beeped", tone.get(host) != null)
+
+            for ((name, enter) in listOf<Pair<String, () -> Unit>>(
+                "the 360 button of Home" to { shell("input tap 801 639") },
+                "the 360 bubble" to { activity.cameras.open360Entry() },
+                "a camera on Home" to { activity.cameras.openFullScreen360(CameraViewAngle.LEFT) },
+                "the stock app" to { activity.launchStock360AppFullScreen(null) },
+            )) {
+                if (name.startsWith("the 360 button")) enter() else instrumentation.runOnMainSync(enter)
+                SystemClock.sleep(700)
+                assertEquals(name, CameraViewAngle.REAR, shown())
+                assertEquals(name, Full360Ui(CameraViewAngle.REAR, dock = false), ui())
+                freshRear(name)
+                shell("input tap 1550 46")
+                SystemClock.sleep(700)
+                assertEquals("closed again", null, shown())
+            }
+            reverse(false)
+            assertEquals(null, shown())
+            assertEquals("the beeper is released", null, tone.get(host))
+            assertEquals(false, context.appEntryPoints().cameraPreviewBridge().rearWatch)
+        } finally {
+            bus.latest = null
+            runBlocking {
+                prefs.setAdasAudioAlert(before.adasAudioAlert)
+                prefs.setAdasCameraFeedMode(before.adasCameraFeedMode)
+            }
+        }
+    }
+
+    @Test fun aTurnSignalTakesOverTheFrontCameraAfterReverse() {
+        // On since R, caught while the lamp is lit and while it is dark.
+        for (lit in listOf(true, false)) {
+            reverse(true)
+            signal(left = true)
+            assertEquals("reverse wins", CameraViewAngle.REAR, shown())
+            if (!lit) signal()
+            instrumentation.runOnMainSync {
+                gear.gear = "D"
+                gear.setMcuReverse(false)
+            }
+            assertEquals("lit=$lit", null, shown())
+            assertEquals(SideCamOverlay.LEFT, activity.cameras.currentSideOverlay)
+            reverse(true)
+            assertEquals("R again", CameraViewAngle.REAR, shown())
+            signal()
+            SystemClock.sleep(TURN_SIGNAL_CAMERA_HOLD_MS)
+            reverse(false)
+            assertEquals("no signal", CameraViewAngle.FRONT, shown())
+            signal(right = true)
+            assertEquals("a signal within the five seconds", null, shown())
+            assertEquals(SideCamOverlay.RIGHT, activity.cameras.currentSideOverlay)
+            signal()
+            SystemClock.sleep(TURN_SIGNAL_CAMERA_HOLD_MS + 200)
+        }
+        // Touched, it is the driver's.
+        reverse(true)
+        reverse(false)
+        tap(1000, 300)
+        signal(left = true)
+        assertEquals(CameraViewAngle.FRONT, shown())
+        assertEquals(SideCamOverlay.NONE, activity.cameras.currentSideOverlay)
     }
 
     @Test fun leavingReverseShowsTheFrontAndReverseAgainTheRear() {

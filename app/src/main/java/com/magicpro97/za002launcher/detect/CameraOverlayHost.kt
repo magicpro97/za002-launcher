@@ -148,6 +148,7 @@ internal class CameraOverlayHost(
     private var full360CollectorJob: Job? = null
     private val openedByCar = MutableStateFlow(false)
     private var busyNote: View? = null
+    private var rearBeepJob: Job? = null
     private var rearTone: ToneGenerator? = null
     private val rearBeepLimiter = AdasAlertRateLimiter()
 
@@ -368,7 +369,6 @@ internal class CameraOverlayHost(
             launch {
                 detectionBus.frames.collect { frame ->
                     full360View?.updateDetection(frame)
-                    beepRear(frame)
                 }
             }
             launch {
@@ -415,6 +415,16 @@ internal class CameraOverlayHost(
         busyNote = null
     }
 
+    /** Beeps while the full screen is up, and in R also after the driver closed it. */
+    fun watchRear(on: Boolean) {
+        if (on == (rearBeepJob != null)) return
+        rearBeepJob?.cancel()
+        rearBeepJob = if (on) scope.launch { detectionBus.frames.collect(::beepRear) } else null
+        if (on) return
+        rearTone?.release()
+        rearTone = null
+    }
+
     /** The home screen's beeper needs live ADAS, which is off while reversing, so R beeps from here. */
     private fun beepRear(frame: Frame?) {
         if (frame == null || !context.appEntryPoints().gearSource().reversing || !uiState.value.adasAudioAlert) return
@@ -429,8 +439,6 @@ internal class CameraOverlayHost(
     fun hideFull360() {
         full360CollectorJob?.cancel()
         full360CollectorJob = null
-        rearTone?.release()
-        rearTone = null
         removeBusyNote()
         val view = full360View ?: return
         full360View = null
@@ -445,6 +453,7 @@ internal class CameraOverlayHost(
 
     fun destroy() {
         requestTarget(null)
+        watchRear(false)
         hideSideOverlay()
         hideFull360()
     }

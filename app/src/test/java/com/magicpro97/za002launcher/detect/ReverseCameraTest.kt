@@ -104,6 +104,8 @@ class ReverseCameraTest {
         assertFalse(enabled(true, false, CameraViewAngle.REAR))
         assertFalse(enabled(true, true, CameraViewAngle.FRONT))
         assertFalse(enabled(true, true, CameraViewAngle.REAR, CameraFeedMode.SINGLE_FULL))
+        assertTrue("closed by the driver", reverseAnalysisEnabled(true, false, CameraViewAngle.REAR, CameraFeedMode.QUAD_2X2, rearWatch = true))
+        assertFalse(reverseAnalysisEnabled(false, false, CameraViewAngle.REAR, CameraFeedMode.QUAD_2X2, rearWatch = true))
         assertEquals(400L, REVERSE_INTERVAL_MS)
     }
 

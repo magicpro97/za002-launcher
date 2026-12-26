@@ -13,6 +13,12 @@ import com.magicpro97.za002launcher.domain.camera.SideCamOverlay
 internal const val TURN_SIGNAL_CAMERA_HOLD_MS = 1_800L
 
 /**
+ * The lamp is dark for about 400 ms of every blink. A signal seen this shortly before R ends is still on,
+ * so its camera comes up without waiting for the next flash.
+ */
+internal const val BLINK_GAP_MS = 600L
+
+/**
  * Window flags for the `TYPE_APPLICATION_OVERLAY` turn-signal side-camera overlay:
  * strictly non-focusable (`FLAG_NOT_FOCUSABLE`), non-touch-modal (`FLAG_NOT_TOUCH_MODAL`),
  * positioned in screen coordinates (`FLAG_LAYOUT_IN_SCREEN`), and NEVER setting
@@ -50,6 +56,9 @@ internal class TurnSignalCameraController(
     private var lastActiveSignalMs: Long = Long.MIN_VALUE
     private var suppressedSide: SideCamOverlay = SideCamOverlay.NONE
     private var lastSuppressedSignalMs: Long = Long.MIN_VALUE
+
+    private var sideInReverse: SideCamOverlay = SideCamOverlay.NONE
+    private var sideInReverseMs: Long = 0L
 
     /** The full-screen 360 angle that vehicle signals currently request (or null = none/close). */
     var requestedFull360: CameraViewAngle? = null
@@ -98,6 +107,13 @@ internal class TurnSignalCameraController(
             }
         }
 
+        if (hazard || (leftSignal && rightSignal)) {
+            sideInReverse = SideCamOverlay.NONE
+        } else if (isReverseGear(gear) && (leftSignal || rightSignal)) {
+            sideInReverse = if (leftSignal) SideCamOverlay.LEFT else SideCamOverlay.RIGHT
+            sideInReverseMs = nowMs
+        }
+
         // ── Side overlay (gated by turnSignalCamEnabled, reverse, and fullScreen360Open) ────────
         if (!turnSignalCamEnabled || fullScreen360Open || isReverseGear(gear)) {
             activeSide = SideCamOverlay.NONE
@@ -119,6 +135,7 @@ internal class TurnSignalCameraController(
         }
 
         if (requested != SideCamOverlay.NONE) {
+            sideInReverse = SideCamOverlay.NONE
             // If the driver manually dismissed this same turn, keep suppressed while relay pulses continue.
             if (requested == suppressedSide) {
                 lastSuppressedSignalMs = nowMs
@@ -132,6 +149,12 @@ internal class TurnSignalCameraController(
             lastActiveSignalMs = nowMs
             return activeSide
         }
+
+        if (sideInReverse != SideCamOverlay.NONE && sideInReverse != suppressedSide && nowMs - sideInReverseMs in 0..BLINK_GAP_MS) {
+            activeSide = sideInReverse
+            lastActiveSignalMs = sideInReverseMs
+        }
+        sideInReverse = SideCamOverlay.NONE
 
         // Both signals are currently OFF (could be a 400 ms blink trough or turn finished).
         if (suppressedSide != SideCamOverlay.NONE && lastSuppressedSignalMs != Long.MIN_VALUE) {
@@ -187,6 +210,7 @@ internal class TurnSignalCameraController(
     }
 
     fun reset() {
+        sideInReverse = SideCamOverlay.NONE
         activeSide = SideCamOverlay.NONE
         lastActiveSignalMs = Long.MIN_VALUE
         suppressedSide = SideCamOverlay.NONE

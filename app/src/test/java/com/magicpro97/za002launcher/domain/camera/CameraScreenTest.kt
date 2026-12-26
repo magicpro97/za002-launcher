@@ -63,6 +63,38 @@ class CameraScreenTest {
             hazard.closedByDriver().follow(CameraViewAngle.REAR, 100))
     }
 
+    @Test fun aClosedReverseIsStillWatchedAndComesBackWhenAsked() {
+        val closed = reversing.closedByDriver()
+        assertTrue(closed.rearWatch)
+        assertNull("not by itself", closed.follow(CameraViewAngle.REAR, 1))
+        val back = checkNotNull(closed.reopenedInReverse())
+        assertEquals(reversing, back)
+        assertFalse(back.rearWatch)
+        assertNull("it is open", back.reopenedInReverse())
+        assertFalse("R is over", checkNotNull(closed.follow(null, 2)).rearWatch)
+        for (other in listOf(CameraScreen(), turning, hazard, hazard.closedByDriver())) {
+            assertFalse(other.rearWatch)
+            assertNull(other.reopenedInReverse())
+        }
+    }
+
+    @Test fun theFrontAfterReverseGivesWayToATurnSignalButTheDriversScreenDoesNot() {
+        val front = checkNotNull(reversing.follow(null, 1_000))
+        assertTrue(front.afterReverse)
+        val side = front.showingSide(SideCamOverlay.RIGHT)
+        assertFalse(side.full360)
+        assertNull("no old deadline", side.closesAtMs)
+        assertEquals(SideCamOverlay.RIGHT, side.side)
+        assertEquals("reverse again", reversing, side.follow(CameraViewAngle.REAR, 1_100))
+        assertEquals("no signal, no change", front, front.showingSide(SideCamOverlay.NONE))
+        val touched = front.touched(1_500)
+        assertFalse(touched.afterReverse)
+        assertTrue(touched.showingSide(SideCamOverlay.LEFT).full360)
+        for (other in listOf(reversing, hazard, CameraScreen().openedByDriver(CameraViewAngle.FRONT, 0))) {
+            assertFalse(other.afterReverse)
+        }
+    }
+
     @Test fun aScreenTheDriverOpenedClosesAfterFifteenIdleSeconds() {
         val chosen = turning.openedByDriver(CameraViewAngle.FRONT, 1_000)
         assertNull(chosen.expired(15_999))

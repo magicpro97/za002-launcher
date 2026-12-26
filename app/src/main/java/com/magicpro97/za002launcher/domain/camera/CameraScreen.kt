@@ -43,6 +43,20 @@ internal data class CameraScreen(
 
     fun closedByDriver() = closed().copy(dismissed = if (auto && closesAtMs == null) angle else dismissed)
 
+    /** In R a closed screen only hides the picture: the detector and the beep go on. */
+    val rearWatch get() = !full360 && dismissed == CameraViewAngle.REAR
+
+    /** Asking for the 360 in R brings back the rear view the driver closed; any other request in R is ignored. */
+    fun reopenedInReverse(): CameraScreen? =
+        if (rearWatch) CameraScreen(full360 = true, angle = CameraViewAngle.REAR, auto = true) else null
+
+    /** The front camera after R, as long as the driver has not touched it. It gives way to a turn signal. */
+    val afterReverse get() = full360 && auto && closesAtMs != null
+
+    /** A turn signal's [side] ends the front camera after R; it never closes what the driver chose. */
+    fun showingSide(side: SideCamOverlay) =
+        (if (side != SideCamOverlay.NONE && afterReverse) closed() else this).copy(side = side)
+
     /** The closed screen once its time is up, else null. */
     fun expired(nowMs: Long): CameraScreen? = if (closesAtMs != null && nowMs >= closesAtMs) closed() else null
 

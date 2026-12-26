@@ -268,5 +268,5 @@ internal const val REVERSE_FRESH_MS = 2_400L
 internal fun SideRiskSummary.isRearDanger() = side == SurroundSide.REAR && level >= WarnLevel.ORANGE
 
 internal fun reverseAnalysisEnabled(
-    reversing: Boolean, open: Boolean, angle: CameraViewAngle, mode: CameraFeedMode,
-) = reversing && open && angle == CameraViewAngle.REAR && mode == CameraFeedMode.QUAD_2X2
+    reversing: Boolean, open: Boolean, angle: CameraViewAngle, mode: CameraFeedMode, rearWatch: Boolean = false,
+) = reversing && (rearWatch || open && angle == CameraViewAngle.REAR) && mode == CameraFeedMode.QUAD_2X2
