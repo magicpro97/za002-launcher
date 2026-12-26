@@ -107,7 +107,7 @@ class CanSignalsLogicTest {
     }
 
     @Test
-    fun parseAccessibilityCanExtractsDualTempFanAcAndBattery() {
+    fun parseAccessibilityCanExtractsDualTempFanAndAc() {
         val reading = parseAccessibilityCan(
             listOf(
                 "A/C ON",
@@ -119,9 +119,8 @@ class CanSignalsLogicTest {
         )
         assertEquals(
             ClimateState(acOn = true, leftTemp = "22.5", rightTemp = "24.0", fanLevel = 4),
-            reading.climate,
+            reading,
         )
-        assertEquals(78, reading.battery)
     }
 
     @Test
@@ -136,15 +135,13 @@ class CanSignalsLogicTest {
         )
         assertEquals(
             ClimateState(acOn = true, leftTemp = "LO", rightTemp = "LO"),
-            reading.climate,
+            reading,
         )
-        assertNull(reading.battery)
     }
 
     @Test
     fun parseAccessibilityCanReturnsNullsForUnrelatedUiText() {
         val reading = parseAccessibilityCan(listOf("YouTube", "14:20", "Trang chủ"))
-        assertNull(reading.climate)
-        assertNull(reading.battery)
+        assertNull(reading)
     }
 }

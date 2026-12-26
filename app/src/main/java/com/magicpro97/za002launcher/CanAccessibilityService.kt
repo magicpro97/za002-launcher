@@ -24,37 +24,27 @@ class CanAccessibilityBridge @Inject constructor() {
     private val _climate = MutableStateFlow<ClimateState?>(null)
     val climate: StateFlow<ClimateState?> = _climate.asStateFlow()
 
-    private val _battery = MutableStateFlow<Int?>(null)
-    val battery: StateFlow<Int?> = _battery.asStateFlow()
-
-    fun publish(climate: ClimateState?, battery: Int?) {
-        if (climate != null && !climate.isEmpty()) _climate.value = climate
-        if (battery != null && battery in 0..100) _battery.value = battery
+    fun publish(climate: ClimateState) {
+        if (!climate.isEmpty()) _climate.value = climate
     }
 }
 
-internal data class AccessibilityCanReading(
-    val climate: ClimateState?,
-    val battery: Int?,
-)
-
 private val TEMP_REGEX = Regex("""(?i)\b(LO|HI|(?:1[5-9]|2[0-9]|3[0-2])(?:[.,][05])?)\s*(?:°\s*C?|℃)?\b""")
-private val PERCENT_REGEX = Regex("""\b(100|[1-9]?[0-9])\s*%""")
 private val FAN_REGEX = Regex("""(?i)(?:fan|wind|quạt|gió)\s*[:=]?\s*([0-7])\b""")
 
 /**
  * Pure parser for text nodes collected from `com.hcn.autocan` (CanAirWindowDisp / CarInfo) or
  * `com.android.systemui` (NavigationBarView AC bar). Returns null fields whenever a reading is
- * ambiguous or absent so no value is ever fabricated.
+ * ambiguous or absent so no value is ever fabricated. Never the battery: a "%" on screen can be anything,
+ * this launcher's own tile included, and nothing says when it stops being true.
  */
-internal fun parseAccessibilityCan(texts: List<String>): AccessibilityCanReading {
+internal fun parseAccessibilityCan(texts: List<String>): ClimateState? {
     val clean = texts.map { it.trim() }.filter { it.isNotEmpty() }
-    if (clean.isEmpty()) return AccessibilityCanReading(null, null)
+    if (clean.isEmpty()) return null
 
     val temps = ArrayList<String>(2)
     var acOn: Boolean? = null
     var fanLevel: Int? = null
-    var battery: Int? = null
 
     for (raw in clean) {
         val upper = raw.uppercase()
@@ -65,11 +55,6 @@ internal fun parseAccessibilityCan(texts: List<String>): AccessibilityCanReading
         if (fanLevel == null) {
             FAN_REGEX.find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { fanLevel = it }
         }
-        if (battery == null && (upper.contains("BAT") || upper.contains("PIN") || upper.contains("SOC") || raw.endsWith("%"))) {
-            PERCENT_REGEX.find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                ?.takeIf { it in 0..100 }
-                ?.let { battery = it }
-        }
         if (temps.size < 2 && (raw.contains('°') || raw.contains('℃') || upper == "LO" || upper == "HI" || raw.matches(Regex("""(?:1[5-9]|2[0-9]|3[0-2])[.,][05]""")))) {
             TEMP_REGEX.find(raw)?.groupValues?.getOrNull(1)?.let { token ->
                 temps += token.uppercase().replace(',', '.')
@@ -77,18 +62,16 @@ internal fun parseAccessibilityCan(texts: List<String>): AccessibilityCanReading
         }
     }
 
-    val climate = ClimateState(
+    return ClimateState(
         acOn = acOn,
         leftTemp = temps.getOrNull(0),
         rightTemp = temps.getOrNull(1) ?: temps.getOrNull(0),
         fanLevel = fanLevel,
     ).takeUnless { it.isEmpty() }
-
-    return AccessibilityCanReading(climate = climate, battery = battery)
 }
 
 /**
- * Opt-in AccessibilityService reading climate / battery text directly from `com.hcn.autocan` and
+ * Opt-in AccessibilityService reading climate text directly from `com.hcn.autocan` and
  * `com.android.systemui` when AutoCan's VF3 decoder (`13811`) does not emit AIDL `AIR` frames.
  * Throttled to >= 300 ms and strictly read-only so 8–10h/day operation costs negligible CPU.
  */
@@ -114,13 +97,9 @@ class CanAccessibilityService : AccessibilityService() {
             @Suppress("DEPRECATION")
             try { root.recycle() } catch (_: Throwable) {}
         }
-        val reading = parseAccessibilityCan(texts)
-        if (reading.climate != null || reading.battery != null) {
-            bridge.publish(reading.climate, reading.battery)
-            this.applicationLog().writeProbe(
-                "can a11y pkg=$pkg climate=${reading.climate} bat=${reading.battery}",
-            )
-        }
+        val climate = parseAccessibilityCan(texts) ?: return
+        bridge.publish(climate)
+        this.applicationLog().writeProbe("can a11y pkg=$pkg climate=$climate")
     }
 
     override fun onInterrupt() = Unit

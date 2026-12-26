@@ -71,12 +71,26 @@ class CarSignalsPollTest {
         assertEquals(60, car.signals.battery.value.value)
     }
 
+    /** The car on 26 Dec: 51% scraped once came back for 18 hours whenever USB went quiet. */
     @Test
-    fun batteryPrefersSettingsThenMcuThenAccessibility() = CarSignalsHarness().use { car ->
-        car.mcuInstalled = true
-        car.a11y.publish(null, 30)
+    fun theBatteryIsBlankOnceUsbGoesQuiet() = CarSignalsHarness().use { car ->
         car.start()
-        assertEquals(30, car.signals.battery.value.value)
+        assertNull(car.signals.battery.value.value)
+        val raw = "2E 03 10 03 00 00 80 00 50 80 00 20 03 03 24 02 EE 02 64 F9".split(" ").map { it.toInt(16).toByte() }
+        val frame = checkNotNull(parseVf3CanFrame(raw.toByteArray()))
+        assertEquals(36, frame.batteryPercent)
+        car.usbFrame(frame)
+        car.clock.advance(2_000)
+        car.usbFrame(null)
+        car.clock.advance(2_000)
+        assertNull(car.signals.battery.value.value)
+    }
+
+    @Test
+    fun batteryPrefersSettingsThenMcu() = CarSignalsHarness().use { car ->
+        car.mcuInstalled = true
+        car.start()
+        assertNull(car.signals.battery.value.value)
         var mcu = 55
         car.connectMcu { mcu }
         assertEquals("a connected MCU is read at once", 55, car.signals.battery.value.value)
@@ -86,7 +100,7 @@ class CarSignalsPollTest {
         car.setting("car_battery_volume", 101)
         mcu = 120
         car.clock.advance(1_000)
-        assertEquals("out of range is no reading", 30, car.signals.battery.value.value)
+        assertNull("out of range is no reading", car.signals.battery.value.value)
         assertEquals("one verdict, not one line per second", 1, car.probed("can layer=mcu").size)
     }
 
@@ -115,7 +129,7 @@ class CarSignalsPollTest {
         car.prefs["car_climate_last/frame"] = "true|22.5|?|3|2"
         car.start()
         assertEquals(ClimateState(true, "22.5", null, 3, 2), (car.signals.climate.value.value ?: ClimateState()))
-        car.a11y.publish(ClimateState(rightTemp = "24.0", fanLevel = 4), null)
+        car.a11y.publish(ClimateState(rightTemp = "24.0", fanLevel = 4))
         car.clock.advance(1_000)
         assertEquals(ClimateState(true, "22.5", "24.0", 4, 2), (car.signals.climate.value.value ?: ClimateState()))
         assertEquals("true|22.5|24.0|4|2", car.prefs["car_climate_last/frame"])

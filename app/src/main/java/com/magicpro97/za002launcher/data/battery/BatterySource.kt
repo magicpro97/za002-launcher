@@ -19,10 +19,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Traction battery percent without the USB bus: Settings.System, the vendor MCU, then the scraped screen. */
+/** Traction battery percent without the USB bus: Settings.System, then the vendor MCU. */
 internal class BatterySource(
     private val context: Context,
-    private val accessibility: StateFlow<Int?>,
     private val probe: (String) -> Unit,
     private val onConnected: () -> Unit,
 ) {
@@ -108,7 +107,7 @@ internal class BatterySource(
             null
         }
         if (fromMcu != null) mcuLayer("ok")
-        _reading.value = batteryReading(fromSettings, fromMcu, accessibility.value)
+        _reading.value = batteryReading(fromSettings, fromMcu)
     }
 
     fun clear() {

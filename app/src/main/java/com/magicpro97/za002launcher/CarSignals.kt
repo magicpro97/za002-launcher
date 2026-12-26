@@ -90,7 +90,7 @@ class CarSignals internal constructor(
     }
     val climate: StateFlow<Reading<ClimateState>> = climateSource.reading
 
-    private val batterySource = BatterySource(appContext, a11y.battery, probe) { readMirrors() }
+    private val batterySource = BatterySource(appContext, probe) { readMirrors() }
     val battery: StateFlow<Reading<Int>> = batterySource.reading
 
     private fun onVendorBroadcast(intent: Intent) {

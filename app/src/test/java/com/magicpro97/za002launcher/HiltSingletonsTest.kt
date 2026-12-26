@@ -68,12 +68,10 @@ class HiltSingletonsTest {
         val a = CanAccessibilityBridge()
         val b = CanAccessibilityBridge()
         val climate = ClimateState(acOn = true, leftTemp = "22", rightTemp = "22", fanLevel = 3)
-        a.publish(climate, 80)
-        a.publish(ClimateState(), 120)
+        a.publish(climate)
+        a.publish(ClimateState())
         assertEquals(climate, a.climate.value)
-        assertEquals(80, a.battery.value)
         assertNull(b.climate.value)
-        assertNull(b.battery.value)
     }
 
     @Test
