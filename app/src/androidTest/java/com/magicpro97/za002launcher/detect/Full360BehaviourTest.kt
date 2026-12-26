@@ -9,6 +9,7 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.data.DefaultCarPrefsRepository
+import com.magicpro97.za002launcher.detect.gl.GlTargetId
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.domain.adas.ObjectClass
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
@@ -245,6 +246,36 @@ class Full360BehaviourTest {
         reverse(true)
         assertEquals("reverse wins", CameraViewAngle.REAR, shown())
         assertEquals(SideCamOverlay.NONE, activity.cameras.currentSideOverlay)
+    }
+
+    /** Drawing Home under a camera window took pictures away from the camera. Nobody sees it, and it must come back. */
+    @Test fun homeStandsStillUnderACameraWindowAndComesBackAtOnce() {
+        val engine = context.appEntryPoints().cameraGlEngine()
+        val covered = context.appEntryPoints().cameraPreviewBridge().homeCovered
+        fun pictures(): Long {
+            val before = engine.presentedFrames(GlTargetId.HOME_AR)
+            SystemClock.sleep(1_000)
+            return engine.presentedFrames(GlTargetId.HOME_AR) - before
+        }
+        assertTrue("Home shows its camera", pictures() > 0)
+        for (round in 1..3) {
+            signal(left = true)
+            SystemClock.sleep(700)
+            assertTrue(covered.value)
+            assertEquals("round $round", 0L, pictures())
+            signal()
+            SystemClock.sleep(TURN_SIGNAL_CAMERA_HOLD_MS + 200)
+            assertEquals(SideCamOverlay.NONE, activity.cameras.currentSideOverlay)
+            assertEquals(false, covered.value)
+            assertTrue("round $round", pictures() > 0)
+        }
+        reverse(true)
+        SystemClock.sleep(500)
+        assertTrue(covered.value)
+        shell("input tap 1550 46")
+        SystemClock.sleep(500)
+        assertEquals("closed in R", false, covered.value)
+        assertTrue(pictures() > 0)
     }
 
     /** The view keeps its state private; the test reads what it is about to draw. */

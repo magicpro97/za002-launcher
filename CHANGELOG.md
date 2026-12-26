@@ -11,6 +11,10 @@
 
 - A turn signal shows the four-camera picture and the camera of that side, and leaves the right column free.
 
+- Home stands still while a camera window covers it, so the camera drops fewer pictures. Its alerts go on.
+  `camdraw` log lines say how many pictures a second each camera screen really showed.
+  See [app log](docs/app-log.md).
+
 - Reverse guide lines bend the way the wheel turns, start from the last known steering angle and no longer
   fall back to the fixed lines on a bad packet or a flickering reverse signal.
 

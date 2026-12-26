@@ -23,3 +23,17 @@ uid on this unit, so the Downloads copy is the primary.
 | Two `AppLog` instances in one process | `AppLog.shared(context)` returns one instance for the activity and the capture service, which is what produced the duplicated timestamps in the 2026-12-12 chunks. |
 | Service and activity in different processes | Not possible on this build: `ScreenCaptureService` has no `android:process`, so both run in the launcher process and share `AppLog.shared`. |
 | Retention | Private chunks older than 30 days are deleted when a new chunk opens. Mirrored documents are not pruned by the app: they stay in Downloads until the owner deletes them. |
+
+## Did the camera drop pictures? `camdraw`
+
+One line about every 30 seconds while a camera screen shows a picture (`end=tick`), one when it closes or another
+screen covers it (`end=close`), and one when it changes to another camera (`end=switch`):
+
+`camdraw screen=SIDE_CAM/LEFT end=close sec=9.5 fps=24.8 maxGapMs=68 gaps60=1 gaps100=0 maxSwapMs=12 tier=NORMAL`
+
+- `screen`: `HOME_AR`, `SIDE_CAM` (turn signal) or `FULL360`, then the camera; `R` is the reverse view.
+- `fps`: pictures that reached the screen. The car's camera sends 25 a second.
+- `maxGapMs`, `gaps60`, `gaps100`: the longest wait for a picture, and how many waits were over 60 and 100 ms.
+- `maxSwapMs`: the longest hand-over from the GL thread. Long swaps mean the GPU or the consumer is behind; short
+  swaps with long gaps mean the main or render thread is.
+- `tier`: the thermal and memory tier. It slows the detector only, never the picture.

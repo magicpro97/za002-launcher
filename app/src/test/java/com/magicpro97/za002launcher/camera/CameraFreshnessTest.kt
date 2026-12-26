@@ -78,4 +78,14 @@ class CameraFreshnessTest {
         assertEquals(CameraFreshness.WAITING, watchdog.update(6600, target, 2, null, demanded = true))
         assertEquals(CameraFreshness.LOST, watchdog.update(6601, target, 2, null, demanded = true))
     }
+
+    @Test fun beingCoveredIsNotALostSignalButACameraThatStaysSilentAfterwardsIs() {
+        val watchdog = CameraFreshnessWatchdog()
+        val target = Any()
+        val last = CameraPresentation(1, 1, 100)
+        assertEquals(CameraFreshness.LIVE, watchdog.update(100, target, 1, last))
+        for (now in 200L..9_000L step 100) watchdog.hold(now)
+        assertEquals(CameraFreshness.LIVE, watchdog.update(9_100, target, 1, last))
+        assertEquals(CameraFreshness.LOST, watchdog.update(10_600, target, 1, last))
+    }
 }

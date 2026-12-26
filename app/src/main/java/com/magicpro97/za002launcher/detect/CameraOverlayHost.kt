@@ -160,6 +160,10 @@ internal class CameraOverlayHost(
         return side || full
     }
 
+    private fun updateHomeCovered() {
+        cameraPreviewBridge.homeCovered.value = sideView != null || full360View?.visibility == View.VISIBLE
+    }
+
     fun canDrawOverlays(): Boolean = runCatching {
         Settings.canDrawOverlays(context)
     }.onFailure { appLog.writeProbe("cam overlay permission failed: $it") }.getOrDefault(false)
@@ -249,6 +253,7 @@ internal class CameraOverlayHost(
         if (!addWindow(manager, view, params, GlTargetId.SIDE_CAM)) return false
 
         sideView = view
+        updateHomeCovered()
         sideCollectorJob?.cancel()
         sideCollectorJob = scope.launch {
             launch {
@@ -274,6 +279,7 @@ internal class CameraOverlayHost(
         sideCollectorJob = null
         val view = sideView ?: return
         sideView = null
+        updateHomeCovered()
         view.visibility = View.GONE
         view.clearBuffers()
         try {
@@ -349,6 +355,7 @@ internal class CameraOverlayHost(
         view.updateDrivingState(uiState.value.drivingState)
         view.updateRearTrim(uiState.value.rearTrim)
         full360View = view
+        updateHomeCovered()
         full360CollectorJob?.cancel()
         full360CollectorJob = scope.launch {
             launch {
@@ -392,6 +399,7 @@ internal class CameraOverlayHost(
         if (aside == (busyNote != null)) return
         appLog.writeProbe("cam overlay aside=$aside")
         view.visibility = if (aside) View.INVISIBLE else View.VISIBLE
+        updateHomeCovered()
         if (!aside) return removeBusyNote()
         val note = TextView(context).apply {
             text = context.getString(R.string.camera_busy_waiting)
@@ -442,6 +450,7 @@ internal class CameraOverlayHost(
         removeBusyNote()
         val view = full360View ?: return
         full360View = null
+        updateHomeCovered()
         view.visibility = View.GONE
         view.clearBuffers()
         try {
@@ -934,7 +943,7 @@ internal class FullScreen360OverlayView(
         super.onAttachedToWindow()
         rearHudJob = CoroutineScope(Dispatchers.Main.immediate).launch {
             launch { cameraTexture.engine.fullSourceSize.collect { invalidate() } }
-            launch { cameraPreviewBridge.verifiedReverseSteering.sample.collect { invalidate() } }
+            launch { cameraPreviewBridge.verifiedReverseSteering.sample.collect { if (gearSource.reversing) invalidate() } }
             launch {
                 gearSource.reverseChanges.collect { reversing ->
                     if (reversing) {

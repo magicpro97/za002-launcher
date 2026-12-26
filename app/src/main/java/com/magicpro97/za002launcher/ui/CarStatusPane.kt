@@ -153,6 +153,7 @@ import com.magicpro97.za002launcher.detect.mapBlob
 import com.magicpro97.za002launcher.detect.mapLane
 import com.magicpro97.za002launcher.detect.minDisplayBlobDp
 import com.magicpro97.za002launcher.domain.camera.normalizeQuadRotation
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -231,10 +232,15 @@ internal fun CarStatusPane(
     val speedFlow = remember(telemetryFlow) {
         telemetryFlow.map { it.displaySpeed }.distinctUntilChanged()
     }
+    // Under a camera window the numbers stand still and the arrows stop blinking. The alerts keep [speedFlow].
+    val covered = homeCovered()
+    val shownTelemetry = if (covered) {
+        remember { MutableStateFlow(telemetryFlow.value.copy(turnLeft = false, turnRight = false, hazard = false)) }
+    } else telemetryFlow
 
     Box(modifier) {
         ClusterTelemetryHeader(
-            telemetryFlow = telemetryFlow,
+            telemetryFlow = shownTelemetry,
             speedLimit = state.speedLimit,
             hasFineLocation = state.hasFineLocation,
             onRefreshAir = actions.onRefreshAir,
@@ -252,7 +258,7 @@ internal fun CarStatusPane(
             plateInk = palette.ink,
             speedFlow = speedFlow,
             speedLimit = state.speedLimit,
-            telemetryFlow = telemetryFlow,
+            telemetryFlow = shownTelemetry,
             adasActive = state.adasActive,
             adasViewMode = state.adasViewMode,
             adasAudioAlert = state.adasAudioAlert,
@@ -330,6 +336,21 @@ internal fun CarStatusPane(
         )
         ThermalStatusPill(state.thermalTier, Modifier.align(androidx.compose.ui.Alignment.TopEnd))
     }
+}
+
+@Composable
+private fun homeCovered(): Boolean =
+    LocalContext.current.appEntryPoints().cameraPreviewBridge().homeCovered.collectAsStateWithLifecycle().value
+
+/**
+ * [live], or what it was when a camera window came over Home. For what is drawn, never for an alert: every draw
+ * nobody can see takes a picture away from the camera above.
+ */
+@Composable
+private fun <T> shown(live: T): T {
+    val covered = homeCovered()
+    val held = remember(covered) { live }
+    return if (covered) held else live
 }
 
 internal fun needsSpeedLocation(hasFineLocation: Boolean, canSpeed: Int?) =
@@ -1203,8 +1224,8 @@ internal fun CarCenteredQuadViewport(
         0f
     }
 
-    val surround = detect?.surround ?: SurroundSnapshot()
-    val nearField by LocalContext.current.appEntryPoints().adasInputs().nearField.collectAsStateWithLifecycle()
+    val surround = shown(detect?.surround ?: SurroundSnapshot())
+    val nearField = shown(LocalContext.current.appEntryPoints().adasInputs().nearField.collectAsStateWithLifecycle().value)
     val laneDeparture by detectionBus.laneDeparture.collectAsStateWithLifecycle()
     val alert = remember(detect, speed, speedLimit, overspeed, laneDeparture) {
         selectEmergencyAlert(
@@ -1216,6 +1237,7 @@ internal fun CarCenteredQuadViewport(
         )
     }
     AdasAlertBeeper(alert = alert, enabled = audioAlertEnabled)
+    val shownAlert = shown(alert)
 
     val palette = LocalLauncherPalette.current
     val placeholderArgb = if (palette.isNight) 0xFF0E1524.toInt() else 0xFF152035.toInt()
@@ -1302,9 +1324,9 @@ internal fun CarCenteredQuadViewport(
             )
         }
 
-        if (alert != null && onOpenCamera360 != null) {
+        if (shownAlert != null && onOpenCamera360 != null) {
             AdasEmergencyBanner(
-                alert = alert,
+                alert = shownAlert,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 42.dp, start = 14.dp, end = 14.dp),
@@ -1388,24 +1410,27 @@ private fun AdasArLiveOverlay(
     val surroundWarn = detect?.surround?.highestRiskLevel ?: WarnLevel.NONE
     val maxWarn = if (surroundWarn.ordinal > frontWarn.ordinal) surroundWarn else frontWarn
     val palette = LocalLauncherPalette.current
-    val borderColor = when (adasSeverity(alert, maxWarn)) {
+    val severity = shown(adasSeverity(alert, maxWarn))
+    val borderColor = when (severity) {
         AdasSeverity.CRITICAL -> Home.red
         AdasSeverity.WARN -> palette.amber
         AdasSeverity.QUIET -> Color.Transparent
     }
-    val borderWidth = when (adasSeverity(alert, maxWarn)) {
+    val borderWidth = when (severity) {
         AdasSeverity.CRITICAL -> 3.dp
         AdasSeverity.WARN -> 2.dp
         AdasSeverity.QUIET -> 0.dp
     }
 
     AdasAlertBeeper(alert = alert, enabled = audioAlertEnabled)
+    val shownDetect = shown(detect)
+    val shownAlert = shown(alert)
 
     Box(modifier.then(if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier)) {
         Canvas(Modifier.fillMaxSize().clipToBounds()) {
             val densityScale = size.height / CAR_VIEW_H
             drawArOverlay(
-                frame = detect,
+                frame = shownDetect,
                 feedMode = feedMode,
                 cameraAngle = cameraAngle,
                 config = config,
@@ -1421,11 +1446,11 @@ private fun AdasArLiveOverlay(
             // Peripheral 4-way edge alerts when a non-visible camera side has ORANGE/RED hazard
             // (anchored at outer bezel & hood zone so horizon 44..272 dp stays 100% unobstructed).
             if (feedMode == CameraFeedMode.QUAD_2X2 && cameraAngle != CameraViewAngle.ALL_4) {
-                detect?.surround?.let { surround ->
+                shownDetect?.surround?.let { surround ->
                     drawArPeripheralAlerts(
                         surround = surround,
                         activeAngle = cameraAngle,
-                        hasBannerAtTop = alert != null,
+                        hasBannerAtTop = shownAlert != null,
                         densityScale = densityScale,
                         textPaint = textPaint,
                     )
@@ -1433,9 +1458,9 @@ private fun AdasArLiveOverlay(
             }
         }
 
-        if (alert != null) {
+        if (shownAlert != null) {
             AdasEmergencyBanner(
-                alert = alert,
+                alert = shownAlert,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 48.dp, start = 14.dp, end = 14.dp),
@@ -1463,7 +1488,7 @@ private fun AdasSimulationViewport(
     modifier: Modifier = Modifier,
 ) {
     val speed by speedFlow.collectAsStateWithLifecycle(initialValue = null)
-    val speedKmh = speed?.toFloat()
+    val speedKmh = shown(speed?.toFloat())
     val overspeedLatch = remember { OverspeedLatch() }
     val overspeed = overspeedLatch.update(speed, speedLimit)
     val targetRangeM = displayMapRangeM(speedKmh, fallbackRangeM = 24f)
@@ -1862,7 +1887,8 @@ private fun DetectMapCanvas(
 ) {
     val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
     val detect by detectionBus.frames.collectAsStateWithLifecycle()
-    val targetRangeM = displayMapRangeM(speedKmh, fallbackRangeM = detect?.rangeM ?: 24f)
+    val shownDetect = shown(detect)
+    val targetRangeM = displayMapRangeM(speedKmh, fallbackRangeM = shownDetect?.rangeM ?: 24f)
     val scratchPath = remember { Path() }
     val textPaint = remember { createHudTextPaint() }
 
@@ -1880,7 +1906,7 @@ private fun DetectMapCanvas(
     val surroundWarn = detect?.surround?.highestRiskLevel ?: WarnLevel.NONE
     val maxWarn = if (surroundWarn.ordinal > frontWarn.ordinal) surroundWarn else frontWarn
     val palette = LocalLauncherPalette.current
-    val severity = adasSeverity(alert, maxWarn)
+    val severity = shown(adasSeverity(alert, maxWarn))
     val borderColor = when (severity) {
         AdasSeverity.CRITICAL -> Home.red
         AdasSeverity.WARN -> palette.amber
@@ -1893,6 +1919,7 @@ private fun DetectMapCanvas(
     }
 
     AdasAlertBeeper(alert = alert, enabled = audioAlertEnabled)
+    val shownAlert = shown(alert)
 
     Box(modifier.then(if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier)) {
         Canvas(Modifier.fillMaxSize().clipToBounds()) {
@@ -1909,7 +1936,7 @@ private fun DetectMapCanvas(
             scratchPath.close()
             drawPath(scratchPath, ASPHALT_ROAD)
 
-            if (detect?.lane == null) {
+            if (shownDetect?.lane == null) {
                 val guideColor = Color(0xFF38BDF8).copy(alpha = 0.45f)
                 val sw = 3f * sy
                 drawLine(
@@ -1925,10 +1952,10 @@ private fun DetectMapCanvas(
                     sw,
                 )
             }
-            detectMap(detect, panel, scale = sy, speedKmh = speedKmh, quadPath = scratchPath, textPaint = textPaint)
+            detectMap(shownDetect, panel, scale = sy, speedKmh = speedKmh, quadPath = scratchPath, textPaint = textPaint)
 
             // 4-way surround BSD & rear radar arcs around the VF3 silhouette (strictly above bottom dock).
-            detect?.surround?.let { surround ->
+            shownDetect?.surround?.let { surround ->
                 drawSimulationSurroundArcs(
                     surround = surround,
                     sx = sx,
@@ -1938,9 +1965,9 @@ private fun DetectMapCanvas(
             }
         }
 
-        if (alert != null) {
+        if (shownAlert != null) {
             AdasEmergencyBanner(
-                alert = alert,
+                alert = shownAlert,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 48.dp, start = 14.dp, end = 14.dp),
@@ -2240,7 +2267,7 @@ private fun AdasStatusPillLive(
     val source by detectGate.sourceFlow.collectAsStateWithLifecycle()
     val errorReason by detectGate.cameraErrorReasonFlow.collectAsStateWithLifecycle()
     AdasStatusPill(
-        detect = detect,
+        detect = shown(detect),
         source = source,
         errorReason = errorReason,
         rangeSuffix = rangeSuffix,

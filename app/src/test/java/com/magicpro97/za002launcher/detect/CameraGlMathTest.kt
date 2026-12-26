@@ -96,12 +96,12 @@ class CameraGlMathTest {
 
     @Test
     fun occlusionMatchesWindowStackForEveryState() {
-        for (mask in 0..127) {
+        for (mask in 0..255) {
             fun flag(bit: Int) = mask and (1 shl bit) != 0
-            val actual = CameraGlMath.computeOccludedTargets(flag(0), flag(1), flag(2), flag(3), flag(4), flag(5), flag(6))
+            val actual = CameraGlMath.computeOccludedTargets(flag(0), flag(1), flag(2), flag(3), flag(4), flag(5), flag(6), flag(7))
             for (id in GlTargetId.entries) {
                 val blocked = flag(0) || flag(1) || when (id) {
-                    GlTargetId.HOME_AR -> flag(2) || flag(3) || flag(4) || flag(5) || !flag(6)
+                    GlTargetId.HOME_AR -> flag(2) || flag(3) || flag(4) || flag(5) || flag(6) || !flag(7)
                     GlTargetId.SIDE_CAM -> flag(2)
                     else -> false
                 }

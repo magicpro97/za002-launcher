@@ -160,6 +160,7 @@ internal object CameraGlMath {
         screenOff: Boolean,
         cameraYielded: Boolean,
         full360Open: Boolean,
+        sideCamOpen: Boolean,
         settingsOpen: Boolean,
         turnCalibOpen: Boolean,
         simulation: Boolean,
@@ -168,7 +169,8 @@ internal object CameraGlMath {
         if (screenOff || cameraYielded) {
             addAll(GlTargetId.entries)
         } else {
-            if (full360Open || settingsOpen || turnCalibOpen || simulation || !launcherVisible) add(GlTargetId.HOME_AR)
+            // The turn signal window covers Home up to the right column, and Home's camera with it.
+            if (full360Open || sideCamOpen || settingsOpen || turnCalibOpen || simulation || !launcherVisible) add(GlTargetId.HOME_AR)
             if (full360Open) add(GlTargetId.SIDE_CAM)
         }
     }

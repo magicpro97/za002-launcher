@@ -150,6 +150,9 @@ internal class CameraPreviewBridge @Inject constructor() {
 
     @Volatile var fullScreen360Open: Boolean = false
 
+    /** A camera window covers the car column of Home, so whatever moves there only takes pictures from the camera. */
+    val homeCovered = MutableStateFlow(false)
+
     /** The driver closed the rear view and is still in R: analyse and beep as if it were open. */
     @Volatile var rearWatch: Boolean = false
 

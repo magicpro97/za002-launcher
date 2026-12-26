@@ -84,6 +84,11 @@ internal class CameraFreshnessWatchdog {
         return status
     }
 
+    /** Nothing is drawn while another camera screen covers this one: that time is not a lost signal. */
+    fun hold(now: Long) {
+        lastActivityMs = now
+    }
+
     fun ageMs(now: Long): Long = if (lastPresentedAtMs > 0L) (now - lastPresentedAtMs).coerceAtLeast(0L) else -1L
 
     private fun reset(next: CameraFreshness) {
