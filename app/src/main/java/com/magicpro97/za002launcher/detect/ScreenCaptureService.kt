@@ -585,11 +585,13 @@ class ScreenCaptureService : Service() {
         screenReceiverRegistered = true
         cameraThread = HandlerThread("camera2").also { it.start() }
         cameraHandler = Handler(cameraThread.looper)
+        getSystemService(CameraManager::class.java)?.registerAvailabilityCallback(cameraAvailability, cameraHandler)
         cameraPreviewBridge.reconcileCamera = ::reconcileCameraDemand
         screenOff = getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
         glEngine.setScreenOff(screenOff)
         serviceScope.launch {
             gearSource.reverseChanges.collect { reversing ->
+                if (reversing) cameraHandler.post { reopenIfBusy("reverse") }
                 handler.post { if (reversing) reverseLog.begin(SystemClock.elapsedRealtime()) else releaseRearCap() }
             }
         }
@@ -710,6 +712,14 @@ class ScreenCaptureService : Service() {
 
     private val cameraRetryRunnable = Runnable { openCameraOnOwner("retry") }
 
+    private val cameraAvailability = object : CameraManager.AvailabilityCallback() {
+        override fun onCameraAvailable(cameraId: String) = reopenIfBusy("available")
+    }
+
+    private fun reopenIfBusy(trigger: String) {
+        if (detectGate.cameraBusy.value) openCameraOnOwner(trigger)
+    }
+
     private fun reconcileCameraDemand(demand: CameraDemand) {
         if (cameraDestroying) return
         when {
@@ -745,6 +755,7 @@ class ScreenCaptureService : Service() {
             log("cam yield reason=$reason atNs=${SystemClock.elapsedRealtimeNanos()}")
             cameraHandler.removeCallbacks(cameraRetryRunnable)
             reopenOnClose = false
+            detectGate.cameraBusy.value = false
             closeCameraPipeline()
         }
         handler.post { resetSurroundState(); detectionBus.publish(detectionGeneration, null) }
@@ -844,7 +855,9 @@ class ScreenCaptureService : Service() {
             }.getOrDefault(FACING_BACK)
             CameraCandidate(id, facing)
         }
-        log("cam list trigger=$trigger ${candidates.joinToString(",") { "${it.id}:f${it.facing}" }}")
+        // In R a held camera is retried twice a second; the refusal line below is enough then.
+        val repeat = trigger == "retry" && detectGate.cameraBusy.value
+        if (!repeat) log("cam list trigger=$trigger ${candidates.joinToString(",") { "${it.id}:f${it.facing}" }}")
         val targetId = selectAdasCameraId(candidates) ?: run {
             detectGate.reportCameraError("no-id")
             return
@@ -864,14 +877,14 @@ class ScreenCaptureService : Service() {
         val first = initialPlan.first()
         val availList = yuvSizes.joinToString(",") { "${it.first}x${it.second}" }
         val modeTag = if (feedMode == CameraFeedMode.QUAD_2X2) "QUAD" else "SINGLE"
-        log(
+        if (!repeat) log(
             "cam open id=$targetId trigger=$trigger mode=$feedMode " +
                 "first=${first.width}x${first.height}:${if (first.dualSurface) "dual" else "single"} " +
                 "plan=${initialPlan.size} avail=[$availList]",
         )
         val csW = chosenSize?.first ?: first.width
         val csH = chosenSize?.second ?: first.height
-        log("cam size=${csW}x${csH} tile=${tileW}x${tileH} mode=$modeTag")
+        if (!repeat) log("cam size=${csW}x${csH} tile=${tileW}x${tileH} mode=$modeTag")
 
         if (!stock360.acquireCamera()) {
             scheduleCameraRetry()
@@ -895,6 +908,7 @@ class ScreenCaptureService : Service() {
                             return
                         }
                         reopenOnClose = false
+                        detectGate.cameraBusy.value = false
                         cameraRetryMs = CAMERA_RETRY_MIN_MS
                         tryCameraSessionPlan(device, initialPlan, attemptIdx = 0, fps = fps)
                     }
@@ -924,6 +938,7 @@ class ScreenCaptureService : Service() {
                         closeCameraPipeline()
                         if (!cameraWanted()) return
                         log("cam failure id=$targetId reason=$reason nextState=$state")
+                        detectGate.cameraBusy.value = state == AdasSource.CAMERA_YIELDED
                         if (state == AdasSource.CAMERA_YIELDED) detectGate.source = state
                         else detectGate.reportCameraError(reason)
                         scheduleCameraRetry()
@@ -937,6 +952,7 @@ class ScreenCaptureService : Service() {
             val (nextState, reason) = classifyCameraAccessError(e.reason)
             log("cam open CameraAccessException errorCode=${e.reason} reason=$reason nextState=$nextState msg=${e.message}")
             closeCameraPipeline()
+            detectGate.cameraBusy.value = nextState == AdasSource.CAMERA_YIELDED
             if (nextState == AdasSource.CAMERA_YIELDED) {
                 detectGate.source = AdasSource.CAMERA_YIELDED
             } else {
@@ -948,6 +964,7 @@ class ScreenCaptureService : Service() {
             releaseCameraLease()
             log("cam open exception ${e.javaClass.simpleName}: ${e.message} nextState=CAMERA_ERROR")
             closeCameraPipeline()
+            detectGate.cameraBusy.value = false
             detectGate.reportCameraError(e.javaClass.simpleName)
             scheduleCameraRetry()
         }
@@ -1114,7 +1131,10 @@ class ScreenCaptureService : Service() {
     private fun scheduleCameraRetry() {
         if (!cameraWanted()) return
         cameraHandler.removeCallbacks(cameraRetryRunnable)
-        cameraHandler.postDelayed(cameraRetryRunnable, cameraRetryMs)
+        cameraHandler.postDelayed(
+            cameraRetryRunnable,
+            cameraRetryDelayMs(detectGate.cameraBusy.value, gearSource.reversing, cameraRetryMs),
+        )
         cameraRetryMs = (cameraRetryMs * 2).coerceAtMost(CAMERA_RETRY_MAX_MS)
     }
 
@@ -2138,8 +2158,10 @@ class ScreenCaptureService : Service() {
             screenReceiverRegistered = false
         }
         handler.removeCallbacks(heartbeat)
+        getSystemService(CameraManager::class.java)?.unregisterAvailabilityCallback(cameraAvailability)
         cameraHandler.post {
             cameraHandler.removeCallbacks(cameraRetryRunnable)
+            detectGate.cameraBusy.value = false
             closeCameraPipeline()
             if (!cameraLease) cameraThread.quitSafely()
         }

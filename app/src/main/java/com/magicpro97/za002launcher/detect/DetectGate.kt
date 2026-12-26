@@ -270,6 +270,9 @@ internal class DetectGate @Inject constructor() {
             }
         }
 
+    /** True while we want the camera and another app holds it, across every refused retry. */
+    val cameraBusy = MutableStateFlow(false)
+
     /** Analysis mode can change while the existing Camera2 preview remains streaming. */
     fun setAnalysisLive(value: Boolean) {
         _live.value = value

@@ -56,6 +56,12 @@ class ReverseCameraTest {
         assertEquals(200f, moved.rearFit(1280f, 720f)!!.imageRect.centerX, 0.001f)
     }
 
+    @Test fun busyCameraIsAskedForTwiceASecondWhileReversing() {
+        assertEquals(500L, cameraRetryDelayMs(busy = true, reversing = true, backoffMs = 6_000L))
+        assertEquals(6_000L, cameraRetryDelayMs(busy = true, reversing = false, backoffMs = 6_000L))
+        assertEquals("a broken camera keeps its backoff", 6_000L, cameraRetryDelayMs(busy = false, reversing = true, backoffMs = 6_000L))
+    }
+
     @Test fun missingAndVerifiedSteeringChooseDifferentGuides() {
         val fixed = ReverseGuidelineMath.guides(dst, null)
         assertEquals(ReverseGuidelineMath.staticBumper(dst), fixed[2].points)

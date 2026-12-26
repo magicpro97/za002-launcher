@@ -27,6 +27,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -88,7 +89,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -137,6 +140,8 @@ internal class CameraOverlayHost(
 
     private var full360View: FullScreen360OverlayView? = null
     private var full360CollectorJob: Job? = null
+    private val openedByCar = MutableStateFlow(false)
+    private var busyNote: View? = null
     private var rearTone: ToneGenerator? = null
     private val rearBeepLimiter = AdasAlertRateLimiter()
 
@@ -284,7 +289,8 @@ internal class CameraOverlayHost(
      * Returns `true` when shown via WindowManager; returns `false` if overlay permission is absent
      * so Compose renders its full-screen fallback automatically.
      */
-    fun showOrUpdateFull360(open: Boolean, angle: CameraViewAngle): Boolean {
+    fun showOrUpdateFull360(open: Boolean, angle: CameraViewAngle, openedByCar: Boolean = false): Boolean {
+        this.openedByCar.value = openedByCar
         if (!open) {
             hideFull360()
             return true
@@ -367,12 +373,47 @@ internal class CameraOverlayHost(
                 }
             }
             launch {
+                combine(detectGate.cameraBusy, this@CameraOverlayHost.openedByCar) { busy, byCar -> busy && byCar }
+                    .collect { stepAside(manager, view, it) }
+            }
+            launch {
                 detectGate.sourceFlow.collect { source ->
                     full360View?.updateCameraSource(source)
                 }
             }
         }
         return true
+    }
+
+    /**
+     * While another app holds the camera our full screen would be black, and may cover the only rear picture there
+     * is: that app's own. The window stays attached, so it is back at once when the camera is ours.
+     */
+    private fun stepAside(manager: WindowManager, view: View, aside: Boolean) {
+        if (aside == (busyNote != null)) return
+        appLog.writeProbe("cam overlay aside=$aside")
+        view.visibility = if (aside) View.INVISIBLE else View.VISIBLE
+        if (!aside) return removeBusyNote()
+        val note = TextView(context).apply {
+            text = context.getString(R.string.camera_busy_waiting)
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0xCC09101E.toInt())
+            setPadding(24, 12, 24, 12)
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL }
+        busyNote = note
+        runCatching { manager.addView(note, params) }
+            .onFailure { appLog.writeProbe("cam overlay note failed: $it") }
+    }
+
+    private fun removeBusyNote() {
+        busyNote?.let { runCatching { wm?.removeViewImmediate(it) } }
+        busyNote = null
     }
 
     /** The home screen's beeper needs live ADAS, which is off while reversing, so R beeps from here. */
@@ -391,6 +432,7 @@ internal class CameraOverlayHost(
         full360CollectorJob = null
         rearTone?.release()
         rearTone = null
+        removeBusyNote()
         val view = full360View ?: return
         full360View = null
         view.visibility = View.GONE

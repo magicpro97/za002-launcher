@@ -141,6 +141,70 @@ class StockReverseTest {
         }
     }
 
+    /** The car on 26 Dec: another app held camera 0 after ACC on, and R showed a dark screen over it. */
+    @Test
+    fun reverseShowsTheAppHoldingTheCameraUntilItLetsGo() = withCameraHolder { holder ->
+        shell("am start -W -n $holder --ez release true")
+    }
+
+    /** The holder never lets go; Android hands the camera over once the launcher outranks it. */
+    @Test
+    fun reverseTakesTheCameraFromAHolderThatWentToTheBackground() = withCameraHolder {
+        shell("am start -W -a android.settings.SETTINGS")
+    }
+
+    private fun withCameraHolder(free: (String) -> Unit) {
+        val prefs = DefaultCarPrefsRepository(context)
+        val before = runBlocking { prefs.preferences.first() }
+        val testPackage = instrumentation.context.packageName
+        val holder = "$testPackage/com.magicpro97.za002launcher.CameraHolderActivity"
+        var activity: MainActivity? = null
+        try {
+            runBlocking {
+                prefs.setAutoOpen360OnReverse(true)
+                prefs.setAdasEnabled(false)
+            }
+            shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
+            shell("pm grant ${context.packageName} android.permission.ACCESS_FINE_LOCATION")
+            shell("pm grant ${context.packageName} android.permission.CAMERA")
+            shell("pm grant $testPackage android.permission.CAMERA")
+            activity = instrumentation.startActivitySync(
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            ) as MainActivity
+            shell("am start -W -n $holder")
+            waitFor("The other app holds the camera") {
+                "Client Package Name: $testPackage" in shell("dumpsys media.camera")
+            }
+
+            sendReverse(true)
+            waitFor("R finds the camera taken") { detectGate.source == AdasSource.CAMERA_YIELDED }
+            SystemClock.sleep(8_000) // Long enough for the old retry to have backed off to 12 s.
+            assertEquals("The full screen view does not cover the holder", 0, visibleFullOverlays())
+
+            free(holder)
+            val freed = SystemClock.elapsedRealtime()
+            assertRear360()
+            val took = SystemClock.elapsedRealtime() - freed
+            assertTrue("Rear picture came back in ${took}ms", took < 2_500)
+            assertEquals("The view is back once the camera is ours", 1, visibleFullOverlays())
+        } finally {
+            shell("am start -W -n $holder --ez release true")
+            gearSource.setMcuReverse(false)
+            instrumentation.runOnMainSync { activity?.finish() }
+            context.stopService(Intent(context, ScreenCaptureService::class.java))
+            runBlocking {
+                prefs.setAutoOpen360OnReverse(before.autoOpen360OnReverse)
+                prefs.setAdasEnabled(before.adasEnabled)
+            }
+        }
+    }
+
+    /** Overlay windows of ours that are on screen and fill the display. */
+    private fun visibleFullOverlays(): Int = shell("dumpsys window windows").split("Window #").count {
+        "ty=APPLICATION_OVERLAY" in it && "package=${context.packageName} " in it.replace("\n", " \n") &&
+            "(fillxfill)" in it && "isVisible=true" in it
+    }
+
     private fun setLeftSignal(activity: MainActivity, on: Boolean) {
         val method = MainActivity::class.java.getDeclaredMethod(
             "evaluateTurnSignalOverlay", Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,

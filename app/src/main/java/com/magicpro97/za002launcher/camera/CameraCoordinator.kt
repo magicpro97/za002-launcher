@@ -179,7 +179,7 @@ internal class CameraCoordinator(
             false
         } else if (fullScreen360Open) {
             host.hideSideOverlay()
-            host.showOrUpdateFull360(true, fullScreen360Angle)
+            host.showOrUpdateFull360(true, fullScreen360Angle, openedByCar = screen.auto || gearSource.reversing)
         } else {
             host.hideFull360()
             host.showOrUpdateSideOverlay(currentSideOverlay)

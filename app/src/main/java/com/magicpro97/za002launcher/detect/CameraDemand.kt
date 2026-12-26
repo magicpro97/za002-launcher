@@ -17,3 +17,12 @@ internal fun cameraDemand(
     overlayVisible -> CameraDemand.PreviewOnly
     else -> CameraDemand.Idle
 }
+
+internal const val CAMERA_RETRY_REVERSE_MS = 500L
+
+/**
+ * The holder does not have to let go for us to win the camera: Android hands it over as soon as we outrank
+ * the holder, and nothing says when. So in R keep asking; a refused open costs about 10 ms.
+ */
+internal fun cameraRetryDelayMs(busy: Boolean, reversing: Boolean, backoffMs: Long): Long =
+    if (busy && reversing) CAMERA_RETRY_REVERSE_MS else backoffMs
