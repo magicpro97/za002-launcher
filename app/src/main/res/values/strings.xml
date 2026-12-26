@@ -147,7 +147,7 @@
     <string name="settings_cam_front_label">Chỉnh 4 ô góc cam (TL/TR/BL/BR)</string>
     <string name="settings_cam_quad_reset">Mặc định ZA002</string>
     <string name="settings_cam_quad_insets">Căn chỉnh tinh</string>
-    <string name="settings_cam_quad_fine_hint">Để căn chỉnh trực tiếp, mở Camera 360 → 4 Cam → Căn chỉnh khi xe đang đỗ.</string>
+    <string name="settings_cam_quad_fine_hint">Để căn chỉnh trực tiếp, mở Camera 360 → Thêm → Căn chỉnh khi xe đang đỗ.</string>
     <string name="body_line">Vạch thân xe</string>
     <string name="body_line_sample">Đang tắt · Vạch mẫu</string>
     <string name="body_line_saved">Đang bật</string>

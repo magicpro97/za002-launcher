@@ -207,7 +207,7 @@ internal class CameraCoordinator(
         if (gearSource.reversing) return
         mainHandler.removeCallbacks(activity.panes.restorePaneRunnable)
         if (viewModel.uiState.value.replaceStock360Enabled) {
-            openFullScreen360(CameraViewAngle.ALL_4)
+            openFullScreen360(CameraViewAngle.FRONT)
         } else {
             launchStock360AppFullScreen(overrideComponent = null)
         }

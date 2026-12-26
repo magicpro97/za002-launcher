@@ -35,7 +35,7 @@ import kotlin.math.abs
 
 class ReverseCameraTest {
     @get:Rule val temp = TemporaryFolder()
-    private val dst = RegionRect(618f, 68f, 1588f, 708f)
+    private val dst = RegionRect(533f, 0f, 1600f, 720f)
 
     @Test fun rearTileZoomKeepsBumperAndFollowsTargetSize() {
         val spec = GlRenderSpec(
@@ -47,13 +47,28 @@ class ReverseCameraTest {
             val full = spec.rearFit(w, h)!!
             val fit = zoom.rearFit(w, h)!!
             assertEquals(full.scale * 1.3f, fit.scale, 0.001f)
-            assertEquals(full.imageRect.bottom, fit.imageRect.bottom, 0.001f)
+            assertEquals("the bumper edge is the bottom of the screen", dst.bottom, fit.imageRect.bottom, 0.001f)
+            assertEquals("D shows the same picture, only not mirrored", fit, spec.copy(rearFill = true).rearFit(w, h))
             assertTrue(fit.imageRect.top < full.imageRect.top)
             assertEquals(dst.centerX, fit.imageRect.centerX, 0.001f)
         }
         assertNull(zoom.copy(primaryAngle = CameraViewAngle.FRONT).rearFit(1280f, 720f))
         val moved = zoom.copy(primaryRectPx = RegionRect(0f, 0f, 400f, 300f))
         assertEquals(200f, moved.rearFit(1280f, 720f)!!.imageRect.centerX, 0.001f)
+    }
+
+    @Test fun filledRearPictureLeavesNoDarkBandAndNeverLosesTheBumper() {
+        val spec = GlRenderSpec(
+            GlLayoutMode.FULL360_SPLIT, CameraFeedMode.QUAD_2X2, CameraMap.from(listOf(0, 1, 2, 3), listOf(0, 0, 270, 90)),
+            CameraViewAngle.REAR, primaryRectPx = dst, rearFill = true,
+        )
+        val image = spec.rearFit(1280f, 720f)!!.imageRect
+        assertTrue(image.left <= dst.left && image.right >= dst.right && image.top <= dst.top)
+        assertEquals(dst.bottom, image.bottom, 0.001f)
+        for (panY in listOf(-0.2f, 0.2f)) {
+            val trimmed = spec.copy(rearTrim = RearCameraTrim.of(0f, panY, 0f)).rearFit(1280f, 720f)!!
+            assertTrue(trimmed.renderedRearRect.bottom <= dst.bottom + 0.001f)
+        }
     }
 
     @Test fun busyCameraIsAskedForTwiceASecondWhileReversing() {
@@ -113,7 +128,7 @@ class ReverseCameraTest {
             assertEquals(w / h, rect.width / rect.height, 0.0001f)
             assertEquals(dst.centerX, rect.centerX, 0.001f)
             assertEquals(dst.centerY, rect.centerY, 0.001f)
-            if (rotation != 0) assertEquals(RegionRect(923f, 68f, 1283f, 708f), rect)
+            if (rotation != 0) assertEquals(RegionRect(864f, 0f, 1269f, 720f), rect)
             val matrix = CameraGlMath.rearFitPxToQuad(fit, dst.left, dst.top, rotation, false, false, reverse = false)
             val corners = listOf(rect.left to rect.top, rect.left to rect.bottom, rect.right to rect.top, rect.right to rect.bottom)
             val uv = corners.map { (x, y) ->

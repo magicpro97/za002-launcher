@@ -118,25 +118,46 @@ internal fun drivingStatusSnapshot(
     )
 }
 
+/** Speed and gear over a camera picture, in the camera screens' own dark colours. */
+@Composable
+internal fun SpeedGearChip(telemetry: TelemetryState, speedLimit: Int?, modifier: Modifier = Modifier) {
+    val snapshot = drivingStatusSnapshot(telemetry, speedLimit, SystemClock.elapsedRealtime())
+    val status = snapshot.status
+    val description = stringResource(
+        R.string.cd_driving_status, status.speedText, status.limitText,
+        stringResource(R.string.driving_turn_none), status.gearText,
+    )
+    val digits = TextStyle(fontFeatureSettings = "tnum")
+    Row(
+        modifier
+            .size(SPEED_CHIP_W_DP.dp, 52.dp)
+            .background(Color(0xCD141822), RoundedCornerShape(12.dp))
+            .semantics(mergeDescendants = true) { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            status.speedText, Modifier.width(66.dp), if (snapshot.overspeed) Color(0xFFFF5252) else Color.White,
+            fontSize = 36.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, textAlign = TextAlign.End, style = digits,
+        )
+        Text(
+            stringResource(R.string.unit_kmh), Modifier.padding(start = 6.dp, top = 14.dp).width(46.dp),
+            Color(0xFFBEC4CE), fontSize = 12.sp, maxLines = 1,
+        )
+        Text(
+            status.gearText, Modifier.width(68.dp), Color(0xFFFFB020),
+            fontSize = 28.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, textAlign = TextAlign.Center,
+        )
+    }
+}
+
+internal const val SPEED_CHIP_W_DP = 190
+
 /**
- * Reusable driving strip for
- * the in-activity camera fallbacks, the side-cam / 360-R overlay windows, and the background
- * driving bubble.
+ * Driving strip of the background driving bubble.
  *
  * Layout stability (UX item 38 (iii)): every slot has a fixed width, the speed uses tabular digits
  * (`tnum`) and overspeed / stale only change ink, never geometry.
  */
-@Composable
-internal fun DrivingStatusBar(
-    telemetry: TelemetryState,
-    speedLimit: Int?,
-    modifier: Modifier = Modifier,
-    nowMs: Long = SystemClock.elapsedRealtime(),
-) {
-    DrivingStatusBar(drivingStatusSnapshot(telemetry, speedLimit, nowMs), modifier)
-}
-
-/** Render variant for hosts holding a pre-sampled [DrivingStatusSnapshot]. */
 @Composable
 internal fun DrivingStatusBar(
     snapshot: DrivingStatusSnapshot,

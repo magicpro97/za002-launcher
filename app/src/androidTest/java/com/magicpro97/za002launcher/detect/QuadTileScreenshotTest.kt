@@ -87,7 +87,8 @@ class QuadTileScreenshotTest {
                 }
                 ui.tap(800f, 396f) // center car → actual fullscreen overlay at 1600 × 720, 160 dpi
                 capture("full360-quad.png")
-                ui.tap(1190f, 34f) // Căn chỉnh
+                ui.tap(1500f, 680f) // Thêm
+                ui.tap(1500f, 480f) // Căn chỉnh
                 val down = SystemClock.uptimeMillis()
                 ui.touch(down, MotionEvent.ACTION_DOWN, 430f to 140f)
                 ui.touch(down, MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),

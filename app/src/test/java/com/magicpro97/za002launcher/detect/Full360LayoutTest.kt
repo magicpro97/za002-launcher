@@ -1,0 +1,92 @@
+package com.magicpro97.za002launcher.detect
+
+import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class Full360LayoutTest {
+    private val front = Full360Ui(CameraViewAngle.FRONT)
+
+    @Test fun splitMatchesTheApprovedDrawing() {
+        for (angle in listOf(CameraViewAngle.FRONT, CameraViewAngle.REAR, CameraViewAngle.LEFT, CameraViewAngle.RIGHT)) {
+            val panes = full360Panes(Full360View.SPLIT, angle, 1600f, 720f)
+            assertEquals(RegionRect(0f, 0f, 532f, 720f), panes.surround)
+            assertEquals(listOf(CameraPane(angle, RegionRect(533f, 0f, 1600f, 720f))), panes.cameras)
+        }
+        assertEquals("a larger panel keeps the proportions", 798f,
+            full360Panes(Full360View.SPLIT, CameraViewAngle.FRONT, 2400f, 1080f).surround!!.right, 0.01f)
+    }
+
+    @Test fun everyViewReachesAllFourEdgesWithNothingButASeamBetweenPictures() {
+        for (view in Full360View.entries) for (angle in CameraViewAngle.entries) {
+            val panes = full360Panes(view, angle, 1600f, 720f)
+            val rects = (listOfNotNull(panes.surround) + panes.cameras.map { it.rect }).sortedBy { it.left }
+            assertEquals(0f, rects.first().left, 0f)
+            assertEquals(1600f, rects.last().right, 0f)
+            assertTrue(rects.all { it.top == 0f && it.bottom == 720f })
+            rects.zipWithNext { a, b -> assertEquals("$view $angle", 1f, b.left - a.right, 0f) }
+        }
+        val wheels = full360Panes(Full360View.WHEELS, CameraViewAngle.FRONT, 1600f, 720f)
+        assertEquals(listOf(CameraViewAngle.LEFT, CameraViewAngle.RIGHT), wheels.cameras.map { it.angle })
+        assertNull(full360Panes(Full360View.SIDES, CameraViewAngle.FRONT, 1600f, 720f).surround)
+        assertTrue(full360Panes(Full360View.SINGLE, CameraViewAngle.ALL_4, 1600f, 720f).cameras.isEmpty())
+    }
+
+    @Test fun everyButtonIsAtLeast64DpAndNoneOverlap() {
+        for (d in listOf(1f, 1.5f)) {
+            val w = 1600f * d
+            val h = 720f * d
+            val rects = DockItem.entries.map { dockRect(it, w, h, d) } + MoreItem.entries.map { moreRect(it, w, h, d) } +
+                closeTouchRect(w, d)
+            for (r in rects) {
+                assertTrue("$r", r.width >= 64f * d && r.height >= 64f * d)
+                assertTrue("$r", r.left >= 0f && r.top >= 0f && r.right <= w + 0.01f && r.bottom <= h)
+            }
+            for ((i, a) in rects.withIndex()) for (b in rects.drop(i + 1)) {
+                assertFalse("$a $b", a.left < b.right - 0.01f && b.left < a.right - 0.01f && a.top < b.bottom && b.top < a.bottom)
+            }
+        }
+        val drawn = closeRect(1600f, 1f)
+        assertEquals("as drawn", RegionRect(1516f, 16f, 1584f, 76f), drawn)
+        assertEquals(640f, dockRect(DockItem.FRONT, 1600f, 720f, 1f).top, 0f)
+    }
+
+    @Test fun thereIsNoButtonForAViewThatDoesNotExist() {
+        assertFalse(DockItem.entries.any { "3D" in it.label })
+        assertEquals(listOf("4 camera", "Căn chỉnh", "App 360 gốc", "Về Home"), MoreItem.entries.map { it.label })
+    }
+
+    @Test fun reverseShowsTheSplitViewWithoutAnyButton() {
+        for (view in Full360View.entries) {
+            val ui = front.copy(view = view, menu = true).show(CameraViewAngle.REAR).reversing()
+            assertEquals(Full360Ui(CameraViewAngle.REAR, Full360View.SPLIT, dock = false, menu = false), ui)
+        }
+    }
+
+    @Test fun buttonsHideWhenIdleAndATapOnThePictureTurnsThemOnAndOff() {
+        assertEquals(10_000L, DOCK_IDLE_MS)
+        val idle = front.copy(menu = true).idle()
+        assertEquals(front.copy(dock = false), idle)
+        assertEquals(front, idle.tapPicture())
+        assertEquals(idle, front.copy(menu = true).tapPicture())
+    }
+
+    @Test fun aNewAngleKeepsOneCameraAndLeavesTheSideViews() {
+        assertEquals(Full360View.SINGLE, front.toggle(Full360View.SINGLE).show(CameraViewAngle.LEFT).view)
+        assertEquals(Full360View.SPLIT, front.toggle(Full360View.WHEELS).show(CameraViewAngle.FRONT).view)
+        assertEquals(Full360View.SPLIT, front.toggle(Full360View.SINGLE).show(CameraViewAngle.ALL_4).view)
+        assertEquals(front, front.toggle(Full360View.SIDES).toggle(Full360View.SIDES))
+        assertEquals(CameraViewAngle.FRONT, front.show(CameraViewAngle.ALL_4).toggle(Full360View.SINGLE).angle)
+    }
+
+    @Test fun theBarLightsWhatIsOnScreen() {
+        fun on(ui: Full360Ui) = DockItem.entries.filter(ui::isOn)
+        assertEquals(listOf(DockItem.FRONT), on(front))
+        assertEquals(listOf(DockItem.FRONT, DockItem.SINGLE), on(front.toggle(Full360View.SINGLE)))
+        assertEquals(listOf(DockItem.SIDES), on(front.toggle(Full360View.SIDES)))
+        assertEquals(listOf(DockItem.MORE), on(front.show(CameraViewAngle.ALL_4).copy(menu = true)))
+    }
+}

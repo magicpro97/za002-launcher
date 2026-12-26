@@ -81,11 +81,11 @@ class RearNearAlertTest {
     }
 
     @Test fun boxLandsOnTheMirroredPicture() {
-        val dst = RegionRect(618f, 68f, 1588f, 708f)
-        for (reverse in listOf(false, true)) {
+        val dst = full360Panes(Full360View.SPLIT, CameraViewAngle.REAR, 1600f, 720f).cameras.single().rect
+        for ((reverse, fill) in listOf(false to false, false to true, true to true)) {
             val spec = GlRenderSpec(
                 GlLayoutMode.FULL360_SPLIT, CameraFeedMode.QUAD_2X2, CameraMap.DEFAULT,
-                CameraViewAngle.REAR, primaryRectPx = dst, reverseZoom = reverse,
+                CameraViewAngle.REAR, primaryRectPx = dst, reverseZoom = reverse, rearFill = fill,
             )
             val fit = checkNotNull(spec.rearFit(640f, 360f))
             val m = CameraGlMath.rearFitPxToQuad(fit, dst.left, dst.top, 0, false, false, reverse)

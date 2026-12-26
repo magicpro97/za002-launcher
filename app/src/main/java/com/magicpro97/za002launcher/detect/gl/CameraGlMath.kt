@@ -23,7 +23,7 @@ internal data class RearFit(
 )
 
 internal object CameraGlMath {
-    fun rearFit(dst: RegionRect, sourceWidth: Float, sourceHeight: Float, trim: RearCameraTrim, reverse: Boolean = false): RearFit {
+    fun rearFit(dst: RegionRect, sourceWidth: Float, sourceHeight: Float, trim: RearCameraTrim, fill: Boolean = false): RearFit {
         val radians = Math.toRadians(trim.rollDeg.toDouble())
         val c = abs(cos(radians)).toFloat()
         val s = abs(sin(radians)).toFloat()
@@ -33,10 +33,10 @@ internal object CameraGlMath {
         val dy = dst.height * trim.panY
         // Reserve room to translate and rotate the entire tile without cropping its corners.
         val baseScale = minOf((dst.width - 2f * abs(dx)) / rotatedWidth, (dst.height - 2f * abs(dy)) / rotatedHeight)
-        // Keep the bumper edge fixed and crop the upper field only in reverse.
-        val scale = if (reverse) baseScale * 1.30f else baseScale
+        // Filling the tile puts the bumper edge on its bottom edge and crops only the upper field.
+        val scale = if (fill) baseScale * 1.30f else baseScale
         val x = dst.left + dst.width / 2f + dx
-        val y = dst.top + dst.height / 2f + dy - rotatedHeight * (scale - baseScale) / 2f
+        val y = if (fill) dst.bottom + minOf(dy, 0f) - rotatedHeight * scale / 2f else dst.top + dst.height / 2f + dy
         fun centered(w: Float, h: Float) = RegionRect(x - w / 2f, y - h / 2f, x + w / 2f, y + h / 2f)
         return RearFit(
             centered(rotatedWidth * scale, rotatedHeight * scale),

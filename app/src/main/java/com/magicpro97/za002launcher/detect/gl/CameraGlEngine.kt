@@ -59,7 +59,12 @@ internal data class GlRenderSpec(
     val secondaryRectPx: RegionRect? = null,
     val cornerRadiusPx: Float = 0f,
     val rearTrim: RearCameraTrim = RearCameraTrim.ZERO,
+    /** Reverse gear: the rear picture is mirrored and fills its tile. */
     val reverseZoom: Boolean = false,
+    /** Fill the tile without mirroring. Off while the driver trims the picture and must see all of it. */
+    val rearFill: Boolean = false,
+    /** Single cameras next to the primary one. */
+    val extraPanes: List<CameraPane> = emptyList(),
 )
 
 // Both the GL pass and the HUD use the current tile, even while a surface is being replaced.
@@ -76,7 +81,7 @@ internal fun GlRenderSpec.rearFit(sourceW: Float, sourceH: Float): RearFit? {
         maxOf(rect.left.toInt() + 2, rect.right.toInt()).toFloat(),
         maxOf(rect.top.toInt() + 2, rect.bottom.toInt()).toFloat(),
     )
-    return CameraGlMath.rearFit(pixels, if (rotated) qh else qw, if (rotated) qw else qh, rearTrim, reverseZoom)
+    return CameraGlMath.rearFit(pixels, if (rotated) qh else qw, if (rotated) qw else qh, rearTrim, reverseZoom || rearFill)
 }
 
 @Singleton
@@ -627,6 +632,9 @@ internal class CameraGlEngine @Inject constructor() {
             if (target === targets[GlTargetId.FULL360]) _fullSourceSize.value = sourceW to sourceH
             val fit = spec.rearFit(sourceW, sourceH)
             add(buildPass(spec, rect, mode, sourceW, sourceH, fit))
+            for (pane in spec.extraPanes) {
+                add(buildPass(spec.copy(primaryAngle = pane.angle), pane.rect, 0, sourceW, sourceH))
+            }
         }
     }
 

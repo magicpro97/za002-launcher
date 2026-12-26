@@ -3,7 +3,6 @@ package com.magicpro97.za002launcher.detect
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.RectF
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
@@ -166,12 +165,15 @@ class MemoryLeakInstrumentationTest {
                 resized.eraseColor(Color.GREEN)
                 assertTrue(engine.uploadFallbackMosaic(resized))
                 instrumentation.runOnMainSync {
-                    val button = FullScreen360OverlayView::class.java.getDeclaredField("calibrateRect")
-                        .apply { isAccessible = true }.get(full) as RectF
-                    val time = SystemClock.uptimeMillis()
-                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                        val event = MotionEvent.obtain(time, time, action, button.centerX(), button.centerY(), 0)
-                        try { full.onTouchEvent(event) } finally { event.recycle() }
+                    val w = full.width.toFloat()
+                    val h = full.height.toFloat()
+                    val d = context.resources.displayMetrics.density
+                    for (button in listOf(dockRect(DockItem.MORE, w, h, d), moreRect(MoreItem.CALIBRATE, w, h, d))) {
+                        val time = SystemClock.uptimeMillis()
+                        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                            val event = MotionEvent.obtain(time, time, action, button.centerX, button.centerY, 0)
+                            try { full.onTouchEvent(event) } finally { event.recycle() }
+                        }
                     }
                 }
                 verifyPixel(full, GlLayoutMode.QUAD_TWO_PIECE_CALIB, watch, "calib-$cycle", Color.GREEN)

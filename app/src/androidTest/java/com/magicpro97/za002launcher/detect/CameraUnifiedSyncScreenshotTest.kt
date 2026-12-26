@@ -152,7 +152,9 @@ class CameraUnifiedSyncScreenshotTest {
                 openFull360(activity, CameraViewAngle.ALL_4)
                 feedOes()
                 capture(instrumentation, "sync-3a-full360-4cam-view.png")
-                ui.tap(1244f, findFull360OverlayTopY(activity) + 34f)
+                val top = findFull360OverlayTopY(activity)
+                ui.tap(1500f, top + 680f) // Thêm
+                ui.tap(1500f, top + 480f) // Căn chỉnh
                 capture(instrumentation, "sync-3b-full360-4cam-calib.png")
 
                 selectFull360(activity, CameraViewAngle.LEFT)
