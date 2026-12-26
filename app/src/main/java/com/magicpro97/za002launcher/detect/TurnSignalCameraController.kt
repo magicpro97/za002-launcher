@@ -38,7 +38,8 @@ internal const val TURN_CAM_OVERLAY_WINDOW_FLAGS: Int =
  * Full-screen 360 priority (via [requestedFull360]):
  * - Reverse (R) → [CameraViewAngle.REAR] (when [autoOpen360OnReverse] is true).
  * - Hazard (both blinkers) → [CameraViewAngle.ALL_4] (when [autoOpen360OnHazard] is true).
- * - Closing is deferred by the same [holdMs] hold window to avoid flicker across CAN blinks.
+ * - Closing after hazard is deferred by the same [holdMs] hold window to avoid flicker across CAN blinks.
+ *   Reverse does not blink, so it ends at once.
  */
 internal class TurnSignalCameraController(
     private val holdMs: Long = TURN_SIGNAL_CAMERA_HOLD_MS,
@@ -84,7 +85,10 @@ internal class TurnSignalCameraController(
             full360SignalActive = true
         } else {
             full360SignalActive = false
-            if (lastFull360SignalMs != Long.MIN_VALUE) {
+            if (requestedFull360 == CameraViewAngle.REAR) {
+                requestedFull360 = null
+                lastFull360SignalMs = Long.MIN_VALUE
+            } else if (lastFull360SignalMs != Long.MIN_VALUE) {
                 val offMs = nowMs - lastFull360SignalMs
                 if (offMs >= holdMs || offMs < 0L) {
                     requestedFull360 = null

@@ -230,6 +230,7 @@ internal data class HomeActions(
     val onDismissFallbackSideCam: () -> Unit = {},
     val onSelectFull360Angle: (CameraViewAngle) -> Unit = {},
     val onCloseFull360: () -> Unit = {},
+    val onTouchFull360: () -> Unit = {},
     val onRearTrim: (com.magicpro97.za002launcher.domain.camera.RearCameraTrim) -> Unit = {},
     val onOpenStock360: () -> Unit = {},
     val onReconnectUsbCan: () -> Unit,

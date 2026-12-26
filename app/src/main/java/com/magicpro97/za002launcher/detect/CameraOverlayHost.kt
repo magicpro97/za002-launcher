@@ -129,6 +129,7 @@ internal class CameraOverlayHost(
     private val onToggleFlipX: (CameraViewAngle) -> Unit = {},
     private val onToggleFlipY: (CameraViewAngle) -> Unit = {},
     private val onDismissFull360: () -> Unit,
+    private val onTouchFull360: () -> Unit,
     private val onRearTrim: (RearCameraTrim) -> Unit = {},
     private val onOpenStock360: () -> Unit,
     private val onHomeFromFull360: () -> Unit = {},
@@ -326,6 +327,7 @@ internal class CameraOverlayHost(
             isNight = isNight,
             onSelectAngle = onSelectFull360Angle,
             onClose = onDismissFull360,
+            onTouched = onTouchFull360,
             onRearTrim = onRearTrim,
             onCalibrateTile = onCalibrateTile,
             onSwapTiles = onSwapTiles,
@@ -882,6 +884,7 @@ internal class FullScreen360OverlayView(
     private val onToggleFlipX: (CameraViewAngle) -> Unit = {},
     private val onToggleFlipY: (CameraViewAngle) -> Unit = {},
     private val onClose: () -> Unit,
+    private val onTouched: () -> Unit = {},
     private val onOpenStock360: () -> Unit,
     private val onRearTrim: (RearCameraTrim) -> Unit = {},
     onSoftwareRendering: (() -> Unit)? = null,
@@ -1478,9 +1481,6 @@ internal class FullScreen360OverlayView(
     private fun hitQuadAngle(px: Float, py: Float): CameraViewAngle? =
         hitTestQuadRegion(px - quadOriginX, py - quadOriginY, quadWidth, quadHeight)
 
-    private fun hitCenterCar(px: Float, py: Float): Boolean =
-        quadLayout?.centerCar?.containsPoint(px - quadOriginX, py - quadOriginY) == true
-
     private fun effectiveCalibrationAngle(): CameraViewAngle =
         selectedTile ?: if (activeAngle == CameraViewAngle.ALL_4) CameraViewAngle.FRONT else activeAngle
 
@@ -1734,6 +1734,7 @@ internal class FullScreen360OverlayView(
         val y = event.y
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                onTouched()
                 if (ui.dock) restartDockTimer()
                 if (calibrating && !railRect.contains(x, y)) {
                     val fit = rearFit
@@ -1832,6 +1833,7 @@ internal class FullScreen360OverlayView(
         val h = height.toFloat()
         val more = MoreItem.entries.firstOrNull { ui.menu && moreRect(it, w, h, density).containsPoint(x, y) }
         val dock = DockItem.entries.firstOrNull { ui.dock && dockRect(it, w, h, density).containsPoint(x, y) }
+        if (more != null || dock != null) firstTap = null
         when {
             more != null -> choose(more)
             dock == DockItem.MORE -> ui = ui.copy(menu = !ui.menu)
@@ -1842,11 +1844,26 @@ internal class FullScreen360OverlayView(
     }
 
     private fun onTapPicture(x: Float, y: Float) {
-        val surround = full360Panes(ui.view, activeAngle, width.toFloat(), height.toFloat()).surround
-        val angle = surround?.takeIf { it.containsPoint(x, y) }?.let { hitQuadAngle(x, y) }
-        if (angle != null) select(ui.show(angle)) else ui = ui.tapPicture()
+        val panes = full360Panes(ui.view, activeAngle, width.toFloat(), height.toFloat())
+        val surround = panes.surround?.takeIf { it.containsPoint(x, y) }
+        val angle = surround?.let { surroundAngleAt(x - it.left, y - it.top, it.width, it.height) }
+        val now = android.os.SystemClock.uptimeMillis()
+        val first = firstTap
+        if (first != null && now - first.atMs <= DOUBLE_TAP_MS && hypot(x - first.x, y - first.y) <= 48f * density) {
+            firstTap = null
+            select(first.before.zoom(first.angle))
+        } else {
+            val camera = angle ?: panes.cameras.firstOrNull { it.rect.containsPoint(x, y) }?.angle ?: activeAngle
+            firstTap = FirstTap(x, y, now, camera, ui)
+            if (angle != null) select(ui.show(angle)) else ui = ui.tapPicture()
+        }
         if (ui.dock) restartDockTimer()
     }
+
+    /** What the screen was before a tap that may turn out to be the first of two. */
+    private class FirstTap(val x: Float, val y: Float, val atMs: Long, val angle: CameraViewAngle, val before: Full360Ui)
+
+    private var firstTap: FirstTap? = null
 
     private fun choose(item: MoreItem) {
         when (item) {

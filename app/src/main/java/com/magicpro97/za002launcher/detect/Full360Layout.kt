@@ -87,6 +87,20 @@ internal fun turnPanes(w: Float, h: Float): TurnPanes {
 internal fun expandRect(right: Float, density: Float) =
     RegionRect(right - 84f * density, 92f * density, right - 16f * density, 156f * density)
 
+internal const val DOUBLE_TAP_MS = 400L
+
+/** The car in the surround picture counts too: its nose, its tail and its two flanks. */
+internal fun surroundAngleAt(px: Float, py: Float, w: Float, h: Float): CameraViewAngle? {
+    val car = computeCenterCarRect(w, h)
+    if (!car.containsPoint(px, py)) return hitTestQuadRegion(px, py, w, h)
+    return when {
+        py < car.top + car.height / 3f -> CameraViewAngle.FRONT
+        py > car.bottom - car.height / 3f -> CameraViewAngle.REAR
+        px < car.centerX -> CameraViewAngle.LEFT
+        else -> CameraViewAngle.RIGHT
+    }
+}
+
 internal const val DOCK_IDLE_MS = 10_000L
 
 /** What the full screen shows. Every change of it is one of the functions below. */
@@ -116,6 +130,16 @@ internal data class Full360Ui(
     fun idle() = copy(dock = false, menu = false)
 
     fun tapPicture() = copy(dock = !dock, menu = false)
+
+    /**
+     * The second tap on the camera at [angle]. Called on the state before the first tap, so what that tap did
+     * to the buttons is undone.
+     */
+    fun zoom(angle: CameraViewAngle) = copy(
+        angle = angle,
+        view = if (view == Full360View.SINGLE) Full360View.SPLIT else Full360View.SINGLE,
+        menu = false,
+    )
 
     fun isOn(item: DockItem): Boolean = when {
         item == DockItem.MORE -> menu

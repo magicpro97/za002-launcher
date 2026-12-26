@@ -66,6 +66,20 @@ internal class CameraCoordinator(
         )
     }
 
+    private val screenExpiryRunnable = Runnable {
+        val next = screen.expired(SystemClock.elapsedRealtime()) ?: return@Runnable
+        appLog.writeProbe("cam 360 close idle angle=${screen.angle} auto=${screen.auto}")
+        close(next)
+    }
+
+    /** The one timer behind [CameraScreen.closesAtMs]. */
+    private fun scheduleScreenExpiry() {
+        mainHandler.removeCallbacks(screenExpiryRunnable)
+        screen.closesAtMs?.let {
+            mainHandler.postDelayed(screenExpiryRunnable, (it - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+        }
+    }
+
     fun evaluateTurnSignalOverlay(
         leftSignal: Boolean,
         rightSignal: Boolean,
@@ -73,7 +87,8 @@ internal class CameraCoordinator(
     ) {
         if (stock360.blocked()) return
         val now = SystemClock.elapsedRealtime()
-        val gear = if (gearSource.reversing) "R" else viewModel.telemetry.value.gear
+        // Telemetry follows gearSource a moment later; its old R must not hold the rear view after R has ended.
+        val gear = if (gearSource.reversing) "R" else viewModel.telemetry.value.gear.takeIf { it != "R" }
         val uiState = viewModel.uiState.value
         val next = turnSignalController.update(
             leftSignal = leftSignal,
@@ -99,15 +114,17 @@ internal class CameraCoordinator(
         }
 
         // Handle full-screen 360 auto-open / auto-close driven by vehicle signals.
-        val asked = screen.follow(turnSignalController.requestedFull360) ?: return
+        val before = screen
+        val asked = before.follow(turnSignalController.requestedFull360, now) ?: return
         screen = asked
+        if (asked.full360 == before.full360 && asked.angle == before.angle && asked.auto == before.auto) return
         if (asked.full360) {
             appLog.writeProbe("cam auto-360 angle=${asked.angle} gear=$gear hazard=$hazard")
             cameraPreviewBridge.setTurnCameraTrial(null)
             mainHandler.removeCallbacks(turnSignalExpiryRunnable)
             applyCameraOverlayVisibility()
         } else {
-            // Hold window expired — close the auto-opened 360 and resume ADAS.
+            // The signal is over: close the auto-opened 360 and resume ADAS.
             appLog.writeProbe("cam auto-360 close gear=$gear")
             applyCameraOverlayVisibility()
             evaluateTurnSignalOverlay(leftSignal, rightSignal, hazard) // re-arm side overlay
@@ -158,6 +175,7 @@ internal class CameraCoordinator(
     }
 
     internal fun applyCameraOverlayVisibility() {
+        scheduleScreenExpiry()
         if (gearSource.reversing || fullScreen360Open || stock360.blocked()) {
             activity.fullscreenHome.dismiss("camera-priority")
         }
@@ -216,21 +234,30 @@ internal class CameraCoordinator(
     fun openFullScreen360(angle: CameraViewAngle) {
         if (gearSource.reversing || stock360.blocked()) return
         cameraPreviewBridge.setTurnCameraTrial(null)
-        screen = screen.openedByDriver(angle)
+        screen = screen.openedByDriver(angle, SystemClock.elapsedRealtime())
         turnSignalController.reset()
         mainHandler.removeCallbacks(turnSignalExpiryRunnable)
         applyCameraOverlayVisibility()
     }
 
     fun selectFullScreen360Angle(angle: CameraViewAngle) {
+        if (gearSource.reversing) return // Nothing takes the rear camera away in R.
         screen = screen.copy(angle = angle)
-        cameraPreviewBridge.fullScreen360Angle = angle
         applyCameraOverlayVisibility()
     }
 
+    /** The driver touched the full screen: the time until it closes starts again. */
+    fun touchFullScreen360() {
+        screen = screen.touched(SystemClock.elapsedRealtime())
+        scheduleScreenExpiry()
+    }
+
     fun closeFullScreen360() {
-        if (!fullScreen360Open) return
-        screen = screen.closed()
+        if (fullScreen360Open) close(screen.closedByDriver())
+    }
+
+    private fun close(closed: CameraScreen) {
+        screen = closed
         applyCameraOverlayVisibility()
         evaluateTurnSignalOverlay(
             leftSignal = lastTelemetryTurnLeft,
@@ -295,7 +322,7 @@ internal class CameraCoordinator(
 
         val restore = {
             clearStockHandover()
-            screen = screen.copy(full360 = before.full360, auto = before.auto)
+            screen = before.copy(side = screen.side).touched(SystemClock.elapsedRealtime())
             applyCameraOverlayVisibility()
             activity.toast("Camera đang nhả, vui lòng thử lại")
         }
@@ -404,5 +431,5 @@ internal class CameraCoordinator(
     }
 
     /** The Activity is going away: whatever is up no longer closes by itself. */
-    fun forgetAutomatic() { screen = screen.copy(auto = false) }
+    fun forgetAutomatic() { screen = screen.copy(auto = false, closesAtMs = null) }
 }

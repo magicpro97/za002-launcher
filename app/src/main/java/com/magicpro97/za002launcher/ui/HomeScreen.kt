@@ -1054,6 +1054,7 @@ private fun FullScreen360ComposeFallback(
                 isNight = isNight,
                 onSelectAngle = onSelectAngle,
                 onClose = onClose,
+                onTouched = actions.onTouchFull360,
                 onOpenStock360 = onOpenStock360,
                 telemetry = telemetryFlow,
                 onHome = onHome,

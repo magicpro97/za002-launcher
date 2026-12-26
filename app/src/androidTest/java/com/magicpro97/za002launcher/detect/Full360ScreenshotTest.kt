@@ -161,6 +161,16 @@ class Full360ScreenshotTest {
             signal(left, !left)
             shot(name)
         }
+        signal(left = true, right = false)
+        val near = Warning(ObjectClass.CAR, 0.95f, 20f, 60f, 140f, 120f, 2f, warnLevel(2f))
+        bus.latest = Frame(
+            null, emptyList(), emptyList(), null, 0L,
+            surround = SurroundSnapshot(
+                left = evaluateSideRisk(SurroundSide.LEFT, listOf(Track(1, near, 0f, 0f, emptyList())), SystemClock.elapsedRealtime()),
+            ),
+        )
+        shot("xi-nhan-trai-diem-mu")
+        bus.latest = null
         signal(left = false, right = false)
         SystemClock.sleep(TURN_SIGNAL_CAMERA_HOLD_MS + 300)
     }

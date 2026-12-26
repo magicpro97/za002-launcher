@@ -263,19 +263,18 @@ class TurnSignalCameraControllerTest {
     }
 
     @Test
-    fun leavingRClosesRear360AfterHoldWindow() {
+    fun leavingREndsTheRearRequestAtOnceAndEnteringItAgainBringsItBack() {
         val c = TurnSignalCameraController()
-        c.update(false, false, hazard = false, true, false, nowMs = 5_000L, gear = "R")
-        assertEquals(CameraViewAngle.REAR, c.requestedFull360)
-        // Gear goes to D at t=6000
-        c.update(false, false, hazard = false, true, false, nowMs = 6_000L, gear = "D")
-        assertEquals(CameraViewAngle.REAR, c.requestedFull360) // still in hold
-        // Still open at 1799 ms after last R signal
-        c.update(false, false, hazard = false, true, false, nowMs = 5_000L + TURN_SIGNAL_CAMERA_HOLD_MS - 1L, gear = "D")
-        assertEquals(CameraViewAngle.REAR, c.requestedFull360)
-        // Closes at 1800 ms
-        c.update(false, false, hazard = false, true, false, nowMs = 5_000L + TURN_SIGNAL_CAMERA_HOLD_MS, gear = "D")
-        assertNull(c.requestedFull360)
+        fun at(ms: Long, gear: String, hazard: Boolean = false): CameraViewAngle? {
+            c.update(false, false, hazard, true, false, nowMs = ms, gear = gear)
+            return c.requestedFull360
+        }
+        assertEquals(CameraViewAngle.REAR, at(5_000L, "R"))
+        assertNull(at(5_050L, "D"))
+        assertNull("nothing left to expire", c.nextExpiryDelayMs(5_050L))
+        assertEquals(CameraViewAngle.REAR, at(5_100L, "R"))
+        assertEquals("hazard takes over from R", CameraViewAngle.ALL_4, at(5_200L, "D", hazard = true))
+        assertEquals("and keeps its hold", CameraViewAngle.ALL_4, at(5_600L, "D"))
     }
 
     @Test

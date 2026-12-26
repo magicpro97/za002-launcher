@@ -171,7 +171,7 @@ class MemoryLeakInstrumentationTest {
                     for (button in listOf(dockRect(DockItem.MORE, w, h, d), moreRect(MoreItem.CALIBRATE, w, h, d))) {
                         val time = SystemClock.uptimeMillis()
                         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                            val event = MotionEvent.obtain(time, time, action, button.centerX, button.centerY, 0)
+                            val event = MotionEvent.obtain(time, time, action, button.left + 20f * d, button.centerY, 0) // The tiny window puts the close button over the rest.
                             try { full.onTouchEvent(event) } finally { event.recycle() }
                         }
                     }

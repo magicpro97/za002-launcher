@@ -99,6 +99,32 @@ class Full360LayoutTest {
         assertEquals(CameraViewAngle.FRONT, front.show(CameraViewAngle.ALL_4).toggle(Full360View.SINGLE).angle)
     }
 
+    @Test fun aSecondTapOpensOneCameraAndTheNextTwoGoBack() {
+        // The first tap may already have changed the angle or the buttons: the state before it counts.
+        assertEquals(400L, DOUBLE_TAP_MS)
+        val one = front.zoom(CameraViewAngle.LEFT)
+        assertEquals(front.copy(angle = CameraViewAngle.LEFT, view = Full360View.SINGLE), one)
+        assertEquals(front.copy(angle = CameraViewAngle.LEFT), one.zoom(CameraViewAngle.LEFT))
+        assertEquals(Full360View.SINGLE, front.toggle(Full360View.WHEELS).zoom(CameraViewAngle.RIGHT).view)
+        assertEquals(Full360View.SINGLE, front.show(CameraViewAngle.ALL_4).zoom(CameraViewAngle.REAR).view)
+    }
+
+    @Test fun tappingTheCarPicksTheCameraOfThatPart() {
+        val w = SURROUND_W
+        val h = 720f
+        val car = computeCenterCarRect(w, h)
+        fun at(x: Float, y: Float) = surroundAngleAt(x, y, w, h)
+        assertEquals(CameraViewAngle.FRONT, at(car.centerX, car.top + 5f))
+        assertEquals(CameraViewAngle.REAR, at(car.centerX, car.bottom - 5f))
+        assertEquals(CameraViewAngle.LEFT, at(car.left + 5f, car.centerY))
+        assertEquals(CameraViewAngle.RIGHT, at(car.right - 5f, car.centerY))
+        assertEquals(CameraViewAngle.FRONT, at(w / 2f, 20f))
+        assertEquals(CameraViewAngle.REAR, at(w / 2f, h - 20f))
+        assertEquals(CameraViewAngle.LEFT, at(20f, h / 2f))
+        assertEquals(CameraViewAngle.RIGHT, at(w - 20f, h / 2f))
+        assertNull(at(w + 1f, h / 2f))
+    }
+
     @Test fun theBarLightsWhatIsOnScreen() {
         fun on(ui: Full360Ui) = DockItem.entries.filter(ui::isOn)
         assertEquals(listOf(DockItem.FRONT), on(front))

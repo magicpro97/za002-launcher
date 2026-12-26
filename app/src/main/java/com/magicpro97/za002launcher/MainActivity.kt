@@ -375,7 +375,7 @@ class MainActivity : AppCompatActivity() {
             onRotateCamera = viewModel::rotateCamera,
             onToggleFlipX = viewModel::toggleCameraFlipX,
             onToggleFlipY = viewModel::toggleCameraFlipY,
-            onDismissFull360 = cameras::closeFullScreen360,
+            onDismissFull360 = cameras::closeFullScreen360, onTouchFull360 = cameras::touchFullScreen360,
             onRearTrim = viewModel::setRearCameraTrim,
             onOpenStock360 = cameras::launchStock360FromOverlay,
             onHomeFromFull360 = {
@@ -527,6 +527,7 @@ class MainActivity : AppCompatActivity() {
                     onDismissFallbackSideCam = cameras::dismissTurnSignalOverlay,
                     onSelectFull360Angle = cameras::selectFullScreen360Angle,
                     onCloseFull360 = cameras::closeFullScreen360,
+                    onTouchFull360 = cameras::touchFullScreen360,
                     onRearTrim = viewModel::setRearCameraTrim,
                     onOpenStock360 = cameras::launchStock360FromOverlay,
                     onReconnectUsbCan = { viewModel.reconnectUsbCan(forcePermissionPrompt = true) },
