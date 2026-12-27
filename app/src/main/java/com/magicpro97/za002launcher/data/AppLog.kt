@@ -11,8 +11,6 @@ import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.concurrent.Executor
-import java.util.concurrent.Executors
 
 /** A log line summarises the reply, it never copies it: the result field is cut at this many chars. */
 internal const val LOG_RESULT_MAX = 200
@@ -52,21 +50,21 @@ internal fun isUrgentMirrorLine(body: String): Boolean =
  * chunk opens. One short line per API attempt — ISO time, level, provider, HTTP status or
  * exception class, latency, lat/lon at 3 decimals, result. Never the key, the URL or the body.
  *
- * Every line is mirrored to Downloads as it is written (not on a timer), because the process is
- * killed without notice on this unit and the private file is unreadable off-device: the mirror is
+ * Admitted lines are mirrored to Downloads in batches, with urgent lines mirrored on append,
+ * because the process is killed without notice on this unit and the private file is unreadable off-device: the mirror is
  * the only copy the owner can pull over ssh. A failed mirror is logcat-only, once per distinct
  * reason, so it can never append to the log it is copying.
  */
 @Singleton
 class AppLog private constructor(
     private val dir: File,
-    private val executor: Executor?,
+    private val executor: BoundedLogExecutor?,
     private val mirror: ((name: String, file: File) -> String?)?,
 ) {
     @Inject
     constructor(@ApplicationContext context: Context) : this(
         dir = File(context.filesDir, "logs"),
-        executor = Executors.newSingleThreadExecutor { r -> Thread(r, "applog-io").apply { isDaemon = true } },
+        executor = BoundedLogExecutor(),
         mirror = LogMirror(context)::mirror,
     )
 
@@ -118,16 +116,15 @@ class AppLog private constructor(
     private fun enqueue(body: String) {
         val now = Instant.now()
         val urgent = isUrgentMirrorLine(body)
-        val task = Runnable { append(now, body, forceMirror = urgent) }
         val exec = executor
-        if (exec != null) exec.execute(task) else task.run()
+        if (exec != null) exec.submit(now, body, urgent, ::append) else append(now, body, forceMirror = urgent)
     }
 
     /**
      * Append one physical line, rolling to a new day (and pruning) first when the day changed.
      *
      * On the async production executor, burst lines (such as the 60-key `settings ns=` startup
-     * dump) coalesce mirror copies to at most once per second (or every 12 lines), drastically
+     * dump) coalesce mirror copies to at most once per 8 seconds (or every 24 lines), drastically
      * reducing flash wear and `MediaProvider` IPC during 8–10 h/day operation while still mirroring
      * urgent lifecycle/CAN/ADAS/crash events immediately. Synchronous unit-test instances
      * (`executor == null`) always mirror every line.
