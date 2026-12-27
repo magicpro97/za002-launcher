@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit
 internal const val LOG_ASYNC_BODY_MAX_CHARS = 4096
 internal const val LOG_PENDING_CAPACITY = 256
 internal const val LOG_URGENT_RESERVE = 32
+private val LOG_OVERLOAD_REPORT_INTERVAL_NS = TimeUnit.SECONDS.toNanos(8)
 
 /**
  * Process-lifetime single writer. Producers never wait for storage or run an append inline.
@@ -19,6 +20,7 @@ internal const val LOG_URGENT_RESERVE = 32
 internal class BoundedLogExecutor(
     capacity: Int = LOG_PENDING_CAPACITY,
     urgentReserve: Int = LOG_URGENT_RESERVE,
+    private val nanoTime: () -> Long = System::nanoTime,
 ) : AutoCloseable {
     init {
         require(capacity > 0 && urgentReserve in 1 until capacity)
@@ -33,6 +35,7 @@ internal class BoundedLogExecutor(
     )
     private var droppedRoutine = 0L
     private var droppedUrgent = 0L
+    private var lastReportNs: Long? = null
 
     // Only admission/accounting is under this monitor, never append, I/O or mirror IPC.
     @Synchronized
@@ -72,7 +75,13 @@ internal class BoundedLogExecutor(
     @Synchronized
     private fun takeDropped(): Pair<Long, Long>? {
         if (droppedRoutine == 0L && droppedUrgent == 0L) return null
+        val now = nanoTime()
+        // Monotonic elapsed time; a wall-clock correction cannot cause a report burst.
+        // Keep counts until an eligible admitted write; no timer or flush task is spawned.
+        val previous = lastReportNs
+        if (previous != null && now - previous < LOG_OVERLOAD_REPORT_INTERVAL_NS) return null
         return (droppedRoutine to droppedUrgent).also {
+            lastReportNs = now
             droppedRoutine = 0
             droppedUrgent = 0
         }

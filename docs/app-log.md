@@ -46,15 +46,23 @@ behavior, disk quota, mirror cadence, or crash-handler behavior.
   thermal policy. Admission resumes when capacity returns. The 32-slot urgent reserve is not a
   delivery guarantee and admitted entries are FIFO.
 - The writer emits a best-effort `tag=carprobe applog overload droppedRoutine=N droppedUrgent=N`
-  summary before the next entry when it observes accumulated losses; counters are reset together.
-  Persist/mirror can fail or process termination may lose the summary; it is not a count of
-  storage failures. The summary follows existing routine mirror policy. The crash append is still
+  summary before the first eligible admitted entry when it observes accumulated losses. It reports
+  immediately the first time and then at most once per 8 seconds by monotonic worker time. Both
+  counters reset together only when a report is attempted; suppressed counts accumulate until a
+  later eligible write. No timer, polling or shutdown flush is added. If traffic stops inside the
+  interval, the last pending counts may remain in RAM and be lost on process exit. Persist/mirror
+  can also fail; this is not a count of storage failures. The summary uses the queued entry's
+  timestamp for log-chunk grouping and follows the existing routine mirror policy. Sustained
+  overload adds at most one diagnostic append per interval, not one per admitted entry.
+  The crash append is still
   synchronous and can contend with the writer's existing append lock if I/O stalls.
 - No UI or interaction change; mock N/A. No extra dependencies, permissions or Android APIs.
 
 Regression criteria: stall the writer via latch, fill routine capacity, reject a 1,000-entry burst
 without waiting for space, admit the reserved urgent entry, reject overflow even for urgent,
-release and verify FIFO recovery and aggregate counters. Verify oversized text truncation and
+release and verify FIFO recovery and aggregate counters. With a controlled monotonic clock, verify
+sustained losses are retained (no report before 8 seconds) and emitted together at the boundary.
+Verify oversized text truncation and
 existing synchronous crash/mirror tests. These deterministic JVM tests were authored before the
 source fix but could not be executed locally: Gradle wrapper distribution is unavailable (network
 unreachable). Android build, benchmark, Perfetto/PSS and physical 10+ hour soak are NOT RUN;
