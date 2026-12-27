@@ -29,7 +29,9 @@ def android_test_path(path: str) -> bool:
 def required_checks(paths: list[str]) -> set[str]:
     runtime = [p for p in paths if runtime_path(p)]
     if not runtime:
-        return {"Unit", "Build"} if any(android_test_path(p) for p in paths) else set()
+        return {"Unit", "Build"} if any(
+            android_test_path(p) or p == ".github/workflows/shift-left.yml" for p in paths
+        ) else set()
     checks = {"Unit", "Build", "Performance", "Driver UX"}
     # Conservatively require a long soak for process, camera, asset/ML, lifecycle,
     # thermal, data transport, resource or build/dependency changes.
