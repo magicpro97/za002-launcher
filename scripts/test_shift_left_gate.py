@@ -14,6 +14,10 @@ class ShiftLeftGateTest(unittest.TestCase):
         self.assertEqual({"Unit", "Build", "Performance", "Driver UX"},
                          required_checks(["app/src/main/java/example/ui/HomeScreen.kt"]))
 
+    def test_android_workflow_change_requires_its_own_ci(self):
+        self.assertEqual({"Unit", "Build"}, required_checks([".github/workflows/shift-left.yml"]))
+        self.assertEqual(set(), required_checks([".github/pull_request_template.md"]))
+
     def test_android_test_only_requires_android_job(self):
         self.assertEqual({"Unit", "Build"}, required_checks(["app/src/test/java/x/ResourceManagerTest.kt"]))
         self.assertEqual({"Unit", "Build"}, required_checks(["app/src/androidTest/java/x/Test.kt"]))

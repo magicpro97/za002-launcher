@@ -40,6 +40,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          # v3 defaults to deprecated "tools platform-tools"; tools is no longer served.
+          packages: platform-tools
       - name: Install target compile SDK
         run: sdkmanager 'platforms;android-37'
       - name: Compile and verify
