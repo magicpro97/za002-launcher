@@ -44,6 +44,6 @@ jobs:
           # v3 defaults to deprecated "tools platform-tools"; tools is no longer served.
           packages: platform-tools
       - name: Install target compile SDK
-        run: sdkmanager 'platforms;android-37'
+        run: sdkmanager 'platforms;android-37.0'
       - name: Compile and verify
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin :autocan-sim:testDebugUnitTest :autocan-sim:assembleDebug :baselineprofile:assemble
+        run: bash ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin :autocan-sim:testDebugUnitTest :autocan-sim:assembleDebug :baselineprofile:assemble
