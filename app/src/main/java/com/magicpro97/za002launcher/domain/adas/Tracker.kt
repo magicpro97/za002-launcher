@@ -264,14 +264,20 @@ class Tracker(
                 }
             }
             if (best < 0) {
-                val instant = w.confidence >= INSTANT_CONFIRM_CONF || w.distanceM <= INSTANT_CONFIRM_M
-                val farFast = !instant && w.farTile && w.confidence >= FAR_FAST_CONFIRM_CONF
+                val fh = if (frameWidth > 0f) frameWidth * 9f / 16f else 180f
+                val first = if (w.objectClass == ObjectClass.TRUCK && w.rawDistanceM <= TRUCK_FIT_RAW_M) {
+                    w.fitNearTruck(frameWidth, fh)
+                } else {
+                    w
+                }
+                val instant = first.confidence >= INSTANT_CONFIRM_CONF || first.distanceM <= INSTANT_CONFIRM_M
+                val farFast = !instant && first.farTile && first.confidence >= FAR_FAST_CONFIRM_CONF
                 val initialHits = when {
                     instant -> minHits
                     farFast -> (minHits - 1).coerceAtLeast(1)
                     else -> 1
                 }
-                next += Live(nextId++, annotate(w, 0f, frameWidth), nowMs, hits = initialHits)
+                next += Live(nextId++, annotate(first, 0f, frameWidth), nowMs, hits = initialHits)
                 continue
             }
             matched += best
@@ -283,11 +289,21 @@ class Tracker(
             l.vx = if (l.trail.isEmpty()) vx else (l.vx + vx) / 2f
             l.vy = if (l.trail.isEmpty()) vy else (l.vy + vy) / 2f
             // Same smoothing for the closing speed: the depth formula jitters by metres per frame.
-            val closing = (l.warning.distanceM - w.distanceM) / dt
-            l.closing = if (l.trail.isEmpty()) closing else (l.closing + closing) / 2f
+            val rawClosing = (l.warning.distanceM - w.distanceM) / dt
             l.trail += l.warning
             while (l.trail.size > trailLen) l.trail.removeAt(0)
-            l.warning = annotate(smooth(l.warning, w), l.closing, frameWidth)
+            val fh = if (frameWidth > 0f) frameWidth * 9f / 16f else 180f
+            val smoothed = smooth(l.warning, w)
+            val tracked = smoothed.fitNearTruck(frameWidth, fh)
+            // A truck's width fit moves its distance; TTC follows fitted metres, not raw height or smoothing.
+            val prevFit = l.warning.fitNearTruck(frameWidth, fh)
+            val closing = if (tracked.distanceM != smoothed.distanceM || prevFit.distanceM != l.warning.distanceM) {
+                (prevFit.distanceM - tracked.distanceM) / dt
+            } else {
+                rawClosing
+            }
+            l.closing = if (l.trail.size == 1) closing else (l.closing + closing) / 2f
+            l.warning = annotate(tracked, l.closing, frameWidth)
             l.hold = 1f
             l.hits = (l.hits + 1).coerceAtMost(minHits + 10)
             l.consecutiveMisses = 0

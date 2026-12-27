@@ -114,16 +114,70 @@ fun distanceMeters(
 /**
  * VF3 FRONT car observations (old box display -> tape, m) 4 -> 2, 8 -> 3–4, 17 -> 5–6.
  * The falling tape/display ratio suggests a range-dependent box height bias.
- * Keep other views and classes on their original scale, especially side blind spots.
+ * SSD often calls a pickup, a van or the VF3 a TRUCK, and 3.2 m of height then reads 11 m at 2.5 m; its width does not.
+ * Only FRONT cars are rescaled here: the warning scale and TTC stay on box metres for every other view and class;
+ * ShownRange.kt turns those into metres to show.
  * A validated near-field or CSV reading is already metric and bypasses the box fit.
  */
-internal fun Warning.calibrated(side: SurroundSide, estimate: FisheyeEstimate? = null): Warning {
-    val metres = estimate?.metres ?: if (side == SurroundSide.FRONT && objectClass == ObjectClass.CAR) {
-        0.78f * distanceM.pow(0.70f)
-    } else distanceM
+internal fun Warning.calibrated(
+    side: SurroundSide,
+    estimate: FisheyeEstimate? = null,
+): Warning {
+    val metres = estimate?.metres ?: when {
+        side != SurroundSide.FRONT -> distanceM
+        objectClass == ObjectClass.CAR -> 0.78f * distanceM.pow(0.70f)
+        else -> distanceM
+    }
     val bounded = if (metres.isNaN()) 150f else metres.coerceIn(1.2f, 150f)
     return copy(distanceM = bounded, level = warnLevel(bounded), fisheyeEstimate = estimate, rawDistanceM = distanceM)
 }
+
+/**
+ * A truck the tracker has already followed for one sighting is close if its box reaches the near road and is wide
+ * enough to be a vehicle. Its height may belong to a van or the VF3, so its width is the better distance then.
+ * One-frame far truck boxes never get here: their height is right and their width reads a fifth of the truth.
+ */
+internal fun Warning.fitNearTruck(frameWidth: Float = 320f, frameHeight: Float = 180f): Warning {
+    if (objectClass != ObjectClass.TRUCK || fisheyeEstimate != null) return this
+    val fw = if (frameWidth > 0f) frameWidth else 320f
+    val fh = if (frameWidth > 0f) frameHeight else 180f
+    if (bottom < TRUCK_NEAR_BOTTOM_FRAC * fh || right - left < TRUCK_NEAR_WIDTH_FRAC * fw) return this
+    val fitted = byWidth(TRUCK_WIDTH_M).coerceAtLeast(1.2f)
+    if (fitted >= distanceM) return this
+    return copy(distanceM = fitted, level = warnLevel(fitted))
+}
+
+/** Between a van (1.97) and a real truck (2.5): the first reads right, the second a fifth nearer, never farther. */
+internal const val TRUCK_WIDTH_M = 2f
+
+/**
+ * A FRONT truck box must reach near the horizon before its width is trusted. Far boxes end above it and keep the
+ * height scale; a box can also end just above it when the lens model is slightly off, so the line sits above it.
+ */
+internal const val TRUCK_NEAR_BOTTOM_FRAC = 0.30f
+
+/**
+ * A close vehicle is at least this wide: 0.08 of 320 px is 26 px, about the width a 2 m truck keeps at 7 m.
+ * The 2026-12-26 clip's far truck boxes are 17–18 px wide; their height is already the right scale.
+ */
+internal const val TRUCK_NEAR_WIDTH_FRAC = 0.08f
+
+/** A truck box whose height already says 12 m or less may use its width on the first sighting. */
+internal const val TRUCK_FIT_RAW_M = 12f
+
+/** The lens really has 0.284 frame widths a radian; [FOCAL_RATIO] stays because the taped points were read with it. */
+private const val LENS_RATIO = 0.284f
+
+/** Depth from the width of the box, for one whose height does not belong to its class. */
+internal fun Warning.byWidth(realWidthM: Float): Float =
+    rawDistanceM * boxHeightPx / (right - left).coerceAtLeast(1f) * realWidthM / objectClass.realHeightM * LENS_RATIO / FOCAL_RATIO
+
+/** Whole metres for the screen. Under 2 m a box cannot be trusted to the metre, so it is 1 and reads "<2m". */
+internal fun roundMetres(metres: Float): Int = if (metres < 2f) 1 else metres.roundToInt()
+
+internal fun metresText(metres: Int): String = if (metres < 2) "<2m" else "${metres}m"
+
+internal fun metresText(metres: Float): String = metresText(roundMetres(metres))
 
 /** A closer object than [BLIND_M] far off the lane centre is in the mirror's dead zone. */
 const val BLIND_M = 6f
@@ -204,7 +258,7 @@ data class Warning(
     val label: String
         get() = if (displayDistanceM.isFinite()) {
             val approximate = if (fisheyeEstimate != null) "≈" else ""
-            "${objectClass.displayName} $approximate${displayDistanceM.roundToInt()} m"
+            "${objectClass.displayName} $approximate${metresText(displayDistanceM).replace("m", " m")}"
         } else {
             objectClass.displayName
         }

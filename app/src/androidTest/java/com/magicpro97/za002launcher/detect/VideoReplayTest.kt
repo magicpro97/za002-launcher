@@ -1,6 +1,8 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.AlertSoundPolicy
 import com.magicpro97.za002launcher.domain.adas.BoxReject
+import com.magicpro97.za002launcher.domain.adas.Track
 import com.magicpro97.za002launcher.domain.adas.LIVE_HOLD_MS
 import com.magicpro97.za002launcher.domain.adas.LaneDrivingSnapshot
 import com.magicpro97.za002launcher.domain.adas.LIVE_MIN_HITS
@@ -14,6 +16,7 @@ import com.magicpro97.za002launcher.domain.adas.Tracker
 import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.farCropForBand
+import com.magicpro97.za002launcher.domain.adas.selectEmergencyAlert
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraMap
 import com.magicpro97.za002launcher.domain.camera.CameraMapping
@@ -44,8 +47,9 @@ class VideoReplayTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("vf3") == "1")
         FrameDetector(context).use { detector ->
             val clips = InstrumentationRegistry.getArguments().getString("clips") ?: "13,18"
+            val runs = InstrumentationRegistry.getArguments().getString("runs") ?: "all,paced,idle,left,right"
             for (clip in clips.split(',')) {
-                for (run in listOf("all", "paced", "idle")) replay(detector, clip, run)
+                for (run in runs.split(',')) replay(detector, clip, run)
             }
         }
     }
@@ -84,7 +88,12 @@ class VideoReplayTest {
         val lens = Vf3Fisheye()
         val frontSlot = map.slot(CameraViewAngle.FRONT)
         val paced = run != "all"
+        // Clips named near-* are a car coming up to 1 m, standing there, and leaving.
+        val near = clip.startsWith("near-")
         val speed = if (run == "idle") 0f else 30f
+        val leftSignal = run == "left"
+        val rightSignal = run == "right"
+        val sounds = AlertSoundPolicy()
         val input = File(root, "$clip.yuv")
         val bytes = ByteArray(1280 * 720 * 3 / 2)
         require(input.length() > 0 && input.length() % bytes.size == 0L)
@@ -109,6 +118,8 @@ class VideoReplayTest {
             else Tracker(holdMs = SURROUND_HOLD_MS, minHits = SURROUND_MIN_HITS, minConfidence = SURROUND_MIN_CONF)
         }
         val risks = mutableMapOf<SurroundSide, SideRiskSummary>()
+        val hold = FrontNearHold()
+        var shownFront = emptyList<Track>()
         var next = 0L
         var fronts = 0L
         // As if the driver stood in D for the whole clip, one front look every 600 ms.
@@ -117,14 +128,14 @@ class VideoReplayTest {
         val lead = LeadDeparture { leadLines += "$leadNow $it" }
         val dir = File(root, "result").apply { mkdirs() }
         File(dir, "$clip-$run.tsv").printWriter().use { out ->
-            out.println("frame\tside\tfar\tstats\tobjs\tlevel\tboxes\tranges")
+            out.println("frame\tside\tfar\tstats\tobjs\tlevel\tboxes\tranges\tshown\talert\tsound")
             DataInputStream(input.inputStream().buffered()).use { stream ->
                 repeat((input.length() / bytes.size).toInt()) { i ->
                     stream.readFully(bytes)
                     val now = 10000L + i * 40
                     if (now < next) return@repeat
                     val sides = if (paced) listOf(scheduler.nextSide(true, mode,
-                        risks[front]?.level ?: WarnLevel.NONE, false, false, speed, now)) else SurroundSide.entries
+                        risks[front]?.level ?: WarnLevel.NONE, leftSignal, rightSignal, speed, now)) else SurroundSide.entries
                     for (side in sides) {
                         val m = config.analysisMapping(side)
                         val frame = sample(m, 320, 180)
@@ -159,7 +170,13 @@ class VideoReplayTest {
                             if (lead.look(now, hits, 320f)) leadLines += "$leadNow REMINDER"
                         }
                         val tracks = trackers.getValue(side).update(hits, now, 320f).tracks
-                        risks[side] = evaluateSideRisk(side, tracks, now)
+                        if (side == front) {
+                            val own = if (near) (if (i in 100..225) 0f else 10f) else speed
+                            shownFront = hold.update(tracks, now, 320f, own).map { it.first }
+                        }
+                        risks[side] = evaluateSideRisk(side, if (side == front) shownFront else tracks, now,
+                            signalActive = side == SurroundSide.LEFT && leftSignal || side == SurroundSide.RIGHT && rightSignal,
+                            wasNear = (risks[side]?.level ?: WarnLevel.NONE) >= WarnLevel.ORANGE)
                         for ((s, risk) in risks.toMap()) {
                             if (s != front && now - risk.updatedAtMs > 2 * SURROUND_HOLD_MS) {
                                 trackers.getValue(s).reset()
@@ -174,9 +191,19 @@ class VideoReplayTest {
                             listOf(b.objectClass, b.rawDistanceM, b.distanceM,
                                 b.fisheyeEstimate?.source ?: "BOX").joinToString(",")
                         }
-                        out.println(listOf(i, side, far, stats.drain(tracks), tracks.size,
-                            risks.getValue(side).level, details, ranges).joinToString("\t"))
-                        if (!paced) {
+                        val none = { s: SurroundSide -> risks[s] ?: SideRiskSummary(s) }
+                        val alert = selectEmergencyAlert(Frame(
+                            bitmap = null, tracks = shownFront, ghosts = emptyList(), lane = null, detectMs = 0L,
+                            surround = buildSurroundSnapshot(none(front), none(SurroundSide.LEFT), none(SurroundSide.RIGHT),
+                                none(SurroundSide.REAR), leftSignal, rightSignal),
+                        ))
+                        val sound = alert?.let { sounds.decide(it, now, soundOn = true, standing = speed == 0f) }
+                        val shown = risks.getValue(side).topTracks.joinToString("|") {
+                            "${it.warning.objectClass},${it.warning.level},${it.warning.distanceM},${it.warning.rawDistanceM},${it.consecutiveMisses}"
+                        }
+                        out.println(listOf(i, side, far, stats.drain(tracks), tracks.size, risks.getValue(side).level, details, ranges,
+                            shown, alert?.let { "${it.kind}/${it.side}/${it.distanceM}" } ?: "-", sound ?: "-").joinToString("\t"))
+                        if (InstrumentationRegistry.getArguments().getString("pics") == "1" && !paced) {
                             val canvas = Canvas(frame)
                             val paint = Paint().apply { style = Paint.Style.STROKE }
                             for ((b, reason) in boxes) {

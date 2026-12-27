@@ -1,8 +1,10 @@
 package com.magicpro97.za002launcher.domain.adas
 
-import kotlin.math.roundToInt
+/** Real metres from the car's side. Farther vehicles in the side cameras are neither shown nor heard. */
+internal const val BSD_WARN_M = 5f
 
-internal const val BSD_WARN_M = 12f
+/** A side that already warns lets go here, so a car around [BSD_WARN_M] does not blink. */
+internal const val BSD_WARN_EXIT_M = 5.5f
 
 /** TTC threshold for forward COLLISION alert in [selectEmergencyAlert].
  * ponytail: 1.5 s is a deliberate choice (matches ISO 15623 FCW tier 2 / NHTSA 2.5–4 s zone top).
@@ -129,7 +131,7 @@ internal fun selectEmergencyAlert(
             }
             .minByOrNull { it.warning.distanceM }
         if (redForward != null) {
-            val dist = redForward.warning.displayDistanceM.takeIf { it.isFinite() && it > 0f }?.roundToInt()
+            val dist = redForward.warning.displayDistanceM.takeIf { it.isFinite() && it > 0f }?.let(::roundMetres)
             return AdasEmergencyAlert(AdasAlertKind.COLLISION, dist)
         }
         val surround = frame.surround
@@ -152,17 +154,17 @@ internal fun selectEmergencyAlert(
             .filter { it.warning.blind && it.warning.level >= WarnLevel.ORANGE }
             .minByOrNull { it.warning.distanceM }
         if (blindSpot != null) {
-            val dist = blindSpot.warning.distanceM.takeIf { it.isFinite() && it > 0f }?.roundToInt()
+            val dist = blindSpot.warning.distanceM.takeIf { it.isFinite() && it > 0f }?.let(::roundMetres)
             return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT, dist)
         }
         // A parallel vehicle can be centred in a side camera and have no TTC.
         val left = surround.left.advisoryDistance()
         val right = surround.right.advisoryDistance()
         if (left != null && (right == null || left <= right)) {
-            return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT, left.roundToInt(), side = SurroundSide.LEFT, staying = surround.left.staying)
+            return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT, roundMetres(left), side = SurroundSide.LEFT, staying = surround.left.staying)
         }
         if (right != null) {
-            return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT, right.roundToInt(), side = SurroundSide.RIGHT, staying = surround.right.staying)
+            return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT, roundMetres(right), side = SurroundSide.RIGHT, staying = surround.right.staying)
         }
     }
     if (isOverspeeding(currentSpeedKmh, speedLimitKmh, wasOverspeeding)) {
@@ -177,7 +179,7 @@ private fun SideRiskSummary.advisoryDistance(): Float? {
     for (track in topTracks) {
         val w = track.warning
         if (track.consecutiveMisses > 0 || w.objectClass == ObjectClass.PEDESTRIAN) continue
-        if (w.distanceM > 0f && w.distanceM <= (closest ?: BSD_WARN_M)) closest = w.distanceM
+        if (w.distanceM > 0f && w.distanceM <= (closest ?: BSD_WARN_EXIT_M)) closest = w.distanceM
     }
     return closest
 }

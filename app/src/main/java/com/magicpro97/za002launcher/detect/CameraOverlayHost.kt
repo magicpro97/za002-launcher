@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher.detect
 
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.di.applicationLog
+import com.magicpro97.za002launcher.domain.adas.metresText
 import com.magicpro97.za002launcher.domain.adas.AdasAlertKind
 import com.magicpro97.za002launcher.domain.adas.SoundOutcome
 import android.annotation.SuppressLint
@@ -879,7 +880,7 @@ internal class SideCamOverlayView(
             )
             strokePaint.color = col
             canvas.drawRoundRect(boxRect, 6f * density, 6f * density, strokePaint)
-            val distLabel = "${tr.distanceM.roundToInt()}m"
+            val distLabel = metresText(tr.distanceM)
             val tw = textPaint.measureText(distLabel) + 12f * density
             val bottom = boxRect.top.coerceAtLeast(4f + 22f * density)
             badgeRect.set(boxRect.left, bottom - 22f * density, boxRect.left + tw, bottom)
@@ -895,7 +896,7 @@ internal class SideCamOverlayView(
         val red = risk.level == WarnLevel.RED
         val text = buildString {
             append(if (side == SideCamOverlay.LEFT) "ĐIỂM MÙ TRÁI" else "ĐIỂM MÙ PHẢI")
-            risk.closestRoundedM?.let { append(" · ${it}m") }
+            risk.closestRoundedM?.let { append(" · ${metresText(it)}") }
         }
         centerTextPaint.textSize = 18f * density
         val half = (centerTextPaint.measureText(text) / 2f + 16f * density).coerceAtMost(tile.width / 2f)
@@ -1359,7 +1360,7 @@ internal class FullScreen360OverlayView(
             val bb = imageTop + tr.bottom * sy
             strokePaint.color = col
             canvas.drawRoundRect(bl, bt, br, bb, 8f * density, 8f * density, strokePaint)
-            val metres = if (tr.unmeasuredOn(side)) "?" else "${tr.distanceM.roundToInt()}m"
+            val metres = if (tr.unmeasuredOn(side)) "?" else metresText(tr.distanceM)
             val tag = "${tr.objectClass.displayName} $metres"
             val tw = textPaint.measureText(tag) + 14f * density
             val th = 24f * density

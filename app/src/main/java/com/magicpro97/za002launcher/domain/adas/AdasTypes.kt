@@ -76,15 +76,17 @@ data class SideRiskSummary(
     val objectCount: Int = topTracks.size,
     /** LEFT / RIGHT: a vehicle seen in two looks or more that is not falling back past the car. */
     val staying: Boolean = false,
+    /** LEFT / RIGHT: box metres of the nearest vehicle left out as too far; null with none. */
+    val farRawM: Float? = null,
 ) {
     val closestRoundedM: Int?
         get() = if (topTracks.any { it.warning.unmeasuredOn(side) }) {
             null // An uncalibrated rear estimate is not a measured distance.
-        } else closestDistanceM.takeIf { it.isFinite() && it > 0f }?.roundToInt()
+        } else closestDistanceM.takeIf { it.isFinite() && it > 0f }?.let(::roundMetres)
 
     /** What the HUD prints: metres, `?` for an uncalibrated rear estimate, null with nothing to show. */
     val closestText: String?
-        get() = closestRoundedM?.let { "${it}m" } ?: "?".takeIf { topTracks.any { it.warning.unmeasuredOn(side) } }
+        get() = closestRoundedM?.let(::metresText) ?: "?".takeIf { topTracks.any { it.warning.unmeasuredOn(side) } }
 }
 
 /**

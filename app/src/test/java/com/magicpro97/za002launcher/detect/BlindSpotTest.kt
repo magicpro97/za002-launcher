@@ -35,7 +35,7 @@ class BlindSpotTest {
         assertTrue(tracker.update(emptyList(), 100L, 1000f).tracks.isEmpty())
         val far = tracker.update(listOf(car.copy(distanceM = 20f)), 500L, 1000f)
         assertFalse(far.tracks.single().warning.blind)
-        assertEquals(WarnLevel.YELLOW, evaluateSideRisk(SurroundSide.LEFT, far.tracks, 500L).level)
+        assertEquals(WarnLevel.NONE, evaluateSideRisk(SurroundSide.LEFT, far.tracks, 500L).level)
     }
 
     @Test fun centredRearApproachKeepsCollisionBadge() {

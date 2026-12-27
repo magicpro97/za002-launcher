@@ -403,6 +403,11 @@ class ScreenCaptureService : Service() {
     private val sideSignatures = LongArray(4)
     private val sideUpdatedMs = LongArray(4)
     private var lastFrontScene = Scene(emptyList(), emptyList())
+
+    /** [lastFrontScene] with metres to show. */
+    private var lastFrontShown = emptyList<Track>()
+    private val frontNearHold = FrontNearHold()
+    private val shownStats = ShownStats()
     private var lastLeftTracks: List<Track> = emptyList()
     private var lastRightTracks: List<Track> = emptyList()
     private var lastRearTracks: List<Track> = emptyList()
@@ -511,6 +516,7 @@ class ScreenCaptureService : Service() {
             }
             if (lastSrc == "cam") {
                 log("looks ${looks.drain(SystemClock.elapsedRealtime())}")
+                log("shown ${shownStats.drain()}")
                 log("lane why ${synchronized(laneDepartureTracker) { laneDepartureTracker.stats.drain() }}")
             }
             fisheyeSample?.let {
@@ -1204,6 +1210,8 @@ class ScreenCaptureService : Service() {
         sideSignatures.fill(0L)
         sideUpdatedMs.fill(0L)
         lastFrontScene = Scene(emptyList(), emptyList())
+        lastFrontShown = emptyList()
+        frontNearHold.reset()
         lastLeftTracks = emptyList()
         lastRightTracks = emptyList()
         lastRearTracks = emptyList()
@@ -1618,6 +1626,9 @@ class ScreenCaptureService : Service() {
                 warnings.minByOrNull { it.distanceM }?.let { rangeSample = it }
                 fisheyeSample = detector?.lastFisheyeSample
                 lastFrontScene = tracker.update(warnings, now, fw)
+                val shown = frontNearHold.update(lastFrontScene.tracks, now, fw, speedKmh)
+                shownStats.front(shown)
+                lastFrontShown = shown.map { it.first }
                 val rawLane = findLane(luma, bitmap.width, bitmap.height)
                 val primary = lanes.update(rawLane)
                 if (useBev) {
@@ -1650,7 +1661,7 @@ class ScreenCaptureService : Service() {
                 lastFrontRangeM = crop.distanceM
                 frontFrames++
                 logRange(speedKmh, crop)
-                logWarnings(lastFrontScene)
+                logWarnings(lastFrontShown)
             }
             SurroundSide.LEFT -> {
                 lastLeftTracks = leftTracker.update(warnings, now, fw, nearEvidence).tracks
@@ -1715,7 +1726,7 @@ class ScreenCaptureService : Service() {
 
         val frontSummary = evaluateSideRisk(
             side = SurroundSide.FRONT,
-            tracks = lastFrontScene.tracks,
+            tracks = lastFrontShown,
             updatedAtMs = sideUpdatedMs[SurroundSide.FRONT.ordinal],
         )
         val leftSummary = evaluateSideRisk(
@@ -1723,14 +1734,17 @@ class ScreenCaptureService : Service() {
             tracks = lastLeftTracks,
             updatedAtMs = sideUpdatedMs[SurroundSide.LEFT.ordinal],
             signalActive = leftSig,
+            wasNear = sideLogged[SurroundSide.LEFT.ordinal] != null,
         ).turned(config.displayTurn(SurroundSide.LEFT), fw, fh)
         val rightSummary = evaluateSideRisk(
             side = SurroundSide.RIGHT,
             tracks = lastRightTracks,
             updatedAtMs = sideUpdatedMs[SurroundSide.RIGHT.ordinal],
             signalActive = rightSig,
+            wasNear = sideLogged[SurroundSide.RIGHT.ordinal] != null,
         ).turned(config.displayTurn(SurroundSide.RIGHT), fw, fh)
         logSides(leftSummary, rightSummary)
+        listOf(leftSummary, rightSummary).firstOrNull { it.side == side }?.farRawM?.let { shownStats.far(side.name, it) }
         val rearSummary = evaluateSideRisk(
             side = SurroundSide.REAR,
             tracks = rearReports,
@@ -1750,7 +1764,7 @@ class ScreenCaptureService : Service() {
         ) return
         publishFrame(Frame(
             bitmap = null,
-            tracks = lastFrontScene.tracks,
+            tracks = lastFrontShown,
             ghosts = lastFrontScene.ghosts,
             lane = lastFrontLane,
             detectMs = detectMs,
@@ -1861,8 +1875,8 @@ class ScreenCaptureService : Service() {
         return true
     }
 
-    private fun logWarnings(scene: Scene) {
-        for (t in scene.tracks) {
+    private fun logWarnings(tracks: List<Track>) {
+        for (t in tracks) {
             val w = t.warning
             if (warned[t.id] == w.level) continue
             warned[t.id] = w.level
@@ -1874,11 +1888,11 @@ class ScreenCaptureService : Service() {
             }
         }
         // Prune expired track IDs so `warned` never leaks memory over 8–10 h/day driving.
-        if (warned.size > scene.tracks.size || warned.size > MAX_WARNED_IDS) {
+        if (warned.size > tracks.size || warned.size > MAX_WARNED_IDS) {
             val it = warned.keys.iterator()
             while (it.hasNext()) {
                 val id = it.next()
-                if (scene.tracks.none { t -> t.id == id }) it.remove()
+                if (tracks.none { t -> t.id == id }) it.remove()
             }
             if (warned.size > MAX_WARNED_IDS) warned.clear()
         }
@@ -1893,7 +1907,8 @@ class ScreenCaptureService : Service() {
             if (sideLogged[s.side.ordinal] == level) continue
             sideLogged[s.side.ordinal] = level
             log("warn side=${s.side} level=${level ?: "none"} dist=${s.closestRoundedM} staying=${s.staying} " +
-                "what=${s.topTracks.firstOrNull()?.warning?.objectClass}")
+                "what=${s.topTracks.firstOrNull()?.warning?.objectClass} " +
+                "raw=${s.topTracks.firstOrNull()?.warning?.rawDistanceM?.let { "%.1f".format(it) }} farRaw=${s.farRawM?.let { "%.1f".format(it) }}")
         }
     }
 
@@ -2036,10 +2051,11 @@ class ScreenCaptureService : Service() {
         } else {
             publishedBitmapOverride ?: bitmap
         }
-        val frontSummary = evaluateSideRisk(SurroundSide.FRONT, scene.tracks, now)
+        val shown = scene.tracks.map { it.copy(warning = it.warning.copy(distanceM = it.warning.frontMetres().first)) }
+        val frontSummary = evaluateSideRisk(SurroundSide.FRONT, shown, now)
         publishFrame(Frame(
             bitmap = publishedBitmap,
-            tracks = scene.tracks,
+            tracks = shown,
             ghosts = scene.ghosts,
             lane = lane,
             detectMs = detectMs,
@@ -2060,7 +2076,7 @@ class ScreenCaptureService : Service() {
                 rear = SideRiskSummary(SurroundSide.REAR),
             ),
         ))
-        logWarnings(scene)
+        logWarnings(shown)
         frames++
         lastObjs = scene.tracks.size
         laneShown = lane != null

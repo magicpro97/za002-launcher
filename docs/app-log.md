@@ -31,6 +31,12 @@ Counted, one line in ten seconds, never one per picture:
 - `looks FRONT=22/860ms LEFT=4/2660ms upLEFT=200/80/60/90 ...`: real looks of each direction and the longest time it
   went unseen. `up` is the brightness of the top/right/bottom/left edge of the side picture as the detector gets it.
   By day the first number should be the largest; another one there means the picture lies on its side again.
+- `shown front CAR/HEIGHT/3m=22(raw=7.0@148,46,39x27) CAR/HOLD/<2m=4(...) sideFar LEFT=12/raw8.4`: every number shown in
+  front in these ten seconds, how many looks it stood there, and its last box (left,top,width x height in the 320x180
+  picture). When the owner says "it read 3 m and was 1 m", find the time here. `HEIGHT` is the taped car formula, `WIDTH` a
+  truck or a slice of a car read by its width, `PERSON` people and motorcycles (from the lens, never taped), `FISHEYE`
+  the ground contact, `HOLD` a car that came near and that the detector then lost. `sideFar` counts looks with a
+  vehicle beyond 5 m beside the car and the nearest box distance among them.
 - `lane why noLane=18 inLane=3 slow=1 maxOff=0.12`: why no lane warning came. `noLane` no lane read, `inLane` offset
   within 0.40, `few` fewer than three readings in 2.5 s, `slow` under 30 km/h, `gear`, `staleUsb`, `signal`,
   `cooldown`, `late`, `off`, `warned`.
@@ -41,7 +47,9 @@ Counted, one line in ten seconds, never one per picture:
 
 One line per event:
 
-- `warn side=LEFT level=RED dist=3 staying=true what=CAR` starts, changes or ends (`level=none`) a side warning.
+- `warn side=LEFT level=RED dist=3 staying=true what=CAR raw=4.6 farRaw=null` starts, changes or ends (`level=none`) a
+  side warning. `dist` is real metres, as on screen (accurate to about 20 %); `raw` is what the box height gives, for a car
+  about 1.5 times as far. `farRaw` is the nearest vehicle on that side left out because it is beyond 5 m.
   `warn bs cam=FRONT` is only the corners of the front picture, not the mirrors.
 - `alert banner text=... home=false covered=false`: the window over another app or a camera screen.
 - `lead reminded ...`, `lead cancel why=moved|gear|stale|lost|aside|stayed|back|late ...`, `lead hold why=blocked by=...`.

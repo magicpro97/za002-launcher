@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.metresText
 import com.magicpro97.za002launcher.domain.adas.LaneLevel
 import com.magicpro97.za002launcher.domain.adas.ObjectClass
 import com.magicpro97.za002launcher.domain.adas.Scene
@@ -11,7 +12,6 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 /**
  * Draws one detected frame over the camera view: lane lines, fading ghosts of boxes that left,
@@ -235,7 +235,7 @@ object OverlayRenderer {
         paint.textAlign = Paint.Align.CENTER
         paint.textSize = (frameHeight / 30f).coerceAtLeast(12f)
         val y = (box.top - paint.textSize * 0.4f).coerceAtLeast(paint.textSize)
-        canvas.drawText("~${d.roundToInt()}m", box.centerX(), y, paint)
+        canvas.drawText("~${metresText(d)}", box.centerX(), y, paint)
         paint.textAlign = Paint.Align.LEFT
     }
 

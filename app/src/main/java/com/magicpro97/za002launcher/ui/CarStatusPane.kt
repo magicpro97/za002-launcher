@@ -9,6 +9,7 @@ import com.magicpro97.za002launcher.domain.PLATE_MAX
 import com.magicpro97.za002launcher.domain.sanitizePlate
 import com.magicpro97.za002launcher.domain.Home
 import com.magicpro97.za002launcher.domain.DrivingState
+import com.magicpro97.za002launcher.domain.adas.metresText
 import com.magicpro97.za002launcher.domain.adas.AdasAlertKind
 import com.magicpro97.za002launcher.domain.adas.AdasEmergencyAlert
 import com.magicpro97.za002launcher.detect.alertText
@@ -1638,7 +1639,7 @@ private fun DrawScope.drawArOverlay(
         if (w.displayDistanceM.isFinite() && w.displayDistanceM > 0f) {
             val approximate = if (w.fisheyeEstimate != null) "≈" else ""
             val metres = if (effectiveAngle == CameraViewAngle.REAR && w.unmeasuredOn(SurroundSide.REAR)) "?"
-                else "$approximate${w.displayDistanceM.roundToInt()}m"
+                else "$approximate${metresText(w.displayDistanceM)}"
             val tag = "${arClassShortLabel(w.objectClass)} $metres"
             val textW = textPaint.measureText(tag)
             val pillW = textW + padX * 2f
@@ -1747,7 +1748,7 @@ private fun DrawScope.drawQuadAll4Tracks(
             )
             if (w.displayDistanceM.isFinite() && w.displayDistanceM > 0f) {
                 val approximate = if (w.fisheyeEstimate != null) "≈" else ""
-                val tag = if (w.unmeasuredOn(side)) "?" else "$approximate${w.displayDistanceM.roundToInt()}m"
+                val tag = if (w.unmeasuredOn(side)) "?" else "$approximate${metresText(w.displayDistanceM)}"
                 val pillW = textPaint.measureText(tag) + padX * 2f
                 val pillX = l.coerceIn(4f * densityScale, (size.width - pillW - 4f * densityScale).coerceAtLeast(4f * densityScale))
                 val pillY = (top - pillH - 2f * densityScale).coerceIn(4f * densityScale, (size.height - pillH - 4f * densityScale).coerceAtLeast(4f * densityScale))
@@ -1796,7 +1797,7 @@ private fun DrawScope.drawArPeripheralAlerts(
         val ink = if (surround.left.level == WarnLevel.RED) Home.red else Color(0xFFFF9800)
         drawRect(ink.copy(alpha = 0.88f), Offset(0f, 52f * densityScale), Size(barThickness, size.height - 116f * densityScale))
         val dist = surround.left.closestRoundedM
-        val label = if (dist != null) "◀ ${dist}m" else "◀"
+        val label = if (dist != null) "◀ ${metresText(dist)}" else "◀"
         drawEdgePill(label, 10f * densityScale, hoodPillY, ink)
     }
 
@@ -1805,7 +1806,7 @@ private fun DrawScope.drawArPeripheralAlerts(
         val ink = if (surround.right.level == WarnLevel.RED) Home.red else Color(0xFFFF9800)
         drawRect(ink.copy(alpha = 0.88f), Offset(size.width - barThickness, 52f * densityScale), Size(barThickness, size.height - 116f * densityScale))
         val dist = surround.right.closestRoundedM
-        val label = if (dist != null) "${dist}m ▶" else "▶"
+        val label = if (dist != null) "${metresText(dist)} ▶" else "▶"
         val pillW = textPaint.measureText(label) + padX * 2f
         drawEdgePill(label, size.width - pillW - 10f * densityScale, hoodPillY, ink)
     }
@@ -1837,7 +1838,7 @@ private fun DrawScope.drawArPeripheralAlerts(
             CornerRadius(3f * densityScale),
         )
         val dist = surround.front.closestRoundedM
-        val label = if (dist != null) "▲ ${dist}m" else "▲"
+        val label = if (dist != null) "▲ ${metresText(dist)}" else "▲"
         val pillW = textPaint.measureText(label) + padX * 2f
         drawEdgePill(label, (size.width - pillW) * 0.5f, 52f * densityScale, ink)
     }
@@ -2040,7 +2041,7 @@ private fun DrawScope.drawSimulationSurroundArcs(
             drawSurroundVehicleGlyph(track, vx, vy, ink)
         }
         if (strong) {
-            val label = surround.left.closestRoundedM?.let { "◀ ${it}m" } ?: "◀ BSD"
+            val label = surround.left.closestRoundedM?.let { "◀ ${metresText(it)}" } ?: "◀ BSD"
             drawSurroundPill(label, cx - sideRadiusX - 44f * sx, egoCenterY - pillH * 0.5f, ink)
         }
     }
@@ -2075,7 +2076,7 @@ private fun DrawScope.drawSimulationSurroundArcs(
             drawSurroundVehicleGlyph(track, vx, vy, ink)
         }
         if (strong) {
-            val label = surround.right.closestRoundedM?.let { "${it}m ▶" } ?: "BSD ▶"
+            val label = surround.right.closestRoundedM?.let { "${metresText(it)} ▶" } ?: "BSD ▶"
             drawSurroundPill(label, cx + sideRadiusX + 44f * sx, egoCenterY - pillH * 0.5f, ink)
         }
     }
@@ -2554,7 +2555,7 @@ private fun DrawScope.drawBlob(
     if (d.isFinite() && d > 0f) {
         // High-contrast crisp white badge without per-frame setShadowLayer() allocation.
         textPaint.textSize = 14f * densityScale
-        val label = "~${d.roundToInt()}m"
+        val label = "~${metresText(d)}"
         val labelW = textPaint.measureText(label)
         val padX = 4f * densityScale
         val pillH = 18f * densityScale

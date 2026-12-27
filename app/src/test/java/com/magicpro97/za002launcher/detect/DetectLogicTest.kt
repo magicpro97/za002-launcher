@@ -7,6 +7,7 @@ import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.calibrated
 import com.magicpro97.za002launcher.domain.adas.distanceMeters
+import com.magicpro97.za002launcher.domain.adas.fitNearTruck
 import com.magicpro97.za002launcher.domain.adas.ttcSeconds
 import com.magicpro97.za002launcher.domain.adas.warnByDistance
 import com.magicpro97.za002launcher.domain.adas.warnByTtc
@@ -64,7 +65,7 @@ class DetectLogicTest {
     }
 
     @Test
-    fun frontBoxFitIsLimitedToCarsAndDoesNotRescaleMetricReadings() {
+    fun frontBoxFitIsLimitedToCarsAndTrucksWhoseBoxReachesTheNearRoad() {
         val box = Warning(ObjectClass.CAR, .8f, 110f, 30f, 210f, 100f, 17f, WarnLevel.YELLOW)
         for (side in SurroundSide.entries) {
             for (kind in ObjectClass.entries) {
@@ -74,6 +75,17 @@ class DetectLogicTest {
                 assertEquals(WarnLevel.YELLOW, hit.level)
             }
         }
+        val truck = box.copy(objectClass = ObjectClass.TRUCK)
+        val fitted = truck.fitNearTruck()
+        assertEquals(5.029f, fitted.distanceM, .01f)
+        assertEquals(WarnLevel.ORANGE, fitted.level)
+        assertEquals(17f, fitted.rawDistanceM, 0f)
+        val farTruck = truck.copy(bottom = 53f, boxHeightPx = 23f, distanceM = 17f, rawDistanceM = 17f)
+        assertEquals(17f, farTruck.fitNearTruck().distanceM, 0f)
+        assertEquals(WarnLevel.YELLOW, farTruck.fitNearTruck().level)
+        val narrowTruck = farTruck.copy(bottom = 70f, left = 192f, right = 210f)
+        assertEquals(17f, narrowTruck.fitNearTruck().distanceM, 0f)
+        assertEquals(WarnLevel.YELLOW, narrowTruck.fitNearTruck().level)
         val csv = FisheyeEstimate(5f, 1f, FisheyeEstimate.Source.CSV)
         assertEquals(5f, box.calibrated(SurroundSide.FRONT, csv).distanceM, 0f)
     }

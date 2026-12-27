@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Blind spots only report vehicles within about 5 real metres of the car's side, with or without the turn signal.
+  Farther ones are neither drawn nor heard. The metres on the side cameras are now real ones: the box reads a car
+  about 1.5 times too far, so what said "5m" was about 3 m away.
+
+- Metres in front: people and motorcycles no longer read 3 m when they are 1 m away, a car or van the detector calls
+  a truck no longer reads four times too far, and under 2 m the screen says "<2m". A car that came near and that the
+  detector then loses keeps "<2m" for up to ten seconds. Warnings and TTC for cars, people and motorcycles start as
+  before; a truck-sized box that reaches the near road uses its width (so a near van called a truck still turns red),
+  while a far truck box keeps its height and does not warn early.
+
 - Blind spots: the detector now sees the left and right cameras upright. It was fed the picture that is laid along
   the car's body for the driver, and kept no car in two days of driving. Each side is looked at every two to three
   seconds even with something close ahead. A vehicle that stays beside the car beeps once; with the turn signal

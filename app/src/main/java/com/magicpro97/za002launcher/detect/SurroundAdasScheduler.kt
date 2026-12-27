@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.domain.adas.BSD_WARN_EXIT_M
 import com.magicpro97.za002launcher.domain.adas.BSD_WARN_M
 import com.magicpro97.za002launcher.domain.adas.SideRiskSummary
 import com.magicpro97.za002launcher.domain.adas.SurroundSide
@@ -185,10 +186,11 @@ internal fun shouldPauseSurroundInference(
 
 /**
  * Evaluates one camera side's tracks into a pre-sorted [SideRiskSummary] (top 4 tracks max):
- * - [SurroundSide.LEFT] / [SurroundSide.RIGHT]: any vehicle within [BSD_WARN_M] (12 m) or at
- *   `ORANGE+` displays immediately at [WarnLevel.ORANGE]; escalates to [WarnLevel.RED] whenever
- *   the matching turn signal is ON OR a vehicle that stays beside the car (see [stays]) is critically
- *   close (`<= [BSD_CRITICAL_M]` = 4 m). A parked or oncoming car passes in one look and never turns red.
+ * - [SurroundSide.LEFT] / [SurroundSide.RIGHT]: only vehicles within [BSD_WARN_M] real metres exist (see
+ *   [sideMetres]; [BSD_WARN_EXIT_M] when [wasNear], the side warned until now). They show at once at
+ *   [WarnLevel.ORANGE] and turn [WarnLevel.RED] when the matching turn signal is ON OR a vehicle that stays beside
+ *   the car (see [stays]) is within [BSD_CRITICAL_M]. A parked or oncoming car passes in one look and never turns red.
+ *   The summary carries real metres; [tracks] keep the box metres of the tracker.
  *   [tracks] must be in the detector's upright picture, not turned for the screen.
  * - [SurroundSide.FRONT] / [SurroundSide.REAR]: preserves full `NONE..RED` distance/TTC ladder.
  */
@@ -197,9 +199,13 @@ internal fun evaluateSideRisk(
     tracks: List<Track>,
     updatedAtMs: Long,
     signalActive: Boolean = false,
+    wasNear: Boolean = false,
 ): SideRiskSummary {
     if (tracks.isEmpty()) {
         return SideRiskSummary(side = side, updatedAtMs = updatedAtMs)
+    }
+    if (side == SurroundSide.LEFT || side == SurroundSide.RIGHT) {
+        return blindSpotRisk(side, tracks, updatedAtMs, signalActive, if (wasNear) BSD_WARN_EXIT_M else BSD_WARN_M)
     }
     var rawMaxLevel = WarnLevel.NONE
     var closest = Float.POSITIVE_INFINITY
@@ -210,45 +216,37 @@ internal fun evaluateSideRisk(
             closest = w.distanceM
         }
     }
-    val isSide = side == SurroundSide.LEFT || side == SurroundSide.RIGHT
-    val bsdWarningZone = isSide && (rawMaxLevel >= WarnLevel.ORANGE || closest <= BSD_WARN_M)
-    val staying = isSide && tracks.any { it.stays(side) && (it.warning.distanceM <= BSD_WARN_M || it.warning.level >= WarnLevel.ORANGE) }
-    val stayingClose = isSide && tracks.any { it.stays(side) && it.warning.distanceM <= BSD_CRITICAL_M }
-    val bsdCritical = isSide && ((bsdWarningZone && signalActive) || stayingClose)
-    val effectiveLevel = when {
-        isSide && bsdCritical -> WarnLevel.RED
-        isSide && bsdWarningZone -> WarnLevel.ORANGE
-        else -> rawMaxLevel
-    }
-    val sorted = tracks
-        .sortedWith(compareByDescending<Track> { it.warning.level.ordinal }.thenBy { it.warning.distanceM })
-        .take(4)
-        .map { t ->
-            if (isSide) {
-                val d = t.warning.distanceM
-                val trackInBsd = t.warning.level >= WarnLevel.ORANGE || (d.isFinite() && d <= BSD_WARN_M)
-                if (trackInBsd) {
-                    val trackLevel = if (signalActive || (t.stays(side) && d <= BSD_CRITICAL_M)) {
-                        WarnLevel.RED
-                    } else {
-                        WarnLevel.ORANGE
-                    }
-                    if (t.warning.level == trackLevel) t else t.copy(warning = t.warning.copy(level = trackLevel))
-                } else {
-                    t
-                }
-            } else {
-                t
-            }
-        }
     return SideRiskSummary(
         side = side,
-        level = effectiveLevel,
+        level = rawMaxLevel,
         closestDistanceM = closest,
-        topTracks = sorted,
+        topTracks = tracks.sortedWith(compareByDescending<Track> { it.warning.level.ordinal }.thenBy { it.warning.distanceM }).take(4),
         updatedAtMs = updatedAtMs,
         objectCount = tracks.size,
-        staying = staying,
+    )
+}
+
+private fun blindSpotRisk(
+    side: SurroundSide,
+    tracks: List<Track>,
+    updatedAtMs: Long,
+    signalActive: Boolean,
+    limitM: Float,
+): SideRiskSummary {
+    val (near, far) = tracks.map { it to it.warning.sideMetres() }.partition { it.second <= limitM }
+    val shown = near.map { (t, metres) ->
+        val red = signalActive || t.stays(side) && t.warning.distanceM <= BSD_CRITICAL_M
+        t.copy(warning = t.warning.copy(distanceM = metres, level = if (red) WarnLevel.RED else WarnLevel.ORANGE))
+    }.sortedWith(compareByDescending<Track> { it.warning.level.ordinal }.thenBy { it.warning.distanceM })
+    return SideRiskSummary(
+        side = side,
+        level = shown.firstOrNull()?.warning?.level ?: WarnLevel.NONE,
+        closestDistanceM = shown.minOfOrNull { it.warning.distanceM } ?: Float.POSITIVE_INFINITY,
+        topTracks = shown.take(4),
+        updatedAtMs = updatedAtMs,
+        objectCount = tracks.size,
+        staying = near.any { it.first.stays(side) },
+        farRawM = far.minOfOrNull { it.first.warning.distanceM },
     )
 }
 

@@ -15,7 +15,7 @@ internal enum class FisheyeValidity { VALID, CLIPPED, OUT_OF_RANGE, DISAGREEMENT
 
 internal data class FisheyeReading(val estimate: FisheyeEstimate?, val validity: FisheyeValidity)
 internal data class FisheyePoint(val x: Double, val y: Double)
-private data class GroundRay(val down: Double, val forward: Double)
+private data class GroundRay(val right: Double, val down: Double, val forward: Double)
 
 internal fun supportsFrontRange(slot: CameraSlot): Boolean =
     slot == CameraMap.DEFAULT.slot(CameraViewAngle.FRONT) || slot == CameraSlot(1, 270) || slot == CameraSlot(0, 0)
@@ -24,11 +24,10 @@ internal fun supportsFrontRange(slot: CameraSlot): Boolean =
  * OEM 720p FRONT coefficients. The inverse theta table uses the same radial polynomial checked
  * against ivicar's 0.brp, without bundling vendor data. Inputs are upright tile edge coordinates.
  */
-internal class Vf3Fisheye {
-    private val pitch = Math.toRadians(19.0)
+internal class Vf3Fisheye(pitchDeg: Double = 19.0, private val heightM: Double = 0.483) {
+    private val pitch = Math.toRadians(pitchDeg)
     private val pitchSin = sin(pitch)
     private val pitchCos = cos(pitch)
-    private val heightM = 0.483
     private val inverse = DoubleArray(1025) { index ->
         val radius = MAX_RADIUS * index / 1024
         var low = 0.0
@@ -103,9 +102,17 @@ internal class Vf3Fisheye {
         val i = radius * 1024 / MAX_RADIUS
         val j = i.toInt().coerceAtMost(1023)
         val theta = inverse[j] + (inverse[j + 1] - inverse[j]) * (i - j)
-        val down = if (radius > 1e-8) ny * sin(theta) / radius else 0.0
+        val scale = if (radius > 1e-8) sin(theta) / radius else 0.0
+        val down = ny * scale
         val forward = cos(theta)
-        return GroundRay(down * pitchCos + forward * pitchSin, forward * pitchCos - down * pitchSin)
+        return GroundRay(nx * scale, down * pitchCos + forward * pitchSin, forward * pitchCos - down * pitchSin)
+    }
+
+    /** Metres to the right ([FisheyePoint.x]) and forward ([FisheyePoint.y]) of the road under a picture point; null above it. */
+    fun groundPoint(x: Double, y: Double): FisheyePoint? {
+        val ray = ray(x, y) ?: return null
+        val forward = ground(ray) ?: return null
+        return FisheyePoint(ray.right * heightM / ray.down, forward)
     }
 
     /** Experimental ground projection used for lane evidence in the upright front tile. */

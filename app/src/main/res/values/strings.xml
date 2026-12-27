@@ -191,10 +191,10 @@
     <string name="cd_cam_quad_flip_v">Lật dọc cam %1$s</string>
     <string name="cd_cam_quad_zoom">Phóng to camera %1$s</string>
     <string name="cd_cam_quad_center_car">Mở 4 Cam toàn màn hình</string>
-    <string name="adas_alert_collision">VA CHẠM TRƯỚC · %1$dm</string>
-    <string name="adas_alert_blindspot">SÁT GÓC TRƯỚC · %1$dm</string>
-    <string name="adas_alert_blindspot_left">ĐIỂM MÙ TRÁI · %1$dm</string>
-    <string name="adas_alert_blindspot_right">ĐIỂM MÙ PHẢI · %1$dm</string>
+    <string name="adas_alert_collision">VA CHẠM TRƯỚC · %1$s</string>
+    <string name="adas_alert_blindspot">SÁT GÓC TRƯỚC · %1$s</string>
+    <string name="adas_alert_blindspot_left">ĐIỂM MÙ TRÁI · %1$s</string>
+    <string name="adas_alert_blindspot_right">ĐIỂM MÙ PHẢI · %1$s</string>
     <string name="adas_near_field">VẬT SÁT XE</string>
     <string name="adas_alert_rear">CẢNH BÁO PHÍA SAU · %1$s</string>
     <string name="adas_alert_lane">LỆCH LÀN ĐƯỜNG</string>

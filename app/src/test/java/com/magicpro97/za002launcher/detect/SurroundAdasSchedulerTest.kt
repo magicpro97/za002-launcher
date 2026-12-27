@@ -233,7 +233,7 @@ class SurroundAdasSchedulerTest {
     }
 
     @Test
-    fun blindSpotRiskEscalatesAt12mOrangeAnd4mOrTurnSignalRed() {
+    fun blindSpotRiskIsOrangeWithin5mAndRedWhenCloseOrSignalled() {
         fun trk(dist: Float, level: WarnLevel) = Track(
             id = 1,
             warning = Warning(ObjectClass.CAR, 0.55f, 80f, 60f, 180f, 130f, dist, level),
@@ -241,12 +241,12 @@ class SurroundAdasSchedulerTest {
             vyPxPerS = 0f,
             trail = emptyList(),
         )
-        // 11.5 m without turn signal -> ORANGE blind-spot arc.
-        val midNoSig = evaluateSideRisk(SurroundSide.LEFT, listOf(trk(11.5f, WarnLevel.YELLOW)), 100L, signalActive = false)
+        // Reads 7.5 m, really about 4.9 m, without turn signal -> ORANGE blind-spot arc.
+        val midNoSig = evaluateSideRisk(SurroundSide.LEFT, listOf(trk(7.5f, WarnLevel.YELLOW)), 100L, signalActive = false)
         assertEquals(WarnLevel.ORANGE, midNoSig.level)
 
-        // 11.5 m WITH turn signal -> escalates immediately to RED.
-        val midWithSig = evaluateSideRisk(SurroundSide.LEFT, listOf(trk(11.5f, WarnLevel.YELLOW)), 100L, signalActive = true)
+        // The same WITH turn signal -> escalates immediately to RED.
+        val midWithSig = evaluateSideRisk(SurroundSide.LEFT, listOf(trk(7.5f, WarnLevel.YELLOW)), 100L, signalActive = true)
         assertEquals(WarnLevel.RED, midWithSig.level)
 
         // <= 4 m WITHOUT turn signal -> critical proximity escalates immediately to RED.
@@ -265,9 +265,27 @@ class SurroundAdasSchedulerTest {
         assertTrue(evaluateSideRisk(SurroundSide.LEFT, listOf(stays.copy(vxPxPerS = 80f)), 100L).staying)
         assertFalse(evaluateSideRisk(SurroundSide.LEFT, listOf(stays.copy(vxPxPerS = -80f)), 100L).staying)
 
-        // 16 m without turn signal -> stays YELLOW (no false BSD alarm).
-        val farSide = evaluateSideRisk(SurroundSide.RIGHT, listOf(trk(16f, WarnLevel.YELLOW)), 100L, signalActive = false)
-        assertEquals(WarnLevel.YELLOW, farSide.level)
+        // Beyond 5 real metres there is nothing to show or hear, whatever the signal, the level or a closing speed says.
+        for (signal in listOf(false, true)) for (level in listOf(WarnLevel.YELLOW, WarnLevel.ORANGE, WarnLevel.RED)) {
+            for (metres in listOf(8f, 11.5f, 16f)) {
+                val far = trk(metres, level).let { it.copy(trail = listOf(it.warning)) }
+                val farSide = evaluateSideRisk(SurroundSide.RIGHT, listOf(far), 100L, signalActive = signal)
+                assertEquals(WarnLevel.NONE, farSide.level)
+                assertTrue(farSide.topTracks.isEmpty())
+                assertFalse(farSide.staying)
+                assertEquals(null, farSide.closestRoundedM)
+                assertEquals(metres, farSide.farRawM)
+            }
+        }
+        // A far car does not lend its level or its distance to a near one.
+        val both = evaluateSideRisk(SurroundSide.RIGHT, listOf(trk(11f, WarnLevel.RED), trk(6f, WarnLevel.ORANGE)), 100L)
+        assertEquals(WarnLevel.ORANGE, both.level)
+        assertEquals(4, both.closestRoundedM)
+
+        // Around the limit a side that warns keeps warning until 5.5 m, one that does not needs 5 m.
+        val edge = listOf(trk(8f, WarnLevel.ORANGE))
+        assertEquals(WarnLevel.NONE, evaluateSideRisk(SurroundSide.LEFT, edge, 100L).level)
+        assertEquals(WarnLevel.ORANGE, evaluateSideRisk(SurroundSide.LEFT, edge, 100L, wasNear = true).level)
     }
 
     /** One look after another at the car's own speed: 195 ms a tile, two tiles on every second front look. */

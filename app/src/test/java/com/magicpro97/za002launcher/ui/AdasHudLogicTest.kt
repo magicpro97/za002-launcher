@@ -235,7 +235,7 @@ class AdasHudLogicTest {
 
     @Test
     fun orangeSideBannerNeedsAFreshVehicleAndYieldsToRed() {
-        val car = track(1, WarnLevel.YELLOW, 12f)
+        val car = track(1, WarnLevel.YELLOW, 7.6f)
         fun alert(right: Track, rear: List<Track> = emptyList()): AdasEmergencyAlert? {
             val frame = Frame(
                 bitmap = null, tracks = emptyList(), ghosts = emptyList(), lane = null, detectMs = 40L,
@@ -250,7 +250,7 @@ class AdasHudLogicTest {
         assertEquals(SurroundSide.RIGHT, alert(car)?.side)
         assertNull(alert(car.copy(consecutiveMisses = 1)))
         assertNull(alert(car.copy(warning = car.warning.copy(objectClass = ObjectClass.PEDESTRIAN))))
-        assertNull(alert(track(2, WarnLevel.YELLOW, 12.1f)))
+        assertNull(alert(track(2, WarnLevel.ORANGE, 7.8f)))
         assertEquals(AdasAlertKind.REAR_WARNING, alert(car, listOf(track(3, WarnLevel.RED, 3f)))?.kind)
     }
 
@@ -258,7 +258,7 @@ class AdasHudLogicTest {
     fun surroundBlindSpotEscalatesOnTurnSignalOrCriticalProximityAndRearTriggersWarning() {
         val midSideCar = listOf(track(10, WarnLevel.ORANGE, 7.5f))
 
-        // Mid-distance (7.5 m, > 4 m) without turn signal: side BSD stays at ORANGE (amber banner).
+        // Mid-distance (box 7.5 m, really about 4.9 m) without turn signal: side BSD stays at ORANGE (amber banner).
         val leftNoSignal = evaluateSideRisk(SurroundSide.LEFT, midSideCar, updatedAtMs = 100L, signalActive = false)
         assertEquals(WarnLevel.ORANGE, leftNoSignal.level)
         assertEquals(WarnLevel.ORANGE, leftNoSignal.topTracks.first().warning.level)
@@ -279,7 +279,7 @@ class AdasHudLogicTest {
         val advisory = selectEmergencyAlert(frameNoSignal, currentSpeedKmh = 0)
         assertEquals(AdasAlertKind.BLIND_SPOT, advisory?.kind)
         assertEquals(SurroundSide.LEFT, advisory?.side)
-        assertEquals(8, advisory?.distanceM)
+        assertEquals(5, advisory?.distanceM)
         assertEquals(AdasSeverity.WARN, adasSeverity(advisory, WarnLevel.ORANGE))
 
         // A vehicle that stays at <= 4 m (seen in two looks) escalates to RED even WITHOUT turn signal.
@@ -295,9 +295,9 @@ class AdasHudLogicTest {
             ),
         )
         assertEquals(AdasAlertKind.BLIND_SPOT_LEFT, selectEmergencyAlert(frameCritical)?.kind)
-        assertEquals(3, selectEmergencyAlert(frameCritical)?.distanceM)
+        assertEquals(2, selectEmergencyAlert(frameCritical)?.distanceM)
 
-        // With matching left turn signal at 7.5 m: escalates immediately to RED + BLIND_SPOT_LEFT banner.
+        // With matching left turn signal at the same distance: escalates immediately to RED + BLIND_SPOT_LEFT banner.
         val leftWithSignal = evaluateSideRisk(SurroundSide.LEFT, midSideCar, updatedAtMs = 200L, signalActive = true)
         assertEquals(WarnLevel.RED, leftWithSignal.level)
         assertEquals(WarnLevel.RED, leftWithSignal.topTracks.first().warning.level)
@@ -313,7 +313,7 @@ class AdasHudLogicTest {
         )
         val leftAlert = selectEmergencyAlert(frameLeftRed)
         assertEquals(AdasAlertKind.BLIND_SPOT_LEFT, leftAlert?.kind)
-        assertEquals(8, leftAlert?.distanceM)
+        assertEquals(5, leftAlert?.distanceM)
 
         // Right turn signal + ORANGE object in right blind spot escalates to RED + BLIND_SPOT_RIGHT.
         val rightWithSignal = evaluateSideRisk(
@@ -334,7 +334,7 @@ class AdasHudLogicTest {
         )
         val rightAlert = selectEmergencyAlert(frameRightRed)
         assertEquals(AdasAlertKind.BLIND_SPOT_RIGHT, rightAlert?.kind)
-        assertEquals(6, rightAlert?.distanceM)
+        assertEquals(4, rightAlert?.distanceM)
 
         // Rear close approach at RED triggers REAR_WARNING; ORANGE rear does not trigger RED banner.
         val rearOrange = evaluateSideRisk(SurroundSide.REAR, listOf(track(12, WarnLevel.ORANGE, 7.5f)), updatedAtMs = 300L)
