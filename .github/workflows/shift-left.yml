@@ -12,7 +12,7 @@ jobs:
     name: PR evidence and skill integrity
     runs-on: ubuntu-latest
     outputs:
-      runtime: ${{ steps.gate.outputs.runtime }}
+      android: ${{ steps.gate.outputs.android }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,7 +27,7 @@ jobs:
   android:
     name: Android build, lint, unit and instrumentation compilation
     needs: evidence
-    if: needs.evidence.outputs.runtime == 'true'
+    if: ${{ !cancelled() && needs.evidence.outputs.android == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -43,4 +43,4 @@ jobs:
       - name: Install target compile SDK
         run: sdkmanager 'platforms;android-37'
       - name: Compile and verify
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin :autocan-sim:testDebugUnitTest :autocan-sim:assembleDebug :baselineprofile:assemble

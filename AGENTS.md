@@ -44,3 +44,7 @@ Vendored upstream skills are read-only reference/tooling, pinned in [lock](docs/
 | Any behavior change/new feature/defect | [.agents/skills/testing-setup/SKILL.md](.agents/skills/testing-setup/SKILL.md) |
 
 Read [quality-gate.md](docs/engineering/quality-gate.md) for mandatory evidence and release rules. Follow the PR template. Do not merge or release when runtime evidence is missing or regressions remain.
+
+## Review/fix loop (mandatory for every change)
+
+Follow [review-fix-loop.md](docs/engineering/review-fix-loop.md). Independent review on every exact head SHA is required, including re-review after each correction; each change must update relevant documentation. CI must be green and applicable evidence complete before an authorized merge. No self-review or merge on stale checks. UI or interaction changes require a visual mock + driver state matrix submitted to the owner and explicitly approved before code; merge the approved mock record via a separate documentation-only PR first. Stop if approval or real-device evidence is missing.
