@@ -1,0 +1,100 @@
+{
+  "upstream": "https://github.com/android/skills",
+  "revision": "c3391a1fd07434c7d4e4b34838cbca26e5f569d0",
+  "skills": [
+    {
+      "name": "jetpack-compose-performance",
+      "source": "jetpack-compose/jetpack-compose-performance",
+      "files": {
+        "LICENSE.txt": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+        "SKILL.md": "ee512f95f861c9c9672b06fcc8231486cef77f020738177c7368ad86e1fed78c",
+        "references/android/develop/ui/compose/custom-modifiers.md": "b4ede8f37dc56c54f3621a5ad21f91a649450a9854bc1bacc1a24eb65fe31b38",
+        "references/android/develop/ui/compose/performance/backwards-write.md": "e9b5b1afa36dca37f9548a8d706cc8474b3f03e61bc77037dfa6ab7b1a2169b7",
+        "references/android/develop/ui/compose/performance/stability/strongskipping.md": "d27b901373f1970b024f2ead35778f93d7f1759ccd76b6e100edf746c50d889a",
+        "references/animation.md": "fe21a3bc55b85b807e3655f427f00e3898a7a0da0590a9fe2825a20d43e440fe",
+        "references/effects-and-threading.md": "4a612526c8e9d28d26fb51b1d942d1b34a1fa2316dfe43d2869206dda49bbfa3",
+        "references/graphics-performance.md": "3dc5881c2fb8eb4bcbf59b410008d995321a5fd2583e98194ee42407bdb7d266",
+        "references/layouts.md": "619da0bd169a2a2c1b7e99868ab358a3be8c06f25f2bef0dd15353670ce12c06",
+        "references/lazy-layouts.md": "68a0a4f43d311e4d57238ce745d0de775b1948748ab462608d5cbfe8f07b9bfe",
+        "references/state-and-stability.md": "12acd82b5c1d31672e829ee30652f013b15715fbf1a46ffb29234d0d2b5e56d9"
+      }
+    },
+    {
+      "name": "anr-audit-and-fix",
+      "source": "performance/anr-audit-and-fix",
+      "files": {
+        "LICENSE.txt": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+        "SKILL.md": "3644c51ce743dc788e205583a8a4d200ec9fe8dbb3194a9e57dd7f3c96a9673b",
+        "references/anr_trace_report_template.md": "2e121646f73502a02682634e0b7d58c6ef199f610c6aaec247a299d8aa042a09",
+        "references/risk_analysis_guide.md": "71ea8e0ae7ee5cd708a9b97e818691a93a88d638df6d24984ba8b93de707ea13",
+        "references/trace_analysis_guide.md": "86361ab2892ec91e424a7d0f8c6712d3ed4aa98f8b74d74aa0dbcc2774726011"
+      }
+    },
+    {
+      "name": "bitmap-memory-analyzer",
+      "source": "performance/bitmap-memory-analyzer",
+      "files": {
+        "LICENSE.txt": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+        "SKILL.md": "f383315a2b97262a6c767ec19e72651a2d03ae2559dcdc3b43c7cbc8d7fd3707",
+        "references/android/develop/ui/views/appwidgets/index.md": "18f2db319e752773b51a760f6762c2daff7d5aa0fe68b6a43d790f05df0e43ef",
+        "references/android/google/play/vitals/bitmap-memory-usage.md": "c287636fdca05957ba70e58183272be155cd49a6b34963b5ce52f9173009171e",
+        "references/android/google/play/vitals/index.md": "274cc7220c7cd8f21f46fa7cf784d449315c4b1996f9e131a3189aafac7c3bd4",
+        "references/android/topic/performance/memory/bitmaps.md": "671af7ddafeb0e0e66e151dd8523e66ce709bbf81f2cdfa4d047cedbacbf513b",
+        "references/android/topic/performance/tracing/profiling-manager/how-to-capture.md": "245ddc0aaa054482f37fb1f9dffe2d633fc3cd8555d28512285aca798a2688df",
+        "references/bitmap-inefficiency-taxonomy.md": "944182b2f127da76e69f91b83c64de167da0ca6bc2cd5a76e62445b7a1f8edc1",
+        "references/common-memory-defects.md": "10212a48fabe40d92151ec2201851e902974c504a1bb20d7d04faf5a7043a21f",
+        "references/companion-skills-and-ci.md": "14bf7f585a8d5764966e6f8e15dd3c3d39d3c6d55a96cccc8585a11ccf87de25",
+        "references/findings.md": "4e184309a99e566f222d04d56c962e5f99972deeeba5a9987ebb1d579b14541c",
+        "references/hardware-matrix.md": "815eb58962a17d0db4640d8c7cfa4734e1ba47c6f2e4627ab649637db5a1fdb3",
+        "references/image-loaders.md": "57307d221f01207a3bcf5fef9f899111cef26eb807903213efc90ef3622839a0",
+        "references/perfetto-agent-workflows.md": "097d948b51f56c34725d865285a5eb80b77203263d435c64d8da5c00a95cb844"
+      }
+    },
+    {
+      "name": "r8-analyzer",
+      "source": "performance/r8-analyzer",
+      "files": {
+        "LICENSE.txt": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+        "SKILL.md": "fc02e4df574c50eb1063d560e714a5114a01ab3a9d3399464ea157dec81323e4",
+        "references/android/topic/performance/app-optimization/enable-app-optimization.md": "9c64e74309e9960b02d368aa1399f06811ecfb5a7229d0b49f6ca18f080e3dd3",
+        "references/configuration.md": "90d05c3cdda35defa086151716724cfa8fa45654d8070d0a2fff762585bcdcb0",
+        "references/full-build-config-analyzer.md": "4d9f23e0e8ea9d51f2159dc75f794c5ce541041edbe142bbd48a3e2260cf8a99",
+        "references/inspect-rules.md": "3b3b90318e757b6b5a75c1b48c4bb492fbe6e0d878aed03d48191ee5bd77c0fd",
+        "references/report-format.md": "1ff122ddec931bc7079c2059c2807b831e3655de71cc0f4aa83431110d96e607",
+        "scripts/analyze.py": "334e8970380f24c18711b37ebe3d9ce85712b5c4f6137eab0d401694077e5038",
+        "scripts/keep_radius_pb2.py": "37f0f038d7870c71b8d3cdd5b9b9361d79bde265e2754e3ffd511f53107a2e1a"
+      }
+    },
+    {
+      "name": "android-profiler",
+      "source": "profilers/android-profiler",
+      "files": {
+        "LICENSE.txt": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+        "SKILL.md": "e77ff61f8095b479d2832865b17ad99d2fadcb49c39455c2672289985e47193a",
+        "references/env_setup.md": "337e4e1cbc3eaf917f87c9bef5acd89a20e795057e47960e2e0053000b68e1c5",
+        "references/perfetto/bin/trace_processor": "29038857c89436414e5cfa30c04af627b0fd95474151b8193520ecc9f4f85ad4",
+        "references/perfetto/setup.md": "bb0c9504ca46fd82b1e3fe54b037e0f7008323fc2afa9fd971f489273149e990",
+        "references/perfetto/sql.md": "9884e70dbf8ca3d3fd26666c2b3b5e02fccc7dca7f34374c0f2ee0ca7f1ab14b",
+        "workflows/recording/recording.md": "45450038039d38f09a42def9d0d0d9de1fada1298b2291d818a541067293ce1f",
+        "workflows/recording/references/example-configs/cpu_profile.pftxt": "985ab176d258921f88fd5c45a5894983071fc801b797c6509e37d32b61620ddf",
+        "workflows/recording/references/example-configs/memory_counters.pftxt": "6ff93bab00a77e3157e5a7185365fb339abfd27b3c24601bde9660b900fecf95",
+        "workflows/recording/references/perfetto.md": "c04020c2783e701ff42415ef9c263dc9b44d19c9e9f153de63d3bb68b58cef96",
+        "workflows/system-trace-analysis/references/compose.md": "7bb4c0bab03843e706bc41a5b9522f107ea4b2972bb58e56f4da1aee418fc754",
+        "workflows/system-trace-analysis/references/gpu.md": "754ee2a01af89687ec8112cd617496780f75d6d0c084cbf91d907b4839b70167",
+        "workflows/system-trace-analysis/system-trace-analysis.md": "8052d3d94b3e460172750da70bc491ddec58c1736a116958fc8de62bb6841ba3"
+      }
+    },
+    {
+      "name": "testing-setup",
+      "source": "testing/testing-setup",
+      "files": {
+        "LICENSE.txt": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+        "SKILL.md": "dddbd5cd4a9113772b910c828d2be4c32434534e0906145ec68a6713c95a6df7",
+        "references/android/develop/ui/compose/testing/common-patterns.md": "40c03cfac13904fe0070c9561128dec9a14267dcefdc3b8ef76f1434b4a118c8",
+        "references/android/studio/preview/compose-screenshot-testing-with-testsuites.md": "a06a0a5a67f90d02d7cd5cd84e4bfc5509995c97afe8c940e46fb96953d3128d",
+        "references/android/studio/preview/compose-screenshot-testing.md": "e931ac2adb57a635cb387ae7df08d741d16ac8f72526892dce60b63e43c1e5ab",
+        "references/android/training/dependency-injection/hilt-testing.md": "5e774a6ab09c0f469b4712ea8c468402b38dd4a19dce9570bacc49ad9af9c814"
+      }
+    }
+  ]
+}

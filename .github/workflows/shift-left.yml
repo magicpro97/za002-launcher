@@ -1,0 +1,46 @@
+name: Shift-left quality gates
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    name: PR evidence and skill integrity
+    runs-on: ubuntu-latest
+    outputs:
+      runtime: ${{ steps.gate.outputs.runtime }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test gate
+        run: python3 -m unittest discover -s scripts -p 'test_shift_left_gate.py'
+      - name: Validate evidence
+        id: gate
+        run: python3 scripts/shift_left_gate.py --event "$GITHUB_EVENT_PATH" --github-output "$GITHUB_OUTPUT"
+
+  android:
+    name: Android build, lint, unit and instrumentation compilation
+    needs: evidence
+    if: needs.evidence.outputs.runtime == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install target compile SDK
+        run: sdkmanager 'platforms;android-37'
+      - name: Compile and verify
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin
