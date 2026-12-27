@@ -26,7 +26,7 @@ val fakeSpeed: Int = (project.findProperty("fakeSpeed") as String?)?.toIntOrNull
 // za002-launcher-v<versionName>-<abi>-<buildType>-<git sha>.apk
 // Before this, Gradle wrote app-release.apk and whoever uploaded it renamed it by hand, so no two
 // builds carried the same name and none of them said which commit they came from.
-val appVersionName = "0.1"
+val appVersionName = "0.1.0" // x-release-please-version
 val apkAbiTag: String = ((findProperty("abiFilters") as String?) ?: "arm64-v8a").replace(",", "+")
 val gitSha: String = providers.exec { commandLine("git", "rev-parse", "--short=7", "HEAD") }
     .standardOutput.asText.get().trim().ifEmpty { "nogit" }

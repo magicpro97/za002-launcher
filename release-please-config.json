@@ -1,0 +1,11 @@
+{
+  "packages": {
+    ".": {
+      "release-type": "simple",
+      "package-name": "za002-launcher",
+      "extra-files": [
+        { "type": "generic", "path": "app/build.gradle.kts" }
+      ]
+    }
+  }
+}
