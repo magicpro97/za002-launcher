@@ -12,7 +12,7 @@ jobs:
     name: PR evidence and skill integrity
     runs-on: ubuntu-latest
     outputs:
-      runtime: ${{ steps.gate.outputs.runtime }}
+      android: ${{ steps.gate.outputs.android }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,7 +27,7 @@ jobs:
   android:
     name: Android build, lint, unit and instrumentation compilation
     needs: evidence
-    if: needs.evidence.outputs.runtime == 'true'
+    if: needs.evidence.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

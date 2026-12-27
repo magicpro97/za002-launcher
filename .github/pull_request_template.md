@@ -19,3 +19,11 @@ Soak: NOT RUN |
 
 ## Review decision and remaining risks
 <!-- Do not confuse approval for source review with authorization to merge/release/install. -->
+
+## Cross-review and mock-first gate
+Implementer:
+Cross-review: HOLD | <full head SHA> | <distinct reviewer session ID> | <actual review report>
+UI change: NO | <why no visible or interaction change>
+Mock approval: N/A
+<!-- UI changes require YES and docs/mockups/<slug>/approval.json already merged in base before implementation. -->
+<!-- Update relevant Markdown documentation in every PR. After any new commit, obtain fresh independent review and update the exact head SHA. -->
