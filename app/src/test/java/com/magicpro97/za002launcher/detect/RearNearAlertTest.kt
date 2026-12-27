@@ -45,7 +45,7 @@ class RearNearAlertTest {
 
     @Test fun carLostAtTheBumperKeepsWarning() {
         assertEquals(WarnLevel.RED, frame(0, realCloseCar).level)
-        // The model now sees nothing for 9 s: longer than the tracker's 2.8 s hold.
+        // The model now sees nothing for 9 s: longer than the tracker's hold.
         for (t in 400L..9_000L step 400L) assertEquals("at $t ms", WarnLevel.RED, frame(t).level)
         assertTrue(hold.holding)
         assertEquals(WarnLevel.NONE, frame(10_400).level)
@@ -98,12 +98,22 @@ class RearNearAlertTest {
         }
     }
 
-    @Test fun beepNeedsAMeasuredCloseBox() {
-        assertTrue(frame(0, realCloseCar).rearBeep())
+    @Test fun redBehindTheCarIsAlwaysHeardAndAFarCarIsNeitherRedNorHeard() {
+        val bumper = frame(0, realCloseCar)
+        assertTrue(bumper.rearBeep())
+        assertEquals(800L, bumper.rearBeepGapMs())
+        tracker.reset()
+        hold.reset()
+        // Car log 2026-12-27 00:59:57Z, kept=CAR63@151,33,37x21: red for 46 s without one beep on 382.
+        val parked = frame(0, car(151f, 33f, 188f, 54f))
+        assertEquals(WarnLevel.RED, parked.level)
+        assertTrue(parked.rearBeep())
+        assertEquals(1_800L, parked.rearBeepGapMs())
         tracker.reset()
         hold.reset()
         val far = frame(0, car(150f, 50f, 170f, 62f))
-        assertEquals(WarnLevel.RED, far.level) // the 2 m ceiling
+        assertEquals(WarnLevel.ORANGE, far.level)
+        assertTrue(far.isRearDanger())
         assertFalse(far.rearBeep())
     }
 

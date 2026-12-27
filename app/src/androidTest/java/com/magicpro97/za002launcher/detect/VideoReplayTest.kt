@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher.detect
 
 import com.magicpro97.za002launcher.domain.adas.BoxReject
 import com.magicpro97.za002launcher.domain.adas.LIVE_HOLD_MS
+import com.magicpro97.za002launcher.domain.adas.LaneDrivingSnapshot
 import com.magicpro97.za002launcher.domain.adas.LIVE_MIN_HITS
 import com.magicpro97.za002launcher.domain.adas.SURROUND_HOLD_MS
 import com.magicpro97.za002launcher.domain.adas.SURROUND_MIN_CONF
@@ -36,12 +37,14 @@ class VideoReplayTest {
     private val map = CameraMap.from(listOf(0, 1, 2, 3), if (InstrumentationRegistry.getArguments().getString("upright") == "1")
         listOf(0, 0, 0, 0) else listOf(0, 0, 270, 90))
     private val mode = CameraFeedMode.QUAD_2X2
+    private val config = QuadCameraConfig(cameraMap = map)
     private val front = SurroundSide.FRONT
 
     @Test fun replay() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("vf3") == "1")
         FrameDetector(context).use { detector ->
-            for (clip in listOf("13", "18")) {
+            val clips = InstrumentationRegistry.getArguments().getString("clips") ?: "13,18"
+            for (clip in clips.split(',')) {
                 for (run in listOf("all", "paced", "idle")) replay(detector, clip, run)
             }
         }
@@ -108,6 +111,10 @@ class VideoReplayTest {
         val risks = mutableMapOf<SurroundSide, SideRiskSummary>()
         var next = 0L
         var fronts = 0L
+        // As if the driver stood in D for the whole clip, one front look every 600 ms.
+        val leadLines = mutableListOf<String>()
+        var leadNow = 0L
+        val lead = LeadDeparture { leadLines += "$leadNow $it" }
         val dir = File(root, "result").apply { mkdirs() }
         File(dir, "$clip-$run.tsv").printWriter().use { out ->
             out.println("frame\tside\tfar\tstats\tobjs\tlevel\tboxes\tranges")
@@ -117,9 +124,9 @@ class VideoReplayTest {
                     val now = 10000L + i * 40
                     if (now < next) return@repeat
                     val sides = if (paced) listOf(scheduler.nextSide(true, mode,
-                        risks[front]?.level ?: WarnLevel.NONE, false, false, speed)) else SurroundSide.entries
+                        risks[front]?.level ?: WarnLevel.NONE, false, false, speed, now)) else SurroundSide.entries
                     for (side in sides) {
-                        val m = map.mappingFor(mode, side.toCameraViewAngle())
+                        val m = config.analysisMapping(side)
                         val frame = sample(m, 320, 180)
                         val crop = farCropForBand(band.update(speed, now))
                         val far = shouldIncludeFarTile(side, fronts, pacer)
@@ -141,11 +148,16 @@ class VideoReplayTest {
                             check(frame.sameAs(sensor)) { "Pixel mismatch $clip $i $side" }
                             val actual = detector.detect(sensor, crop, false, side,
                                 cameraSlot = sensorConfig.cameraMap.slot(side.toCameraViewAngle()))
-                            check(detector.lastTiles == 3 && !detector.lastIncludedFar)
+                            check(detector.lastTiles == 2 && !detector.lastIncludedFar)
                             check(hits == actual) { "Box mismatch $clip $i $side: $hits vs $actual" }
                             sensor.recycle()
                         }
                         if (side == front) fronts++
+                        if (side == front && !paced && i % 15 == 0) {
+                            leadNow = i * 40L
+                            lead.refresh(now, LaneDrivingSnapshot("D", 0, false, false, false, now), false)
+                            if (lead.look(now, hits, 320f)) leadLines += "$leadNow REMINDER"
+                        }
                         val tracks = trackers.getValue(side).update(hits, now, 320f).tracks
                         risks[side] = evaluateSideRisk(side, tracks, now)
                         for ((s, risk) in risks.toMap()) {
@@ -177,11 +189,13 @@ class VideoReplayTest {
                         }
                     }
                     if (paced) {
-                        pacer.onFrame(240)
-                        next = now + if (speed == 0f) maxOf(pacer.intervalMs, 1200L) else pacer.intervalMs
+                        // Measured on the car: 195 ms a tile (heartbeats of 2026-12-27).
+                        pacer.onFrame(195L * detector.lastTiles)
+                        next = now + if (speed == 0f) maxOf(195L * detector.lastTiles + 40, 1200L) else 195L * detector.lastTiles + 40
                     }
                 }
             }
         }
+        if (!paced) File(dir, "$clip-lead.tsv").writeText("watching=${lead.watching}\n" + leadLines.joinToString("\n"))
     }
 }

@@ -8,15 +8,22 @@ import com.magicpro97.za002launcher.domain.adas.Track
 import com.magicpro97.za002launcher.domain.adas.WarnLevel
 import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.adas.sameVehicle
-import com.magicpro97.za002launcher.domain.adas.warnLevel
 import com.magicpro97.za002launcher.domain.camera.CameraSlot
 
 // ponytail: temporary ceiling from the owner's <2 m incident until a measured REAR CSV exists.
 internal const val REAR_MAX_REPORT_M = 2f
 
+/**
+ * Red and the beep start here, in box-fit metres. REAR reads about twice the real distance: by its width in the
+ * picture the parked car of 2026-12-27 (raw 7.8-9.3, red and silent for 46 s) stood about 4 m behind, and the
+ * car at the bumper in DVR 07-50-30 (raw 3.0) about 1.3 m. Beyond this a vehicle is shown amber and stays silent.
+ */
+internal const val REAR_ALERT_RAW_M = 10f
+
 internal fun Warning.rearReport(): Warning {
-    if (fisheyeEstimate != null || distanceM <= REAR_MAX_REPORT_M) return this
-    return copy(distanceM = REAR_MAX_REPORT_M, level = warnLevel(REAR_MAX_REPORT_M, ttcS))
+    if (fisheyeEstimate != null) return this
+    val near = rawDistanceM <= REAR_ALERT_RAW_M || (ttcS ?: 9f) <= 1f
+    return copy(distanceM = distanceM.coerceAtMost(REAR_MAX_REPORT_M), level = if (near) WarnLevel.RED else WarnLevel.ORANGE)
 }
 
 /**
@@ -31,7 +38,7 @@ internal const val REAR_FILL_WIDTH = 0.30f
 internal const val REAR_NEAR_HOLD_MS = 10_000L
 
 /**
- * SSD300 loses a car that fills the picture, and the tracker drops it 2.8 s later while it is still at
+ * SSD300 loses a car that fills the picture, and the tracker drops it seconds later while it is still at
  * the bumper. While reversing, the last such vehicle stays on the report until it is seen again (a car
  * that drives off is seen getting smaller first), reverse ends, or [REAR_NEAR_HOLD_MS] passes.
  * It cannot help with a car the model never saw.
@@ -81,12 +88,12 @@ internal class RearNearHold {
         right - left >= REAR_FILL_WIDTH * frameWidth && (left + right) / 2f in 0.25f * frameWidth..0.75f * frameWidth
 }
 
-/**
- * Whether reversing should beep. The 2 m ceiling makes every rear object RED, so the sound uses the
- * measured box: REAR over-reads (5 m shown under 2 m real), so [RED_M] here is really about 2 m.
- */
-internal fun SideRiskSummary.rearBeep(): Boolean =
-    level == WarnLevel.RED && topTracks.any { it.warning.rawDistanceM <= RED_M || (it.warning.ttcS ?: 9f) <= 1f }
+/** Red behind the car while reversing is always heard; [rearReport] decides what is red. */
+internal fun SideRiskSummary.rearBeep(): Boolean = level == WarnLevel.RED
+
+/** Faster within about 2.4 real metres, so the driver hears the car come closer. */
+internal fun SideRiskSummary.rearBeepGapMs(): Long =
+    if (topTracks.any { it.warning.level == WarnLevel.RED && it.warning.rawDistanceM <= RED_M }) 800L else 1_800L
 
 /**
  * Horizontal span of an analysis box on screen. The reverse picture is mirrored but the detector reads

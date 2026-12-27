@@ -27,11 +27,19 @@ import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.ui.HomeViewModel
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import com.magicpro97.za002launcher.detect.AdasAlertHost
+import com.magicpro97.za002launcher.detect.AlertInputs
 import android.Manifest
 import android.content.ComponentName
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 
 /** Decides which camera surface is up: reverse and hazard 360, side views, the driver's own choice and the stock app. */
 internal class CameraCoordinator(
@@ -173,6 +181,7 @@ internal class CameraCoordinator(
             stock = stock360.blocked(),
             oemReverse = gearSource.reversing && !internalReverse,
             internalReverse = internalReverse,
+            driving = gearSource.gear == "D" || gearSource.gear == "N",
         )
         cameraPreviewBridge.cameraDemand = demand
         if (stock360.blocked()) return
@@ -233,6 +242,10 @@ internal class CameraCoordinator(
             host.hideFull360()
             host.showOrUpdateSideOverlay(currentSideOverlay)
         }
+        val offerReopen = cameraPreviewBridge.rearWatch
+        host?.showReopenReverse(offerReopen) { reopenReverse("button") }
+        if (offerReopen && !reopenOffered) logCover()
+        reopenOffered = offerReopen
         host?.watchRear((overlayShown && fullScreen360Open) || cameraPreviewBridge.rearWatch)
         val overlayRequested = fullScreen360Open || currentSideOverlay != SideCamOverlay.NONE
         appLog.writeProbe(
@@ -255,14 +268,31 @@ internal class CameraCoordinator(
     }
 
     /** Every way into the 360 ends here in R: only the rear view may open, and only after the driver closed it. */
-    private fun reopenReverse() {
-        screen = screen.reopenedInReverse() ?: return
-        appLog.writeProbe("cam reverse reopened by driver")
+    private fun reopenReverse(from: String) {
+        val reopened = screen.reopenedInReverse()
+        if (reopened == null) {
+            appLog.writeProbe("cam reverse reopen ignored from=$from why=${if (screen.full360) "already-open" else "not-closed-by-driver"} " +
+                "angle=${screen.angle} auto=${screen.auto} dismissed=${screen.dismissed}")
+            return
+        }
+        screen = reopened
+        appLog.writeProbe("cam reverse reopened by driver from=$from")
         applyCameraOverlayVisibility()
     }
 
+    private var reopenOffered = false
+
+    /** Which app stands in front when the rear view is closed: with it over Home, only the floating button is left. */
+    private fun logCover() {
+        val homeShown = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        activity.lifecycleScope.launch {
+            val app = withContext(Dispatchers.IO) { activity.fullscreenHome.lastResumedPackage() }
+            appLog.writeProbe("cam reverse closed homeShown=$homeShown front=$app")
+        }
+    }
+
     fun open360Entry() {
-        if (gearSource.reversing) return reopenReverse()
+        if (gearSource.reversing) return reopenReverse("360")
         mainHandler.removeCallbacks(activity.panes.restorePaneRunnable)
         if (viewModel.uiState.value.replaceStock360Enabled) {
             openFullScreen360(CameraViewAngle.FRONT)
@@ -272,7 +302,7 @@ internal class CameraCoordinator(
     }
 
     fun openFullScreen360(angle: CameraViewAngle) {
-        if (gearSource.reversing) return reopenReverse()
+        if (gearSource.reversing) return reopenReverse("camera-$angle")
         if (stock360.blocked()) return
         cameraPreviewBridge.setTurnCameraTrial(null)
         screen = screen.openedByDriver(angle, SystemClock.elapsedRealtime())
@@ -345,7 +375,7 @@ internal class CameraCoordinator(
     }
 
     internal fun launchStock360AppFullScreen(overrideComponent: ComponentName?) {
-        if (gearSource.reversing) return reopenReverse()
+        if (gearSource.reversing) return reopenReverse("stock-360")
         if (stock360.blocked()) return
         val component = overrideComponent ?: activity.appGrid.find360Component()
         if (component == null) {
@@ -403,9 +433,16 @@ internal class CameraCoordinator(
     }
 
     private var reverseProbe: Runnable? = null
+    private var alerts: AdasAlertHost? = null
 
     /** Follows reverse, the turn signals and the owner's setting for as long as the Activity lives. */
     fun observe(scope: CoroutineScope) {
+        alerts = AdasAlertHost(
+            activity, scope, homeShown = { activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) },
+            inputs = combine(viewModel.telemetry, viewModel.uiState) { t, state ->
+                AlertInputs(t.displaySpeed, state.speedLimit, state.adasAudioAlert)
+            }.distinctUntilChanged(),
+        )
         // Reverse gear: open our fullscreen 360 (REAR) and keep our camera pipeline alive.
         scope.launch {
             var wasReversing = false
@@ -447,6 +484,12 @@ internal class CameraCoordinator(
                 evaluateTurnSignalOverlay(signal.left, signal.right, signal.hazard)
             }
         }
+        // Behind another app nothing else tells the camera that a drive began or ended.
+        scope.launch {
+            gearSource.gearChanges.collect {
+                if (!launcherWindow.visible) applyCameraOverlayVisibility()
+            }
+        }
         // Telemetry is conflated, so it only brings the gear and ends the trial; the signals come from above.
         scope.launch {
             viewModel.telemetry.collect { t ->
@@ -476,5 +519,7 @@ internal class CameraCoordinator(
     fun forgetAutomatic() {
         screen = screen.copy(auto = false, closesAtMs = null)
         cameraPreviewBridge.rearWatch = false
+        alerts?.destroy()
+        alerts = null
     }
 }

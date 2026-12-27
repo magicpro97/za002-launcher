@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher.detect
 
 import com.magicpro97.za002launcher.data.speed.readMirroredSpeed
 import com.magicpro97.za002launcher.domain.adas.AdasFrame
+import com.magicpro97.za002launcher.domain.adas.COLLISION_TTC_S
 import com.magicpro97.za002launcher.domain.adas.FarCrop
 import com.magicpro97.za002launcher.domain.adas.Ghost
 import com.magicpro97.za002launcher.domain.adas.LIVE_HOLD_MS
@@ -203,6 +204,9 @@ class DetectionBus @Inject constructor() {
     val frames: StateFlow<Frame?> = _frames.asStateFlow()
     private val _laneDeparture = MutableStateFlow<LaneDeparture?>(null)
     internal val laneDeparture = _laneDeparture.asStateFlow()
+
+    /** `elapsedRealtime` of the last "xe trước đã đi", 0 when there is none to show. */
+    internal val leadLeftAtMs = MutableStateFlow(0L)
     private var generation = 0L
 
     @Synchronized
@@ -214,6 +218,7 @@ class DetectionBus @Inject constructor() {
     internal fun beginSession(): Long {
         _frames.value = null
         _laneDeparture.value = null
+        leadLeftAtMs.value = 0L
         return ++generation
     }
 
@@ -280,6 +285,8 @@ class ScreenCaptureService : Service() {
         private const val CAMERA_RETRY_MAX_MS = 15_000L
         private const val IDLE_ZERO_SPEED_DELAY_MS = 5_000L
         private const val IDLE_ZERO_SPEED_INTERVAL_MS = 1_200L
+        /** Standing behind a vehicle in D: often enough to see it leave, still half the load of driving. */
+        private const val LEAD_WATCH_INTERVAL_MS = 600L
         private const val MAX_WARNED_IDS = 256
         private const val FAR_TILE_PX = 300
         private const val HIGH_RES_QUAD_MIN_W = 640
@@ -451,6 +458,8 @@ class ScreenCaptureService : Service() {
     /** Last warn level logged per track id, so a steady object logs once, not 3x a second. */
     private val warned = HashMap<Int, WarnLevel>()
     private val laneDepartureTracker = LaneDepartureTracker()
+    private val leadDeparture = LeadDeparture(::log)
+    private val looks = LookStats()
 
     /** One-second average speed folded into a legal band; 55 m until the car reports a speed. */
     private val speedBand = SpeedBand()
@@ -499,6 +508,10 @@ class ScreenCaptureService : Service() {
                     }
                     "$side@${slot.quadrant}r${slot.rotationDeg}$flips=${cameraStats[side.ordinal].drain(tracks)}"
                 })
+            }
+            if (lastSrc == "cam") {
+                log("looks ${looks.drain(SystemClock.elapsedRealtime())}")
+                log("lane why ${synchronized(laneDepartureTracker) { laneDepartureTracker.stats.drain() }}")
             }
             fisheyeSample?.let {
                 val estimate = it.reading.estimate
@@ -596,12 +609,13 @@ class ScreenCaptureService : Service() {
             }
         }
         serviceScope.launch {
-            adasInputs.laneDriving.collect { refreshLaneDeparture() }
+            adasInputs.laneDriving.collect { refreshLaneDeparture(); handler.post(::refreshLead) }
         }
         serviceScope.launch {
             while (true) {
                 delay(100L)
                 refreshLaneDeparture()
+                if (adasInputs.laneDriving.value?.speedKmh != 0) detectionBus.leadLeftAtMs.value = 0L
             }
         }
     }
@@ -1195,6 +1209,8 @@ class ScreenCaptureService : Service() {
         lastRearTracks = emptyList()
         lastFrontLane = null
         lastSignalBits = 0
+        leadDeparture.reset()
+        looks.reset()
     }
 
     private fun resetSecondarySurroundState() {
@@ -1318,7 +1334,7 @@ class ScreenCaptureService : Service() {
             val minGapMs = if (reverse) REVERSE_INTERVAL_MS else if (liveSpeed != null && liveSpeed == 0) {
                 if (zeroSpeedSinceMs == 0L) zeroSpeedSinceMs = now
                 if (now - zeroSpeedSinceMs >= IDLE_ZERO_SPEED_DELAY_MS) {
-                    maxOf(pacer.intervalMs, IDLE_ZERO_SPEED_INTERVAL_MS)
+                    maxOf(pacer.intervalMs, if (leadDeparture.watching) LEAD_WATCH_INTERVAL_MS else IDLE_ZERO_SPEED_INTERVAL_MS)
                 } else {
                     pacer.intervalMs
                 }
@@ -1374,8 +1390,12 @@ class ScreenCaptureService : Service() {
                 leftSignal = leftSig,
                 rightSignal = rightSig,
                 speedKmh = speedKmh,
+                nowMs = now,
+                imminent = lastFrontScene.tracks.any {
+                    it.warning.level == WarnLevel.RED && !it.warning.blind && (it.warning.ttcS ?: 9f) <= COLLISION_TTC_S
+                },
             )
-            val sideMapping = quadConfig.mappingFor(side)
+            val sideMapping = quadConfig.analysisMapping(side)
 
             // 1-pass zero-allocation YUV ROI extraction + rotation + flips for the single scheduled side this tick.
             yuv420ToRgbAndLuma(
@@ -1398,7 +1418,7 @@ class ScreenCaptureService : Service() {
 
             val bandM = speedBand.update(speedKmh, now)
             val crop = farCropForBand(bandM)
-            val includeFar = shouldIncludeFarTile(side, frontFrames, pacer)
+            val includeFar = shouldIncludeFarTile(side, frontFrames, pacer) || side == SurroundSide.FRONT && leadDeparture.watching
 
             // When the Camera2 front quadrant has >= 640×360 native pixels, extract the far tile
             // straight from raw YUV (rotated & flipped upright) so distant highway vehicles stay above the
@@ -1566,6 +1586,7 @@ class ScreenCaptureService : Service() {
             rearLowLight = dimRear,
             cameraSlot = config.cameraMap.slot(side.toCameraViewAngle()),
             bodyLine = bodyLine,
+            bodyTurnDeg = config.displayTurn(side),
             fisheyeRange = frontRange,
             frontLens = rangeLens,
             useDefaultFisheyePose = useRangePose,
@@ -1587,7 +1608,9 @@ class ScreenCaptureService : Service() {
             )
             return
         }
+        looks.look(side, now, if (side == SurroundSide.LEFT || side == SurroundSide.RIGHT) edgeLuma(luma, bitmap.width, bitmap.height) else null)
         val fw = bitmap.width.toFloat()
+        val fh = bitmap.height.toFloat()
         val nearEvidence = detector?.lastNearEvidence.orEmpty()
         when (side) {
             SurroundSide.FRONT -> {
@@ -1622,6 +1645,8 @@ class ScreenCaptureService : Service() {
                     lastFrontLane = primary
                 }
                 if (sig != previousSignature) updateLaneDeparture(rawLane, primary, frameAtMs, epoch)
+                refreshLead()
+                if (quadFront && leadDeparture.look(now, warnings, fw)) detectionBus.leadLeftAtMs.value = now
                 lastFrontRangeM = crop.distanceM
                 frontFrames++
                 logRange(speedKmh, crop)
@@ -1698,13 +1723,14 @@ class ScreenCaptureService : Service() {
             tracks = lastLeftTracks,
             updatedAtMs = sideUpdatedMs[SurroundSide.LEFT.ordinal],
             signalActive = leftSig,
-        )
+        ).turned(config.displayTurn(SurroundSide.LEFT), fw, fh)
         val rightSummary = evaluateSideRisk(
             side = SurroundSide.RIGHT,
             tracks = lastRightTracks,
             updatedAtMs = sideUpdatedMs[SurroundSide.RIGHT.ordinal],
             signalActive = rightSig,
-        )
+        ).turned(config.displayTurn(SurroundSide.RIGHT), fw, fh)
+        logSides(leftSummary, rightSummary)
         val rearSummary = evaluateSideRisk(
             side = SurroundSide.REAR,
             tracks = rearReports,
@@ -1841,7 +1867,7 @@ class ScreenCaptureService : Service() {
             if (warned[t.id] == w.level) continue
             warned[t.id] = w.level
             when {
-                w.blind -> log("warn bs dist=${w.distanceM.roundToInt()}")
+                w.blind -> log("warn bs cam=FRONT dist=${w.distanceM.roundToInt()}")
                 w.ttcS != null -> log(
                     "warn fc dist=${w.distanceM.roundToInt()} ttc=${"%.1f".format(w.ttcS)}",
                 )
@@ -1858,9 +1884,27 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    private val sideLogged = arrayOfNulls<WarnLevel>(SurroundSide.entries.size)
+
+    /** One line when a side warning starts, grows or ends. "warn bs" is only the corners of the FRONT picture. */
+    private fun logSides(vararg sides: SideRiskSummary) {
+        for (s in sides) {
+            val level = s.level.takeIf { it >= WarnLevel.ORANGE }
+            if (sideLogged[s.side.ordinal] == level) continue
+            sideLogged[s.side.ordinal] = level
+            log("warn side=${s.side} level=${level ?: "none"} dist=${s.closestRoundedM} staying=${s.staying} " +
+                "what=${s.topTracks.firstOrNull()?.warning?.objectClass}")
+        }
+    }
+
     private fun laneDepartureEnabled(): Boolean =
         !cameraDestroying && !screenOff && !gearSource.reversing &&
             (projectionRequested || (cameraWanted() && !previewOnlyMode))
+
+    private fun refreshLead() {
+        if (!detectGate.leadReminder || !cameraMode || previewOnlyMode) return leadDeparture.reset()
+        leadDeparture.refresh(SystemClock.elapsedRealtime(), adasInputs.laneDriving.value, gearSource.reversing)
+    }
 
     private fun refreshLaneDeparture() = synchronized(laneDepartureTracker) {
         laneDepartureTracker.refresh(SystemClock.elapsedRealtime(), adasInputs.laneDriving.value, laneDepartureEnabled())

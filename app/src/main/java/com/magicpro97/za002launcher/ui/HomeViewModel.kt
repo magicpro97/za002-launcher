@@ -182,6 +182,7 @@ class HomeViewModel @Inject internal constructor(
         .onEach { prefs ->
             detectGate.enabled = prefs.adasEnabled
             cameraPreviewBridge.turnCameraDvrLayout = prefs.turnCameraDvrLayout
+            detectGate.leadReminder = prefs.leadReminder
             bootHomeGuard.setEnabled(prefs.returnHomeAfterBootEnabled)
             cameraPreviewBridge.updateUserConfig(
                 feedMode = prefs.adasCameraFeedMode,
@@ -318,6 +319,7 @@ class HomeViewModel @Inject internal constructor(
             adasEnabled = prefs.adasEnabled,
             adasViewMode = prefs.adasViewMode,
             adasAudioAlert = prefs.adasAudioAlert,
+            leadReminder = prefs.leadReminder,
             adasCameraFeedMode = prefs.adasCameraFeedMode,
             cameraMap = prefs.cameraMap,
             rearTrim = prefs.rearTrim,
@@ -731,6 +733,11 @@ class HomeViewModel @Inject internal constructor(
     fun toggleAdasAudio() {
         val next = !prefsFlow.value.adasAudioAlert
         viewModelScope.launch { carPrefs.setAdasAudioAlert(next) }
+    }
+
+    fun toggleLeadReminder() {
+        val next = !prefsFlow.value.leadReminder
+        viewModelScope.launch { carPrefs.setLeadReminder(next) }
     }
 
     fun setAdasCameraFeedMode(mode: CameraFeedMode) {

@@ -82,7 +82,7 @@ class Full360BehaviourTest {
         val before = runBlocking { prefs.preferences.first() }
         val bus = context.appEntryPoints().detectionBus()
         val host = MainActivity::class.java.getDeclaredField("cameraOverlayHost").apply { isAccessible = true }.get(activity)
-        val tone = CameraOverlayHost::class.java.getDeclaredField("rearTone").apply { isAccessible = true }
+        val beepAt = CameraOverlayHost::class.java.getDeclaredField("rearBeepAtMs").apply { isAccessible = true }
         fun freshRear(label: String) {
             val since = SystemClock.elapsedRealtime()
             val end = since + 10_000
@@ -102,14 +102,14 @@ class Full360BehaviourTest {
             SystemClock.sleep(1_500)
             assertEquals(null, shown())
             repeat(3) { freshRear("the detector runs with the view closed") }
-            assertEquals("nothing to beep about yet", null, tone.get(host))
+            assertEquals("nothing to beep about yet", 0L, beepAt.get(host))
             val now = SystemClock.elapsedRealtime()
             val car = Warning(ObjectClass.CAR, 0.95f, 60f, 30f, 260f, 170f, 2f, warnLevel(2f))
             val rear = evaluateSideRisk(SurroundSide.REAR, listOf(Track(1, car, 0f, 0f, emptyList())), now)
             assertTrue(rear.rearBeep())
             bus.latest = Frame(null, emptyList(), emptyList(), null, 0L, capturedAtMs = now, surround = SurroundSnapshot(rear = rear))
             SystemClock.sleep(300)
-            assertTrue("it beeped", tone.get(host) != null)
+            assertTrue("it beeped", beepAt.get(host) as Long >= now)
 
             for ((name, enter) in listOf<Pair<String, () -> Unit>>(
                 "the 360 button of Home" to { shell("input tap 801 639") },
@@ -128,7 +128,6 @@ class Full360BehaviourTest {
             }
             reverse(false)
             assertEquals(null, shown())
-            assertEquals("the beeper is released", null, tone.get(host))
             assertEquals(false, context.appEntryPoints().cameraPreviewBridge().rearWatch)
         } finally {
             bus.latest = null
@@ -136,6 +135,48 @@ class Full360BehaviourTest {
                 prefs.setAdasAudioAlert(before.adasAudioAlert)
                 prefs.setAdasCameraFeedMode(before.adasCameraFeedMode)
             }
+        }
+    }
+
+    private fun coverHome() {
+        shell("am start -a android.settings.SETTINGS")
+        val window = context.appEntryPoints().launcherWindow()
+        val end = SystemClock.elapsedRealtime() + 10_000
+        while (window.visible) {
+            assertTrue("another app is in front", SystemClock.elapsedRealtime() < end)
+            SystemClock.sleep(100)
+        }
+        SystemClock.sleep(1_500)
+    }
+
+    /** Car, 2026-12-27 01:24:32: R began with another app over Home, the view was closed, and no button was left. */
+    @Test fun aClosedReverseOverAnotherAppLeavesAButtonThatBringsItBackAndGoesWithR() {
+        val host = MainActivity::class.java.getDeclaredField("cameraOverlayHost").apply { isAccessible = true }.get(activity)
+        val field = CameraOverlayHost::class.java.getDeclaredField("reopenButton").apply { isAccessible = true }
+        fun button() = field.get(host) as android.view.View?
+        coverHome()
+        for (round in 1..3) {
+            reverse(true)
+            SystemClock.sleep(500)
+            assertEquals(CameraViewAngle.REAR, shown())
+            assertEquals("not over the open view", null, button())
+            shell("input tap 1550 46")
+            SystemClock.sleep(700)
+            assertEquals(null, shown())
+            val at = IntArray(2)
+            val view = checkNotNull(button()) { "round $round" }
+            instrumentation.runOnMainSync { view.getLocationOnScreen(at) }
+            if (round == 1) shell("screencap -p /sdcard/Download/reopen-reverse.png")
+            shell("input tap ${at[0] + view.width / 2} ${at[1] + view.height / 2}")
+            SystemClock.sleep(700)
+            assertEquals("the button brings it back", CameraViewAngle.REAR, shown())
+            assertEquals(null, button())
+            shell("input tap 1550 46")
+            SystemClock.sleep(500)
+            assertTrue(button() != null)
+            reverse(false)
+            assertEquals("gone with R", null, button())
+            assertEquals(null, shown())
         }
     }
 

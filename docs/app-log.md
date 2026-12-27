@@ -24,6 +24,31 @@ uid on this unit, so the Downloads copy is the primary.
 | Service and activity in different processes | Not possible on this build: `ScreenCaptureService` has no `android:process`, so both run in the launcher process and share `AppLog.shared`. |
 | Retention | Private chunks older than 30 days are deleted when a new chunk opens. Mirrored documents are not pruned by the app: they stay in Downloads until the owner deletes them. |
 
+## Did an alert reach the driver?
+
+Counted, one line in ten seconds, never one per picture:
+
+- `looks FRONT=22/860ms LEFT=4/2660ms upLEFT=200/80/60/90 ...`: real looks of each direction and the longest time it
+  went unseen. `up` is the brightness of the top/right/bottom/left edge of the side picture as the detector gets it.
+  By day the first number should be the largest; another one there means the picture lies on its side again.
+- `lane why noLane=18 inLane=3 slow=1 maxOff=0.12`: why no lane warning came. `noLane` no lane read, `inLane` offset
+  within 0.40, `few` fewer than three readings in 2.5 s, `slow` under 30 km/h, `gear`, `staleUsb`, `signal`,
+  `cooldown`, `late`, `off`, `warned`.
+- `alert sound REAR.RATE=8 REAR.FAR=2 REAR_WARNING.PLAY=5 raw=8.7 notif=5/7 music=9/15 alarm=6/7 musicOn=true`: beeps
+  and reasons for silence. `OFF` switched off, `FAR` behind but not near (box-fit `raw` over 10), `RATE` between two
+  beeps, `ONE_LOOK` seen beside the car only once or falling back, `SAME_CAR` already announced, `STANDING` own car
+  stands, `PLAY_VOL0` every stream is at zero, `ERROR_...` Android refused. Volumes are current/maximum.
+
+One line per event:
+
+- `warn side=LEFT level=RED dist=3 staying=true what=CAR` starts, changes or ends (`level=none`) a side warning.
+  `warn bs cam=FRONT` is only the corners of the front picture, not the mirrors.
+- `alert banner text=... home=false covered=false`: the window over another app or a camera screen.
+- `lead reminded ...`, `lead cancel why=moved|gear|stale|lost|aside|stayed|back|late ...`, `lead hold why=blocked by=...`.
+- `cam reverse closed homeShown=false front=<app>`: which app was in front when the rear view was closed in R, or
+  `no-usage-access`. Then `cam reverse reopen button shown`, `cam reverse reopened by driver from=button`, or
+  `cam reverse reopen ignored from=... why=...`.
+
 ## Did the camera drop pictures? `camdraw`
 
 One line about every 30 seconds while a camera screen shows a picture (`end=tick`), one when it closes or another

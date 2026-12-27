@@ -15,6 +15,7 @@ import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.data.signals.TurnSignals
 import com.magicpro97.za002launcher.data.speed.UsbSpeed
 import com.magicpro97.za002launcher.data.usb.UsbFrameRouter
+import com.magicpro97.za002launcher.detect.AlertSounds
 import com.magicpro97.za002launcher.detect.OverlayWindow
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
 import com.magicpro97.za002launcher.detect.DetectGate
@@ -49,6 +50,7 @@ internal interface AppEntryPoints {
     fun turnSignals(): TurnSignals
     fun adasInputs(): AdasInputs
     fun overlayWindow(): OverlayWindow
+    fun alertSounds(): AlertSounds
     fun tpmsDebugOverride(): TpmsDebugOverride
     fun activeRecording(): ActiveRecording
 }

@@ -73,7 +73,10 @@ class StockReverseTest {
             val clock = "com.google.android.deskclock"
             shell("am start -W -a android.intent.action.SHOW_ALARMS")
             waitFor("Clock is foreground") { foregroundIs(clock) }
-            waitFor("Camera closes when another app first covers Home") { context.appEntryPoints().stock360Handover().cameraIdle() }
+            SystemClock.sleep(1_500)
+            assertTrue("In D the analysis goes on behind another app", cameraLive())
+            gearSource.gear = "P"
+            waitFor("In P another app over Home gets the camera") { context.appEntryPoints().stock360Handover().cameraIdle() }
             val gl = context.appEntryPoints().cameraGlEngine()
             val beforeTurn = gl.presentedFrames(GlTargetId.SIDE_CAM)
             val beforeOverlay = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
@@ -145,6 +148,44 @@ class StockReverseTest {
     @Test
     fun reverseShowsTheAppHoldingTheCameraUntilItLetsGo() = withCameraHolder { holder ->
         shell("am start -W -n $holder --ez release true")
+    }
+
+    /** In D the launcher holds the camera behind other apps. One that is in front and wants it must still get it. */
+    @Test
+    fun anAppInFrontTakesTheCameraFromTheAnalysisBehindIt() {
+        val prefs = DefaultCarPrefsRepository(context)
+        val adasWasOn = runBlocking { prefs.preferences.first().adasEnabled }
+        val testPackage = instrumentation.context.packageName
+        val holder = "$testPackage/com.magicpro97.za002launcher.CameraHolderActivity"
+        var activity: MainActivity? = null
+        try {
+            runBlocking { prefs.setAdasEnabled(true) }
+            for (p in listOf(context.packageName, testPackage)) shell("pm grant $p android.permission.CAMERA")
+            shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
+            shell("pm grant ${context.packageName} android.permission.ACCESS_FINE_LOCATION")
+            instrumentation.runOnMainSync { gearSource.gear = "D" }
+            activity = openLauncher()
+            waitFor("ADAS runs on Home") { cameraLive() }
+            shell("am start -W -a android.settings.SETTINGS")
+            SystemClock.sleep(3_000)
+            assertTrue("and behind another app", cameraLive())
+            shell("am start -W -n $holder")
+            waitFor("The app in front has the camera") {
+                "Client Package Name: $testPackage" in shell("dumpsys media.camera") && detectGate.source == AdasSource.CAMERA_YIELDED
+            }
+            SystemClock.sleep(8_000)
+            assertTrue("and keeps it", "Client Package Name: $testPackage" in shell("dumpsys media.camera"))
+            shell("am start -W -n $holder --ez release true --ez finish true")
+            waitFor("ADAS comes back by itself") { cameraLive() }
+        } finally {
+            shell("am start -W -n $holder --ez release true --ez finish true")
+            instrumentation.runOnMainSync {
+                gearSource.gear = null
+                activity?.finish()
+            }
+            context.stopService(Intent(context, ScreenCaptureService::class.java))
+            runBlocking { prefs.setAdasEnabled(adasWasOn) }
+        }
     }
 
     /** The holder never lets go; Android hands the camera over once the launcher outranks it. */

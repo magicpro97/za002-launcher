@@ -51,11 +51,13 @@ class LaneDepartureTrackerTest {
     }
 
     @Test
-    fun missesDirectionChangesAndSignalHoldResetConfirmation() {
+    fun directionChangesAndSignalHoldResetConfirmation() {
         assertNull(sample(100L, 0.55f))
         assertNull(sample(200L, null))
         assertNull(sample(300L, 0.55f))
         assertNull(sample(400L, -0.55f))
+        assertNull("two on each side are not three on one", sample(450L, 0.55f))
+        assertNull(sample(480L, -0.55f))
         tracker.refresh(500L, LaneDrivingSnapshot("D", 45, false, false, true, 500L), true)
         assertNull(sample(700L, -0.55f))
         assertNull(sample(1_400L, -0.55f))
@@ -85,8 +87,8 @@ class LaneDepartureTrackerTest {
         assertNull(sample(5_300, .55f))
         assertNull(sample(5_400, null))
         assertNull(sample(5_500, .55f))
-        assertNull(sample(5_600, .55f))
-        assertEquals(LaneDepartureSide.LEFT, sample(5_700, .55f)?.side)
+        assertEquals(LaneDepartureSide.LEFT, sample(5_600, .55f)?.side)
+        assertNull(sample(5_700, .55f))
         assertNull(sample(5_800, .55f))
     }
 
@@ -149,5 +151,33 @@ class LaneDepartureTrackerTest {
         assertNull(sample(12_300L, -0.55f, speed = 45, enabled = true))
         assertNull(sample(12_400L, -0.55f, speed = 45, enabled = true))
         assertEquals(LaneDepartureSide.RIGHT, sample(12_500L, -0.55f, speed = 45, enabled = true)?.side)
+    }
+
+    /** The car read a lane in 586 of 3009 front looks on 2026-12-27; three in a row almost never happens. */
+    @Test
+    fun aMissedLookBetweenGoodOnesDoesNotThrowThemAwayButTheWindowStillHolds() {
+        assertNull(sample(1_000L, 0.55f, speed = 40))
+        assertNull(sample(1_330L, null, speed = 40))
+        assertNull(sample(1_660L, 0.55f, speed = 40))
+        assertNull(sample(1_990L, null, speed = 40))
+        assertEquals(LaneDepartureSide.LEFT, sample(2_320L, 0.55f, speed = 40)?.side)
+        tracker.reset()
+        // The third good sample comes more than 2.5 s after the first.
+        assertNull(sample(10_000L, 0.55f, speed = 40))
+        assertNull(sample(11_300L, 0.55f, speed = 40))
+        assertNull(sample(11_600L, null, speed = 40))
+        assertNull(sample(12_600L, 0.55f, speed = 40))
+    }
+
+    @Test
+    fun theLogSaysWhyNothingWasWarned() {
+        tracker.stats.drain()
+        sample(1_000L, null, speed = 40)
+        sample(1_100L, 0.12f, speed = 40)
+        sample(1_200L, 0.55f, speed = 20)
+        sample(1_300L, -0.60f, speed = 40, right = true)
+        sample(3_000L, 0.50f, speed = 40)
+        assertEquals("noLane=1 inLane=1 slow=1 signal=1 few=1 maxOff=-0.60", tracker.stats.drain().replace(',', '.'))
+        assertEquals("none maxOff=0.00", tracker.stats.drain().replace(',', '.'))
     }
 }

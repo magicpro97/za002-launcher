@@ -121,7 +121,7 @@ class TrackerTest {
         assertEquals(0.68f, BOX_EMA, 1e-4f)
         assertEquals(0.42f, INSTANT_CONFIRM_CONF, 1e-4f)
         assertEquals(18f, INSTANT_CONFIRM_M, 1e-4f)
-        assertEquals(2_800L, SURROUND_HOLD_MS)
+        assertEquals(3_200L, SURROUND_HOLD_MS)
         assertEquals(1, SURROUND_MIN_HITS)
         assertEquals(0.34f, SURROUND_MIN_CONF, 1e-4f)
 
@@ -151,10 +151,10 @@ class TrackerTest {
         val sideMoto = Warning(ObjectClass.MOTORCYCLE, 0.36f, 80f, 60f, 150f, 120f, 11f, WarnLevel.YELLOW)
         val first = sideTracker.update(listOf(sideMoto), nowMs = 100)
         assertEquals(1, first.tracks.size)
-        // Still held 2500 ms later (within SURROUND_HOLD_MS = 2800 ms).
+        // Still held 2500 ms later (within SURROUND_HOLD_MS).
         assertEquals(1, sideTracker.update(emptyList(), nowMs = 2_600L).tracks.size)
-        // Expires cleanly past 2800 ms.
-        assertTrue(sideTracker.update(emptyList(), nowMs = 3_000L).tracks.isEmpty())
+        // Expires cleanly past SURROUND_HOLD_MS.
+        assertTrue(sideTracker.update(emptyList(), nowMs = 3_400L).tracks.isEmpty())
     }
 
     // ── Track confirm + hysteresis (phase 2 requirements) ────────────────────────────────────
@@ -327,7 +327,7 @@ class TrackerTest {
         val seen = tracker.update(listOf(side(2.6f, shift = 2f)), nowMs = 400).tracks.single()
         assertTrue("closing", seen.closingMps > 0f)
 
-        // SSD loses the car; only the oversized box remains, long past the 2.8 s hold.
+        // SSD loses the car; only the oversized box remains, long past the hold.
         val lastSeen = 400L
         var t = lastSeen
         while (t + 400 <= lastSeen + SURROUND_HOLD_MS + NEAR_LATCH_MS) {

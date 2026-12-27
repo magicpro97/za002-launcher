@@ -12,6 +12,7 @@ import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraMap
 import com.magicpro97.za002launcher.domain.camera.CameraMapping
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
+import com.magicpro97.za002launcher.domain.camera.CameraSlot
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
 import com.magicpro97.za002launcher.domain.camera.SideCamOverlay
@@ -59,6 +60,23 @@ internal data class QuadCameraConfig(
     /** Source crop, CW rotation, and post-rotation flips for one camera or the uncropped overview. */
     fun previewMapping(angle: CameraViewAngle = viewAngle): CameraMapping =
         cameraMap.mappingFor(feedMode, angle)
+
+    /**
+     * What the detector looks at. With the ivicar quadrant layout and an unrotated FRONT and REAR the camera
+     * already delivers LEFT and RIGHT upright; their 270/90 degrees only lay the picture along the car's body
+     * for the driver. SSD fed that picture kept no vehicle in 776 LEFT looks on the car (2026-12-26/27).
+     */
+    fun analysisMapping(side: SurroundSide): CameraMapping =
+        if (sidesLieAlongBody) mappingFor(side).copy(rotation = 0) else mappingFor(side)
+
+    /** Clockwise turn from [analysisMapping] to the picture on screen, where boxes and body lines live. */
+    fun displayTurn(side: SurroundSide): Int = mappingFor(side).rotation - analysisMapping(side).rotation
+
+    private val sidesLieAlongBody: Boolean
+        get() = cameraMap.slot(CameraViewAngle.FRONT) == CameraSlot(0, 0) &&
+            cameraMap.slot(CameraViewAngle.REAR) == CameraSlot(1, 0) &&
+            cameraMap.slot(CameraViewAngle.LEFT) == CameraSlot(2, 270) &&
+            cameraMap.slot(CameraViewAngle.RIGHT) == CameraSlot(3, 90)
 
     fun viewMapping(): CameraMapping = previewMapping(viewAngle)
     fun viewRoi(): NormalizedRoi = viewMapping().roi
@@ -242,6 +260,10 @@ internal class DetectGate @Inject constructor() {
     /** In-memory mirror of DataStore's `adasEnabled` preference. */
     @Volatile
     var enabled: Boolean = false
+
+    /** In-memory mirror of the owner's "xe trước đã đi" switch. */
+    @Volatile
+    var leadReminder: Boolean = true
 
     /**
      * True while this launcher's [ScreenCaptureService] is opening or actively holding Camera `"0"`,

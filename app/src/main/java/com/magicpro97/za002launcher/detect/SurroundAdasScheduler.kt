@@ -27,6 +27,13 @@ internal fun CameraViewAngle.toSurroundSide(): SurroundSide = when (this) {
 /** Speed threshold (km/h) above which highway priority allocates >= 66% of ticks to [SurroundSide.FRONT]. */
 internal const val SURROUND_HIGHWAY_KMH = 70f
 
+/**
+ * Longest a side may go unseen while the camera is analysed; REAR twice that. Kept under SURROUND_HOLD_MS, so a
+ * vehicle that stays beside the car is one track. A look takes 0.4 s, so both sides cost a sixth of the time each.
+ */
+internal const val SIDE_LIMIT_MS = 2_300L
+internal const val IMMINENT_SIDE_LIMIT_MS = 4_000L
+
 /** Critical blind-spot distance threshold for side cameras (`LEFT` / `RIGHT`). */
 internal const val BSD_CRITICAL_M = 4f
 
@@ -35,7 +42,9 @@ internal const val BSD_CRITICAL_M = 4f
  * runs strictly **1** camera inference per detect tick (never 4× per frame) with zero allocations:
  *
  * - Surround OFF or `SINGLE_FULL`: 100% `FRONT`.
- * - `FRONT` `RED` hazard (or `ORANGE` when no turn signal is active): locks 100% to `FRONT`.
+ * - `FRONT` `RED` hazard (or `ORANGE` when no turn signal is active): `FRONT`, except that no other side
+ *   goes unseen longer than its limit ([SIDE_LIMIT_MS]). In town something is always near ahead: a full
+ *   lock left each side one look in 6-7 s on the car (2026-12-27).
  * - Active turn signal (`LEFT` or `RIGHT`, while `FRONT` is not `RED`): boosts that blind-spot
  *   direction to 50% of ticks (`LEFT -> FRONT -> LEFT -> ...` or `RIGHT -> FRONT -> RIGHT -> ...`).
  * - Highway speed (`>= 70 km/h`, no single-side signal): boosts `FRONT` to 6/9 = 66.7%
@@ -46,8 +55,39 @@ internal class SurroundAdasScheduler {
     private var cityIndex = 0
     private var highwayIndex = 0
     private var signalToggle = false
+    private val lookedMs = LongArray(SurroundSide.entries.size)
+    private var lastSide: SurroundSide? = null
 
+    /** [pick], unless another side has waited past its limit. FRONT still gets at least every second look. */
     fun nextSide(
+        surroundEnabled: Boolean,
+        feedMode: CameraFeedMode,
+        frontLevel: WarnLevel,
+        leftSignal: Boolean,
+        rightSignal: Boolean,
+        speedKmh: Float?,
+        nowMs: Long,
+        /** A collision is seconds away: the sides wait longer, but still get their turn. */
+        imminent: Boolean = false,
+    ): SurroundSide {
+        val surround = surroundEnabled && feedMode == CameraFeedMode.QUAD_2X2
+        if (lastSide == null) lookedMs.fill(nowMs)
+        val limit = if (imminent) IMMINENT_SIDE_LIMIT_MS else SIDE_LIMIT_MS
+        val overdue = OTHER_SIDES.filter { nowMs - lookedMs[it.ordinal] >= if (it == SurroundSide.REAR) 2 * limit else limit }
+            .minWithOrNull(compareBy({ it == SurroundSide.REAR }, { lookedMs[it.ordinal] }))
+        val side = if (surround && lastSide == SurroundSide.FRONT && overdue != null) {
+            overdue
+        } else {
+            // A look given out of turn can leave the pattern at another side: that one waits for its own limit.
+            pick(surroundEnabled, feedMode, frontLevel, leftSignal, rightSignal, speedKmh)
+                .takeIf { it == SurroundSide.FRONT || lastSide == null || lastSide == SurroundSide.FRONT } ?: SurroundSide.FRONT
+        }
+        lookedMs[side.ordinal] = nowMs
+        lastSide = side
+        return side
+    }
+
+    private fun pick(
         surroundEnabled: Boolean,
         feedMode: CameraFeedMode,
         frontLevel: WarnLevel,
@@ -58,7 +98,7 @@ internal class SurroundAdasScheduler {
         if (!surroundEnabled || feedMode != CameraFeedMode.QUAD_2X2) {
             return SurroundSide.FRONT
         }
-        // Hard safety lock: active RED forward collision ALWAYS gets 100% of inference budget.
+        // Something close ahead takes every look that no other side is owed.
         if (frontLevel == WarnLevel.RED) {
             return SurroundSide.FRONT
         }
@@ -93,9 +133,11 @@ internal class SurroundAdasScheduler {
         cityIndex = 0
         highwayIndex = 0
         signalToggle = false
+        lastSide = null
     }
 
     private companion object {
+        val OTHER_SIDES = listOf(SurroundSide.LEFT, SurroundSide.RIGHT, SurroundSide.REAR)
         val CITY_CYCLE = arrayOf(
             SurroundSide.FRONT,
             SurroundSide.LEFT,
@@ -145,7 +187,9 @@ internal fun shouldPauseSurroundInference(
  * Evaluates one camera side's tracks into a pre-sorted [SideRiskSummary] (top 4 tracks max):
  * - [SurroundSide.LEFT] / [SurroundSide.RIGHT]: any vehicle within [BSD_WARN_M] (12 m) or at
  *   `ORANGE+` displays immediately at [WarnLevel.ORANGE]; escalates to [WarnLevel.RED] whenever
- *   the matching turn signal is ON OR the object is critically close (`<= [BSD_CRITICAL_M]` = 4 m).
+ *   the matching turn signal is ON OR a vehicle that stays beside the car (see [stays]) is critically
+ *   close (`<= [BSD_CRITICAL_M]` = 4 m). A parked or oncoming car passes in one look and never turns red.
+ *   [tracks] must be in the detector's upright picture, not turned for the screen.
  * - [SurroundSide.FRONT] / [SurroundSide.REAR]: preserves full `NONE..RED` distance/TTC ladder.
  */
 internal fun evaluateSideRisk(
@@ -168,10 +212,9 @@ internal fun evaluateSideRisk(
     }
     val isSide = side == SurroundSide.LEFT || side == SurroundSide.RIGHT
     val bsdWarningZone = isSide && (rawMaxLevel >= WarnLevel.ORANGE || closest <= BSD_WARN_M)
-    val bsdCritical = isSide && (
-        (bsdWarningZone && signalActive) ||
-            (closest.isFinite() && closest <= BSD_CRITICAL_M)
-        )
+    val staying = isSide && tracks.any { it.stays(side) && (it.warning.distanceM <= BSD_WARN_M || it.warning.level >= WarnLevel.ORANGE) }
+    val stayingClose = isSide && tracks.any { it.stays(side) && it.warning.distanceM <= BSD_CRITICAL_M }
+    val bsdCritical = isSide && ((bsdWarningZone && signalActive) || stayingClose)
     val effectiveLevel = when {
         isSide && bsdCritical -> WarnLevel.RED
         isSide && bsdWarningZone -> WarnLevel.ORANGE
@@ -185,7 +228,7 @@ internal fun evaluateSideRisk(
                 val d = t.warning.distanceM
                 val trackInBsd = t.warning.level >= WarnLevel.ORANGE || (d.isFinite() && d <= BSD_WARN_M)
                 if (trackInBsd) {
-                    val trackLevel = if (signalActive || (d.isFinite() && d <= BSD_CRITICAL_M)) {
+                    val trackLevel = if (signalActive || (t.stays(side) && d <= BSD_CRITICAL_M)) {
                         WarnLevel.RED
                     } else {
                         WarnLevel.ORANGE
@@ -205,8 +248,16 @@ internal fun evaluateSideRisk(
         topTracks = sorted,
         updatedAtMs = updatedAtMs,
         objectCount = tracks.size,
+        staying = staying,
     )
 }
+
+/** Image speed, in analysis px/s towards the rear, above which a vehicle is being passed or is oncoming. */
+private const val FALLING_BACK_PX_S = 25f
+
+/** In the upright side pictures the car's rear is at the left edge of LEFT and at the right edge of RIGHT. */
+private fun Track.stays(side: SurroundSide): Boolean =
+    trail.isNotEmpty() && (if (side == SurroundSide.LEFT) -vxPxPerS else vxPxPerS) <= FALLING_BACK_PX_S
 
 /**
  * Combines the 4 independent side summaries into one [SurroundSnapshot] with deterministic

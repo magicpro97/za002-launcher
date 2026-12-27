@@ -282,8 +282,8 @@ class AdasHudLogicTest {
         assertEquals(8, advisory?.distanceM)
         assertEquals(AdasSeverity.WARN, adasSeverity(advisory, WarnLevel.ORANGE))
 
-        // Critical proximity (<= 4 m) escalates to RED even WITHOUT turn signal.
-        val criticalSideCar = listOf(track(14, WarnLevel.ORANGE, 3.2f))
+        // A vehicle that stays at <= 4 m (seen in two looks) escalates to RED even WITHOUT turn signal.
+        val criticalSideCar = listOf(track(14, WarnLevel.ORANGE, 3.2f).let { it.copy(trail = listOf(it.warning)) })
         val leftCriticalNoSignal = evaluateSideRisk(SurroundSide.LEFT, criticalSideCar, updatedAtMs = 150L, signalActive = false)
         assertEquals(WarnLevel.RED, leftCriticalNoSignal.level)
         val frameCritical = frameNoSignal.copy(

@@ -113,6 +113,7 @@ internal fun LauncherSettingsDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalLauncherPalette.current
+    val alertSounds = LocalContext.current.appEntryPoints().alertSounds()
     val telemetry by telemetryFlow.collectAsStateWithLifecycle()
     val surfaceBg = palette.background
     val cardBg = palette.panel.copy(alpha = 0.72f)
@@ -744,6 +745,18 @@ internal fun LauncherSettingsDialog(
                                 checked = state.adasAudioAlert,
                                 onToggle = actions.onToggleAdasAudio,
                             )
+                            ActionPill(
+                                label = stringResource(R.string.settings_test_alert_sound),
+                                bg = palette.panel,
+                                fg = palette.ink,
+                                onClick = alertSounds::test,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            SettingsSwitchRow(
+                                label = stringResource(R.string.settings_lead_reminder),
+                                checked = state.leadReminder,
+                                onToggle = actions.onToggleLeadReminder,
+                            )
                             SettingsSwitchRow(
                                 label = stringResource(R.string.settings_turn_signal_cam),
                                 checked = state.turnSignalCamEnabled,
@@ -1241,7 +1254,6 @@ private fun QuadTileCalibrationEditor(
                     speedFlow = noSpeed,
                     speedLimit = null,
                     telemetryFlow = telemetryFlow,
-                    audioAlertEnabled = false,
                     config = config,
                     insets = state.quadTileInsets,
                     calibrations = state.quadTileCalibrations,

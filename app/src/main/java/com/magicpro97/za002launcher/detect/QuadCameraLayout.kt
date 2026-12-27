@@ -5,6 +5,8 @@ import android.graphics.Matrix
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.unit.IntRect
 import com.magicpro97.za002launcher.data.AppLog
+import com.magicpro97.za002launcher.domain.adas.SideRiskSummary
+import com.magicpro97.za002launcher.domain.adas.Warning
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.domain.camera.CameraMap
 import com.magicpro97.za002launcher.domain.camera.CameraMapping
@@ -159,6 +161,18 @@ internal fun unrotateNormalizedRect(
         else -> NormalizedRoi(left = u0, top = v0, right = u1, bottom = v1)
     }
 }
+
+/** This box after the frame it lies in is turned clockwise by [turnDeg] and squeezed back into [w] x [h]. */
+internal fun Warning.turned(turnDeg: Int, w: Float, h: Float): Warning {
+    if (normalizeQuadRotation(turnDeg) == 0) return this
+    val r = unrotateNormalizedRect(left / w, top / h, right / w, bottom / h, 360 - normalizeQuadRotation(turnDeg))
+    return copy(left = r.left * w, top = r.top * h, right = r.right * w, bottom = r.bottom * h)
+}
+
+/** Side tracks as the screens draw them: over the picture that lies along the body. */
+internal fun SideRiskSummary.turned(turnDeg: Int, w: Float, h: Float): SideRiskSummary =
+    if (normalizeQuadRotation(turnDeg) == 0) this
+    else copy(topTracks = topTracks.map { it.copy(warning = it.warning.turned(turnDeg, w, h), trail = emptyList()) })
 
 /**
  * Composes a normalized box [subNormalized] (defined in the canonical upright image with

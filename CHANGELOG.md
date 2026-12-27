@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Blind spots: the detector now sees the left and right cameras upright. It was fed the picture that is laid along
+  the car's body for the driver, and kept no car in two days of driving. Each side is looked at every two to three
+  seconds even with something close ahead. A vehicle that stays beside the car beeps once; with the turn signal
+  towards it, it keeps beeping. What the driver sees of the side cameras is unchanged.
+
+- Alerts and the analysis behind them go on in D and N when another app covers all of Home, in a small window on
+  top. Before, both stopped 3 ms after Home was hidden. In P the camera is released as before.
+
+- New reminder "Xe trước đã đi": standing in D or N behind a vehicle that drives off, one soft tone and one line,
+  once per stop. Switch in Settings, on by default. It does not mean the road is clear.
+
+- Reverse: red behind the car always beeps, faster when closer; a vehicle further away is amber and silent. With the
+  rear view closed in R, a floating button over any app brings it back.
+
+- Settings have "Thử tiếng". If the notification volume is at zero, alerts use the music or alarm stream; no volume
+  is ever changed. New log lines: see [app log](docs/app-log.md).
+
+- Lane departure needs three readings within 2.5 seconds, no longer three in a row.
+
 - Reverse and the 360 screen follow the drawing the owner approved on 26 December: the four-camera picture on the
   left, one camera edge to edge on the right, and a bottom bar that hides after ten seconds. Reverse shows only the
   close button; a closed reverse view keeps detecting and beeping, and any 360 button brings it back. Leaving

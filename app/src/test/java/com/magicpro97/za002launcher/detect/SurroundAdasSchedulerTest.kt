@@ -30,6 +30,7 @@ class SurroundAdasSchedulerTest {
                 leftSignal = false,
                 rightSignal = false,
                 speedKmh = 35f,
+                nowMs = 0L,
             )
         }
         assertEquals(
@@ -48,7 +49,7 @@ class SurroundAdasSchedulerTest {
     }
 
     @Test
-    fun frontOrangeAndRedHazardsLock100PercentToFront() {
+    fun frontOrangeAndRedHazardsKeepFrontWhileNoSideIsOwedALook() {
         val scheduler = SurroundAdasScheduler()
         val orangeSeq = List(6) {
             scheduler.nextSide(
@@ -58,6 +59,7 @@ class SurroundAdasSchedulerTest {
                 leftSignal = false,
                 rightSignal = false,
                 speedKmh = 45f,
+                nowMs = 0L,
             )
         }
         assertTrue(orangeSeq.all { it == SurroundSide.FRONT })
@@ -71,6 +73,7 @@ class SurroundAdasSchedulerTest {
                 leftSignal = true,
                 rightSignal = false,
                 speedKmh = 50f,
+                nowMs = 0L,
             )
         }
         assertTrue(redWithSignalSeq.all { it == SurroundSide.FRONT })
@@ -87,6 +90,7 @@ class SurroundAdasSchedulerTest {
                 leftSignal = true,
                 rightSignal = false,
                 speedKmh = 40f,
+                nowMs = 0L,
             )
         }
         assertEquals(
@@ -107,6 +111,7 @@ class SurroundAdasSchedulerTest {
                 leftSignal = false,
                 rightSignal = true,
                 speedKmh = 80f,
+                nowMs = 0L,
             )
         }
         assertEquals(
@@ -130,6 +135,7 @@ class SurroundAdasSchedulerTest {
                 leftSignal = false,
                 rightSignal = false,
                 speedKmh = 85f,
+                nowMs = 0L,
             )
         }
         assertEquals(6, seq.count { it == SurroundSide.FRONT })
@@ -151,6 +157,7 @@ class SurroundAdasSchedulerTest {
                     leftSignal = true,
                     rightSignal = false,
                     speedKmh = 30f,
+                    nowMs = 0L,
                 ),
             )
             assertEquals(
@@ -162,6 +169,7 @@ class SurroundAdasSchedulerTest {
                     leftSignal = false,
                     rightSignal = true,
                     speedKmh = 30f,
+                    nowMs = 0L,
                 ),
             )
         }
@@ -186,8 +194,8 @@ class SurroundAdasSchedulerTest {
     }
 
     @Test
-    fun fourIndependentTrackersConfirmOnHitOneAndHoldFor2800MsWithoutCrossBleed() {
-        assertEquals(2_800L, SURROUND_HOLD_MS)
+    fun fourIndependentTrackersConfirmOnHitOneAndHoldWithoutCrossBleed() {
+        assertEquals(3_200L, SURROUND_HOLD_MS)
         assertEquals(1, SURROUND_MIN_HITS)
         assertEquals(0.34f, SURROUND_MIN_CONF, 1e-4f)
         val frontTracker = Tracker(holdMs = LIVE_HOLD_MS, minHits = LIVE_MIN_HITS)
@@ -214,14 +222,14 @@ class SurroundAdasSchedulerTest {
         assertTrue(rightTracker.update(emptyList(), nowMs = 1_000L, frameWidth = 320f).tracks.isEmpty())
         assertTrue(rearTracker.update(emptyList(), nowMs = 1_000L, frameWidth = 320f).tracks.isEmpty())
 
-        // 2500 ms later (within SURROUND_HOLD_MS = 2800 ms): LEFT track still held without blinking.
+        // 2500 ms later (within SURROUND_HOLD_MS): LEFT track still held without blinking.
         val leftAt3500 = leftTracker.update(emptyList(), nowMs = 3_500L, frameWidth = 320f)
         assertEquals(1, leftAt3500.tracks.size)
         assertEquals(leftAt1000.tracks.first().id, leftAt3500.tracks.first().id)
 
-        // Past SURROUND_HOLD_MS (2900 ms since last hit): LEFT track cleanly expires.
-        val leftAt3900 = leftTracker.update(emptyList(), nowMs = 3_900L, frameWidth = 320f)
-        assertTrue(leftAt3900.tracks.isEmpty())
+        // Past SURROUND_HOLD_MS (3300 ms since last hit): LEFT track cleanly expires.
+        val leftAt4300 = leftTracker.update(emptyList(), nowMs = 4_300L, frameWidth = 320f)
+        assertTrue(leftAt4300.tracks.isEmpty())
     }
 
     @Test
@@ -242,11 +250,65 @@ class SurroundAdasSchedulerTest {
         assertEquals(WarnLevel.RED, midWithSig.level)
 
         // <= 4 m WITHOUT turn signal -> critical proximity escalates immediately to RED.
-        val closeNoSig = evaluateSideRisk(SurroundSide.RIGHT, listOf(trk(3.6f, WarnLevel.ORANGE)), 100L, signalActive = false)
+        // It must be a vehicle that stays: seen once, or falling back past the car, it is only amber.
+        val once = trk(3.6f, WarnLevel.ORANGE)
+        val stays = once.copy(trail = listOf(once.warning))
+        val closeNoSig = evaluateSideRisk(SurroundSide.RIGHT, listOf(stays), 100L, signalActive = false)
         assertEquals(WarnLevel.RED, closeNoSig.level)
+        assertTrue(closeNoSig.staying)
+        for (passing in listOf(once, stays.copy(vxPxPerS = 80f))) {
+            val risk = evaluateSideRisk(SurroundSide.RIGHT, listOf(passing), 100L, signalActive = false)
+            assertEquals(WarnLevel.ORANGE, risk.level)
+            assertFalse(risk.staying)
+        }
+        // Moving right in LEFT is moving forward: a car overtaking from the mirror.
+        assertTrue(evaluateSideRisk(SurroundSide.LEFT, listOf(stays.copy(vxPxPerS = 80f)), 100L).staying)
+        assertFalse(evaluateSideRisk(SurroundSide.LEFT, listOf(stays.copy(vxPxPerS = -80f)), 100L).staying)
 
         // 16 m without turn signal -> stays YELLOW (no false BSD alarm).
         val farSide = evaluateSideRisk(SurroundSide.RIGHT, listOf(trk(16f, WarnLevel.YELLOW)), 100L, signalActive = false)
         assertEquals(WarnLevel.YELLOW, farSide.level)
+    }
+
+    /** One look after another at the car's own speed: 195 ms a tile, two tiles on every second front look. */
+    private fun drive(level: WarnLevel, imminent: Boolean = false, signal: Boolean = false, seconds: Int = 60): Map<SurroundSide, List<Long>> {
+        val scheduler = SurroundAdasScheduler()
+        val at = SurroundSide.entries.associateWith { mutableListOf<Long>() }
+        var now = 0L
+        var fronts = 0
+        while (now < seconds * 1_000L) {
+            val side = scheduler.nextSide(true, CameraFeedMode.QUAD_2X2, level, signal, false, 35f, now, imminent)
+            at.getValue(side) += now
+            val tiles = when (side) {
+                SurroundSide.FRONT -> 1 + fronts++ % 2
+                SurroundSide.REAR -> 1
+                else -> 2
+            }
+            now += tiles * 195L + 40L
+        }
+        return at
+    }
+
+    private fun List<Long>.longestGap() = zipWithNext { a, b -> b - a }.max()
+
+    @Test
+    fun everySideIsSeenInTimeWhateverIsAheadAndFrontKeepsMostLooks() {
+        for (level in WarnLevel.entries) for (signal in listOf(false, true)) {
+            val at = drive(level, signal = signal)
+            for (side in listOf(SurroundSide.LEFT, SurroundSide.RIGHT)) {
+                assertTrue("$level signal=$signal $side ${at.getValue(side).longestGap()}", at.getValue(side).longestGap() <= SURROUND_HOLD_MS)
+            }
+            assertTrue("$level rear", at.getValue(SurroundSide.REAR).longestGap() <= 2 * SIDE_LIMIT_MS + 1_000L)
+            assertTrue("$level front", at.getValue(SurroundSide.FRONT).longestGap() <= 900L)
+        }
+        val locked = drive(WarnLevel.RED)
+        assertTrue(locked.getValue(SurroundSide.FRONT).size > locked.getValue(SurroundSide.LEFT).size * 3)
+    }
+
+    @Test
+    fun aCollisionSecondsAwayMakesTheSidesWaitLongerButNotForever() {
+        val at = drive(WarnLevel.RED, imminent = true)
+        assertTrue(at.getValue(SurroundSide.LEFT).longestGap() in SIDE_LIMIT_MS..IMMINENT_SIDE_LIMIT_MS + 900L)
+        assertTrue(at.getValue(SurroundSide.FRONT).size > drive(WarnLevel.RED).getValue(SurroundSide.FRONT).size)
     }
 }

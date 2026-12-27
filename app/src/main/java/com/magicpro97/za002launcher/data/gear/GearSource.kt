@@ -29,6 +29,7 @@ internal class GearSource(private val probe: (String) -> Unit) {
     val reversing: Boolean get() = reverseInputs.value.active
     val mcuReversing: Boolean get() = reverseInputs.value.mcuReverse
     val reverseChanges = reverseInputs.map { it.active }.distinctUntilChanged()
+    val gearChanges = reverseInputs.map { it.usbGear }.distinctUntilChanged()
     var gear: String?
         get() = reverseInputs.value.usbGear
         set(value) = update { if (it.usbGear == value) it else it.copy(usbGear = value) }

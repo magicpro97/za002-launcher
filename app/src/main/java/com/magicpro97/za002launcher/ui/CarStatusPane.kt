@@ -10,8 +10,8 @@ import com.magicpro97.za002launcher.domain.sanitizePlate
 import com.magicpro97.za002launcher.domain.Home
 import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.domain.adas.AdasAlertKind
-import com.magicpro97.za002launcher.domain.adas.AdasAlertRateLimiter
 import com.magicpro97.za002launcher.domain.adas.AdasEmergencyAlert
+import com.magicpro97.za002launcher.detect.alertText
 import com.magicpro97.za002launcher.domain.adas.AdasSeverity
 import com.magicpro97.za002launcher.domain.adas.PlacedPill
 import com.magicpro97.za002launcher.domain.adas.adasSeverity
@@ -24,10 +24,6 @@ import com.magicpro97.za002launcher.detect.gl.GlLayoutMode
 import com.magicpro97.za002launcher.detect.gl.GlRenderSpec
 import com.magicpro97.za002launcher.detect.gl.GlTargetId
 import android.graphics.Bitmap
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
-import android.media.ToneGenerator
 import android.os.SystemClock
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,7 +66,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -261,7 +256,6 @@ internal fun CarStatusPane(
             telemetryFlow = shownTelemetry,
             adasActive = state.adasActive,
             adasViewMode = state.adasViewMode,
-            adasAudioAlert = state.adasAudioAlert,
             adasCameraFeedMode = state.adasCameraFeedMode,
             adasCameraAngle = state.adasCameraAngle,
             quadTileInsets = state.quadTileInsets,
@@ -717,7 +711,6 @@ private fun CarScreen(
     telemetryFlow: StateFlow<TelemetryState>,
     adasActive: Boolean,
     adasViewMode: AdasViewMode,
-    adasAudioAlert: Boolean,
     adasCameraFeedMode: CameraFeedMode,
     adasCameraAngle: CameraViewAngle,
     quadTileInsets: Map<CameraQuadrant, QuadTileInset>,
@@ -751,7 +744,6 @@ private fun CarScreen(
                     speedLimit = speedLimit,
                     telemetryFlow = telemetryFlow,
                     signs = signs,
-                    audioAlertEnabled = adasAudioAlert,
                     feedMode = adasCameraFeedMode,
                     cameraAngle = adasCameraAngle,
                     quadTileInsets = quadTileInsets,
@@ -772,7 +764,6 @@ private fun CarScreen(
                     speedFlow = speedFlow,
                     speedLimit = speedLimit,
                     signs = signs,
-                    audioAlertEnabled = adasAudioAlert,
                     onSelectMode = onSelectAdasViewMode,
                     modifier = Modifier.fillMaxSize().clipToBounds(),
                 )
@@ -805,7 +796,6 @@ private fun CarScreen(
                     speedFlow = speedFlow,
                     speedLimit = speedLimit,
                     signs = signs,
-                    audioAlertEnabled = adasAudioAlert,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -822,7 +812,6 @@ private fun IdleOverspeedOverlay(
     speedFlow: kotlinx.coroutines.flow.Flow<Int?>,
     speedLimit: Int?,
     signs: List<CarSign>,
-    audioAlertEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val speed by speedFlow.collectAsStateWithLifecycle(initialValue = null)
@@ -836,7 +825,6 @@ private fun IdleOverspeedOverlay(
             wasOverspeeding = overspeed,
         )
     }
-    AdasAlertBeeper(alert = alert, enabled = audioAlertEnabled)
 
     Box(modifier) {
         SignRow(
@@ -983,7 +971,6 @@ private fun AdasArViewport(
     speedLimit: Int?,
     telemetryFlow: StateFlow<TelemetryState>,
     signs: List<CarSign>,
-    audioAlertEnabled: Boolean,
     feedMode: CameraFeedMode,
     cameraAngle: CameraViewAngle,
     quadTileInsets: Map<CameraQuadrant, QuadTileInset>,
@@ -1094,7 +1081,6 @@ private fun AdasArViewport(
                 speedFlow = speedFlow,
                 speedLimit = speedLimit,
                 telemetryFlow = telemetryFlow,
-                audioAlertEnabled = audioAlertEnabled,
                 config = quadConfig,
                 insets = quadTileInsets,
                 calibrations = quadTileCalibrations,
@@ -1113,7 +1099,6 @@ private fun AdasArViewport(
                 shape = shape,
                 speedFlow = speedFlow,
                 speedLimit = speedLimit,
-                audioAlertEnabled = audioAlertEnabled,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -1194,7 +1179,6 @@ internal fun CarCenteredQuadViewport(
     speedFlow: kotlinx.coroutines.flow.Flow<Int?>,
     speedLimit: Int?,
     telemetryFlow: StateFlow<TelemetryState>,
-    audioAlertEnabled: Boolean,
     config: QuadCameraConfig,
     insets: Map<CameraQuadrant, QuadTileInset>,
     calibrations: Map<CameraViewAngle, QuadTileCalibration>,
@@ -1236,7 +1220,6 @@ internal fun CarCenteredQuadViewport(
             wasOverspeeding = overspeed,
         )
     }
-    AdasAlertBeeper(alert = alert, enabled = audioAlertEnabled)
     val shownAlert = shown(alert)
 
     val palette = LocalLauncherPalette.current
@@ -1383,7 +1366,6 @@ private fun AdasArLiveOverlay(
     shape: RoundedCornerShape,
     speedFlow: kotlinx.coroutines.flow.Flow<Int?>,
     speedLimit: Int?,
-    audioAlertEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
@@ -1422,7 +1404,6 @@ private fun AdasArLiveOverlay(
         AdasSeverity.QUIET -> 0.dp
     }
 
-    AdasAlertBeeper(alert = alert, enabled = audioAlertEnabled)
     val shownDetect = shown(detect)
     val shownAlert = shown(alert)
 
@@ -1483,7 +1464,6 @@ private fun AdasSimulationViewport(
     speedFlow: kotlinx.coroutines.flow.Flow<Int?>,
     speedLimit: Int?,
     signs: List<CarSign>,
-    audioAlertEnabled: Boolean,
     onSelectMode: (AdasViewMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1507,7 +1487,6 @@ private fun AdasSimulationViewport(
             speedLimit = speedLimit,
             overspeed = overspeed,
             shape = shape,
-            audioAlertEnabled = audioAlertEnabled,
             modifier = Modifier.fillMaxSize().clipToBounds(),
         )
 
@@ -1882,7 +1861,6 @@ private fun DetectMapCanvas(
     speedLimit: Int?,
     overspeed: Boolean,
     shape: RoundedCornerShape,
-    audioAlertEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val detectionBus = LocalContext.current.appEntryPoints().detectionBus()
@@ -1918,7 +1896,6 @@ private fun DetectMapCanvas(
         AdasSeverity.QUIET -> 0.dp
     }
 
-    AdasAlertBeeper(alert = alert, enabled = audioAlertEnabled)
     val shownAlert = shown(alert)
 
     Box(modifier.then(if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier)) {
@@ -2154,19 +2131,7 @@ private fun AdasEmergencyBanner(
         AdasAlertKind.BLIND_SPOT, AdasAlertKind.LANE_DEPARTURE -> palette.amber
         else -> palette.danger
     }
-    val text = when (alert.kind) {
-        AdasAlertKind.COLLISION -> stringResource(R.string.adas_alert_collision, alert.distanceM ?: 0)
-        AdasAlertKind.BLIND_SPOT_LEFT -> stringResource(R.string.adas_alert_blindspot_left, alert.distanceM ?: 0)
-        AdasAlertKind.BLIND_SPOT_RIGHT -> stringResource(R.string.adas_alert_blindspot_right, alert.distanceM ?: 0)
-        AdasAlertKind.REAR_WARNING -> stringResource(R.string.adas_alert_rear, alert.distanceM?.let { "${it}m" } ?: "?")
-        AdasAlertKind.BLIND_SPOT -> when (alert.side) {
-            SurroundSide.LEFT -> stringResource(R.string.adas_alert_blindspot_left, alert.distanceM ?: 0)
-            SurroundSide.RIGHT -> stringResource(R.string.adas_alert_blindspot_right, alert.distanceM ?: 0)
-            else -> stringResource(R.string.adas_alert_blindspot, alert.distanceM ?: 0)
-        }
-        AdasAlertKind.LANE_DEPARTURE -> stringResource(R.string.adas_alert_lane)
-        AdasAlertKind.OVERSPEED -> stringResource(R.string.adas_alert_overspeed, alert.speedLimitKmh ?: 0)
-    }
+    val text = LocalContext.current.alertText(alert)
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier
@@ -2183,76 +2148,6 @@ private fun AdasEmergencyBanner(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-    }
-}
-
-/**
- * Lifecycle-safe, rate-limited audible emergency beeper using [ToneGenerator].
- * Releases native AudioTrack handles unconditionally inside [DisposableEffect.onDispose].
- */
-@Composable
-private fun AdasAlertBeeper(alert: AdasEmergencyAlert?, enabled: Boolean) {
-    val limiter = remember { AdasAlertRateLimiter() }
-    val lastLaneEpisode = remember { mutableStateOf<Long?>(null) }
-    val toneHolder = remember { mutableStateOf<ToneGenerator?>(null) }
-    val context = LocalContext.current
-    val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
-    val focusRequest = remember { mutableStateOf<AudioFocusRequest?>(null) }
-
-    DisposableEffect(enabled) {
-        if (enabled) {
-            toneHolder.value = runCatching {
-                ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
-            }.getOrNull()
-            // Duck music/nav audio instead of fully stopping it while ADAS beeps play.
-            focusRequest.value = runCatching {
-                AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build(),
-                    )
-                    .build()
-                    .also { audioManager?.requestAudioFocus(it) }
-            }.getOrNull()
-        }
-        onDispose {
-            toneHolder.value?.let { tg ->
-                try { tg.stopTone() } catch (_: Throwable) {}
-                try { tg.release() } catch (_: Throwable) {}
-            }
-            toneHolder.value = null
-            focusRequest.value?.let { req ->
-                try { audioManager?.abandonAudioFocusRequest(req) } catch (_: Throwable) {}
-            }
-            focusRequest.value = null
-            limiter.reset()
-        }
-    }
-
-    LaunchedEffect(alert, enabled) {
-        if (!enabled || alert == null) return@LaunchedEffect
-        val now = SystemClock.elapsedRealtime()
-        if (alert.kind == AdasAlertKind.LANE_DEPARTURE) {
-            val episode = alert.laneEpisodeAtMs ?: return@LaunchedEffect
-            if (episode == lastLaneEpisode.value || now - episode > 1_000L) return@LaunchedEffect
-            lastLaneEpisode.value = episode
-        } else if (!limiter.shouldBeep(alert.kind, now)) return@LaunchedEffect
-        val tone = when (alert.kind) {
-            AdasAlertKind.COLLISION,
-            AdasAlertKind.BLIND_SPOT_LEFT,
-            AdasAlertKind.BLIND_SPOT_RIGHT,
-            AdasAlertKind.REAR_WARNING -> ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD
-            AdasAlertKind.BLIND_SPOT,
-            AdasAlertKind.OVERSPEED -> ToneGenerator.TONE_PROP_BEEP2
-            AdasAlertKind.LANE_DEPARTURE -> ToneGenerator.TONE_PROP_BEEP
-        }
-        val durationMs = if (alert.kind.isCritical) 240 else 160
-        try {
-            toneHolder.value?.startTone(tone, durationMs)
-        } catch (_: Throwable) {
-        }
     }
 }
 

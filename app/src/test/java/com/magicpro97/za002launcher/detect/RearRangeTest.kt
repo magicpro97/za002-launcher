@@ -67,7 +67,7 @@ class RearRangeTest {
 
     @Test fun reversingCapsFarRearCar() {
         val summary = followerSummary(reversing = true)
-        assertEquals(WarnLevel.RED, summary.level)
+        assertEquals(WarnLevel.ORANGE, summary.level)
         assertEquals(2f, summary.closestDistanceM, 0f)
     }
 
@@ -82,11 +82,11 @@ class RearRangeTest {
         fun reversing() = reverseAnalysisEnabled(bus.reversing, true, CameraViewAngle.REAR, CameraFeedMode.QUAD_2X2)
         assertEquals(WarnLevel.YELLOW, followerSummary(reversing()).level)
         bus.gear = "R"
-        assertEquals(WarnLevel.RED, followerSummary(reversing()).level)
+        assertEquals(WarnLevel.ORANGE, followerSummary(reversing()).level)
         bus.clear() // what the USB reader does once its last frame is stale
         assertEquals(WarnLevel.YELLOW, followerSummary(reversing()).level)
         bus.setMcuReverse(true) // the head unit's own reverse line does not need USB
-        assertEquals(WarnLevel.RED, followerSummary(reversing()).level)
+        assertEquals(WarnLevel.ORANGE, followerSummary(reversing()).level)
     }
 
     @Test fun uncalibratedRearShowsQuestionMark() {

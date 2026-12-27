@@ -41,6 +41,13 @@ const val MODEL_ASSET = "ssd-mobilenet-v1-300-int8.tflite"
 const val NEAR_THRESHOLD = 0.5f
 const val FAR_THRESHOLD = 0.28f
 
+/**
+ * Cars and trucks in the upright LEFT / RIGHT end crops. Seen flat from the side they score lower: a white car
+ * overtaking in DVR 13-44-34 is kept in 16 of 49 frames instead of 12 and the SUV of 17-08-05 in 35 of 47 instead
+ * of 32, with no new false frame in 8 clips by day and night. People and motorcycles stay at 0.5.
+ */
+internal const val SIDE_VEHICLE_THRESHOLD = 0.45f
+
 /** Two detections of the same object from two tiles: keep the more confident one. */
 const val ROI_NMS_IOU = 0.5f
 
@@ -340,6 +347,7 @@ class FrameDetector internal constructor(
         stats: DetectionStats? = null,
         cameraSlot: CameraSlot? = null,
         bodyLine: BodyLine? = null,
+        bodyTurnDeg: Int = 0,
     ): List<Warning> {
         val rows = ArrayList<Warning>(8)
         var far: Roi? = null
@@ -367,21 +375,23 @@ class FrameDetector internal constructor(
         }
         val upright = uprightSideRoi(side, cameraSlot, frame.width, frame.height)
         val near = upright ?: nearRoi(frame.width, frame.height, side)
-        var nearRows = detectTile(frame, near, stats, side == SurroundSide.REAR && rearLowLight)
-        rows += nearRows
-        ranTiles++
-        if (upright != null) {
-            // Keep the centre view intact for vehicles split by the two end crops.
-            rows += detectTile(frame, upright.sideEnd(frame.width, right = false), stats)
-            rows += detectTile(frame, upright.sideEnd(frame.width, right = true), stats)
-            ranTiles += 2
+        // The two end crops of a side overlap by 78 px and miss next to nothing the centre crop finds
+        // (SUV and white car, DVR 17-08-05 and 13-44-34), for two inferences a look instead of three.
+        var nearRows = if (upright == null) {
+            detectTile(frame, near, stats, side == SurroundSide.REAR && rearLowLight)
+        } else {
+            detectTile(frame, upright.sideEnd(frame.width, right = false), stats, vehicleScore = SIDE_VEHICLE_THRESHOLD) +
+                detectTile(frame, upright.sideEnd(frame.width, right = true), stats, vehicleScore = SIDE_VEHICLE_THRESHOLD)
         }
+        rows += nearRows
+        ranTiles += if (upright == null) 1 else 2
         lastTiles = ranTiles
         lastIncludedFar = far != null
         stats?.frame(lastIncludedFar, rows.size)
         if (bodyLine != null) {
             rows.removeAll { box ->
-                box.onBody(bodyLine, frame.width, frame.height).also { if (it) stats?.bodyReject(box) }
+                box.turned(bodyTurnDeg, frame.width.toFloat(), frame.height.toFloat())
+                    .onBody(bodyLine, frame.width, frame.height).also { if (it) stats?.bodyReject(box) }
             }
             nearRows = nearRows.filter { it in rows }
         }
@@ -441,6 +451,7 @@ class FrameDetector internal constructor(
         stats: DetectionStats?,
         rearLowLight: Boolean = false,
         farTile: Boolean = false,
+        vehicleScore: Float = roi.threshold,
     ): List<Warning> =
         detectTileFromSource(
             source = frame,
@@ -454,6 +465,7 @@ class FrameDetector internal constructor(
             frameW = frame.width,
             frameH = frame.height,
             rearLowLight = rearLowLight,
+            vehicleScore = vehicleScore,
         )
 
     private fun detectTileFromSource(
@@ -468,6 +480,7 @@ class FrameDetector internal constructor(
         frameW: Int,
         frameH: Int,
         rearLowLight: Boolean = false,
+        vehicleScore: Float = mappingRoi.threshold,
     ): List<Warning> {
         val s = inputWidth.toFloat() / max(srcW, srcH).coerceAtLeast(1)
         // One draw scales the crop straight into the square: no per-tile Bitmap allocation.
@@ -497,7 +510,7 @@ class FrameDetector internal constructor(
         val count = countOut[0].roundToInt().coerceIn(0, maxDetections)
 
         val out = ArrayList<Warning>(count)
-        val minScore = if (rearLowLight) REAR_LOW_LIGHT_SCORE else mappingRoi.threshold
+        val minScore = if (rearLowLight) REAR_LOW_LIGHT_SCORE else vehicleScore
         for (i in 0 until count) {
             val confidence = scoresOut[0][i]
             if (!confidence.isFinite()) continue
@@ -511,7 +524,8 @@ class FrameDetector internal constructor(
             boxBuf[2] = raw[2].coerceIn(0f, 1f)
             boxBuf[3] = raw[3].coerceIn(0f, 1f)
             val rect = mappingRoi.toFrame(boxBuf, inputWidth, frameW, frameH)
-            if (confidence < mappingRoi.threshold &&
+            val fourWheels = objectClass == ObjectClass.CAR || objectClass == ObjectClass.TRUCK
+            if (confidence < (if (fourWheels) vehicleScore else mappingRoi.threshold) &&
                 !allowsDimRearCar(confidence, objectClass, rect.left / frameW, rect.right / frameW)
             ) continue
             // The distance wants the box height in FRAME pixels at the full frame width.

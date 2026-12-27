@@ -74,6 +74,8 @@ data class SideRiskSummary(
     val topTracks: List<Track> = emptyList(),
     val updatedAtMs: Long = 0L,
     val objectCount: Int = topTracks.size,
+    /** LEFT / RIGHT: a vehicle seen in two looks or more that is not falling back past the car. */
+    val staying: Boolean = false,
 ) {
     val closestRoundedM: Int?
         get() = if (topTracks.any { it.warning.unmeasuredOn(side) }) {

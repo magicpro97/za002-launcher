@@ -11,9 +11,11 @@ internal fun cameraDemand(
     stock: Boolean = false,
     oemReverse: Boolean = false,
     internalReverse: Boolean = false,
+    /** In D or N with another app over all of Home: the alerts are needed there most. In P the camera is free. */
+    driving: Boolean = false,
 ): CameraDemand = when {
     screenOff || stock || oemReverse || !cameraPermission -> CameraDemand.Idle
-    homeVisible && adasEnabled && !internalReverse -> CameraDemand.FullAdas
+    (homeVisible || driving) && adasEnabled && !internalReverse -> CameraDemand.FullAdas
     overlayVisible -> CameraDemand.PreviewOnly
     else -> CameraDemand.Idle
 }

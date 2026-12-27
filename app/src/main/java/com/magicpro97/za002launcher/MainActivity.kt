@@ -490,7 +490,7 @@ class MainActivity : AppCompatActivity() {
                     onToggleBubble = viewModel::toggleBubble,
                     onToggleAdas = ::toggleAdas,
                     onSetAdasViewMode = viewModel::setAdasViewMode,
-                    onToggleAdasAudio = viewModel::toggleAdasAudio,
+                    onToggleAdasAudio = viewModel::toggleAdasAudio, onToggleLeadReminder = viewModel::toggleLeadReminder,
                     onSetAdasCameraFeedMode = viewModel::setAdasCameraFeedMode,
                     onSetQuadAngleQuadrant = viewModel::setQuadAngleQuadrant,
                     onCycleQuadAngleRotation = viewModel::cycleQuadAngleRotation,

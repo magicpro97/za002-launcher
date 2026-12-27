@@ -27,6 +27,10 @@ zero objects at its end are compatible with expiry. Exact classes, positions
 and expiry times cannot be recovered. At 14:22:03 LEFT reached 51% and
 the sole score pass failed LARGE.
 
+**Corrected 2026-12-27:** the map names the right quadrants, but its 270° and 90° only lay the side pictures along
+the body on screen. The camera delivers them upright, like the DVR. `QuadCameraConfig.analysisMapping` now feeds the
+detector 0°; the `upright=1` runs below are what the car needed.
+
 The active map F0/0°, rear1/0°, L2/270°, R3/90° matches the quadrant
 contents in Dec 19 OEM footage. Camera2 sampling and heartbeat use the same
 CameraMap. The side ROI covers x=6–94%, y=0–80% after rotation and resampling

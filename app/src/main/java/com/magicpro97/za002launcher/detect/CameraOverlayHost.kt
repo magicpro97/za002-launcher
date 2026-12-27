@@ -3,7 +3,7 @@ package com.magicpro97.za002launcher.detect
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.di.applicationLog
 import com.magicpro97.za002launcher.domain.adas.AdasAlertKind
-import com.magicpro97.za002launcher.domain.adas.AdasAlertRateLimiter
+import com.magicpro97.za002launcher.domain.adas.SoundOutcome
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -15,8 +15,6 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
-import android.media.AudioManager
-import android.media.ToneGenerator
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -149,8 +147,9 @@ internal class CameraOverlayHost(
     private val openedByCar = MutableStateFlow(false)
     private var busyNote: View? = null
     private var rearBeepJob: Job? = null
-    private var rearTone: ToneGenerator? = null
-    private val rearBeepLimiter = AdasAlertRateLimiter()
+    private var rearBeepAtMs = 0L
+    private var reopenButton: View? = null
+    private val sounds by lazy { context.appEntryPoints().alertSounds() }
 
     fun clearDetachedWindows(): Boolean {
         val side = sideView?.parent == null && sideView != null
@@ -428,20 +427,67 @@ internal class CameraOverlayHost(
         if (on == (rearBeepJob != null)) return
         rearBeepJob?.cancel()
         rearBeepJob = if (on) scope.launch { detectionBus.frames.collect(::beepRear) } else null
-        if (on) return
-        rearTone?.release()
-        rearTone = null
     }
 
     /** The home screen's beeper needs live ADAS, which is off while reversing, so R beeps from here. */
     private fun beepRear(frame: Frame?) {
-        if (frame == null || !context.appEntryPoints().gearSource().reversing || !uiState.value.adasAudioAlert) return
-        if (!frame.surround.rear.rearBeep()) return
-        if (!rearBeepLimiter.shouldBeep(AdasAlertKind.REAR_WARNING, android.os.SystemClock.elapsedRealtime())) return
-        runCatching {
-            val tone = rearTone ?: ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85).also { rearTone = it }
-            tone.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 240)
-        }.onFailure { appLog.writeProbe("rear beep failed: $it") }
+        val rear = frame?.surround?.rear ?: return
+        if (!context.appEntryPoints().gearSource().reversing || !rear.isRearDanger()) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val raw = "raw=${rear.topTracks.minOfOrNull { it.warning.rawDistanceM }?.let { "%.1f".format(it) }}"
+        when {
+            !uiState.value.adasAudioAlert -> sounds.silent("REAR", SoundOutcome.OFF, raw)
+            !rear.rearBeep() -> sounds.silent("REAR", SoundOutcome.FAR, raw)
+            now - rearBeepAtMs < rear.rearBeepGapMs() -> sounds.silent("REAR", SoundOutcome.RATE, raw)
+            else -> {
+                rearBeepAtMs = now
+                sounds.alert(AdasAlertKind.REAR_WARNING)
+            }
+        }
+    }
+
+    /**
+     * In R with the rear view closed there is always this way back to it: another app may cover all of Home, and
+     * then no button of the launcher is in reach (car, 2026-12-27 01:24:32).
+     */
+    fun showReopenReverse(on: Boolean, onReopen: () -> Unit) {
+        val manager = wm ?: return
+        if (!on || !canDrawOverlays()) {
+            reopenButton?.let { runCatching { manager.removeViewImmediate(it) } }
+            reopenButton = null
+            return
+        }
+        if (reopenButton != null) return
+        val density = context.resources.displayMetrics.density
+        val button = android.widget.TextView(context).apply {
+            setText(com.magicpro97.za002launcher.R.string.reopen_reverse_camera)
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            minHeight = (64 * density).roundToInt()
+            setPadding((28 * density).roundToInt(), 0, (28 * density).roundToInt(), 0)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xF2B3261E.toInt())
+                cornerRadius = 32 * density
+            }
+            setOnClickListener { onReopen() }
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = (24 * density).roundToInt()
+            title = "ZA002 reopen reverse"
+        }
+        runCatching { manager.addView(button, params) }
+            .onSuccess {
+                reopenButton = button
+                appLog.writeProbe("cam reverse reopen button shown")
+            }
+            .onFailure { appLog.writeProbe("cam reverse reopen button failed: $it") }
     }
 
     fun hideFull360() {
@@ -463,6 +509,7 @@ internal class CameraOverlayHost(
     fun destroy() {
         requestTarget(null)
         watchRear(false)
+        showReopenReverse(false) {}
         hideSideOverlay()
         hideFull360()
     }

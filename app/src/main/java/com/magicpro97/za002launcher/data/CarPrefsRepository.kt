@@ -113,6 +113,7 @@ data class CarPreferences(
     val adasEnabled: Boolean = false,
     val adasViewMode: AdasViewMode = AdasViewMode.AR,
     val adasAudioAlert: Boolean = true,
+    val leadReminder: Boolean = true,
     val adasCameraFeedMode: CameraFeedMode = CameraFeedMode.QUAD_2X2,
     val cameraMap: CameraMap = CameraMap.DEFAULT,
     val bodyLines: Map<CameraViewAngle, BodyLine> = emptyMap(),
@@ -176,6 +177,7 @@ interface CarPrefsRepository {
     suspend fun isAdasEnabled(): Boolean
     suspend fun setAdasViewMode(mode: AdasViewMode)
     suspend fun setAdasAudioAlert(enabled: Boolean)
+    suspend fun setLeadReminder(enabled: Boolean)
     suspend fun setAdasCameraFeedMode(mode: CameraFeedMode)
     suspend fun setBodyLine(angle: CameraViewAngle, line: BodyLine?)
     suspend fun setQuadTileInset(quadrant: CameraQuadrant, inset: QuadTileInset)
@@ -289,6 +291,7 @@ internal class DefaultCarPrefsRepository(
                 adasEnabled = p[KEY_ADAS_ENABLED_SHARED] ?: false,
                 adasViewMode = parseAdasViewMode(p[KEY_ADAS_VIEW_MODE]),
                 adasAudioAlert = p[KEY_ADAS_AUDIO_ALERT] ?: true,
+                leadReminder = p[KEY_LEAD_REMINDER] ?: true,
                 adasCameraFeedMode = parseCameraFeedMode(p[KEY_ADAS_CAMERA_FEED_MODE_SHARED]),
                 cameraMap = p.readCameraMap(),
                 bodyLines = p.readBodyLines(),
@@ -359,6 +362,10 @@ internal class DefaultCarPrefsRepository(
 
     override suspend fun setAdasAudioAlert(enabled: Boolean) {
         dataStore.edit { it[KEY_ADAS_AUDIO_ALERT] = enabled }
+    }
+
+    override suspend fun setLeadReminder(enabled: Boolean) {
+        dataStore.edit { it[KEY_LEAD_REMINDER] = enabled }
     }
 
     override suspend fun setAdasCameraFeedMode(mode: CameraFeedMode) {
@@ -563,6 +570,7 @@ internal class DefaultCarPrefsRepository(
         val KEY_BUBBLE_Y = floatPreferencesKey("bubble_y")
         val KEY_ADAS_VIEW_MODE = stringPreferencesKey("adas_view_mode")
         val KEY_ADAS_AUDIO_ALERT = booleanPreferencesKey("adas_audio_alert")
+        val KEY_LEAD_REMINDER = booleanPreferencesKey("lead_reminder_enabled")
     }
 }
 

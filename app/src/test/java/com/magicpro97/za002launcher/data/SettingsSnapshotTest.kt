@@ -129,7 +129,7 @@ class SettingsSnapshotTest {
         repo.setNightMode(NightMode.DAY); repo.setShowMedia(true); repo.setPlate("51F"); repo.setCarColor("blue")
         repo.setCarModel("m1"); repo.setShowBubble(true); repo.setBubblePosition(0.5f, 0.5f); repo.setTargetPane(PaneLaunchMode.LEFT)
         repo.setActivePane(PaneSlot.LEFT, "g.h/.I", null); repo.recordPaneRestoreAttempt(21); repo.recordPaneRestoreSuccess(22)
-        repo.setAdasEnabled(false); repo.setAdasViewMode(AdasViewMode.AR); repo.setAdasAudioAlert(true); repo.setAdasCameraFeedMode(CameraFeedMode.QUAD_2X2)
+        repo.setAdasEnabled(false); repo.setAdasViewMode(AdasViewMode.AR); repo.setAdasAudioAlert(true); repo.setLeadReminder(false); repo.setAdasCameraFeedMode(CameraFeedMode.QUAD_2X2)
         repo.setBodyLine(CameraViewAngle.REAR, null); repo.setQuadTileInset(CameraQuadrant.BOTTOM_LEFT, QuadTileInset.NONE)
         repo.resetQuadTileCalibrations(); repo.resetCameraMap(); repo.setAdasCameraAngle(CameraViewAngle.REAR); repo.setAdasSurroundEnabled(true)
         repo.setTurnSignalCamEnabled(true); repo.confirmTurnCameraLayout(false) { true }; repo.setReplaceStock360Enabled(true)
@@ -139,7 +139,7 @@ class SettingsSnapshotTest {
         val expected = mapOf<String, Any>(
             "night_mode" to "DAY", "show_media" to true, "show_calendar" to true, "model_id" to CAR_MODELS.first().id,
             "imported_models" to "", "car_color" to "blue", "plate" to "51F", "show_bubble" to true,
-            "bubble_x" to 0.5f, "bubble_y" to 0.5f, "adas_view_mode" to "AR", "adas_audio_alert" to true,
+            "bubble_x" to 0.5f, "bubble_y" to 0.5f, "adas_view_mode" to "AR", "adas_audio_alert" to true, "lead_reminder_enabled" to false,
             "pane_app" to "g.h/.I", "target_pane" to "LEFT", "active_pane_slot" to "LEFT", "left_pane_app" to "g.h/.I",
             "right_pane_app" to "a.b/.C", "last_restore_attempt_ms" to 21L, "last_restore_success_ms" to 22L,
             "capture_enabled" to false, "adas_camera_feed_mode" to "QUAD_2X2", "adas_camera_angle" to "REAR",

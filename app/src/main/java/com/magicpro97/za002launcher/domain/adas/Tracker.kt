@@ -30,11 +30,11 @@ const val HOLD_MS = 300L
 const val LIVE_HOLD_MS = 1150L
 
 /**
- * Hold window (2800 ms) for secondary surround cameras (`LEFT`, `RIGHT`, `REAR`) in time-sliced
- * 4-way ADAS mode where each side camera is revisited every ~6–9 ticks. Prevents blind-spot / rear
+ * Hold window (3200 ms) for secondary surround cameras (`LEFT`, `RIGHT`, `REAR`) in time-sliced
+ * 4-way ADAS mode. It outlasts the longest gap the scheduler leaves a side (3.1 s, SurroundAdasSchedulerTest). Prevents blind-spot / rear
  * tracks from expiring between scheduled slots.
  */
-const val SURROUND_HOLD_MS = 2800L
+const val SURROUND_HOLD_MS = 3200L
 
 /** Live confirmation hits for FRONT tracker.
  * ponytail: 3 hits = deliberate choice for "3 consecutive frames" per coordinator spec.

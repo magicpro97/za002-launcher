@@ -92,6 +92,20 @@ internal class FullscreenHomeOverlay(
         AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName,
     ) == AppOpsManager.MODE_ALLOWED
 
+    /** The app resumed last in the past ten minutes, or why that is not known. Call off the main thread. */
+    fun lastResumedPackage(): String {
+        if (!hasUsageAccess()) return "no-usage-access"
+        val until = System.currentTimeMillis()
+        val events = runCatching { usageStats?.queryEvents(until - 600_000L, until) }.getOrNull() ?: return "unknown"
+        val event = UsageEvents.Event()
+        var last = "none"
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) last = "${event.packageName}/${event.className?.substringAfterLast('.')}"
+        }
+        return last
+    }
+
     fun show(target: String, launchTimeMs: Long, assumeForeground: Boolean = false) {
         dismiss("new-expand")
         val manager = windowManager ?: return

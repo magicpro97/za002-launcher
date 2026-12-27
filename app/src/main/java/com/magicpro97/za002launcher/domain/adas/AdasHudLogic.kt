@@ -45,6 +45,9 @@ internal data class AdasEmergencyAlert(
     val speedLimitKmh: Int? = null,
     val laneEpisodeAtMs: Long? = null,
     val side: SurroundSide? = null,
+    /** The turn signal points at [side]. */
+    val signal: Boolean = false,
+    val staying: Boolean = false,
 )
 
 /**
@@ -131,10 +134,16 @@ internal fun selectEmergencyAlert(
         }
         val surround = frame.surround
         if (surround.left.level == WarnLevel.RED) {
-            return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT_LEFT, surround.left.closestRoundedM)
+            return AdasEmergencyAlert(
+                AdasAlertKind.BLIND_SPOT_LEFT, surround.left.closestRoundedM, side = SurroundSide.LEFT,
+                signal = surround.leftSignalActive, staying = surround.left.staying,
+            )
         }
         if (surround.right.level == WarnLevel.RED) {
-            return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT_RIGHT, surround.right.closestRoundedM)
+            return AdasEmergencyAlert(
+                AdasAlertKind.BLIND_SPOT_RIGHT, surround.right.closestRoundedM, side = SurroundSide.RIGHT,
+                signal = surround.rightSignalActive, staying = surround.right.staying,
+            )
         }
         if (surround.rear.level == WarnLevel.RED) {
             return AdasEmergencyAlert(AdasAlertKind.REAR_WARNING, surround.rear.closestRoundedM)
@@ -150,10 +159,10 @@ internal fun selectEmergencyAlert(
         val left = surround.left.advisoryDistance()
         val right = surround.right.advisoryDistance()
         if (left != null && (right == null || left <= right)) {
-            return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT, left.roundToInt(), side = SurroundSide.LEFT)
+            return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT, left.roundToInt(), side = SurroundSide.LEFT, staying = surround.left.staying)
         }
         if (right != null) {
-            return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT, right.roundToInt(), side = SurroundSide.RIGHT)
+            return AdasEmergencyAlert(AdasAlertKind.BLIND_SPOT, right.roundToInt(), side = SurroundSide.RIGHT, staying = surround.right.staying)
         }
     }
     if (isOverspeeding(currentSpeedKmh, speedLimitKmh, wasOverspeeding)) {
