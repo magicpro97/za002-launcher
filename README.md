@@ -1,5 +1,7 @@
 # za002-launcher
 
+**Development contract:** [AGENTS.md](AGENTS.md) and [shift-left quality gate](docs/engineering/quality-gate.md) are mandatory for coding agents and reviewers. [Pinned official Android skills](docs/engineering/skills.md) are project tooling, not APK dependencies.
+
 Launcher riêng cho màn TMAS ZA002 (1600x720, mdpi, landscape), UI bằng Jetpack Compose.
 
 Home dựng lại đúng layout của skin **đang chạy** trên máy: `com.hcn.auto.theme.sa205`
