@@ -27,7 +27,7 @@ jobs:
   android:
     name: Android build, lint, unit and instrumentation compilation
     needs: evidence
-    if: needs.evidence.outputs.android == 'true'
+    if: ${{ !cancelled() && needs.evidence.outputs.android == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -43,4 +43,4 @@ jobs:
       - name: Install target compile SDK
         run: sdkmanager 'platforms;android-37'
       - name: Compile and verify
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin :autocan-sim:testDebugUnitTest :autocan-sim:assembleDebug :baselineprofile:assemble
