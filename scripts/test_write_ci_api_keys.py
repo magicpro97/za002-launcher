@@ -39,9 +39,10 @@ class WriteCiApiKeysTest(unittest.TestCase):
         workflow = (pathlib.Path(__file__).resolve().parents[1] / ".github/workflows/shift-left.yml").read_text()
         for secret in keys.KEYS:
             self.assertEqual(1, workflow.count(f"{secret}: ${{{{ secrets.{secret} }}}}"))
-        # A dropped or late step would silently ship keyless builds with green CI.
-        self.assertIn("run: python3 scripts/write_ci_api_keys.py\n", workflow)
-        self.assertLess(workflow.index("run: python3 scripts/write_ci_api_keys.py\n"), workflow.index("./gradlew"))
+        # A dropped, disabled or late step would silently ship keyless builds with green CI.
+        step = "\n        run: python3 scripts/write_ci_api_keys.py\n"
+        self.assertEqual(1, workflow.count(step))
+        self.assertLess(workflow.index(step), workflow.index("./gradlew"))
 
     def test_missing_secrets_give_a_keyless_build(self):
         # Fork PRs and unset secrets arrive as empty strings, or not at all.
