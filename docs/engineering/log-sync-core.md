@@ -108,7 +108,13 @@ consent; do not claim durable OFF. A surviving incomplete replacement marker or 
 vetoes restart; uncertain grant ownership is not borrowed or broadly revoked. Explicit file fd.sync,
 atomic same-directory replacement, directory fsync before/after replacement, bounded exact
 readback must all succeed before state is acknowledged. Recovery markers are not silently deleted
-after failure; directory sync support is mandatory for this optional feature. Only a positively completed consent/revoke transaction may clear the exact guard after prior work is
+after failure; directory sync support is mandatory for this optional feature. The Android directory sync
+uses documented public [Os.open/fstat/fsync/close](https://developer.android.com/reference/android/system/Os)
+and [OsConstants.S_ISDIR](https://developer.android.com/reference/android/system/OsConstants#S_ISDIR(int)),
+not the unavailable SDK flag O_DIRECTORY. Open O_RDONLY, verify the actual descriptor mode is a
+directory, then fsync and close; any failure prevents acknowledging the state. An emulator-only
+app-private fixture checks actual directory sync and rejects a regular file; physical filesystem
+durability is still unverified. Only a positively completed consent/revoke transaction may clear the exact guard after prior work is
 quiescent and valid consent remains. A process restart with an unfinished guard
 fails closed, including when both OFF state save and OS revoke failed and the previous
 durable enabled+grant values survive. Ordinary restart with no unfinished guard,

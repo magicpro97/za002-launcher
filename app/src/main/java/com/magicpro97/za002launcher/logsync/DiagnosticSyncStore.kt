@@ -24,6 +24,17 @@ internal data class SyncStored(
     val lastBatchStartedAtMs: Long? = null, val consentMutation: String? = null,
 )
 
+/** Public SDK directory verification; no private/Linux-only numeric open flags. */
+internal fun syncDiagnosticDirectory(directory: File) {
+    val descriptor = Os.open(directory.path, OsConstants.O_RDONLY, 0)
+    try {
+        check(OsConstants.S_ISDIR(Os.fstat(descriptor).st_mode)) { "Diagnostic state parent is not a directory" }
+        Os.fsync(descriptor)
+    } finally {
+        Os.close(descriptor)
+    }
+}
+
 /** Explicit durable local replacement. No AtomicFile void finishWrite acknowledgement. */
 internal class DurableDiagnosticState(
     private val dir: File,
@@ -31,10 +42,7 @@ internal class DurableDiagnosticState(
     private val replace: (File, File) -> Unit = { from, to ->
         Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     },
-    private val syncDirectory: (File) -> Unit = {
-        val descriptor = Os.open(it.path, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
-        try { Os.fsync(descriptor) } finally { Os.close(descriptor) }
-    },
+    private val syncDirectory: (File) -> Unit = ::syncDiagnosticDirectory,
 ) {
     private val state = File(dir, "diagnostic-sync-v1.json")
     private val temporary = File(dir, "diagnostic-sync-v1.json.pending")
