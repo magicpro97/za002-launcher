@@ -1,6 +1,6 @@
 # Continuous source review → fix → independent review → verified merge
 
-Mandatory for every repository change, including tooling, documentation and test-only changes. A green status alone is not authorization to release or deploy; merge only within the owner's explicitly authorized scope. No agent self-approves.
+Mandatory for every repository change, including tooling, documentation and test-only changes. Every discovery and cross-review uses the [evidence-based review standard](evidence-based-review.md): applicable stable rubric IDs, exact revision, relevant source/version/scope, observed vs inferred vs hypothesis, reproducible scenario, severity/impact and regression verification. No preference-only findings or presumed physical results. A green status alone is not authorization to release or deploy; merge only within the owner's explicitly authorized scope. No agent self-approves.
 
 ## Loop
 
