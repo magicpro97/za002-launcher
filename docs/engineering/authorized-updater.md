@@ -6,7 +6,9 @@ Base main ed6cfe638a7fec1d6d4493a429c2309d5ff7891f has the owner-approved
 This draft adds independently testable policy, a private read-only SAF adapter, durable
 consent/attempt ledger and a conditional process IO owner. **No authorized stable feed
 public trust root or independently reviewed whole-APK verifier is configured.** The
-feature defaults unavailable, starts no check/worker/picker, and cannot open an installer.
+automatic update remains unavailable and OFF by default; no provider query, update
+check, transfer, or installer launch without the separate gates below. A capability-only
+bootstrap is available independently of update trust.
 The normal Android per-calling-package REQUEST_INSTALL_PACKAGES declaration and
 non-exported FileProvider are compiled only for a future explicitly authorized handoff;
 no permission dialog is opened or authority assumed. No actual cloud, package installation, secret,
@@ -57,8 +59,10 @@ crash or ambiguous outcome remains nonretryable. Same boot checks monotonic plus
 interval; known newer boot counter uses plausible persisted wall interval rather than
 starving on prior elapsed uptime. Unknown boot count conservatively requires both.
 No catch-up. Wall clock is plausible, not independently authenticated.
-Temporary or malformed records never enter current installed app. No staging or privilege
-change when trust/verifier is unavailable.
+Temporary or malformed records never enter current installed app. No APK staging,
+content download or install authority change when trust/verifier is unavailable. A
+separately explicit parked selection may acquire the approved exclusive persisted
+read-only tree grant; never require or borrow a grant automatically.
 
 ## Verification and current configuration boundary
 
@@ -210,3 +214,75 @@ cannot change later; signed bytes and hash verification remain authoritative. No
 stamp refund or same-check retry for loading or a mixed pair. Do not interfere with
 installed app or local handoff state. Cross-feature shared optional IO lease with log
 sync, actual provider capability/publication and physical evidence remain HOLD.
+
+
+### Capability-only bootstrap (independent of trust)
+
+The owner requested automatic capability discovery before committing to a distribution
+channel. On real process initialization, the existing IO owner resolves the public
+ACTION_OPEN_DOCUMENT_TREE picker and reads the existing stock installer permission and
+system component evidence (PackageManager); this discovers only local capability, not
+whether Drive is installed, visible in the picker, authorized or reachable. Android
+[package visibility](https://developer.android.com/training/package-visibility/use-cases)
+can filter resolution on API 30+; the existing HOME manifest already declares package
+visibility for launcher app enumeration, and this probe adds no manifest permission or
+package enumeration. Resolution absence/denial/unknown stays unavailable. No chooser,
+permission prompt, installer intent launch, arbitrary tree traversal or active network
+request to a test endpoint is automatic. Fake-signal mode has no real capability or grant work.
+
+The already-approved Settings v1 chooser may be used explicitly while freshly parked,
+with the existing guarded one-time exclusive read-only grant flow. No new UI control or
+visual layout; selection alone is not a verified source. Without a configured public
+trust key/full verifier, the optional lane can only perform one bounded metadata
+listing of that exact selected tree, after the same durable 24h admission, real park,
+validated direct unmetered Wi-Fi, 60s stable NORMAL resources, free disk and essential
+work veto. Grant loss, missing capability, loading/duplicates and malformed flags fail
+closed. Only the optional, uniquely named inert fixture `za002-read-probe-v1.txt` may
+be opened in this mode, through the same grant, cancellation and resource rechecks.
+Require exact ASCII content `ZA002_READ_PROBE_V1\n` (20 bytes, SHA-256
+`d350c16bca4ae4a282a23425b5173ddb602d982780c0d59aac66422ede0fedd9`) and EOF;
+read at most 21 bytes, close stream on success/failure/cancellation, no re-open or
+retry until the next existing daily admission. No other child file, metadata content,
+signature or APK may be opened in capability-only mode. A complete unambiguous
+bounded listing without marker is LISTING_AVAILABLE; exact marker read is
+CONTENT_READ_CONFIRMED, malformed/unreadable marker CONTENT_UNVERIFIED.
+INCOMPLETE and UNAVAILABLE do not establish absence or uniqueness. All are historical
+observations of a selected provider, not proof of live cloud routing rather than
+cached content, actual remote file availability or an eligible release. No provider
+writes or arbitrary endpoint tests. Ordinary trusted release scanning ignores this
+inert fixture and never requires it; keep probe folder separate from stable feed. Trust remains independently
+required for any verified update processing, actionable HOME icon, and installation.
+The existing paused/source-unverified status is shown immediately after selection and
+on restart while trust is absent, including before any eligible probe; not automatic
+update ON or "waiting for Wi-Fi" to download. Internally selected read-only listing
+consent is retained so the bounded capability probe can run; explicit OFF stops both.
+No green readiness or false "latest" status is inferred from capability. A later
+trust-root/verifier provisioning is a separate authorized release-channel decision,
+bound to the exact owner-selected source and eligible stable channel; it cannot
+authorize a different account, folder, channel or arbitrary URL, or substitute a
+different grant. If account/source provenance changes or is uncertain, a fresh
+explicit parked source selection and separate authorization is required. A generic
+picker or persisted URI does not identify the owner's cloud account.
+
+The existing AppLog receives a fixed typed categorical marker once at real process
+startup (source NOT_CHECKED) and after an admitted capability-only observation when
+eligibility remains current: `updaterCapability sdk=<actual Build.VERSION.SDK_INT>
+picker=AVAILABLE/UNAVAILABLE installerPermission=AVAILABLE/UNAVAILABLE
+installerComponent=AVAILABLE/UNAVAILABLE network=AVAILABLE/UNAVAILABLE
+source=NOT_CHECKED/LISTING_AVAILABLE/CONTENT_READ_CONFIRMED/CONTENT_UNVERIFIED/INCOMPLETE/UNAVAILABLE`.
+Installer per-app permission and matching enabled/exported stock system component are
+read separately, even if permission is denied; neither is launch authority. Network
+means fresh read of current default validated direct unmetered Wi-Fi capability,
+with unchanged active network and no known competing transport, at observation time.
+No active connectivity test, APN or remote socket probe; VALIDATED is OS connectivity
+evidence, not proof this app's traffic works (historical EPERM remains unresolved).
+No source name, URI, package identifiers, document identifiers, account, token, path,
+files or exception text are included. Unavailable includes denied/unknown. These
+markers use existing local logging only, not a new export parser or network telemetry;
+typed log-sync integration and shared optional IO lease must be independently reviewed
+before combined activation. An existing private diagnostic path can establish actual
+device evidence after an authorized stationary bootstrap: generic chooser/installer
+capability first, user selects own private source only if visible, then the existing
+daily admitted lane reports listing and inert marker read status. No automatic installation or user testing
+while driving. Actual provider/Drive visibility, transport routing, physical
+resources/UX and trusted feed provisioning remain unverified/HOLD.

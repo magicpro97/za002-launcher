@@ -6,6 +6,7 @@ import android.net.Uri
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.CancellationSignal
 import android.os.PowerManager
 import android.os.StatFs
@@ -13,6 +14,7 @@ import android.os.SystemClock
 import android.provider.DocumentsContract
 import com.magicpro97.za002launcher.BuildConfig
 import com.magicpro97.za002launcher.ResourceManager
+import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
@@ -40,9 +42,27 @@ internal data class UpdaterUi(val status: UpdaterStatus = UpdaterStatus.UNAVAILA
     val canChoose: Boolean = false, val enabled: Boolean = false, val percent: Int? = null,
     val recoverable: Boolean = false, val installerAvailable: Boolean = false,
     val homeState: UpdateHomeState = UpdateHomeState.HIDDEN,
-    val candidateVersion: String? = null, val candidateCode: Long? = null, val candidateBytes: Long? = null)
+    val candidateVersion: String? = null, val candidateCode: Long? = null, val candidateBytes: Long? = null,
+    val lastSourceCapability: UpdateSourceCapability = UpdateSourceCapability.NOT_CHECKED)
 
-/** One optional process owner. No runtime work unless a real authorized trust provision exists. */
+/** Projection only: listing consent is not a trusted automatic-update ON state. */
+internal fun updaterPausedUi(consent: UpdateConsent, trustConfigured: Boolean,
+    recoverable: Boolean = consent.guard || consent.source != null || consent.handoffPending,
+    source: UpdateSourceCapability = UpdateSourceCapability.NOT_CHECKED): UpdaterUi =
+    UpdaterUi(UpdaterStatus.PAUSED, enabled = trustConfigured && consent.enabled,
+        recoverable = recoverable, lastSourceCapability = source)
+
+internal fun updaterSetupUi(consent: UpdateConsent, pickerAvailable: Boolean, trustConfigured: Boolean): UpdaterUi =
+    when {
+        consent.ledgerUnknown -> UpdaterUi(UpdaterStatus.LOCAL_DISABLED_UNKNOWN)
+        consent.guard || consent.handoffPending || (consent.source != null && (!trustConfigured || !consent.usable)) ->
+            updaterPausedUi(consent, trustConfigured)
+        consent.usable -> UpdaterUi(UpdaterStatus.WAITING, enabled = true, recoverable = true)
+        pickerAvailable -> UpdaterUi(UpdaterStatus.OFF, canChoose = true)
+        else -> UpdaterUi(UpdaterStatus.UNAVAILABLE)
+    }
+
+/** One optional process owner. Capability discovery is separate from authenticated update work. */
 @Singleton
 internal class UpdaterOwner @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -54,6 +74,7 @@ internal class UpdaterOwner @Inject constructor(
     private val detect: DetectGate,
     private val camera: CameraPreviewBridge,
     private val stock: Stock360Handover,
+    private val appLog: AppLog,
 ) {
     private val base by lazy { File(context.filesDir, "app-updater") }
     private val store by lazy { UpdateConsentStore(base) }
@@ -119,9 +140,17 @@ internal class UpdaterOwner @Inject constructor(
         } finally { expiry?.cancel() }
     }.buffer(Channel.CONFLATED).distinctUntilChanged()
 
+    private fun recordCapability(source: UpdateSourceCapability): UpdateCapabilityObservation {
+        val evidence = UpdateCapabilityObservation(Build.VERSION.SDK_INT, canChooseProvider(),
+            installer.permissionAvailable(), installer.componentAvailable(), currentUpdateWifi(context), source)
+        appLog.writeProbe(evidence.marker())
+        return evidence
+    }
+
     fun start() {
-        if (!started.compareAndSet(false, true) || !trust.configured || BuildConfig.FAKE_SIGNALS) return
+        if (!started.compareAndSet(false, true) || BuildConfig.FAKE_SIGNALS) return
         scope.launch {
+            val capability = recordCapability(UpdateSourceCapability.NOT_CHECKED)
             bootCount = updateBootCount(context)
             consent = try { store.load() } catch (_: Exception) {
                 corruptState = true
@@ -131,15 +160,13 @@ internal class UpdaterOwner @Inject constructor(
                 _ui.value = UpdaterUi(UpdaterStatus.LOCAL_DISABLED_UNKNOWN); return@launch
             }
             active.set(consent.usable && !consent.handoffPending)
-            _ui.value = UpdaterUi(if (consent.guard || consent.handoffPending) UpdaterStatus.PAUSED else if (consent.usable) UpdaterStatus.WAITING else UpdaterStatus.OFF,
-                canChooseProvider() && consent.source == null && !consent.guard, consent.enabled,
-                recoverable = consent.guard || consent.source != null || consent.handoffPending)
+            _ui.value = updaterSetupUi(consent, capability.pickerAvailable, trust.configured)
             if (active.get()) watch() else if (consent.handoffPending) recoverKnownHandoff()
         }
     }
 
     fun beginSelection(): Boolean {
-        if (!trust.configured || corruptState || consent.ledgerUnknown || !ui.value.canChoose || !parked() || mutating.get() ||
+        if (BuildConfig.FAKE_SIGNALS || corruptState || consent.ledgerUnknown || !ui.value.canChoose || !parked() || mutating.get() ||
             active.get() || !selecting.compareAndSet(false, true)) return false
         selectionGuard = scope.launch {
             val events = launch {
@@ -163,7 +190,7 @@ internal class UpdaterOwner @Inject constructor(
 
     /** Explicit returned read-only grant. Prior/shared grants are not acquired as feature-owned. */
     fun acceptSelection(uri: Uri?, flags: Int) {
-        if (!selecting.compareAndSet(true, false) || uri == null || !trust.configured || !parked() ||
+        if (!selecting.compareAndSet(true, false) || uri == null || !parked() ||
             uri.scheme != "content" || !DocumentsContract.isTreeUri(uri) ||
             flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0 ||
             flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION == 0 || !mutating.compareAndSet(false, true)) return
@@ -185,19 +212,19 @@ internal class UpdaterOwner @Inject constructor(
                 if (!save(consent.copy(enabled = false, guard = true, ownedRead = true))) return@launch
                 if (!parked() || !readGrant(uri) || !save(consent.copy(enabled = true, guard = false))) return@launch
                 active.set(true)
-                _ui.value = UpdaterUi(UpdaterStatus.WAITING, false, true)
+                _ui.value = updaterSetupUi(consent, pickerAvailable = false, trustConfigured = trust.configured)
                 watch()
             } catch (_: RuntimeException) {
                 active.set(false)
             } finally {
                 mutating.set(false)
-                if (!active.get()) _ui.value = UpdaterUi(UpdaterStatus.PAUSED, false, consent.enabled, recoverable = consent.guard || consent.source != null)
+                if (!active.get()) _ui.value = updaterPausedUi(consent, trust.configured)
             }
         }
     }
 
     fun disable() {
-        if (!trust.configured || !parked() || !mutating.compareAndSet(false, true)) return
+        if (!parked() || !mutating.compareAndSet(false, true)) return
         active.set(false)
         readyCandidate = null
         readyExpiry?.cancel()
@@ -205,7 +232,7 @@ internal class UpdaterOwner @Inject constructor(
         cancelSelection()
         watcher?.cancel()
         cancelWorker()
-        _ui.value = UpdaterUi(UpdaterStatus.PAUSED, false, consent.enabled, recoverable = true)
+        _ui.value = updaterPausedUi(consent, trust.configured, recoverable = true)
         scope.launch {
             try {
                 if (corruptState) {
@@ -273,7 +300,7 @@ internal class UpdaterOwner @Inject constructor(
         val registered = try {
             if (manager == null) false else { manager.registerDefaultNetworkCallback(callback); true }
         } catch (_: RuntimeException) { false }
-        if (!registered) { active.set(false); networkOkay = false; _ui.value = UpdaterUi(UpdaterStatus.PAUSED, false, consent.enabled); close(); return@callbackFlow }
+        if (!registered) { active.set(false); networkOkay = false; _ui.value = updaterPausedUi(consent, trust.configured); close(); return@callbackFlow }
         trySend(Unit)
         awaitClose { networkOkay = false; try { manager?.unregisterNetworkCallback(callback) } catch (_: RuntimeException) {} }
     }.conflate().onEach { networkOkay = currentUpdateWifi(context) }
@@ -295,7 +322,7 @@ internal class UpdaterOwner @Inject constructor(
                 } else {
                     if (stableSince == 0L) stableSince = now
                     if (now - stableSince >= 60_000 && worker?.isCompleted != false && cancellationTask?.isCompleted != false && !installing.get()) {
-                        if (consent.readyProof != null) {
+                        if (trust.configured && consent.readyProof != null) {
                             if (readyCandidate == null) worker = scope.launch { restoreReady() }
                             else publishReady()
                         } else if (updateCheckDue(consent, now, System.currentTimeMillis(), bootCount))
@@ -309,7 +336,7 @@ internal class UpdaterOwner @Inject constructor(
     private suspend fun checkOnce(now: Long) {
         val uri = consent.source?.let(Uri::parse) ?: return
         val generation = consent.generation
-        val installed = installedUpdateIdentity(context) ?: return
+        val probeOnly = !trust.configured
         val job = currentCoroutineContext()[Job] ?: return
         val cancel = CancellationSignal()
         if (!signal.compareAndSet(null, cancel)) return
@@ -327,29 +354,46 @@ internal class UpdaterOwner @Inject constructor(
             val current = consent
             val sample = resources.memorySampleAtMs.value
             return job.isActive && current.generation == generation && active.get() && current.enabled &&
-                !current.guard && trust.configured && !mutating.get() && parked() && networkOkay &&
+                !current.guard && (probeOnly || trust.configured) && !mutating.get() && parked() && networkOkay &&
                 resources.pressure.value == ThermalTier.NORMAL && detect.thermalTier.value == ThermalTier.NORMAL &&
                 sample > 0 && SystemClock.elapsedRealtime() - sample in 0..45_000L
         }
-        fun fullAdmission(): Boolean {
+        fun resourceAdmission(): Boolean {
             if (!allowed()) return false
             val disk = try { StatFs(context.filesDir.path).availableBytes >= UPDATE_APK_MAX_BYTES + 32L*1024*1024 }
                 catch (_: RuntimeException) { false }
-            return UpdateEligibility(true, true, trust.configured && readGrant(uri), parked(),
+            val eligibility = UpdateEligibility(true, true, trust.configured, parked(),
                 currentUpdateWifi(context), normal(SystemClock.elapsedRealtime()), disk,
-                !stock.blocked(), !mutating.get()).permitted && allowed()
+                !stock.blocked(), !mutating.get())
+            return (if (probeOnly) eligibility.probePermitted else eligibility.permitted) && allowed()
         }
+        fun fullAdmission(): Boolean = resourceAdmission() && readGrant(uri) && allowed()
         try {
-            if (!fullAdmission()) return
+            if (!resourceAdmission()) return
             val admitted = synchronized(localLock) {
                 if (!active.get() || consent.generation != generation || mutating.get()) return@synchronized false
                 val next = updateCheckAdmission(consent, now, System.currentTimeMillis(), bootCount, store::save) ?: return@synchronized false
                 consent = next
                 true
             }
-            if (!admitted || !fullAdmission()) return
+            if (!admitted || !resourceAdmission()) return
+            val source = SafReadOnlyUpdateSource(context.contentResolver, uri, cancel, ::allowed, ::fullAdmission, probeOnly)
+            if (probeOnly) {
+                // Consent/durable daily admission above authorizes metadata and the fixed inert marker only, never update bytes.
+                val observed = if (fullAdmission()) source.probe() else UpdateSourceCapability.UNAVAILABLE
+                if (resourceAdmission()) {
+                    val current = if (readGrant(uri)) observed else UpdateSourceCapability.UNAVAILABLE
+                    recordCapability(current)
+                    synchronized(localLock) {
+                        if (allowed()) _ui.value = updaterPausedUi(consent, trustConfigured = false,
+                            recoverable = true, source = current)
+                    }
+                }
+                return
+            }
+            if (!fullAdmission()) return
+            val installed = installedUpdateIdentity(context) ?: return
             _ui.value = UpdaterUi(UpdaterStatus.CHECKING, false, true)
-            val source = SafReadOnlyUpdateSource(context.contentResolver, uri, cancel, ::allowed, ::fullAdmission)
             var transientAttempt = false
             var candidate: VerifiedUpdateManifest? = null
             val verified = runUpdateCheck(source, stage, trust.publicKey, installed.versionCode,
@@ -597,7 +641,7 @@ internal class UpdaterOwner @Inject constructor(
 
     /** Bounded parked local readback; no OS launch and no automatic replay. */
     fun recoverKnownHandoff() {
-        if (!consent.handoffPending || !recovering.compareAndSet(false, true)) return
+        if (!trust.configured || !consent.handoffPending || !recovering.compareAndSet(false, true)) return
         scope.launch {
             try {
                 if (!parked() || !normal(SystemClock.elapsedRealtime())) recoveryRequested.set(true)

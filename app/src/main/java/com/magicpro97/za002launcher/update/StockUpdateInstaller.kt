@@ -16,17 +16,24 @@ class UpdateFileProvider : FileProvider()
 internal class StockUpdateInstaller(private val context: Context) {
     private val authority = "${context.packageName}.updater-files"
 
-    private fun installerFor(uri: Uri): ComponentName? = try {
-        if (!context.packageManager.canRequestPackageInstalls()) null
-        else {
-            val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri)
-            val info = context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo
-            if (info == null || !info.exported || !info.enabled ||
-                info.applicationInfo.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0)
-                null
-            else ComponentName(info.packageName, info.name)
-        }
+    fun permissionAvailable(): Boolean = try {
+        context.packageManager.canRequestPackageInstalls()
+    } catch (_: RuntimeException) { false }
+
+    private fun systemInstaller(uri: Uri): ComponentName? = try {
+        val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri)
+        val info = context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo
+        if (info == null || !info.exported || !info.enabled ||
+            info.applicationInfo.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0)
+            null
+        else ComponentName(info.packageName, info.name)
     } catch (_: RuntimeException) { null }
+
+    private fun installerFor(uri: Uri): ComponentName? =
+        if (permissionAvailable()) systemInstaller(uri) else null
+
+    fun componentAvailable(): Boolean =
+        systemInstaller(Uri.parse("content://$authority/verified_update/ready.apk")) != null
 
     // Normal permission must already be granted by owner through ordinary Android settings.
     fun available(): Boolean = installerFor(Uri.parse("content://$authority/verified_update/ready.apk")) != null

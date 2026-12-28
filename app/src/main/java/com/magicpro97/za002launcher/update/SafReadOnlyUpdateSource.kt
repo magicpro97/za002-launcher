@@ -16,15 +16,18 @@ internal class SafReadOnlyUpdateSource(
     private val signal: CancellationSignal,
     private val allowed: () -> Boolean,
     private val beforeOpen: () -> Boolean,
+    private val capabilityOnly: Boolean = false,
 ) : UpdateSource {
     private fun hasReadGrant(): Boolean = try {
         tree.scheme == "content" && DocumentsContract.isTreeUri(tree) &&
             resolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission }
     } catch (_: RuntimeException) { false }
 
-    private val snapshot = SnapshotUpdateSource(::readDirectory, ::openDocument, allowed)
+    private val snapshot = SnapshotUpdateSource(::readDirectory, ::openDocument, allowed, capabilityOnly)
 
     override fun open(name: String): InputStream? = snapshot.open(name)
+
+    fun probe(): UpdateSourceCapability = snapshot.probe()
 
     private fun readDirectory(): UpdateDirectorySnapshot {
         if (!allowed() || !beforeOpen() || !hasReadGrant()) return UpdateDirectorySnapshot.Unavailable
@@ -35,7 +38,7 @@ internal class SafReadOnlyUpdateSource(
                 DocumentsContract.Document.COLUMN_FLAGS),
                 null, null, null, signal)?.use { cursor ->
                 incomplete(cursor)?.let { return it }
-                val rows = UpdateDirectoryCollector()
+                val rows = UpdateDirectoryCollector(capabilityOnly)
                 while (cursor.moveToNext()) {
                     if (!allowed()) return UpdateDirectorySnapshot.Unavailable
                     val name = cursor.getString(1)

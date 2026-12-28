@@ -7,8 +7,10 @@ internal data class UpdateEligibility(
     val parked: Boolean, val wifi: Boolean, val stableResources: Boolean,
     val diskRunway: Boolean, val essentialWorkClear: Boolean, val laneIdle: Boolean,
 ) {
-    val permitted: Boolean get() = consented && durableGuardClear && trustedSource && parked &&
+    /** Listing probe still needs every non-trust gate, plus independently checked exact read grant. */
+    val probePermitted: Boolean get() = consented && durableGuardClear && parked &&
         wifi && stableResources && diskRunway && essentialWorkClear && laneIdle
+    val permitted: Boolean get() = probePermitted && trustedSource
 }
 
 /** Elapsed time in process; reset/unknown last timestamp may not create catch-up work. */

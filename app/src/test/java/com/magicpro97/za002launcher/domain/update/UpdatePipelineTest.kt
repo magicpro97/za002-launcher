@@ -215,6 +215,87 @@ class UpdatePipelineTest {
         assertEquals(UpdateDirectorySnapshot.Unavailable, unknown.snapshot())
     }
 
+    @Test fun capabilityOnlyProbeNeverOpensObjectsOrRequeriesEvenIfTrustAbsent() {
+        val good = UpdateDirectoryRow(UPDATE_MANIFEST_NAME, "not-for-logs", "text/plain", UpdateDocumentStatus.Ordinary)
+        val cases = listOf(
+            UpdateDirectorySnapshot.Complete(emptyList()) to UpdateSourceCapability.LISTING_AVAILABLE,
+            UpdateDirectorySnapshot.Complete(listOf(good)) to UpdateSourceCapability.LISTING_AVAILABLE,
+            UpdateDirectorySnapshot.Complete(listOf(good, good.copy(documentId = "duplicate"))) to UpdateSourceCapability.UNAVAILABLE,
+            UpdateDirectorySnapshot.Loading to UpdateSourceCapability.INCOMPLETE,
+            UpdateDirectorySnapshot.Unavailable to UpdateSourceCapability.UNAVAILABLE,
+        )
+        for ((snapshot, expected) in cases) {
+            var reads = 0
+            val source = SnapshotUpdateSource({ reads++; snapshot },
+                { error("capability probe must not open content") }, {true})
+            assertEquals(expected, source.probe())
+            assertEquals(expected, source.probe())
+            assertEquals(1, reads)
+        }
+        val denied = SnapshotUpdateSource({ error("denied probe must not list") }, {error("no open")}, {false})
+        assertEquals(UpdateSourceCapability.UNAVAILABLE, denied.probe())
+    }
+
+    @Test fun probeMarkerExactBytesOnlyBoundedAndNeverReopened() {
+        val marker = UpdateDirectoryRow(UPDATE_PROBE_MARKER_NAME, "marker", "text/plain", UpdateDocumentStatus.Ordinary)
+        val manifest = UpdateDirectoryRow(UPDATE_MANIFEST_NAME, "manifest", "text/plain", UpdateDocumentStatus.Ordinary)
+        val exact = "ZA002_READ_PROBE_V1\n".toByteArray(Charsets.US_ASCII)
+        for ((payload, expected) in listOf(
+            exact to UpdateSourceCapability.CONTENT_READ_CONFIRMED,
+            exact + byteArrayOf(0) to UpdateSourceCapability.CONTENT_UNVERIFIED,
+            exact.copyOf(exact.size - 1) to UpdateSourceCapability.CONTENT_UNVERIFIED,
+            ByteArray(65) to UpdateSourceCapability.CONTENT_UNVERIFIED,
+        )) {
+            var opens = 0
+            var scans = 0
+            val source = SnapshotUpdateSource({
+                scans++
+                UpdateDirectorySnapshot.Complete(listOf(marker, manifest))
+            }, { id ->
+                assertEquals("marker", id)
+                opens++
+                ByteArrayInputStream(payload)
+            }, {true}, capabilityOnly = true)
+            assertNull(source.open(UPDATE_MANIFEST_NAME))
+            assertNull(source.open(UPDATE_PROBE_MARKER_NAME))
+            assertEquals(expected, source.probe())
+            assertEquals(expected, source.probe())
+            assertEquals(1, opens)
+            assertEquals(1, scans)
+        }
+        val duplicate = SnapshotUpdateSource({ UpdateDirectorySnapshot.Complete(listOf(marker, marker.copy(documentId = "another"))) },
+            {error("duplicate must never open")}, {true}, capabilityOnly = true)
+        assertEquals(UpdateSourceCapability.UNAVAILABLE, duplicate.probe())
+        val normal = SnapshotUpdateSource({ UpdateDirectorySnapshot.Complete(listOf(marker, marker.copy(documentId = "another"), manifest)) },
+            { id -> assertEquals("manifest", id); ByteArrayInputStream(record) }, {true})
+        assertNotNull(normal.open(UPDATE_MANIFEST_NAME))
+        assertNull(normal.open(UPDATE_PROBE_MARKER_NAME))
+    }
+
+    @Test fun markerCancellationOrPartialMetadataNeverConfirms() {
+        val marker = UpdateDirectoryRow(UPDATE_PROBE_MARKER_NAME, "marker", "text/plain", UpdateDocumentStatus.Ordinary)
+        var allowed = true
+        var closed = false
+        val source = SnapshotUpdateSource({ UpdateDirectorySnapshot.Complete(listOf(marker)) }, {
+            object : ByteArrayInputStream("ZA002_READ_PROBE_V1\n".toByteArray()) {
+                override fun read(): Int { allowed = false; return super.read() }
+                override fun close() { closed = true; super.close() }
+            }
+        }, {allowed}, capabilityOnly = true)
+        assertFalse(source.probe() == UpdateSourceCapability.CONTENT_READ_CONFIRMED)
+        assertTrue(closed)
+        val collector = UpdateDirectoryCollector(capabilityOnly = true)
+        assertFalse(collector.add(UPDATE_PROBE_MARKER_NAME) { marker.copy(status = UpdateDocumentStatus.Partial) })
+        assertEquals(UpdateDirectorySnapshot.Loading, collector.snapshot())
+    }
+
+    @Test fun capabilityDiagnosticHasOnlyCategoricalFieldsAndActualSdk() {
+        val evidence = UpdateCapabilityObservation(29, true, false, true, true, UpdateSourceCapability.CONTENT_READ_CONFIRMED)
+        assertEquals("updaterCapability sdk=29 picker=AVAILABLE installerPermission=UNAVAILABLE installerComponent=AVAILABLE network=AVAILABLE source=CONTENT_READ_CONFIRMED", evidence.marker())
+        assertEquals("updaterCapability sdk=31 picker=UNAVAILABLE installerPermission=AVAILABLE installerComponent=UNAVAILABLE network=UNAVAILABLE source=NOT_CHECKED",
+            UpdateCapabilityObservation(31, false, true, false, false, UpdateSourceCapability.NOT_CHECKED).marker())
+    }
+
     @Test fun completeSnapshotStillRequiresMatchingSignedPairAndImmutableApk() {
         val apkName = "za002-update-$hash.apk"
         val rows = listOf(

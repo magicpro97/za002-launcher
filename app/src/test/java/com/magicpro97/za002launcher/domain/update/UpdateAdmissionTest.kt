@@ -13,6 +13,15 @@ class UpdateAdmissionTest {
             eligible.copy(essentialWorkClear = false), eligible.copy(laneIdle = false)))
             assertFalse(blocked.permitted)
     }
+    @Test fun capabilityAdmissionDoesNotAuthorizeTrustedUpdate() {
+        val unconfigured = eligible.copy(trustedSource = false)
+        assertTrue(unconfigured.probePermitted)
+        assertFalse(unconfigured.permitted)
+        for (blocked in listOf(unconfigured.copy(consented = false), unconfigured.copy(durableGuardClear = false),
+            unconfigured.copy(parked = false), unconfigured.copy(wifi = false), unconfigured.copy(stableResources = false),
+            unconfigured.copy(diskRunway = false), unconfigured.copy(essentialWorkClear = false),
+            unconfigured.copy(laneIdle = false))) assertFalse(blocked.probePermitted)
+    }
     @Test fun dailyAdmissionNoBurstAfterRestartOrClockReset() {
         assertTrue(updateCheckDue(1, null))
         assertFalse(updateCheckDue(1, 2))
