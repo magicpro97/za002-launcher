@@ -106,6 +106,7 @@ class HousekeepingWorker(
         val logsDir = File(applicationContext.filesDir, "logs")
         val cacheDir = File(applicationContext.filesDir, "address-cache")
         val logs = StorageQuota.LOGS.pruneFiles(logsDir)
+        runCatching { com.magicpro97.za002launcher.data.pruneDiagnosticJournal(java.io.File(applicationContext.filesDir, "diagnostic-sync-records")) }
         runCatching { LogMirror(applicationContext).pruneExpired() }
             .onFailure { Log.w(HOUSEKEEPING_TAG, "Mirror cleanup skipped", it) }
         val cache = StorageQuota.ADDRESS.pruneFiles(cacheDir, maxEntries = ADDRESS_CACHE_MAX_FILES)

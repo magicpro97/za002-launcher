@@ -1,6 +1,9 @@
 package com.magicpro97.za002launcher.thermal
 
 import android.os.PowerManager
+import com.magicpro97.za002launcher.domain.logsync.DiagnosticMarker
+import com.magicpro97.za002launcher.domain.logsync.DiagnosticTier
+import com.magicpro97.za002launcher.domain.logsync.DiagnosticThermalSource
 import android.os.SystemClock
 import java.io.File
 import java.io.IOException
@@ -34,6 +37,7 @@ internal class AndroidThermalMonitor(
     private val clock: () -> Long = SystemClock::elapsedRealtime,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val tickMs: Long = 1_000L,
+    private val diagnosticLog: ((DiagnosticMarker) -> Unit)? = null,
 ) : AutoCloseable {
     private val status = MutableStateFlow(PowerManager.THERMAL_STATUS_NONE)
     private val _tier = MutableStateFlow(ThermalTier.NORMAL)
@@ -87,7 +91,7 @@ internal class AndroidThermalMonitor(
                         if (result == null) {
                             if (!unavailableLogged) {
                                 unavailableLogged = true
-                                log("thermal fallback unavailable")
+                                emitDiagnostic(DiagnosticMarker.ThermalFallbackUnavailable)
                             }
                             fallback = ThermalTier.NORMAL
                         } else {
@@ -113,7 +117,9 @@ internal class AndroidThermalMonitor(
                     if (published != nextTier) {
                         published = nextTier
                         _tier.value = nextTier
-                        log("thermal tier=$nextTier source=$activeSource hal=$current fallback=$fallback atMs=$now")
+                        emitDiagnostic(DiagnosticMarker.Thermal(DiagnosticTier.valueOf(nextTier.name),
+                            if (activeSource == "hal") DiagnosticThermalSource.HAL else DiagnosticThermalSource.SYSFS,
+                            current, DiagnosticTier.valueOf(fallback.name), now))
                         onTier(nextTier)
                     }
                 }
@@ -123,6 +129,11 @@ internal class AndroidThermalMonitor(
                 wake.close()
             }
         }
+    }
+
+    private fun emitDiagnostic(marker: DiagnosticMarker) {
+        val sink = diagnosticLog
+        if (sink != null) sink(marker) else log(marker.probeText())
     }
 
     private fun readFallbackTier(previous: ThermalTier): ThermalTier? {

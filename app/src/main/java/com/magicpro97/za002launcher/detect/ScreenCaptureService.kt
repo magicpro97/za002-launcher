@@ -564,7 +564,7 @@ class ScreenCaptureService : Service() {
         val heat = kotlinx.coroutines.flow.MutableStateFlow(ThermalTier.NORMAL)
         thermalMonitor = AndroidThermalMonitor(getSystemService(android.os.PowerManager::class.java), {
             heat.value = it
-        }, ::log).also { it.start(serviceScope) }
+        }, ::log, diagnosticLog = { marker -> Log.i(TAG, marker.probeText()); appLog.writeDiagnostic(marker) }).also { it.start(serviceScope) }
         serviceScope.launch {
             kotlinx.coroutines.flow.combine(heat, resourceManager.pressure) { temperature, memory ->
                 maxOf(temperature, memory)

@@ -13,6 +13,7 @@ internal const val STALE_PENDING_MEDIA_MS = 60L * 60 * 1000
 
 internal enum class StorageQuota(val bytes: Long) {
     LOGS(64 * MIB),
+    DIAGNOSTIC_SYNC(2 * MIB),
     ADDRESS(8 * MIB),
     RECORDS(1024 * MIB),
     SCREENSHOTS(256 * MIB),
