@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.logsync.toDiagnosticMarker
+
 import com.magicpro97.za002launcher.data.SourceLog
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
@@ -16,6 +18,12 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import com.magicpro97.za002launcher.domain.DrivingState
+import com.magicpro97.za002launcher.domain.USB_CAN_STALE_TIMEOUT_MS
+import com.magicpro97.za002launcher.data.network.AndroidNetworkControlBackend
+import com.magicpro97.za002launcher.data.network.NetworkControlSession
+import com.magicpro97.za002launcher.data.network.NetworkControlId
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.emptyFlow
 import dagger.hilt.android.qualifiers.ApplicationContext
 import com.magicpro97.za002launcher.activitycenter.TripLog
 import com.magicpro97.za002launcher.activitycenter.VehicleAlertMonitor
@@ -70,6 +78,7 @@ import com.magicpro97.za002launcher.domain.camera.AdasViewMode
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.domain.camera.CameraFeedMode
 import com.magicpro97.za002launcher.detect.CameraPreviewBridge
+import com.magicpro97.za002launcher.detect.Stock360Handover
 import com.magicpro97.za002launcher.detect.TurnCameraTrial
 import com.magicpro97.za002launcher.detect.isParkedForTurnCamera
 import com.magicpro97.za002launcher.domain.camera.CameraQuadrant
@@ -128,6 +137,7 @@ class HomeViewModel @Inject internal constructor(
     private val tripLog: TripLog,
     private val launcherWindow: LauncherWindow,
     private val cameraPreviewBridge: CameraPreviewBridge,
+    private val stock360Handover: Stock360Handover,
     private val detectGate: DetectGate,
     private val gearSource: GearSource,
     private val drivingLock: DrivingLock,
@@ -140,6 +150,77 @@ class HomeViewModel @Inject internal constructor(
     val events: SharedFlow<HomeEvent> = _events.asSharedFlow()
 
     private val carSignals = runtimeFactory.createCarSignals()
+    private val networkBackend = AndroidNetworkControlBackend(context, allowRealWrites = !BuildConfig.FAKE_SIGNALS)
+    private val networkController = NetworkControlSession(
+        scope = viewModelScope, io = Dispatchers.IO,
+        events = { if (BuildConfig.FAKE_SIGNALS) emptyFlow() else networkBackend.events() },
+        observe = {
+            if (BuildConfig.FAKE_SIGNALS) com.magicpro97.za002launcher.data.network.NetworkCommandState()
+            else networkBackend.observe()
+        },
+        request = { command, authorized ->
+            // Synchronized OEM-handover check stays inside the IO command path.
+            networkBackend.request(command) { !stock360Handover.blocked() && authorized() }
+        },
+        parkedNow = ::networkParkedNow,
+        onTerminal = { appLog.writeDiagnostic(it.toDiagnosticMarker(), it.logLine()) },
+    )
+    internal val networkControls = networkController.state
+    private val _networkParked = MutableStateFlow(false)
+    internal val networkParked = _networkParked.asStateFlow()
+    private var networkParkJob: Job? = null
+    private var networkExpiry: Job? = null
+    internal val networkBindings = NetworkControlBindings(
+        networkControls, networkParked, ::tapNetworkControl, ::startNetworkControls, ::stopNetworkControls,
+    )
+
+    private fun networkParkedNow(): Boolean =
+        !BuildConfig.FAKE_SIGNALS &&
+            !gearSource.reversing && !cameraPreviewBridge.fullScreen360Open &&
+            !cameraPreviewBridge.homeCovered.value &&
+            cameraPreviewBridge.requestedSideOverlay == SideCamOverlay.NONE &&
+            carSignals.drivingState(SystemClock.elapsedRealtime()) == DrivingState.PARKED
+
+    internal fun startNetworkControls() {
+        if (networkParkJob?.isActive == true || BuildConfig.FAKE_SIGNALS) return
+        networkController.start()
+        networkParkJob = viewModelScope.launch {
+            combine(drivingLock.driving, carSignals.canSpeed, gearSource.reverseChanges,
+                cameraPreviewBridge.homeCovered) { _, _, _, _ -> Unit }.collect {
+                _networkParked.value = networkParkedNow()
+                if (!_networkParked.value) {
+                    networkController.onParkLost()
+                    networkExpiry?.cancel()
+                    networkExpiry = null
+                } else if (networkExpiry?.isActive != true) {
+                    networkExpiry = viewModelScope.launch {
+                        // One scheduled freshness deadline. A newer frame may extend the deadline;
+                        // no per-frame timer allocation and no network reads.
+                        while (networkParkedNow()) {
+                            val at = drivingLock.driving.value?.atMs ?: break
+                            val remaining = USB_CAN_STALE_TIMEOUT_MS - (SystemClock.elapsedRealtime() - at)
+                            if (remaining <= 0) break
+                            delay(remaining)
+                        }
+                        _networkParked.value = false
+                        networkController.onParkLost()
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun stopNetworkControls() {
+        networkController.stop()
+        networkParkJob?.cancel()
+        networkParkJob = null
+        networkExpiry?.cancel()
+        networkExpiry = null
+        _networkParked.value = false
+    }
+
+    internal fun tapNetworkControl(id: NetworkControlId) = networkController.tap(id)
+
     private val carProbe = if (BuildConfig.DEBUG) runtimeFactory.createCarProbe(carSignals) else null
     private val media = runtimeFactory.createMediaWatcher()
     private val address = runtimeFactory.createAddressProvider { msg ->
@@ -488,6 +569,7 @@ class HomeViewModel @Inject internal constructor(
     }
 
     fun onForegroundStop() {
+        stopNetworkControls()
         foreground = false
         media.stop()
         address.stop()
@@ -1036,6 +1118,7 @@ class HomeViewModel @Inject internal constructor(
     }
 
     override fun onCleared() {
+        stopNetworkControls()
         tpmsRepo.stopScan() // process singleton: close() is final and would leave the next Home without TPMS
         tileSpeed.stop()
         address.close()

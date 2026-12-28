@@ -47,3 +47,24 @@ jobs:
         run: sdkmanager 'platforms;android-37.0'
       - name: Compile and verify
         run: bash ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin :autocan-sim:testDebugUnitTest :autocan-sim:assembleDebug :baselineprofile:assemble
+      - name: Report bounded lint error locations
+        if: ${{ failure() }}
+        run: python3 scripts/report_lint_errors.py
+      # Explicit same-repository opt-in only. This does not release or install anything.
+      # Retain the existing tested merge checkout; the staging script refuses a nonmatching head tree.
+      - name: Encrypt verified test-only APK
+        if: >-
+          ${{ success() && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- Test APK artifact: YES -->') }}
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/prepare_test_apk.py --head-sha "$PR_HEAD_SHA" --sdk "${ANDROID_SDK_ROOT:-$ANDROID_HOME}" --event "$GITHUB_EVENT_PATH" --out "$RUNNER_TEMP/za002-test-apk.zip.cms"
+      - name: Upload encrypted test-only APK artifact
+        if: >-
+          ${{ success() && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- Test APK artifact: YES -->') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: za002-test-apk-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/za002-test-apk.zip.cms
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0

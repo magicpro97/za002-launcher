@@ -23,12 +23,15 @@ cannot move into a new consent generation. If the typed slot is occupied, drop t
 optional typed copy, never the original raw line. Absence of a marker is not proof the
 event never happened.
 
-The separately reviewed but not assumed merged network PR (#14) defines
-`networkCapability` and `networkCommand`; their typed schemas are prepared here.
-When that feature is integrated, its actual typed producers must be connected to
-`writeDiagnostic` (mapping fixed enums/booleans, never parsing arbitrary raw text).
-Until then this base has no such producer and absence is not evidence of unsupported
-hardware or a successful/failed network operation.
+The test-only combined branch integrates independently reviewed network v5 candidate (#14)
+and automatic log sync (#17). At actual network capability/command event producers, the
+composition bridge maps fixed enum/boolean objects directly to DiagnosticMarker and passes
+the original local raw text separately to `AppLog.writeDiagnostic`. No raw multiline text
+is parsed as observed evidence. A capability observation remains read-only, not write proof,
+and terminal state describes actual session outcome, not a carrier/network identifier.
+One-shot startup audit may occur before valid consent has loaded; that event remains local
+and is never replayed just to populate cloud records. Absence is not evidence of unsupported
+hardware, any successful/failed network operation, or missing real-world event.
 
 Canonical ASCII JSONL is a positive allowlist with exact field order, known enums/booleans
 and bounded numeric metrics. Source epoch minute replaces precise timestamp; uptime and

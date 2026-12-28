@@ -4,7 +4,9 @@ import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.data.readSettingsInt
 import com.magicpro97.za002launcher.domain.gearText
 import com.magicpro97.za002launcher.data.AppLog
+import com.magicpro97.za002launcher.data.network.AndroidNetworkCapabilityAudit
 import com.magicpro97.za002launcher.logsync.DiagnosticSyncCoordinator
+import com.magicpro97.za002launcher.logsync.toDiagnosticMarker
 import com.magicpro97.za002launcher.domain.logsync.DiagnosticMarker
 import com.magicpro97.za002launcher.data.TrimCallbacks
 import android.app.Application
@@ -39,6 +41,7 @@ internal fun shouldTrimExpendableCaches(level: Int): Boolean =
 class Za002App : Application(), Configuration.Provider {
 
     @Inject lateinit var appLog: AppLog
+    @Inject internal lateinit var networkCapabilityAudit: AndroidNetworkCapabilityAudit
     @Inject internal lateinit var diagnosticSync: DiagnosticSyncCoordinator
     @Inject internal lateinit var bootHomeGuard: BootHomeGuard
     @Inject internal lateinit var resourceManager: ResourceManager
@@ -63,6 +66,9 @@ class Za002App : Application(), Configuration.Provider {
         bootHomeGuard.install(this)
         resourceManager.start(this)
         diagnosticSync.start()
+        networkCapabilityAudit.start(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) { observation, raw ->
+            appLog.writeDiagnostic(observation.toDiagnosticMarker(), raw)
+        }
     }
 
     override fun onTrimMemory(level: Int) {
