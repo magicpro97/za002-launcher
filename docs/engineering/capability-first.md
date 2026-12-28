@@ -17,9 +17,14 @@ roles, access to equipment, deployment, or authority to contact a vehicle. The e
   treating model/firmware identifiers, an existing manifest declaration, or one successful
   device as sufficient capability evidence. List what the unavailable path should do.
 - Use only documented public platform APIs or explicitly authorized, officially documented OEM
-  APIs. Discover availability independently per feature through **read-only** evidence:
-  applicable API/feature flags, actual existing access basis, hardware/resource presence,
-  and whether the required state can be read. A read or an existing permission does not prove
+  APIs. Design automatic availability discovery independently per feature, on initialization or
+  an appropriate lifecycle/platform event, through **read-only** evidence: applicable API/feature
+  flags, actual existing access basis, hardware/resource presence, and whether the required state
+  can be read. Do not require manual per-vehicle configuration or physical certification before
+  designing portable feature policy; preserve applicable physical gates before merge/release.
+  If safe legitimate read-only discovery is impossible, fail closed, record missing evidence,
+  and use separately authorized read-only device evidence only as a supplement.
+  A read or an existing permission does not prove
   that an arbitrary state-changing operation is supported; the documented write contract and
   its preconditions must also be established before offering any action.
 - Never initiate a state change to see if it works. No hidden/reflection/vendor reverse-engineered
