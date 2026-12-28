@@ -148,7 +148,7 @@ class HomeViewModel @Inject internal constructor(
     val events: SharedFlow<HomeEvent> = _events.asSharedFlow()
 
     private val carSignals = runtimeFactory.createCarSignals()
-    private val networkBackend = AndroidNetworkControlBackend(context)
+    private val networkBackend = AndroidNetworkControlBackend(context, allowRealWrites = !BuildConfig.FAKE_SIGNALS)
     private val networkController = NetworkControlSession(
         scope = viewModelScope, io = Dispatchers.IO,
         events = { if (BuildConfig.FAKE_SIGNALS) emptyFlow() else networkBackend.events() },
@@ -161,12 +161,16 @@ class HomeViewModel @Inject internal constructor(
             networkBackend.request(command) { !stock360Handover.blocked() && authorized() }
         },
         parkedNow = ::networkParkedNow,
+        onTerminal = { appLog.writeProbe(it.logLine()) },
     )
     internal val networkControls = networkController.state
     private val _networkParked = MutableStateFlow(false)
     internal val networkParked = _networkParked.asStateFlow()
     private var networkParkJob: Job? = null
     private var networkExpiry: Job? = null
+    internal val networkBindings = NetworkControlBindings(
+        networkControls, networkParked, ::tapNetworkControl, ::startNetworkControls, ::stopNetworkControls,
+    )
 
     private fun networkParkedNow(): Boolean =
         !BuildConfig.FAKE_SIGNALS &&

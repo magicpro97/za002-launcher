@@ -61,7 +61,7 @@ class Za002App : Application(), Configuration.Provider {
         OemSteeringReceiver(this, appLog, cameraPreviewBridge.verifiedReverseSteering, gearSource).start()
         bootHomeGuard.install(this)
         resourceManager.start(this)
-        networkCapabilityAudit.start()
+        networkCapabilityAudit.start(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
     }
 
     override fun onTrimMemory(level: Int) {

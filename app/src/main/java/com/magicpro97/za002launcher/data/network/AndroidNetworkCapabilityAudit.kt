@@ -15,6 +15,7 @@ import com.magicpro97.za002launcher.data.AppLog
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -178,11 +179,17 @@ internal class AndroidNetworkCapabilityReader(private val context: Context) {
 @Singleton
 internal class AndroidNetworkCapabilityAudit @Inject constructor(
     @ApplicationContext context: Context,
-    scope: CoroutineScope,
-    log: AppLog,
+    private val scope: CoroutineScope,
+    private val log: AppLog,
 ) {
     private val reader = AndroidNetworkCapabilityReader(context)
-    private val runner = NetworkCapabilityAuditRunner(scope, reader::wifi, { reader.mobile() }, reader::airplane, log::writeProbe)
+    private val started = AtomicBoolean(false)
 
-    fun start() = runner.start()
+    // Build metadata is supplied by the application composition root, not a data-to-root import.
+    fun start(versionCode: Int, versionName: String) {
+        if (!started.compareAndSet(false, true)) return
+        NetworkCapabilityAuditRunner(scope, reader::wifi, { reader.mobile() }, reader::airplane) {
+            log.writeProbe("$it versionCode=$versionCode versionName=$versionName")
+        }.start()
+    }
 }

@@ -88,6 +88,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.withClip
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.NowPlaying
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
@@ -122,6 +123,15 @@ import kotlin.math.roundToInt
 private const val PER_PAGE = 12
 private const val GRID_CELL_H = 148
 
+/** Stable ViewModel-owned optional header state and foreground lifetime. */
+internal data class NetworkControlBindings(
+    val controls: StateFlow<NetworkCommandState>,
+    val parked: StateFlow<Boolean>,
+    val tap: (NetworkControlId) -> Unit,
+    val start: () -> Unit,
+    val stop: () -> Unit,
+)
+
 @Composable
 internal fun HomeScreen(
     state: HomeUiState,
@@ -130,10 +140,12 @@ internal fun HomeScreen(
     activityCenterFlow: StateFlow<ActivityCenterUiState>,
     actions: HomeActions,
     activityActions: ActivityCenterActions,
-    networkControls: StateFlow<NetworkCommandState>? = null,
-    networkParked: StateFlow<Boolean>? = null,
-    onNetworkControl: (NetworkControlId) -> Unit = {},
+    network: NetworkControlBindings? = null,
 ) {
+    if (network != null) LifecycleResumeEffect(network) {
+        network.start()
+        onPauseOrDispose { network.stop() }
+    }
     val palette = LocalLauncherPalette.current
     val parked = state.drivingState == com.magicpro97.za002launcher.domain.DrivingState.PARKED
     var editingPlate by rememberSaveable(parked) { mutableStateOf(false) }
@@ -198,9 +210,9 @@ internal fun HomeScreen(
                 unreadNotifications = activityCenter.unreadCount,
                 isScreenRecording = activityCenter.screenTools.isRecording,
                 onOpenActivityCenter = activityActions.onOpen,
-                networkControls = networkControls,
-                networkParked = networkParked,
-                onNetworkControl = onNetworkControl,
+                networkControls = network?.controls,
+                networkParked = network?.parked,
+                onNetworkControl = network?.tap ?: {},
                 onSelectPane = actions.onSelectPane,
                 onRequestDefaultHome = actions.onRequestDefaultHome,
                 onTile = actions.onTile,

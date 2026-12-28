@@ -39,7 +39,8 @@ assuming a prior observation or requesting additional privileges.
   checked before and between the per-control readers and before logging; it does not interrupt
   an already blocked synchronous Binder/API call or eliminate the cancellation race immediately
   after a checkpoint. Once cancellation is observed, no later reader or log is started.
-- One best-effort `networkCapability mode=readOnly writeVerified=false` AppLog line after
+- One best-effort `networkCapability mode=readOnly writeVerified=false` AppLog line with
+  actual BuildConfig versionCode/versionName after
   collection. It carries fixed categorical fields only: YES/NO/UNKNOWN/DENIED for prerequisites,
   ON/OFF/UNKNOWN/DENIED for state, and independent `wifiCandidate`, `mobileCandidate`,
   `airplaneCandidate` booleans plus eligibility CANDIDATE/UNAVAILABLE/UNKNOWN, existing-role or

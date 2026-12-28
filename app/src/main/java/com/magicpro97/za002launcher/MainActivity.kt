@@ -576,10 +576,7 @@ class MainActivity : AppCompatActivity() {
                     clockFlow = viewModel.clock,
                     activityCenterFlow = viewModel.activityCenter,
                     actions = actions,
-                    activityActions = activityActions,
-                    networkControls = viewModel.networkControls,
-                    networkParked = viewModel.networkParked,
-                    onNetworkControl = viewModel::tapNetworkControl,
+                    activityActions = activityActions, network = viewModel.networkBindings,
                 )
             }
         }
@@ -603,7 +600,6 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         logHomeLifecycle("onResume")
-        viewModel.startNetworkControls()
         if (diagnosticSsh.consume(this, intent)) {
             appLog.writeProbe("ssh triggerQuickScreenshot")
             screenTools.triggerQuickScreenshot()
@@ -670,7 +666,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         logHomeLifecycle("onPause")
-        viewModel.stopNetworkControls()
         if (!isLive) return super.onPause()
         if (resourceManager.resumed.get() === this) resourceManager.resumed.clear()
         pausedByExternalApp = true

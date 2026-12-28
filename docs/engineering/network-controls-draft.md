@@ -36,7 +36,8 @@ that a particular ROM accepts commands or that the required physical quality gat
   re-targets a new default subscription, and preflight/request/confirmation all require the same
   identity; pending is cancelled on observed identity change. No subscription ID or token is logged; if a change is not observable via public events, stale identity
   never authorizes a write, and foreground refresh may recover it.
-- One foreground ViewModel owner starts/resumes and cancels on pause/stop/clear. Existing
+- One foreground ViewModel owner is started/resumed by the stable HomeScreen
+  LifecycleResumeEffect and cancelled on pause/dispose, with ViewModel stop/clear fallback. Existing
   real USB driving policy, reverse and camera coverage gate the command independently of
   displayed state. OEM stock handover veto is checked off main before the final live park
   predicate. FAKE_SIGNALS never initializes real control events and SDK adapter separately
@@ -49,7 +50,20 @@ that a particular ROM accepts commands or that the required physical quality gat
   Unsupported ordinary sideloads register neither network monitor and rely on lifecycle
   refresh. No PII logged. Optional observation is suspended when paused/stopped; existing
   critical vehicle/camera owners unchanged. Event-driven rate follows relevant public state
-  changes; buffer conflation prevents queued bursts.
+  changes; buffer conflation prevents queued bursts. One best-effort fixed categorical
+  `networkCommand control=WIFI|MOBILE outcome=... requestAcceptanceObserved=true|false`
+  terminal line per admitted explicit tap, no idle/state/event logging or new queue/job.
+  The injected production AppLog enqueues to its existing IO executor; this change does
+  not guarantee physical flush or alter the pre-existing logging owner's queue policy.
+  CONFIRMED requires an accepted request and a matching actual observation on the same
+  binding. ALREADY_TARGET_NO_WRITE is an external/already-observed value, not our success.
+  REQUEST_REJECTED_OR_UNAVAILABLE, UNKNOWN, DENIED, TIMEOUT, cancellation, BINDING_CHANGED
+  and OBSERVATION_FAILED are non-success terminal outcomes. requestAcceptanceObserved=false
+  means no accepted return was observed, not proof a blocked platform request never ran.
+  No target preference, subscription/binding identity, device identifier or error payload
+  is logged. Existing one-shot networkCapability audit includes the actual BuildConfig
+  versionCode/versionName; exact Git source comes from the separately verified APK manifest,
+  not an invented runtime commit. Do not export private raw logs to public CI or PRs.
 
 ## Command and layout behavior
 
@@ -82,13 +96,19 @@ that a particular ROM accepts commands or that the required physical quality gat
 EBS-COR-01 / EBS-UX-01 / EBS-RES-01: test-first JVM cases cover geometry bounds and
 zero support, group reservation, confirmed state, single pending, explicit tap/fake backend,
 rejection, cancellation/loss of park, no deferred intent, timeout and independent failure,
-plus replacement binding between admission and execution (zero writer calls).
+plus replacement binding between admission and execution (zero writer calls) and terminal
+logging for confirmed/rejected/timeout/cancel/replacement without idle or unknown-tap spam.
 The earlier audit-only Android CI run 52224991739 failed lint (5 errors; first reported
 MissingPermission at the active subscription getter; public annotations did not expose the
 remaining precise locations). The combined branch now checks existing permissions, and
 handles SecurityException directly at permission-sensitive getters, callbacks and writers
 without a lint suppression, baseline, or extra privilege. Full fresh CI is necessary to
-verify the fix. Targeted tests and full Gradle gate attempted locally, but wrapper 9.9.3 cannot download
+verify the fix. Run 52227654714 subsequently compiled source and ran 733 JVM tests,
+with one failure in BusinessIsolationTest.debtOnlyShrinks. Keep the original test/baseline:
+architecture now supplies real-write policy and actual version in composition roots,
+not data-layer BuildConfig imports, and places lifecycle binding in HomeScreen instead
+of expanding MainActivity. Local source mirror: data imports root 3 (limit 3),
+MainActivity 1120 (limit 1120), unchanged other debt metrics; actual JVM rerun required. Targeted tests and full Gradle gate attempted locally, but wrapper 9.9.3 cannot download
 (network unreachable); no JVM, Android, Compose or physical test success is claimed.
 Host 18 tests and shift-left gate are independent from runtime evidence. Android SDK/API
 compatibility, build/lint/JVM tests, exact mock and accessibility/physical review still

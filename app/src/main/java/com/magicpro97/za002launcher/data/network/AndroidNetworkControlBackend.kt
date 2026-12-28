@@ -9,7 +9,6 @@ import android.os.Build
 import android.telephony.PhoneStateListener
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
-import com.magicpro97.za002launcher.BuildConfig
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +35,10 @@ import kotlinx.coroutines.sync.withLock
  *
  * Foreground-scoped event bindings require successful registration before exposing controls.
  */
-internal class AndroidNetworkControlBackend(context: Context) {
+internal class AndroidNetworkControlBackend(
+    context: Context,
+    private val allowRealWrites: Boolean,
+) {
     private val appContext = context.applicationContext
     private val reader = AndroidNetworkCapabilityReader(appContext)
 
@@ -201,7 +203,7 @@ internal class AndroidNetworkControlBackend(context: Context) {
     @Suppress("DEPRECATION")
     fun request(command: PendingNetworkCommand, authorizedNow: () -> Boolean): Boolean {
         val active = binding.get() ?: return false
-        if (BuildConfig.FAKE_SIGNALS || !authorizedNow()) return false
+        if (!allowRealWrites || !authorizedNow()) return false
         val enabled = when (command.target) {
             AuditState.ON -> true
             AuditState.OFF -> false
