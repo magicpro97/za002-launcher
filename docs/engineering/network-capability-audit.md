@@ -26,7 +26,11 @@ A positive role is always reported separately from current authorization. Phone-
 permission absence may prevent active subscription observation; unknown is not support.
 Permission-sensitive calls explicitly check the current applicable grant or documented
 carrier alternative and handle SecurityException at the SDK call boundary, rather than
-assuming a prior observation or requesting additional privileges.
+assuming a prior observation or requesting additional privileges. The active subscription
+query uses the documented `getActiveSubscriptionInfo` alternative (READ_PHONE_STATE or
+existing carrier privilege); only that guarded private API boundary carries a local
+MissingPermission rationale because the manifest-only lint check cannot represent the
+carrier route. No manifest phone privilege is added.
 
 ## Startup behavior and resource contract
 

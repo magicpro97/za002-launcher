@@ -47,6 +47,9 @@ jobs:
         run: sdkmanager 'platforms;android-37.0'
       - name: Compile and verify
         run: bash ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin :autocan-sim:testDebugUnitTest :autocan-sim:assembleDebug :baselineprofile:assemble
+      - name: Report bounded lint error locations
+        if: ${{ failure() }}
+        run: python3 scripts/report_lint_errors.py
       # Explicit same-repository opt-in only. This does not release or install anything.
       # Retain the existing tested merge checkout; the staging script refuses a nonmatching head tree.
       - name: Encrypt verified test-only APK

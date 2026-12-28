@@ -46,6 +46,18 @@ class NetworkCapabilityAuditTest {
         assertFalse(mobile.copy(defaultSubscriptionStable = AuditFlag.UNKNOWN).candidate)
     }
 
+    @Test fun documentedAlternativeWriteAuthorityCannotReplaceActiveSubscriptionProof() {
+        for (authorization in listOf(
+            mobile.copy(modifyPermission = AuditFlag.YES, carrierPrivilege = AuditFlag.NO),
+            mobile.copy(modifyPermission = AuditFlag.NO, carrierPrivilege = AuditFlag.YES),
+        )) {
+            assertTrue(authorization.candidate)
+            assertFalse(authorization.copy(activeSubscription = AuditFlag.UNKNOWN).candidate)
+            assertFalse(authorization.copy(activeSubscription = AuditFlag.DENIED).candidate)
+            assertFalse(authorization.copy(defaultSubscriptionStable = AuditFlag.NO).candidate)
+        }
+    }
+
     @Test fun auditDistinguishesPossiblePlatformPathFromUnavailableAuthorizationAndUnknown() {
         assertEquals(AuditEligibility.CANDIDATE, wifi.eligibility)
         val readOnly = wifi.copy(changePermission = AuditFlag.NO)

@@ -1,5 +1,9 @@
 package com.magicpro97.za002launcher.data.network
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import androidx.annotation.RequiresApi
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -227,13 +231,12 @@ internal class AndroidNetworkControlBackend(
                     if (!current.candidate || current.state == command.target) return false
                     val manager = appContext.getSystemService(TelephonyManager::class.java)
                         ?.createForSubscriptionId(id) ?: return false
-                    if (binding.get() !== active || active.mobile !== mobileBinding || mobileBinding.identity !== command.identity || currentDefaultId() != id || !authorizedNow()) return false
-                    if (Build.VERSION.SDK_INT >= 31) {
-                        manager.setDataEnabledForReason(TelephonyManager.DATA_ENABLED_REASON_USER, enabled)
-                    } else {
-                        manager.setDataEnabled(enabled)
+                    val stillAuthorized = {
+                        binding.get() === active && active.mobile === mobileBinding &&
+                            mobileBinding.identity === command.identity && currentDefaultId() == id && authorizedNow()
                     }
-                    true
+                    if (Build.VERSION.SDK_INT >= 31) setUserData31(manager, enabled, stillAuthorized)
+                    else setUserData29(manager, enabled, stillAuthorized)
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -244,4 +247,44 @@ internal class AndroidNetworkControlBackend(
             false
         }
     }
+
+    private fun currentMobileWriteAccess(manager: TelephonyManager): Boolean =
+        appContext.checkSelfPermission(Manifest.permission.MODIFY_PHONE_STATE) ==
+            PackageManager.PERMISSION_GRANTED || manager.hasCarrierPrivileges()
+
+    /**
+     * API31 USER reason permits existing MODIFY_PHONE_STATE OR carrier privilege on this
+     * subscription. Manifest-only lint cannot represent that alternate SDK authorization.
+     * No new grant is declared or acquired. Check it again before the final live guard.
+     * https://developer.android.com/reference/android/telephony/TelephonyManager#setDataEnabledForReason(int,boolean)
+     */
+    @RequiresApi(31)
+    @SuppressLint("MissingPermission")
+    private fun setUserData31(manager: TelephonyManager, enabled: Boolean, authorizedNow: () -> Boolean): Boolean {
+        return try {
+            if (!currentMobileWriteAccess(manager) || !authorizedNow()) return false
+            manager.setDataEnabledForReason(TelephonyManager.DATA_ENABLED_REASON_USER, enabled)
+            true
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: SecurityException) { false }
+        catch (_: RuntimeException) { false }
+    }
+
+    /**
+     * API29/30 public user-setting API has the same existing-grant/carrier alternative.
+     * Static manifest lint cannot model carrier privilege. Guard and catch at this sole call.
+     * https://developer.android.com/reference/android/telephony/TelephonyManager#setDataEnabled(boolean)
+     */
+    @Suppress("DEPRECATION")
+    @SuppressLint("MissingPermission")
+    private fun setUserData29(manager: TelephonyManager, enabled: Boolean, authorizedNow: () -> Boolean): Boolean {
+        return try {
+            if (!currentMobileWriteAccess(manager) || !authorizedNow()) return false
+            manager.setDataEnabled(enabled)
+            true
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: SecurityException) { false }
+        catch (_: RuntimeException) { false }
+    }
+
 }

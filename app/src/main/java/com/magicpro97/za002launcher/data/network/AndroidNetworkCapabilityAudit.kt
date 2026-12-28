@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher.data.network
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
@@ -116,27 +117,7 @@ internal class AndroidNetworkCapabilityReader(private val context: Context) {
             AuditFlag.UNKNOWN
         }
         val phoneRead = permission(Manifest.permission.READ_PHONE_STATE)
-        val active = try {
-            val subscriptions = context.getSystemService(SubscriptionManager::class.java)
-            when {
-                subscriptions == null -> AuditFlag.UNKNOWN
-                context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) ==
-                    PackageManager.PERMISSION_GRANTED ->
-                    if (subscriptions.isActiveSubscriptionId(id)) AuditFlag.YES else AuditFlag.NO
-                // Existing subscription-specific carrier privilege is a documented alternative;
-                // use only existence, never serialize or retain SubscriptionInfo.
-                carrier == AuditFlag.YES ->
-                    if (subscriptions.getActiveSubscriptionInfo(id) != null) AuditFlag.YES else AuditFlag.NO
-                phoneRead == AuditFlag.DENIED || carrier == AuditFlag.DENIED -> AuditFlag.DENIED
-                else -> AuditFlag.UNKNOWN
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: SecurityException) {
-            AuditFlag.DENIED
-        } catch (_: RuntimeException) {
-            AuditFlag.UNKNOWN
-        }
+        val active = activeSubscription(id, perSubscription)
         val mayReadData = permission(Manifest.permission.ACCESS_NETWORK_STATE) == AuditFlag.YES ||
             phoneRead == AuditFlag.YES || modifyPermission == AuditFlag.YES ||
             (Build.VERSION.SDK_INT >= 33 &&
@@ -164,6 +145,32 @@ internal class AndroidNetworkCapabilityReader(private val context: Context) {
             carrierPrivilege = if (stableDefault == AuditFlag.YES) carrier else AuditFlag.UNKNOWN,
             state = if (stableDefault == AuditFlag.YES) state else AuditState.UNKNOWN,
         )
+    }
+
+    /**
+     * Public getActiveSubscriptionInfo supports READ_PHONE_STATE OR existing carrier privilege
+     * on the exact subscription. Lint's manifest-only permission model cannot express the
+     * carrier alternative; intentionally no dangerous phone permission declaration/prompt.
+     * https://developer.android.com/reference/android/telephony/SubscriptionManager#getActiveSubscriptionInfo(int)
+     */
+    @SuppressLint("MissingPermission")
+    private fun activeSubscription(id: Int, perSubscription: TelephonyManager): AuditFlag = try {
+        val subscriptions = context.getSystemService(SubscriptionManager::class.java)
+        when {
+            subscriptions == null -> AuditFlag.UNKNOWN
+            context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) ==
+                PackageManager.PERMISSION_GRANTED || perSubscription.hasCarrierPrivileges() -> {
+                // Only existence; never retain or log the SubscriptionInfo or ID.
+                if (subscriptions.getActiveSubscriptionInfo(id) != null) AuditFlag.YES else AuditFlag.NO
+            }
+            else -> AuditFlag.UNKNOWN
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: SecurityException) {
+        AuditFlag.DENIED
+    } catch (_: RuntimeException) {
+        AuditFlag.UNKNOWN
     }
 
     fun airplane(): AuditState = readState {

@@ -100,10 +100,21 @@ plus replacement binding between admission and execution (zero writer calls) and
 logging for confirmed/rejected/timeout/cancel/replacement without idle or unknown-tap spam.
 The earlier audit-only Android CI run 52224991739 failed lint (5 errors; first reported
 MissingPermission at the active subscription getter; public annotations did not expose the
-remaining precise locations). The combined branch now checks existing permissions, and
-handles SecurityException directly at permission-sensitive getters, callbacks and writers
-without a lint suppression, baseline, or extra privilege. Full fresh CI is necessary to
-verify the fix. Run 52227654714 subsequently compiled source and ran 733 JVM tests,
+remaining precise locations). The first correction checked existing permissions and handled SecurityException directly
+at permission-sensitive getters, callbacks and writers, without a lint suppression or extra
+privilege. Run 52229972889 then reported four static MissingPermission errors; first remained
+the READ_PHONE_STATE-only `isActiveSubscriptionId` getter. It is replaced by the documented
+`getActiveSubscriptionInfo` existing-grant-or-carrier alternative. Three small private call
+boundaries (that single read and the two API-specific mobile setters) use narrowly scoped
+MissingPermission lint annotations only because the static manifest check cannot model the
+documented already-existing carrier authority and this app intentionally does not declare
+or request READ_PHONE_STATE/MODIFY_PHONE_STATE. Every boundary checks actual current
+grant or scoped carrier privilege, catches SecurityException, and the setter rechecks exact
+binding/default and real parked/lifecycle authorization immediately after that permission
+check. No lint ID is disabled globally and no baseline/permission acquisition is added.
+The Android job prints up to 30 sanitized lint error locations/issue IDs/permission names
+only on failure, without raw message, source excerpts or private runner paths. Full fresh CI
+is necessary to verify the fix. Run 52227654714 subsequently compiled source and ran 733 JVM tests,
 with one failure in BusinessIsolationTest.debtOnlyShrinks. Keep the original test/baseline:
 architecture now supplies real-write policy and actual version in composition roots,
 not data-layer BuildConfig imports, and places lifecycle binding in HomeScreen instead
