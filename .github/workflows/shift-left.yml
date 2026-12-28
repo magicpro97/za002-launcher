@@ -52,5 +52,31 @@ jobs:
         run: python3 scripts/write_ci_api_keys.py
       - name: Install target compile SDK
         run: sdkmanager 'platforms;android-37.0'
+      - name: Restore CI debug keystore when available
+        env:
+          ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [[ -n "$ANDROID_DEBUG_KEYSTORE_B64" ]]; then
+            umask 077
+            mkdir -p "$HOME/.android"
+            printf '%s' "$ANDROID_DEBUG_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
+            chmod 600 "$HOME/.android/debug.keystore"
+          fi
       - name: Compile and verify
         run: bash ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin :autocan-sim:testDebugUnitTest :autocan-sim:assembleDebug :baselineprofile:assemble
+      - name: Verify release APK and print signing certificate SHA-256
+        env:
+          EXPECT_PIN: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 != '' }}
+        run: |
+          source scripts/apk_signer.sh
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          [[ ${#apks[@]} -eq 1 ]] || { echo "Expected one release APK" >&2; exit 1; }
+          cert=$(apk_signer_digest "${apks[0]}")
+          echo "Signer #1 certificate SHA-256 digest: $cert"
+          if [[ "$EXPECT_PIN" != true ]]; then
+            echo "::warning::No shared keystore. Do not distribute this APK."
+          elif [[ "$cert" != "$pinned_cert" ]]; then
+            echo "::error::Release APK signer differs from the car's certificate."
+            exit 1
+          fi
