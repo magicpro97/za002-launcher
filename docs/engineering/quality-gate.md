@@ -1,5 +1,7 @@
 # Engineering quality gate
 
+Reviewers must apply the [evidence-based review standard (EBS-1)](evidence-based-review.md) for every finding or PASS scope; the evidence matrix distinguishes source proof, controlled tests, simulator and physical measurements, references and local thresholds. It does not weaken existing budgets, mandatory measurements or HOLD conditions.
+
 ## Before editing
 Record base revision; scenario and affected paths; behavior invariants; resource contract (owner, lifecycle, max concurrently alive, frequency, cache/queue size, cleanup, retries, pressure and recovery); UX states and required tests; metrics and baseline. A one-line N/A with rationale is enough for unaffected dimensions. Reuse the existing test suite rather than adding a parallel harness.
 

@@ -18,6 +18,7 @@ Soak: NOT RUN |
 <!-- Applicable missing evidence is HOLD. Physical test evidence is not inferred from an emulator. -->
 
 ## Review decision and remaining risks
+<!-- Mandatory rubric: docs/engineering/evidence-based-review.md (EBS-1). For each finding include ID/severity, rubric rule ID and source/edition/section, exact head and location/measurement, scenario/repro, OBSERVED/INFERRED/HYPOTHESIS, expected vs actual, correction and regression verification/limits. For a clean review list applicable rubric IDs, scope/commands/results and exclusions. No taste-based findings, unsupported physical claims or invented evidence. -->
 <!-- Do not confuse approval for source review with authorization to merge/release/install. -->
 
 ## Cross-review and mock-first gate
