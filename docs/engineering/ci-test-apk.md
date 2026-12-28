@@ -4,7 +4,10 @@ The Android job builds the PR merge checkout. The release variant uses debug
 signing for measurement. Before Gradle runs, CI restores the shared debug key
 from `ANDROID_DEBUG_KEYSTORE_B64` to the temporary runner's
 `~/.android/debug.keystore` (mode 600). Build code on that runner can read it.
-Never commit the key or print its contents.
+Treat anyone who can push same-repository PR code as trusted with this key.
+The mode protects against other users on the runner, while Gradle and later
+steps run as the same user. Keep untrusted changes on forks. Never commit,
+log or upload the key. CI needs no Drive credentials.
 
 After Gradle succeeds, CI requires exactly one release APK and verifies it with
 `apksigner verify --print-certs`. The job prints the certificate SHA-256 and
