@@ -3,6 +3,26 @@ package com.magicpro97.za002launcher.domain.logsync
 internal const val LOG_SYNC_BATCH_INTERVAL_MS = 15 * 60_000L
 internal const val LOG_SYNC_GRANT_MODES = 3 // Android documented READ (1) + WRITE (2) URI modes.
 
+/** Local policy requires direct validated unmetered Wi-Fi, not merely no metering. */
+internal data class DiagnosticWifiEvidence(
+    val internet: Boolean,
+    val validated: Boolean,
+    val unmetered: Boolean,
+    val notVpn: Boolean,
+    val wifi: Boolean,
+    val competingTransport: Boolean,
+) {
+    val permitted: Boolean get() = internet && validated && unmetered && notVpn && wifi && !competingTransport
+}
+
+/** Unsupported public satellite API is distinct from unknown support/evidence. */
+internal fun satelliteBlocksDiagnosticWifi(supported: Boolean?, present: Boolean?): Boolean =
+    when (supported) {
+        false -> false
+        true -> present != false
+        null -> true
+    }
+
 /** No unknown input defaults true; each caller supplies current evidence. */
 internal data class LogSyncEligibility(
     val optedIn: Boolean,

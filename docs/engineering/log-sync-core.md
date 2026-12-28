@@ -147,7 +147,7 @@ reviewable only if provider is unavailable and user authorizes legitimate config
 
 One process IO owner subscribes only while opted in, consumes existing coarse park
 transitions and the existing ResourceManager successful sample event (every ~30 s) plus
-memory/thermal/essential and default-network capability events. A validated unmetered
+memory/thermal/essential and default-network capability events. A validated unmetered direct Wi-Fi default
 network, real fresh park, resource NORMAL stable ≥60 s, fresh memory sample, public thermal
 status below moderate, OEM/preview clear, owned grant, exact generation, disk ≥16 MiB and
 no mutation guard are checked before admission and each provider operation. One eligible
@@ -212,3 +212,30 @@ for the provider. Grant revocation still requires quiescence and fresh park; it 
 explicitly incomplete. Retained unverified/paused destination is distinct from no folder.
 Fresh park and ownership are rechecked after local durable prepare and immediately before
 old-grant release, after final consent persistence, and before clearing the guard.
+
+
+### No-cellular transport contract
+
+The [approved v1 state matrix](../mockups/auto-log-sync-v1/README.md) forbids a switch
+to cellular. Therefore an unmetered tariff alone is insufficient: the public Android
+[NetworkCapabilities](https://developer.android.com/reference/android/net/NetworkCapabilities)
+must positively report INTERNET, VALIDATED, NOT_METERED, NOT_VPN and TRANSPORT_WIFI,
+with no competing public cellular, VPN, Ethernet, Bluetooth, Wi-Fi Aware, LoWPAN,
+USB (API31+), Thread (API34+, also U extension 7) or satellite
+(API35+ **or U extension 12 on Android 14/API34**) transport. Unknown/denied or
+contradictory evidence is not eligible. The API29 path uses supported transport flags;
+newer constants use public SDK/extension gates. The documented
+[SdkExtensions.getExtensionVersion](https://developer.android.com/reference/android/os/ext/SdkExtensions)
+direct check runs only on applicable Android 14+ and respects
+[SDK extension lint checks](https://developer.android.com/guide/sdk-extensions).
+A supported satellite flag must be observed absent; an unknown/failed extension query
+or supported flag probe vetoes the decision. Hidden/future transport types are not inferred.
+The same predicate handles admission and default-network capability changes; a
+Wi-Fi-to-cellular change invalidates the active attempt and cancels existing work,
+even when cellular is unmetered. The current default network is sampled again at
+each existing provider boundary and checked for a concurrent default change; no
+polling, active probing, network binding, routing change or cellular fallback.
+A late provider response cannot confirm an invalidated attempt; the durable attempt
+is not replayed. This checks the app-visible default network only: SAF providers
+may perform independent transfers/routing beyond app control, so provider/cloud
+path and physical behavior remain unverified.
