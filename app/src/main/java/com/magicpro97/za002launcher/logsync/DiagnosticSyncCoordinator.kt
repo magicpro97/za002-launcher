@@ -6,6 +6,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.PowerManager
+import android.os.Build
+import android.os.ext.SdkExtensions
 import android.os.CancellationSignal
 import android.os.StatFs
 import android.os.SystemClock
@@ -616,12 +618,47 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
         resources.pressure.value == ThermalTier.NORMAL && detection.thermalTier.value == ThermalTier.NORMAL &&
         resources.lastMemorySampleAtMs > 0 && now - resources.lastMemorySampleAtMs in 0..45_000
 
+    /**
+     * Satellite is public on API35 OR Android 14/U extension 12. The direct extension
+     * check is recognized by Android lint; do not infer support from API34 alone.
+     */
+    private fun satelliteCompeting(caps: NetworkCapabilities): Boolean = try {
+        when {
+            Build.VERSION.SDK_INT >= 35 ->
+                satelliteBlocksDiagnosticWifi(true, caps.hasTransport(NetworkCapabilities.TRANSPORT_SATELLITE))
+            Build.VERSION.SDK_INT >= 34 &&
+                SdkExtensions.getExtensionVersion(Build.VERSION_CODES.UPSIDE_DOWN_CAKE) >= 12 ->
+                satelliteBlocksDiagnosticWifi(true, caps.hasTransport(NetworkCapabilities.TRANSPORT_SATELLITE))
+            else -> satelliteBlocksDiagnosticWifi(false, null)
+        }
+    } catch (_: RuntimeException) { satelliteBlocksDiagnosticWifi(null, null) }
+    catch (_: LinkageError) { satelliteBlocksDiagnosticWifi(null, null) }
+
+    /** Public capability evidence only. VPN underlying routes are intentionally not inferred. */
+    private fun wifiEligible(caps: NetworkCapabilities): Boolean = try { DiagnosticWifiEvidence(
+        internet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+        validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+        unmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+        notVpn = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+        wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+        competingTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI_AWARE) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_LOWPAN) ||
+            (Build.VERSION.SDK_INT >= 31 && caps.hasTransport(NetworkCapabilities.TRANSPORT_USB)) ||
+            (Build.VERSION.SDK_INT >= 34 && caps.hasTransport(NetworkCapabilities.TRANSPORT_THREAD)) ||
+            satelliteCompeting(caps),
+    ).permitted } catch (_: RuntimeException) { false }
+    catch (_: LinkageError) { false }
+
     private fun networkNow(): Boolean = try {
         val cm = context.getSystemService(ConnectivityManager::class.java)
-        val cap = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
-        cap != null && cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
-            cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        val active = cm?.activeNetwork
+        val cap = active?.let { cm?.getNetworkCapabilities(it) }
+        // Reject a default-network change between capability read and decision.
+        cap != null && wifiEligible(cap) && cm?.activeNetwork == active
     } catch (_: SecurityException) { false }
     catch (_: RuntimeException) { false }
 
@@ -635,8 +672,7 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
                 networkOkay = false; stableSince = 0; cancelWorker(); trySend(Unit)
             }
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
-                    !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) {
+                if (!wifiEligible(caps)) {
                     networkOkay = false; stableSince = 0; cancelWorker()
                 }
                 trySend(Unit)
