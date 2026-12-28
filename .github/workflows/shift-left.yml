@@ -52,5 +52,44 @@ jobs:
         run: python3 scripts/write_ci_api_keys.py
       - name: Install target compile SDK
         run: sdkmanager 'platforms;android-37.0'
+      - name: Restore CI debug keystore for authorized integrated test artifact
+        if: >-
+          ${{ github.event.pull_request.number == 19 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/integrated-network-log' && github.event.pull_request.user.login == github.repository_owner && contains(github.event.pull_request.body, '<!-- Test APK artifact: YES -->') }}
+        env:
+          ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          [[ -n "$ANDROID_DEBUG_KEYSTORE_B64" ]] || { echo "Compatible CI signing configuration unavailable" >&2; exit 1; }
+          umask 077
+          mkdir -p "$HOME/.android"
+          printf '%s' "$ANDROID_DEBUG_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
       - name: Compile and verify
         run: bash ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin :autocan-sim:testDebugUnitTest :autocan-sim:assembleDebug :baselineprofile:assemble
+      - name: Verify release APK and print signing certificate SHA-256
+        run: |
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          [[ ${#apks[@]} -eq 1 ]] || { echo "Expected one release APK" >&2; exit 1; }
+          apksigner=$(printf '%s\n' "$ANDROID_SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$apksigner" verify --print-certs "${apks[0]}"
+      - name: Report bounded lint error locations
+        if: ${{ failure() }}
+        run: python3 scripts/report_lint_errors.py
+      # Explicit same-repository opt-in only. This does not release or install anything.
+      # Retain the existing tested merge checkout; the staging script refuses a nonmatching head tree.
+      - name: Encrypt verified test-only APK
+        if: >-
+          ${{ success() && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- Test APK artifact: YES -->') }}
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/prepare_test_apk.py --head-sha "$PR_HEAD_SHA" --sdk "${ANDROID_SDK_ROOT:-$ANDROID_HOME}" --event "$GITHUB_EVENT_PATH" --out "$RUNNER_TEMP/za002-test-apk.zip.cms" --minimum-version-code 412
+      - name: Upload encrypted test-only APK artifact
+        if: >-
+          ${{ success() && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- Test APK artifact: YES -->') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: za002-test-apk-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/za002-test-apk.zip.cms
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0

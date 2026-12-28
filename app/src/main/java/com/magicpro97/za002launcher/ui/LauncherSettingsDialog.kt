@@ -123,6 +123,16 @@ internal fun LauncherSettingsDialog(
         DrivingSettingsLockedDialog(telemetry, onDismiss)
         return
     }
+    var diagnosticSyncOpen by remember { mutableStateOf(false) }
+    var updaterOpen by remember { mutableStateOf(false) }
+    if (diagnosticSyncOpen) {
+        DiagnosticLogSyncDialog(onDismiss = { diagnosticSyncOpen = false })
+        return
+    }
+    if (updaterOpen) {
+        AppUpdateDialog(onDismiss = { updaterOpen = false })
+        return
+    }
     var pickingSlot by remember { mutableStateOf<QuickLaunchSlot?>(null) }
     var calibratingTurnCamera by remember { mutableStateOf(false) }
     val tilesByPkg = remember(state.tiles) { state.tiles.associateBy { it.packageName } }
@@ -872,6 +882,20 @@ internal fun LauncherSettingsDialog(
                                 bg = palette.actionFill,
                                 fg = palette.onAccent,
                                 onClick = actions.onReconnectUsbCan,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            ActionPill(
+                                label = stringResource(R.string.log_sync_title),
+                                bg = palette.panel,
+                                fg = palette.ink,
+                                onClick = { diagnosticSyncOpen = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            ActionPill(
+                                label = stringResource(R.string.update_title),
+                                bg = palette.panel,
+                                fg = palette.ink,
+                                onClick = { updaterOpen = true },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             AnrServiceSetting()

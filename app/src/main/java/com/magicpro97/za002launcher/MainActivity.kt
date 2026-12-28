@@ -576,7 +576,7 @@ class MainActivity : AppCompatActivity() {
                     clockFlow = viewModel.clock,
                     activityCenterFlow = viewModel.activityCenter,
                     actions = actions,
-                    activityActions = activityActions,
+                    activityActions = activityActions, network = viewModel.networkBindings,
                 )
             }
         }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -42,7 +43,9 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -70,8 +73,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -82,6 +88,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.withClip
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.NowPlaying
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
@@ -91,6 +98,11 @@ import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.activitycenter.formatUnreadBadge
 import com.magicpro97.za002launcher.data.AppEntry
+import com.magicpro97.za002launcher.data.network.AuditState
+import com.magicpro97.za002launcher.data.network.NetworkCommandState
+import com.magicpro97.za002launcher.data.network.NetworkControlId
+import com.magicpro97.za002launcher.data.network.networkHeaderLayout
+import kotlin.math.ceil
 import com.magicpro97.za002launcher.data.BUBBLE_SIZE_DP
 import com.magicpro97.za002launcher.data.Weather
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
@@ -111,6 +123,15 @@ import kotlin.math.roundToInt
 private const val PER_PAGE = 12
 private const val GRID_CELL_H = 148
 
+/** Stable ViewModel-owned optional header state and foreground lifetime. */
+internal data class NetworkControlBindings(
+    val controls: StateFlow<NetworkCommandState>,
+    val parked: StateFlow<Boolean>,
+    val tap: (NetworkControlId) -> Unit,
+    val start: () -> Unit,
+    val stop: () -> Unit,
+)
+
 @Composable
 internal fun HomeScreen(
     state: HomeUiState,
@@ -119,12 +140,18 @@ internal fun HomeScreen(
     activityCenterFlow: StateFlow<ActivityCenterUiState>,
     actions: HomeActions,
     activityActions: ActivityCenterActions,
+    network: NetworkControlBindings? = null,
 ) {
+    if (network != null) LifecycleResumeEffect(network) {
+        network.start()
+        onPauseOrDispose { network.stop() }
+    }
     val palette = LocalLauncherPalette.current
     val parked = state.drivingState == com.magicpro97.za002launcher.domain.DrivingState.PARKED
     var editingPlate by rememberSaveable(parked) { mutableStateOf(false) }
     var showLauncherSettings by rememberSaveable { mutableStateOf(false) }
     var quickPickSlot by remember { mutableStateOf<QuickLaunchSlot?>(null) }
+    var bubbleDragging by remember { mutableStateOf(false) }
     val activityCenter by activityCenterFlow.collectAsStateWithLifecycle()
     val tilesByPackage = remember(state.tiles) { state.tiles.associateBy { it.packageName } }
     val extraFullscreenPkgs = remember(state.quickApps) { state.quickApps.extraFullscreenPackages() }
@@ -184,6 +211,9 @@ internal fun HomeScreen(
                 unreadNotifications = activityCenter.unreadCount,
                 isScreenRecording = activityCenter.screenTools.isRecording,
                 onOpenActivityCenter = activityActions.onOpen,
+                networkControls = network?.controls,
+                networkParked = network?.parked,
+                onNetworkControl = network?.tap ?: {},
                 onSelectPane = actions.onSelectPane,
                 onRequestDefaultHome = actions.onRequestDefaultHome,
                 onTile = actions.onTile,
@@ -213,6 +243,12 @@ internal fun HomeScreen(
                     onClosePane = actions.onClosePane,
                     onToggleMedia = actions.onToggleMedia,
                     onToggleCalendar = actions.onToggleCalendar,
+                    updateObscured = !parked || editingPlate || showLauncherSettings || quickPickSlot != null ||
+                        activityCenter.open || activityCenter.screenTools.isRecording ||
+                        state.fallbackSideOverlay != SideCamOverlay.NONE || state.fallbackFull360Open ||
+                        (state.showBubble && (bubbleDragging || !state.bubbleX.isFinite() || !state.bubbleY.isFinite() ||
+                            (state.bubbleX < 1362 && state.bubbleX + BUBBLE_SIZE_DP > 1282 &&
+                                state.bubbleY < 72 && state.bubbleY + BUBBLE_SIZE_DP > 0))),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(Home.STATUS.dp)
@@ -249,6 +285,7 @@ internal fun HomeScreen(
                 y = state.bubbleY,
                 onMove = actions.onBubbleMove,
                 onTap = actions.onOpen360,
+                onDragState = { bubbleDragging = it },
             )
         }
         if (activityCenter.screenTools.isRecording) {
@@ -547,6 +584,9 @@ private fun GridPane(
     unreadNotifications: Int,
     isScreenRecording: Boolean,
     onOpenActivityCenter: () -> Unit,
+    networkControls: StateFlow<NetworkCommandState>?,
+    networkParked: StateFlow<Boolean>?,
+    onNetworkControl: (NetworkControlId) -> Unit,
     onSelectPane: (PaneLaunchMode) -> Unit,
     onRequestDefaultHome: () -> Unit,
     onTile: (AppEntry, PaneLaunchMode) -> Unit,
@@ -559,6 +599,9 @@ private fun GridPane(
             unreadNotifications = unreadNotifications,
             isScreenRecording = isScreenRecording,
             onOpenActivityCenter = onOpenActivityCenter,
+            networkControls = networkControls,
+            networkParked = networkParked,
+            onNetworkControl = onNetworkControl,
             modifier = Modifier.at(0, 0, Home.GRID, Home.STATUS),
         )
         val pages = remember(tiles) { tiles.chunked(PER_PAGE) }
@@ -844,12 +887,53 @@ private fun StatusStrip(
     unreadNotifications: Int,
     isScreenRecording: Boolean,
     onOpenActivityCenter: () -> Unit,
+    networkControls: StateFlow<NetworkCommandState>?,
+    networkParked: StateFlow<Boolean>?,
+    onNetworkControl: (NetworkControlId) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLauncherPalette.current
     val now by clockFlow.collectAsStateWithLifecycle()
     val badgeText = unreadNotifications.formatUnreadBadge()
     val triggerDesc = stringResource(R.string.cd_open_activity_center)
+    val controls = networkControls?.collectAsStateWithLifecycle()?.value ?: NetworkCommandState()
+    val parked = networkParked?.collectAsStateWithLifecycle()?.value == true
+    val wifiAvailable = controls.wifi == AuditState.ON || controls.wifi == AuditState.OFF
+    val mobileAvailable = controls.mobile == AuditState.ON || controls.mobile == AuditState.OFF
+    var reserved by rememberSaveable { mutableStateOf(false) }
+    val layout = if (reserved || wifiAvailable || mobileAvailable) {
+        val measurer = rememberTextMeasurer()
+        val textStyle = LocalTextStyle.current
+        val density = LocalDensity.current
+        val badgeStyle = textStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        val timeStyle = textStyle.copy(fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold)
+        val dateStyle = textStyle.copy(fontSize = 14.sp, lineHeight = 18.sp)
+        val envelope = remember(measurer, badgeStyle, timeStyle, dateStyle, density) {
+            fun width(text: String, style: androidx.compose.ui.text.TextStyle) =
+                ceil(measurer.measure(text, style).size.width / density.density).toInt()
+            val badges = (1..99).map { it.toString() } + listOf("REC", "99+")
+            val badgeWidth = badges.maxOf { width(it, badgeStyle) }
+            val badgeHeight = badges.maxOf { measurer.measure(it, badgeStyle).size.height }
+            val widestTimeDigit = ('0'..'9').maxBy { width(it.toString(), timeStyle) }
+            val widestDateDigit = ('0'..'9').maxBy { width(it.toString(), dateStyle) }
+            val dateNumbers = "$widestDateDigit$widestDateDigit/$widestDateDigit$widestDateDigit"
+            val timeNumbers = "$widestTimeDigit$widestTimeDigit:$widestTimeDigit$widestTimeDigit"
+            val clockWidth = maxOf(width(timeNumbers, timeStyle),
+                Home.VI_WEEKDAY.maxOf { width("$it, $dateNumbers", dateStyle) })
+            Triple(64 + badgeWidth, clockWidth, ceil(badgeHeight / density.density).toInt() + 4)
+        }
+        val actualClock = remember(measurer, timeStyle, dateStyle, now.time, now.status, density) {
+            val time = measurer.measure(now.time, timeStyle).size
+            val date = measurer.measure(now.status, dateStyle).size
+            ceil(maxOf(time.width, date.width) / density.density).toInt() to
+                ceil((time.height + date.height) / density.density).toInt()
+        }
+        if (envelope.third > Home.STATUS || actualClock.second > Home.STATUS) null else
+            networkHeaderLayout(Home.GRID, envelope.first, maxOf(envelope.second, actualClock.first),
+                wifiAvailable, mobileAvailable, parked, reserved)
+    } else null
+    SideEffect { reserved = layout != null }
+
     val recPulseAlpha = if (isScreenRecording) {
         val pulse = rememberInfiniteTransition(label = "status-rec-pulse")
         pulse.animateFloat(
@@ -888,8 +972,15 @@ private fun StatusStrip(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Box(Modifier.size(20.dp, 18.dp).drawBehind { signalGlyph(palette.inkDim) })
-        Box(Modifier.size(20.dp, 18.dp).drawBehind { wifiGlyph(palette.inkDim) })
+        if (layout == null) {
+            Box(Modifier.size(20.dp, 18.dp).drawBehind { signalGlyph(palette.inkDim) })
+            Box(Modifier.size(20.dp, 18.dp).drawBehind { wifiGlyph(palette.inkDim) })
+        } else {
+            NetworkControlIcon(NetworkControlId.WIFI, controls.wifi, parked && controls.pending == null, onNetworkControl)
+            NetworkControlIcon(NetworkControlId.MOBILE, controls.mobile, parked && controls.pending == null, onNetworkControl)
+            // Reserved airplane slot: no documented authorized OEM writer.
+            Spacer(Modifier.size(64.dp))
+        }
 
         // 64 dp automotive Activity Center trigger pill filling the 64 dp strip (>= 64×64 dp).
         val pillShape = RoundedCornerShape(32.dp)
@@ -906,7 +997,7 @@ private fun StatusStrip(
         Row(
             Modifier
                 .height(64.dp)
-                .widthIn(min = 64.dp)
+                .then(if (layout == null) Modifier.widthIn(min = 64.dp) else Modifier.width(layout.bellWidth.dp))
                 .clip(pillShape)
                 .background(pillBg, pillShape)
                 .border(1.dp, pillBorder, pillShape)
@@ -951,8 +1042,62 @@ private fun StatusStrip(
     }
 }
 
+/** Fixed slot with absent unsupported semantics, confirmed state and explicit lock. */
 @Composable
-private fun Car360Bubble(x: Float, y: Float, onMove: (Float, Float) -> Unit, onTap: () -> Unit) {
+private fun NetworkControlIcon(
+    id: NetworkControlId,
+    actual: AuditState,
+    enabled: Boolean,
+    onTap: (NetworkControlId) -> Unit,
+) {
+    if (actual != AuditState.ON && actual != AuditState.OFF) {
+        Spacer(Modifier.size(64.dp))
+        return
+    }
+    val palette = LocalLauncherPalette.current
+    val on = actual == AuditState.ON
+    val label = stringResource(if (id == NetworkControlId.WIFI) R.string.network_wifi else R.string.network_mobile)
+    val status = stringResource(if (!enabled) R.string.network_locked else if (on) R.string.network_on else R.string.network_off)
+    val shape = RoundedCornerShape(12.dp)
+    val ink = if (on && enabled) palette.onAccent else palette.ink
+    Box(Modifier.size(64.dp).clip(shape)
+        .background(if (on && enabled) palette.accent else palette.panel)
+        .border(1.dp, palette.seam, shape)
+        .toggleable(value = on, enabled = enabled, role = Role.Switch, onValueChange = { onTap(id) })
+        .semantics { contentDescription = label; stateDescription = status },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(34.dp).drawBehind {
+                if (id == NetworkControlId.WIFI) wifiGlyph(ink)
+                else {
+                    // Data preference icon, never current signal-strength telemetry.
+                    for (i in 0..3) {
+                        val h = size.height * (.35f + .2f * i)
+                        drawRoundRect(ink, Offset(size.width * .26f * i, size.height - h),
+                            Size(size.width * .16f, h), androidx.compose.ui.geometry.CornerRadius(1.dp.toPx()))
+                    }
+                }
+                if (!on) drawLine(ink, Offset(2.dp.toPx(), 2.dp.toPx()),
+                    Offset(size.width - 2.dp.toPx(), size.height - 2.dp.toPx()), 3.dp.toPx())
+            })
+            if (id == NetworkControlId.MOBILE) Text("4G", color = ink, fontSize = 10.sp,
+                modifier = Modifier.clearAndSetSemantics {})
+        }
+        if (!enabled) Box(Modifier.align(Alignment.BottomEnd).padding(4.dp).size(16.dp).drawBehind {
+            drawRoundRect(palette.panel, cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
+            val w = size.width
+            val h = size.height
+            drawArc(ink, 180f, 180f, false, Offset(w * .27f, h * .12f),
+                Size(w * .46f, h * .62f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
+            drawRoundRect(ink, Offset(w * .2f, h * .48f), Size(w * .6f, h * .42f),
+                androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
+        })
+    }
+}
+
+@Composable
+private fun Car360Bubble(x: Float, y: Float, onMove: (Float, Float) -> Unit, onTap: () -> Unit, onDragState: (Boolean) -> Unit = {}) {
     val palette = LocalLauncherPalette.current
     val size = BUBBLE_SIZE_DP.toFloat()
     val density = LocalDensity.current.density
@@ -974,10 +1119,11 @@ private fun Car360Bubble(x: Float, y: Float, onMove: (Float, Float) -> Unit, onT
             .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
             .pointerInput(density) {
                 detectDragGestures(
-                    onDragStart = { dragging = true },
-                    onDragCancel = { dragging = false },
+                    onDragStart = { dragging = true; onDragState(true) },
+                    onDragCancel = { dragging = false; onDragState(false) },
                     onDragEnd = {
                         dragging = false
+                        onDragState(false)
                         onMove(pos.x, pos.y)
                     },
                 ) { change, drag ->

@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher.data
 
+import com.magicpro97.za002launcher.domain.logsync.DiagnosticMarker
+import java.util.concurrent.atomic.AtomicBoolean
 import com.magicpro97.za002launcher.work.StorageQuota
 import com.magicpro97.za002launcher.work.pruneFiles
 import android.content.Context
@@ -100,6 +102,36 @@ class AppLog private constructor(
         private set
 
     fun writeProbe(text: String) = enqueue("tag=carprobe $text")
+
+    private val journal by lazy { DiagnosticJournal(File(dir.parentFile, "diagnostic-sync-records")) }
+    @Volatile private var capture: DiagnosticCapture? = null
+    private val typedPending = AtomicBoolean(false)
+    internal val currentDiagnosticFileName: String? get() = if (capture == null) null else journal.currentFileName
+    internal fun setDiagnosticCapture(value: DiagnosticCapture?) { capture = value }
+
+    /** Preserve raw local log and attach at most ONE typed record to the existing IO queue. */
+    internal fun writeDiagnostic(marker: DiagnosticMarker, rawText: String = marker.probeText()) {
+        val active = capture
+        if (active == null || !typedPending.compareAndSet(false, true)) {
+            writeProbe(rawText)
+            return
+        }
+        val now = Instant.now()
+        val body = "tag=carprobe $rawText"
+        val task = Runnable {
+            try {
+                append(now, body, forceMirror = isUrgentMirrorLine(body))
+                if (capture === active) runCatching { journal.append(active, marker, now) }
+            } finally { typedPending.set(false) }
+        }
+        try {
+            val exec = executor
+            if (exec != null) exec.execute(task) else task.run()
+        } catch (failure: RuntimeException) {
+            typedPending.set(false)
+            throw failure
+        }
+    }
 
     /**
      * Synchronously appends and mirrors an uncaught crash stack trace on the calling thread before
