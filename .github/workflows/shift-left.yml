@@ -19,7 +19,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Test gate
-        run: python3 -m unittest discover -s scripts -p 'test_shift_left_gate.py'
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Validate evidence
         id: gate
         run: python3 scripts/shift_left_gate.py --event "$GITHUB_EVENT_PATH" --github-output "$GITHUB_OUTPUT"
