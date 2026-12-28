@@ -1,0 +1,13 @@
+{
+  "mock_path": "docs/mockups/auto-update-v1/za002-auto-update-v1.png",
+  "mock_sha256": "511a38e684a8cc21d0537791092c80d23b0557f74144f8a9844d06c81e6f849b",
+  "design_readme_path": "docs/mockups/auto-update-v1/README.md",
+  "design_readme_sha256": "01e6723f9770f900feb20605afccdebbb5cc6ee55a4ab0b7dbc8ac5dd565f819",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-28T16:58:45+07:00",
+  "approval_reference": "ChatGPT owner picker selection: Duyệt cập nhật v2 — Sentinel_7948e85240048191ac0357a9603a7175",
+  "question_reference": "Sentinel_3346b2ca8eb881919e157ea66c03413f",
+  "image_reference": "Sentinel_6eca3e8a72f08191bdd831bd6723cd1c",
+  "independent_design_review_reference": "reviewer-updater-mock-2",
+  "scope": "Settings v1 setup/detail/status design, jointly approved with HOME v2; default OFF, explicit parked private approved stable source setup, resource-bounded eligible checks/downloads, candidate trust and installer gating. Scope of Settings v1 itself does not modify HOME; HOME behavior only as approved in the v2 supplement. No public release, PR/test update, silent installation, auto restart, root, cloud or device access. Immutable README retains original proposal wording; this approval records the owner decision and does not approve implementation, deployment, release or physical evidence."
+}

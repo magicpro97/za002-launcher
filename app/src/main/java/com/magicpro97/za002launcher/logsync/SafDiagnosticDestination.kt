@@ -39,7 +39,7 @@ internal class SafDiagnosticDestination(private val context: Context) {
         catch (_: RuntimeException) { /* Check whether the attempt nevertheless left a grant. */ }
         if (hasGrant(uri)) return PersistGrant(PersistGrantStatus.ACQUIRED, required)
         val modes = heldModes(uri) ?: required
-        return if (releaseOwned(uri, modes)) PersistGrant(PersistGrantStatus.UNAVAILABLE)
+        return if (releaseOwned(uri, modes, authorizedNow)) PersistGrant(PersistGrantStatus.UNAVAILABLE)
             else PersistGrant(PersistGrantStatus.OWNED_PARTIAL, modes)
     }
 
@@ -54,11 +54,14 @@ internal class SafDiagnosticDestination(private val context: Context) {
             (if (held?.isWritePermission == true) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
     } catch (_: RuntimeException) { null }
 
-    fun releaseOwned(uri: Uri, ownedModes: Int): Boolean {
+    fun releaseOwned(uri: Uri, ownedModes: Int, authorizedNow: () -> Boolean): Boolean {
         return try {
             val held = heldModes(uri) ?: return false
             val flags = diagnosticModesToRelease(held, ownedModes)
-            if (flags != 0) resolver.releasePersistableUriPermission(uri, flags)
+            if (flags != 0) {
+                if (!authorizedNow()) return false
+                resolver.releasePersistableUriPermission(uri, flags)
+            }
             val remaining = heldModes(uri) ?: return false
             remaining and ownedModes == 0
         } catch (_: SecurityException) { false }

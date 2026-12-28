@@ -83,6 +83,12 @@ fi""")
             "*) exit 7;;\nesac\n")
         p.chmod(0o755)
 
+    def test_test_delivery_minimum_version_rejects_older_provenance(self):
+        with self.assertRaisesRegex(ValueError, "minimum test delivery version"):
+            prepare(self.repo, self.head, self.root / "sdk", self.out,
+                    minimum_version_code=int(self.version_code) + 1)
+        self.assertFalse(self.out.exists())
+
     def recipient(self, bits=2048):
         """Synthetic temporary fixture; not the owner's actual recipient or an APK signer."""
         key = self.root / "fixture-key.pem"

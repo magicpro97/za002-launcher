@@ -54,6 +54,10 @@ internal fun nextDiagnosticBatchAt(now: Long, lastStarted: Long?): Long {
     return lastStarted + LOG_SYNC_BATCH_INTERVAL_MS
 }
 
+/** Only a matching durable admission consumes the in-memory interval, never lease contention. */
+internal fun admittedDiagnosticBatchNextAt(admittedAt: Long, persistedStart: Long?, sameGeneration: Boolean): Long? =
+    if (sameGeneration && persistedStart == admittedAt) nextDiagnosticBatchAt(admittedAt, admittedAt) else null
+
 internal data class DiagnosticStartup(val autoStart: Boolean, val paused: Boolean, val canExplicitlyResume: Boolean)
 
 /** Durable settings guard precedes interactive consent changes; an unfinished mutation never revives a writer. */

@@ -65,6 +65,13 @@ class LogSyncAdmissionTest {
         assertFalse(restoreDiagnosticSession(true, false, true, false, false).canExplicitlyResume)
     }
 
+    @Test fun onlyDurablyAdmittedMatchingBatchConsumesPacing() {
+        assertNull(admittedDiagnosticBatchNextAt(1000, null, true)) // lease contention, no admission
+        assertNull(admittedDiagnosticBatchNextAt(1000, 999, true)) // stale durable attempt
+        assertNull(admittedDiagnosticBatchNextAt(1000, 1000, false)) // changed generation
+        assertEquals(901000L, admittedDiagnosticBatchNextAt(1000, 1000, true))
+    }
+
     @Test fun intervalSurvivesRestartAndFailsClosedAfterMonotonicClockReset() {
         assertEquals(1000L, nextDiagnosticBatchAt(1000, null))
         assertEquals(901000L, nextDiagnosticBatchAt(2000, 1000))

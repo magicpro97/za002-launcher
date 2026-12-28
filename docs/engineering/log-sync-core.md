@@ -239,3 +239,26 @@ A late provider response cannot confirm an invalidated attempt; the durable atte
 is not replayed. This checks the app-visible default network only: SAF providers
 may perform independent transfers/routing beyond app control, so provider/cloud
 path and physical behavior remain unverified.
+
+
+### Combined updater bootstrap (test-only)
+
+The combined branch uses the process-singleton nonqueued optional IO token for
+diagnostic batch, actual advisory provider query, and updater capability or
+verification IO. A provider cancellation/timeout cannot release a still-running
+call. Explicit local durable OFF and grant cleanup keep existing ownership and
+quiescence gates, separate from other feature bulk work. Shared contention is
+not evidence of denial: ordinary startup reevaluates unattempted admission on
+existing resource samples until one actual query is admitted; no provider failure
+retry or catch-up burst. Batch pacing is reserved after matching durable admission,
+not failed lease acquisition. The combined explicit grant transaction also
+serializes both features' app-level grant ownership mutation and checks the
+other durable ledger claim even if no OS mode is currently held; same-URI and
+unknown/corrupt claims are vetoed. OFF local durability precedes nonqueued cleanup;
+ambiguous or contended grant cleanup stays incomplete and paused.
+The fixed updater capability marker is accepted only via a typed actual producer
+with the existing post-consent provenance schema; actual SDK and categorical
+picker/installer/network/selected source evidence only. Never raw strings,
+identifiers, or arbitrary file contents. No retroactive startup export; bounded
+queue losses remain possible. [Integrated test candidate](integrated-test-candidate.md)
+defines combined evidence gates; actual provider and physical verification HOLD.

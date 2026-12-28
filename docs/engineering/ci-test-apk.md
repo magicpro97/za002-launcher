@@ -89,3 +89,11 @@ are not distributed as public plaintext. Use only already-public project source,
 credentials or data. No CI Drive connection.
 A successful CI artifact is not physical performance, UX, 10-hour soak, or vehicle safety
 evidence; [quality gate](quality-gate.md) HOLD still applies.
+
+
+On the combined updater test-only branch the encrypted staging invocation has
+minimum test delivery versionCode 412, strictly above previous delivered 411.
+It rejects insufficient tested full-history commit count before packaging and
+still requires actual APK versionCode equal the tested count; no release sequence
+or current installation claim follows. Signing scope, ciphertext-only delivery,
+explicit same-repository opt-in and all CI gates are unchanged.

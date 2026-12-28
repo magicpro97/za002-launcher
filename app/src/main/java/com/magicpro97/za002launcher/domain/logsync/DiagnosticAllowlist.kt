@@ -59,6 +59,15 @@ private val commandFields = listOf(categorical("control", "WIFI", "MOBILE"),
         "BINDING_CHANGED", "OBSERVATION_FAILED"),
     bool("requestAcceptanceObserved"))
 
+private val updaterCapabilityFields = listOf(
+    Field("sdk", { value -> value.takeIf(number::matches)?.toIntOrNull()?.takeIf { it in 1..1000 }?.toString() }),
+    categorical("picker", "AVAILABLE", "UNAVAILABLE"),
+    categorical("installerPermission", "AVAILABLE", "UNAVAILABLE"),
+    categorical("installerComponent", "AVAILABLE", "UNAVAILABLE"),
+    categorical("network", "AVAILABLE", "UNAVAILABLE"),
+    categorical("source", "NOT_CHECKED", "LISTING_AVAILABLE", "CONTENT_READ_CONFIRMED", "CONTENT_UNVERIFIED", "INCOMPLETE", "UNAVAILABLE"),
+)
+
 /**
  * Exact marker schemas only. Unknown/malformed lines are omitted, never partially copied.
  * Output is ASCII JSONL using only fixed field names and validated enum/numeric/boolean values.
@@ -120,6 +129,7 @@ internal fun sanitizeDiagnosticLine(line: String): String? {
             encode("networkCapability", tail, schema)
         }
         body.startsWith("networkCommand ") -> encode("networkCommand", body.removePrefix("networkCommand "), commandFields)
+        body.startsWith("updaterCapability ") -> encode("updaterCapability", body.removePrefix("updaterCapability "), updaterCapabilityFields)
         else -> null
     }
 }
@@ -158,6 +168,7 @@ internal fun isSanitizedDiagnosticRecord(record: String, requireProvenance: Bool
         "networkCapability" -> if (parts.size == capabilityFields.size + versionFields.size + 2)
             capabilityFields + versionFields else capabilityFields
         "networkCommand" -> commandFields
+        "updaterCapability" -> updaterCapabilityFields
         else -> return false
     }
     if (parts[1] != "\"kind\":\"$kind\"" || parts.size != schema.size + 2) return false

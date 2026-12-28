@@ -54,6 +54,15 @@ internal sealed interface DiagnosticMarker {
     data class NetworkTerminal(val control: Control, val outcome: Outcome, val accepted: Boolean) : DiagnosticMarker {
         override fun probeText() = "networkCommand control=$control outcome=$outcome requestAcceptanceObserved=$accepted"
     }
+    enum class UpdaterSource { NOT_CHECKED, LISTING_AVAILABLE, CONTENT_READ_CONFIRMED, CONTENT_UNVERIFIED, INCOMPLETE, UNAVAILABLE }
+    data class UpdaterCapability(val sdk: Int, val picker: Boolean, val installerPermission: Boolean,
+        val installerComponent: Boolean, val network: Boolean, val source: UpdaterSource) : DiagnosticMarker {
+        private fun label(value: Boolean) = if (value) "AVAILABLE" else "UNAVAILABLE"
+        override fun probeText() = "updaterCapability sdk=$sdk picker=${label(picker)}" +
+            " installerPermission=${label(installerPermission)} installerComponent=${label(installerComponent)}" +
+            " network=${label(network)} source=$source"
+    }
+
 }
 
 internal data class DiagnosticProvenance(val versionCode: Int, val versionName: String, val revision: String)

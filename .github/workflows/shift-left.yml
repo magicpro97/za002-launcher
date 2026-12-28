@@ -43,6 +43,13 @@ jobs:
         with:
           # v3 defaults to deprecated "tools platform-tools"; tools is no longer served.
           packages: platform-tools
+      # Empty for fork PRs and unset secrets: the build is then keyless, as before.
+      - name: Write API keys from repository secrets
+        env:
+          VIETMAP_APIKEY: ${{ secrets.VIETMAP_APIKEY }}
+          GOONG_APIKEY: ${{ secrets.GOONG_APIKEY }}
+          TOMTOM_APIKEY: ${{ secrets.TOMTOM_APIKEY }}
+        run: python3 scripts/write_ci_api_keys.py
       - name: Install target compile SDK
         run: sdkmanager 'platforms;android-37.0'
       - name: Restore CI debug keystore for authorized integrated test artifact
@@ -75,7 +82,7 @@ jobs:
           ${{ success() && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- Test APK artifact: YES -->') }}
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/prepare_test_apk.py --head-sha "$PR_HEAD_SHA" --sdk "${ANDROID_SDK_ROOT:-$ANDROID_HOME}" --event "$GITHUB_EVENT_PATH" --out "$RUNNER_TEMP/za002-test-apk.zip.cms"
+        run: python3 scripts/prepare_test_apk.py --head-sha "$PR_HEAD_SHA" --sdk "${ANDROID_SDK_ROOT:-$ANDROID_HOME}" --event "$GITHUB_EVENT_PATH" --out "$RUNNER_TEMP/za002-test-apk.zip.cms" --minimum-version-code 412
       - name: Upload encrypted test-only APK artifact
         if: >-
           ${{ success() && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- Test APK artifact: YES -->') }}

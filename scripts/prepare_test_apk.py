@@ -132,7 +132,7 @@ def signer_sha256(cert_info):
     return hashlib.sha256(der).hexdigest()
 
 
-def prepare(repo, head, sdk, out):
+def prepare(repo, head, sdk, out, minimum_version_code=1):
     if not re.fullmatch(r"[0-9a-f]{40}", head):
         raise ValueError("Expected exact PR head SHA")
     tested = git(repo, "rev-parse", "HEAD")
@@ -148,6 +148,8 @@ def prepare(repo, head, sdk, out):
         raise ValueError("Tracked source changed during build")
     short = git(repo, "rev-parse", "--short=7", "HEAD")
     version_code = git(repo, "rev-list", "--count", "HEAD")
+    if not isinstance(minimum_version_code, int) or not 1 <= minimum_version_code <= 2_100_000_000 or int(version_code) < minimum_version_code:
+        raise ValueError("APK source below minimum test delivery version")
 
     apks = sorted((repo / "app/build/outputs/apk/release").glob("*.apk"))
     if len(apks) != 1:
@@ -293,7 +295,7 @@ def make_zip(stage, archive):
                 shutil.copyfileobj(source, member)
 
 
-def stage_encrypted(repo, head, sdk, event_path, out):
+def stage_encrypted(repo, head, sdk, event_path, out, minimum_version_code=1):
     if out.suffix != ".cms" or out.exists() or out.is_symlink():
         raise ValueError("Expected a new ciphertext-only .cms output path")
     cert = read_recipient(event_path, head)
@@ -303,7 +305,7 @@ def stage_encrypted(repo, head, sdk, event_path, out):
         work = Path(temporary)
         recipient = validate_recipient(cert, work)
         stage = work / "stage"
-        prepare(repo, head, sdk, stage)
+        prepare(repo, head, sdk, stage, minimum_version_code=minimum_version_code)
         metadata_path = stage / "manifest.json"
         metadata = json.loads(metadata_path.read_text())
         metadata["recipient_certificate_sha256"] = hashlib.sha256(cert).hexdigest()
@@ -324,8 +326,9 @@ def main():
     parser.add_argument("--sdk", type=Path, required=True)
     parser.add_argument("--event", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--minimum-version-code", type=int, default=1)
     args = parser.parse_args()
-    stage_encrypted(Path.cwd(), args.head_sha, args.sdk, args.event, args.out)
+    stage_encrypted(Path.cwd(), args.head_sha, args.sdk, args.event, args.out, args.minimum_version_code)
 
 
 if __name__ == "__main__":

@@ -124,8 +124,13 @@ internal fun LauncherSettingsDialog(
         return
     }
     var diagnosticSyncOpen by remember { mutableStateOf(false) }
+    var updaterOpen by remember { mutableStateOf(false) }
     if (diagnosticSyncOpen) {
         DiagnosticLogSyncDialog(onDismiss = { diagnosticSyncOpen = false })
+        return
+    }
+    if (updaterOpen) {
+        AppUpdateDialog(onDismiss = { updaterOpen = false })
         return
     }
     var pickingSlot by remember { mutableStateOf<QuickLaunchSlot?>(null) }
@@ -884,6 +889,13 @@ internal fun LauncherSettingsDialog(
                                 bg = palette.panel,
                                 fg = palette.ink,
                                 onClick = { diagnosticSyncOpen = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            ActionPill(
+                                label = stringResource(R.string.update_title),
+                                bg = palette.panel,
+                                fg = palette.ink,
+                                onClick = { updaterOpen = true },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             AnrServiceSetting()
