@@ -1,7 +1,7 @@
 # Thay VietMap cho dòng địa chỉ trên HOME
 
-**28/12/2026 · Chọn Goong để thử thay thế, giữ khóa VietMap cũ trong lúc đối chiếu.**
-Goong nhận ra Landmark 81, chợ Bến Thành, Nội Bài và Ngọ Môn. Tuy nhiên, chỉ 6/8 điểm có đường hoặc địa danh cụ thể, so với VietMap 7/8 và Nominatim 8/8. Chưa nên chuyển toàn bộ lưu lượng. TomTom chưa đo được chất lượng.
+**28/12/2026 · Giữ khóa VietMap cũ theo quyết định của chủ máy. Ưu tiên thử Goong nếu cần thay thế.**
+VietMap có đường hoặc địa danh cụ thể ở 7/8 điểm. Goong nhận ra Landmark 81, chợ Bến Thành, Nội Bài và Ngọ Môn nhưng chỉ đạt 6/8 và có lần mất 3.640 ms. Nominatim đạt 8/8 nhưng máy chủ công cộng không phù hợp để tra tự động theo GPS. Trong mẫu riêng, TomTom trả HTTP 200 ở cả 8 điểm nhưng chỉ 5/8 điểm có tên đường. Chưa nên chuyển toàn bộ lưu lượng.
 
 ## Nhu cầu tại `907928ab`
 
@@ -12,7 +12,7 @@ Goong nhận ra Landmark 81, chợ Bến Thành, Nội Bài và Ngọ Môn. Tuy 
 
 ## Đo từ máy phát triển, không phải ZA002
 
-Mỗi điểm gọi GET HTTPS tuần tự một lần/nguồn, không Referer, timeout 5 s, đo từ mở đến đọc hết phản hồi bằng đồng hồ đơn điệu. N nghỉ thêm 1,2 s sau mỗi lần, một máy, một luồng, User-Agent của app, lưu kết quả. Không đo p95 hoặc chạy xe. Khóa đều ẩn (`api_key=REDACTED`).
+Với VietMap, Goong và Nominatim, mỗi điểm gọi GET HTTPS tuần tự một lần/nguồn, không Referer, timeout 5 s, đo từ mở đến đọc hết phản hồi bằng đồng hồ đơn điệu. N nghỉ thêm 1,2 s sau mỗi lần, một máy, một luồng, User-Agent của app, lưu kết quả. Không đo p95 hoặc chạy xe. Khóa đều ẩn (`api_key=REDACTED`).
 
 | Điểm công cộng | lat,lng | Điểm công cộng | lat,lng |
 |---|---|---|---|
@@ -30,7 +30,6 @@ V = VietMap `display`. G = `rsapi.goong.io/Geocode` với `latlng` và `api_key`
 | 1 | V | 200 | 849 | Có | 720A Vạn Hoa 3 Phường 22,Quận Bình Thạnh,Thành Phố Hồ Chí Minh |
 | 1 | G | 200 | 1852 | Có | Circle K, 03-SH01, Vincom Center Landmark 81, 208 Nguyễn Hữu Cảnh, Phường 22, Bình Thạnh, Hồ Chí Minh |
 | 1 | N | 200 | 1025 | Có | 720A, Đường Điện Biên Phủ, Phường Thạnh Mỹ Tây, Thành phố Hồ Chí Minh |
-| 1 | T | 401 | 752 | Không | Không gửi khóa, không có địa chỉ |
 | 2 | V | 200 | 56 | Có | 21-23 Phan Chu Trinh Phường Bến Thành,Quận 1,Thành Phố Hồ Chí Minh |
 | 2 | G | 200 | 353 | Có | Chợ Bến Thành, Bến Thành, Quận 1, Hồ Chí Minh |
 | 2 | N | 200 | 1178 | Có | Công trường Quách Thị Trang, Phường Bến Thành, Thành phố Hồ Chí Minh |
@@ -58,16 +57,31 @@ V = VietMap `display`. G = `rsapi.goong.io/Geocode` với `latlng` và `api_key`
 
 Điểm 8 ở 10.03225,105.79045. G còn trả `compound.commune/district/province`, ví dụ điểm 4 là Phú Cường / Sóc Sơn / Hà Nội và điểm 5 là An Hải Tây / Sơn Trà / Đà Nẵng. Không ghép mù với địa chỉ hiển thị. N có thể trả hai phường cùng lúc ở điểm 5.
 
-T = TomTom `api.tomtom.com/search/2/reverseGeocode/{lat},{lon}.json`, chỉ thử không khóa tại điểm 1. **Authenticated TomTom probe — NOT RUN.** TomTom dashboard requires sign-in and no approved credential is available on this machine. Khóa `za002-launcher` tạo 28/12/2026 theo chủ máy, chưa xác minh. Không có 403 hoặc 429 trong đợt thử.
+### TomTom · mẫu riêng
+
+Ngày 28/12/2026, đo từ máy phát triển bằng khóa có tên `za002-launcher` (gói miễn phí) tại `api.tomtom.com/search/2/reverseGeocode/{lat},{lon}.json` với `language=vi-VN` và `radius=50`. Tọa độ và danh sách điểm khác mẫu trên, không so từng hàng theo số thứ tự. Lần gọi đầu ở Landmark 81 mất 4.345 ms. Bảng ghi độ trễ khi đã làm nóng.
+
+| Điểm công cộng | lat,lng | HTTP | ms | Mức chi tiết | `freeformAddress` |
+|---|---|---:|---:|---|---|
+| Landmark 81 | 10.7946,106.7217 | 200 | 803 | Phường | Phường 22, Thạnh Mỹ Tây, Hồ Chí Minh |
+| Hồ Gươm | 21.0285,105.8542 | 200 | 601 | Có đường | Số 17, Phố Trần Nguyên Hãn, Hà Nội, 11024 |
+| Cầu Rồng Đà Nẵng | 16.0544,108.2261 | 200 | 588 | Phường | Hòa Thuận Đông, Hòa Cường, Đà Nẵng |
+| Nội Bài | 21.2212,105.8072 | 200 | 595 | Địa giới | Nội Bài, Hà Nội |
+| Bến Thành | 10.7720,106.6980 | 200 | 603 | Đường gần nhất | Đường Hàm Nghi, Hồ Chí Minh, 71009 |
+| Huế Đông Ba | 16.4654,107.5850 | 200 | 596 | Đường gần nhất | Đường Hà Nội, Phú Hòa, Huế, 49133 |
+| Nha Trang Trần Phú | 12.2540,109.1950 | 200 | 602 | Đường gần nhất | Số 4, Đường Phan Chu Trinh, Xương Huân, Khánh Hòa, 57133 |
+| Đà Lạt Xuân Hương | 11.9404,108.4300 | 200 | 578 | Đường gần nhất | Số 10, Đường Mạc Đĩnh Chi, Phường 4, Lâm Đồng, 66122 |
+
+Cả 8/8 điểm trả HTTP 200. Có 3/8 điểm chỉ trả địa giới, thiếu tên đường. Theo ghi nhận khi thử, 4/8 điểm trả tên đường gần nhất khác với đường kỳ vọng, ví dụ Phan Chu Trinh thay vì Trần Phú ở Nha Trang. Chưa xác minh tại chỗ.
 
 ## Xếp hạng và giới hạn
 
-| Ưu tiên reverse sau VietMap | Chi phí, điều kiện và rủi ro |
+| Ưu tiên thử reverse | Kết quả và giới hạn |
 |---|---|
-| 1. Goong | [Help Free](https://help.goong.io/kb/tai-lieu-bo-sung/luu-y/goong-bao-gom-nhung-goi-dich-vu-nhu-the-nao/) ghi 30.000/tháng, tương đương 1.000/ngày, 5/s. [Bảng giá](https://goong.io/bang-gia/) lại ghi tín dụng 0 USD, Lite 240/phút, reverse bậc đầu 1,50 USD/1.000. Xác nhận gói trước khi dùng thường xuyên. Điểm 4 mất 3.640 ms, còn ít thời gian dự phòng. |
-| 2. TomTom, chờ thử | [Reverse Geocoding](https://docs.tomtom.com/pricing) công bố miễn phí 20.000/tháng, [hết hạn mức thì chặn đến kỳ sau](https://docs.tomtom.com/platform/documentation/my-tomtom/plans-balance-and-top-ups). Chưa xác minh gói, QPS, quyền trên đầu xe hay hạn chế IP của khóa này. |
-| 3. Nominatim công cộng, chỉ tra thủ công hiếm | Miễn phí, [chính sách OSMF](https://operations.osmfoundation.org/policies/nominatim/) giới hạn 1/s toàn ứng dụng, cần User-Agent nhận diện, ghi nguồn, ODbL, cache khi chạy lô và đổi được dịch vụ. Không khuyến khích định kỳ, ứng dụng theo dõi xe phải tự vận hành. Không dùng máy chủ công cộng tự động theo GPS. |
-| Đối chứng VietMap | Theo chủ máy, CoolLauncher Trial hết 27/12/2026, chưa tạo được khóa mới. [Console](https://maps.vietmap.vn/console-v2/payments) ghi thử miễn phí 60.000 giao dịch một lần, có giới hạn phút. [FAQ VietMap](https://maps.vietmap.vn/web?referer=https%3A%2F%2Fmaps.vietmap.vn%2Fdocs%2F) ghi riêng Reverse tối đa 1.500 giao dịch/ngày trong gói thử. Khóa cũ còn 200 hôm nay nhưng có thể ngừng bất kỳ lúc nào. |
+| Đối chứng VietMap | 7/8 có tên đường. Giữ khóa cũ theo quyết định của chủ máy. Theo chủ máy, CoolLauncher Trial hết 27/12/2026, chưa tạo được khóa mới. [Console](https://maps.vietmap.vn/console-v2/payments) ghi thử miễn phí 60.000 giao dịch một lần, có giới hạn phút. [FAQ VietMap](https://maps.vietmap.vn/web?referer=https%3A%2F%2Fmaps.vietmap.vn%2Fdocs%2F) ghi riêng Reverse tối đa 1.500 giao dịch/ngày trong gói thử. Khóa cũ còn 200 hôm nay nhưng có thể ngừng bất kỳ lúc nào. |
+| 1. Goong | 6/8 có đường hoặc POI. [Help Free](https://help.goong.io/kb/tai-lieu-bo-sung/luu-y/goong-bao-gom-nhung-goi-dich-vu-nhu-the-nao/) ghi 30.000/tháng, tương đương 1.000/ngày, 5/s. [Bảng giá](https://goong.io/bang-gia/) lại ghi tín dụng 0 USD, Lite 240/phút, reverse bậc đầu 1,50 USD/1.000. Xác nhận gói trước khi dùng thường xuyên. Điểm 4 mất 3.640 ms, còn ít thời gian dự phòng. |
+| 2. TomTom | 8/8 HTTP 200, 5/8 có tên đường, trong đó 4 tên khác kỳ vọng. [Reverse Geocoding](https://docs.tomtom.com/pricing) công bố miễn phí 20.000/tháng, [hết hạn mức thì chặn đến kỳ sau](https://docs.tomtom.com/platform/documentation/my-tomtom/plans-balance-and-top-ups). Chưa xác minh hạn mức thực tế, QPS, quyền trên đầu xe hay hạn chế IP của khóa này. |
+| 3. Nominatim công cộng, chỉ tra thủ công hiếm | 8/8 có tên đường. Miễn phí, [chính sách OSMF](https://operations.osmfoundation.org/policies/nominatim/) giới hạn 1/s toàn ứng dụng, cần User-Agent nhận diện, ghi nguồn, ODbL, cache khi chạy lô và đổi được dịch vụ. Không khuyến khích định kỳ, ứng dụng theo dõi xe phải tự vận hành. Không dùng máy chủ công cộng tự động theo GPS. |
 
 10 giờ di chuyển liên tục có thể đến khoảng 1.800 lượt/ngày, 54.000/30 ngày nếu luôn trượt cache và Geocoder. Đề xuất trần riêng 800 Goong và 500 TomTom/ngày, giảm thêm nếu dùng chung quota. Một IP thử thành công không chứng minh dùng được qua SIM đổi IP.
 
@@ -79,7 +93,7 @@ T = TomTom `api.tomtom.com/search/2/reverseGeocode/{lat},{lon}.json`, chỉ th�
 
 ## Bước tiếp theo cho Android 10 cài ngoài
 
-1. **Cần chủ làm** — mở [Goong](https://account.goong.io/system/key), kiểm tra hạn mức và giới hạn ứng dụng của khóa hiện có. Đăng nhập [TomTom](https://developer.tomtom.com/user/me/apps), chọn LN → za002-launcher → kiểm tra Reverse Geocoding, quota và giới hạn khóa. Chạy lại cùng tám điểm bằng khóa hợp lệ trên mạng SIM. Hỏi cả hai về giấy phép dùng trên đầu xe cá nhân, ghi nguồn và thời hạn lưu trước khi bật. Chưa cần tạo khóa. Khóa trong APK có thể bị sao chép.
+1. **Cần chủ làm** — mở [Goong](https://account.goong.io/system/key), kiểm tra hạn mức và giới hạn ứng dụng của khóa hiện có. Đã đăng nhập [TomTom](https://developer.tomtom.com/user/me/apps) và thử thành công. Đối chiếu hạn mức Reverse Geocoding của `za002-launcher` trên bảng điều khiển. Khi so lại qua SIM, dùng cùng bộ tọa độ cho các nguồn. Hỏi cả hai về giấy phép dùng trên đầu xe cá nhân, ghi nguồn và thời hạn lưu trước khi bật. Chưa cần tạo khóa. Khóa trong APK có thể bị sao chép.
 2. **Chi phí vừa** — trong `data/Address.kt` thêm parser, nhãn lỗi, thứ tự đọc cache và nguồn, bộ đếm quota, giữ một tác vụ và hạn chung. Giữ Geocoder nếu có. Sau khi xác nhận quyền, thử chuỗi HTTP sau, bỏ qua nguồn chưa đủ điều kiện. Giữ VietMap cũ để quay lui theo quyết định chủ máy.
 
    ```kotlin
