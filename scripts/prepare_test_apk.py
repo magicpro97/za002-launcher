@@ -102,19 +102,34 @@ def native_abis(apk):
 
 
 def signer_sha256(cert_info):
-    certs = []
-    for line in cert_info.splitlines():
-        match = re.fullmatch(
-            r"\s*Signer\s+#\d+\s+certificate SHA-256 digest:\s*([0-9a-fA-F]{64}|(?:[0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2})\s*",
-            line,
-        )
-        if re.match(r"\s*Signer\s+#\d+\s+certificate SHA-256 digest:", line) and not match:
-            raise ValueError("Malformed APK signer certificate SHA-256")
-        if match:
-            certs.append(match.group(1).replace(":", "").lower())
-    if len(certs) != 1:
-        raise ValueError(f"Expected exactly one verified APK signer certificate SHA-256; found {len(certs)}")
-    return certs[0]
+    """Derive exactly one signer fingerprint from verified apksigner PEM output."""
+    if len(cert_info) > 128 * 1024:
+        raise ValueError("APK signer output exceeds size bound")
+    begin = "-----BEGIN CERTIFICATE-----"
+    end = "-----END CERTIFICATE-----"
+    # Zero PEM blocks is an output-format limitation, not proof of an unsigned APK.
+    # The caller already performed mandatory cryptographic verification.
+    if begin not in cert_info and end not in cert_info:
+        return None
+    blocks = re.findall(
+        r"-----BEGIN CERTIFICATE-----\s+([A-Za-z0-9+/=\s]+?)\s+-----END CERTIFICATE-----",
+        cert_info,
+    )
+    if len(blocks) != 1 or cert_info.count(begin) != 1 or cert_info.count(end) != 1:
+        raise ValueError("Expected exactly one complete verified APK signer PEM certificate")
+    encoded = "".join(blocks[0].split())
+    try:
+        der = base64.b64decode(encoded, validate=True)
+    except binascii.Error as exc:
+        raise ValueError("Malformed APK signer PEM base64") from exc
+    if not der or len(der) > MAX_CERT_BYTES or base64.b64encode(der).decode("ascii") != encoded:
+        raise ValueError("APK signer certificate encoding or size mismatch")
+    with tempfile.TemporaryDirectory(prefix="za002-signer-") as temporary:
+        path = Path(temporary) / "signer.der"
+        path.write_bytes(der)
+        if openssl("x509", "-inform", "DER", "-in", path, "-outform", "DER") != der:
+            raise ValueError("APK signer must be exactly one canonical DER certificate")
+    return hashlib.sha256(der).hexdigest()
 
 
 def prepare(repo, head, sdk, out):
@@ -154,9 +169,20 @@ def prepare(repo, head, sdk, out):
     print("Verified APK native ABI: arm64-v8a")
 
     tools = sdk_tools(sdk)
-    cert_info = sdk_output([tools / "apksigner", "verify", "--min-sdk-version", "29",
-                           "--print-certs", apk], repo, "apksigner verify")
+    # Mandatory API29 signature verification must pass independently of output format.
+    verify = [tools / "apksigner", "verify", "--min-sdk-version", "29"]
+    sdk_output([*verify, apk], repo, "apksigner verify")
+    try:
+        cert_info = sdk_output([*verify, "--print-certs", "--print-certs-pem", apk],
+                               repo, "apksigner PEM")
+    except ValueError:
+        # Older CLI versions may lack PEM mode. No digest is guessed from console labels.
+        # Only the encrypted intermediate may be staged; release/delivery requires a
+        # separate local extraction and successful single-signer verification.
+        cert_info = ""
     signer = signer_sha256(cert_info)
+    status = "verified_single_pem" if signer else "needs_local_cert_extract"
+    print(f"Verified APK cryptographic signature for API29; signer metadata: {status}")
     with apk.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
 
@@ -180,6 +206,7 @@ def prepare(repo, head, sdk, out):
         "target_sdk": int(package["target-sdk"]),
         "native_abis": sorted(abis),
         "signer_certificate_sha256": signer,
+        "signer_verification_status": status,
         "signing": "Existing project debug signing configuration on ephemeral CI runner; upgrade compatibility unverified.",
         "variant": "arm64-v8a optimized release-variant test candidate",
         "physical_evidence": "Not established by CI. Not a release or installation authorization.",

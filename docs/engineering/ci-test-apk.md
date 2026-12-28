@@ -40,8 +40,14 @@ reports only these validated public build metadata fields or the failing attribu
 a raw manifest dump. Run 52232018729 completed all Android verification commands but the
 prior brittle aapt2 badging line parser rejected the APK minimum SDK display format; this
 revision replaces that parser, not the min/target/ABI requirements.
-`apksigner verify --min-sdk-version 29 --print-certs` verifies and reports the actual
-signer's SHA-256 certificate digest. A deterministic, bounded ZIP contains precisely the APK, its SHA-256
+`apksigner verify --min-sdk-version 29` must succeed. A second verified invocation
+with `--print-certs --print-certs-pem` derives the actual single signer's SHA-256 from
+canonical DER, independent of console labels. Malformed or multiple signer PEM blocks
+are rejected. If PEM mode is unavailable or emits no PEM, the encrypted intermediate alone
+may be stored with null digest and `needs_local_cert_extract`; it **must not be delivered**
+until the recipient independently verifies the exact APK hash and signature for API29,
+extracts a single signer certificate, and computes and records the actual digest.
+`verified_single_pem` records successful CI extraction, not upgrade compatibility. A deterministic, bounded ZIP contains precisely the APK, its SHA-256
 in `SHA256SUMS`, and `manifest.json` with source, signing and recipient-certificate fingerprint. Before any upload,
 OpenSSL CMS encrypts that ZIP with authenticated AES-256-GCM to the verified recipient
 certificate, producing one DER `.zip.cms` ciphertext. The private temporary staging

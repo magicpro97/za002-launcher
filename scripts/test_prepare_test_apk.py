@@ -35,8 +35,19 @@ class TestPrepareTestApk(unittest.TestCase):
         self.tested = self.git("rev-parse", "HEAD")
         self.sdk_tools = self.root / "sdk" / "build-tools" / "37.0.0"
         self.sdk_tools.mkdir(parents=True)
-        self.cert = "ab" * 32
-        self.tool("apksigner", f"printf '  Signer #1 certificate SHA-256 digest: {self.cert}\\r\\n'")
+        _, signer_pem, signer_der = self.recipient()
+        self.cert = hashlib.sha256(signer_der).hexdigest()
+        self.signer_pem = signer_pem.read_text()
+        signer_fixture = self.root / "signer.pem"
+        signer_fixture.write_text(self.signer_pem)
+        self.tool("apksigner", f"""test "$1" = verify
+test "$2" = --min-sdk-version
+test "$3" = 29
+if [ "$4" = --print-certs ]; then
+  test "$5" = --print-certs-pem
+  printf 'Signer (minSdkVersion=24, maxSdkVersion=32) certificate:\n'
+  cat '{signer_fixture}'
+fi""")
         self.analyzer_dir = self.root / "sdk" / "cmdline-tools" / "latest" / "bin"
         self.analyzer_dir.mkdir(parents=True)
         self.version_code = self.git("rev-list", "--count", "HEAD")
@@ -181,7 +192,7 @@ class TestPrepareTestApk(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare(self.repo, self.head, self.root / "sdk", self.out)
         additional.unlink()
-        self.tool("apksigner", "printf 'missing signer digest\\n'")
+        self.tool("apksigner", "exit 1")
         with self.assertRaises(ValueError):
             prepare(self.repo, self.head, self.root / "sdk", self.out)
         self.assertFalse(self.out.exists())
@@ -202,12 +213,21 @@ class TestPrepareTestApk(unittest.TestCase):
                 prepare(self.repo, self.head, self.root / "sdk", self.out)
             self.assertFalse(self.out.exists())
 
-    def test_single_signer_digest_normalizes_whitespace_and_colons_but_rejects_duplicates(self):
-        colon = ":".join(["AB"] * 32)
-        self.assertEqual(signer_sha256(f"  Signer #1 certificate SHA-256 digest: {colon}  "), self.cert)
-        for extra in (f"Signer #2 certificate SHA-256 digest: {self.cert}", "Signer #2 certificate SHA-256 digest: invalid"):
+    def test_single_verified_pem_digest_ignores_console_labels(self):
+        for label in ("Signer #1 certificate:", "Signer (minSdkVersion=24, maxSdkVersion=32) certificate:"):
+            self.assertEqual(signer_sha256(label + "\n" + self.signer_pem), self.cert)
+        for malformed in (self.signer_pem * 2, self.signer_pem.replace("-----END CERTIFICATE-----", ""),
+                          "-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----"):
             with self.assertRaises(ValueError):
-                signer_sha256(f"Signer #1 certificate SHA-256 digest: {self.cert}\n{extra}")
+                signer_sha256(malformed)
+        self.assertIsNone(signer_sha256("format without PEM"))
+
+    def test_verified_but_unparseable_format_requires_local_extraction(self):
+        self.tool("apksigner", 'if [ "$4" = --print-certs ]; then exit 2; fi')
+        prepare(self.repo, self.head, self.root / "sdk", self.out)
+        metadata = json.loads((self.out / "manifest.json").read_text())
+        self.assertIsNone(metadata["signer_certificate_sha256"])
+        self.assertEqual(metadata["signer_verification_status"], "needs_local_cert_extract")
 
     def test_actual_zip_native_abi_and_single_signer_are_verified(self):
         with zipfile.ZipFile(self.apk, "a") as archive:
