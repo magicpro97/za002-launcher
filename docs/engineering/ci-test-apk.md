@@ -56,8 +56,12 @@ Gradle output remains in its standard CI build directory and is not uploaded sep
 The sole uploaded file is ciphertext, never the ZIP or APK. Missing OpenSSL, certificate
 validation, staging or encryption failure blocks upload. It contains no keystore,
 secrets, local.properties, Drive credentials, install scripts, or logs. Current project
-release variant already uses debug signing for measurement; each ephemeral CI runner may
-have a different debug signing certificate. **Do not assume in-place upgrade compatibility**.
+release variant uses debug signing for measurement. When `ANDROID_DEBUG_KEYSTORE_B64`
+is available, the Android job restores the shared debug key in the temporary runner's
+`~/.android/debug.keystore` (mode 600) before Gradle runs. Build code on that runner
+can read it. Without the secret, Gradle may generate a different key. The job prints
+the verified release APK certificate SHA-256 regardless of artifact opt-in.
+**Do not assume in-place upgrade compatibility**.
 Compare package, versionCode and signer SHA-256 to the user's existing installed APK or
 known prior APK before any installation. If signing differs or compatibility is uncertain,
 do not install over the current app; no uninstall, key acquisition, or re-signing is authorized.
