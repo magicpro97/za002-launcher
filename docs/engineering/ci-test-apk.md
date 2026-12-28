@@ -10,7 +10,9 @@ steps run as the same user. Keep untrusted changes on forks. Never commit,
 log or upload the key. CI needs no Drive credentials.
 
 After Gradle succeeds, CI requires exactly one release APK and verifies it with
-`apksigner verify --print-certs`. The job prints the certificate SHA-256 and
+`apksigner verify --print-certs`. Both CI and the publisher require one signer
+and recognize both `Signer #1` and newer labels such as `V3.0 Signer:`.
+The job prints the certificate SHA-256 and
 fails on a mismatch with the [car's signer](apk-distribution.md) when the
 secret is present. Without it (for example, on fork PRs), Gradle may generate
 a different key. CI warns and that build is for checks only.
