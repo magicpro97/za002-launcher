@@ -1,0 +1,96 @@
+# Conditional network controls — implementation candidate (HOLD)
+
+Design base: owner-approved [v5](../mockups/network-capability-v5/README.md), main
+`83644667b686726692d127a2d5d335a0ad31700f`. Reviewed read-only diagnostic audit
+replayed locally as a dependency. The diagnostic remains one-shot and is never used as a
+write authorization cache. This draft implements a conditional UI and SDK path, not proof
+that a particular ROM accepts commands or that the required physical quality gates pass.
+
+## Capability and ownership
+
+- Wi-Fi requires public SDK hardware, readable confirmed state, existing system/updated
+  system or device/profile owner role, current ACCESS_WIFI_STATE / CHANGE_WIFI_STATE normal
+  grants, applicable user restriction clear, and a successfully registered public Wi-Fi state
+  callback. The only added permission is the latter normal change permission, necessary for
+  the conditional SDK writer. It provides no exemption by itself for target >=29.
+- Mobile data requires hardware/API qualification, current applicable active default-data
+  subscription, actual existing MODIFY_PHONE_STATE grant or subscription-specific carrier
+  privilege, readable preference and observable subscription/state events. The deprecated
+  public PhoneStateListener user-data-state callback is retained to support API29 and is
+  bound to a specific subscription; API31+ setter uses the public user-reason API. No phone
+  permission, special grant or role acquisition is added. Airplane mode has no established
+  sanctioned writer and retains an empty slot; on/off icons denote user preference, not
+  data connectivity or radio mode.
+- Public references: [WifiManager](https://developer.android.com/reference/android/net/wifi/WifiManager),
+  [SubscriptionManager](https://developer.android.com/reference/android/telephony/SubscriptionManager),
+  [OnSubscriptionsChangedListener](https://developer.android.com/reference/android/telephony/SubscriptionManager.OnSubscriptionsChangedListener),
+  [PhoneStateListener](https://developer.android.com/reference/android/telephony/PhoneStateListener),
+  [TelephonyManager](https://developer.android.com/reference/android/telephony/TelephonyManager).
+  API29 does not give an arbitrary app a universal permission/role/carrier privilege revocation
+  notification. This design does not claim immediate knowledge of an unobservable revocation:
+  refresh on actual foreground/public events, re-read eligibility and state immediately before
+  each intended request, fail closed on missing/denied observation or listener registration.
+  Subscription replacement invalidates the previous bound candidate until read/registration
+  qualify the replacement. Each Wi-Fi foreground binding and each registered mobile subscription
+  binding have an opaque in-process identity. A tap captures the observed identity, never
+  re-targets a new default subscription, and preflight/request/confirmation all require the same
+  identity; pending is cancelled on observed identity change. No subscription ID or token is logged; if a change is not observable via public events, stale identity
+  never authorizes a write, and foreground refresh may recover it.
+- One foreground ViewModel owner starts/resumes and cancels on pause/stop/clear. Existing
+  real USB driving policy, reverse and camera coverage gate the command independently of
+  displayed state. OEM stock handover veto is checked off main before the final live park
+  predicate. FAKE_SIGNALS never initializes real control events and SDK adapter separately
+  refuses fake-build writes. Existing vehicle source/USB precedence is unchanged.
+- One conflated event channel and one subscription-rebind channel, at most one registered
+  Wi-Fi receiver, subscription listener and bound mobile listener per owner. Registration
+  cleanup serializes successive foreground owners; an already-blocked Binder call may delay
+  cleanup, not justify creating additional registrations. Observations and calls off main;
+  no active capability write probes, polling, retries, new service or dedicated thread.
+  Unsupported ordinary sideloads register neither network monitor and rely on lifecycle
+  refresh. No PII logged. Optional observation is suspended when paused/stopped; existing
+  critical vehicle/camera owners unchanged. Event-driven rate follows relevant public state
+  changes; buffer conflation prevents queued bursts.
+
+## Command and layout behavior
+
+- Sole explicit pending intent; check real confirmed park at admission and live execution
+  (including lifecycle, reverse and OEM handover); park loss invalidates intent, never defer
+  it until park returns. One park freshness deadline follows latest existing sample, no new
+  network polling or per-frame timer allocation. Deadline exact age follows the existing
+  5 s USB-state policy. A pending command gets one 5 s cancellation deadline from admission.
+  A synchronous platform call already in progress cannot be interrupted; there is an
+  unavoidable platform TOCTOU window after the final fresh check. Never report acceptance
+  as actual state. Confirm via the current SDK reader or later platform event. During unknown
+  transition hide until confirmed; a rejected or timed-out control stays hidden until next
+  foreground qualification, independently of the other control. No automatic retry.
+- Layout pure policy computes fixed 64 dp slots and 8 dp gaps from measured integer dp
+  input. Compose caches maximum REC/unread 1..99/99+ envelope, widest-digit clock/date
+  envelope and checks actual clock width/height. Pin measured bell width; preserve actual
+  count, REC pulse and bell behavior. B=96 is illustrative only. If no support/fit, old
+  passive layout. Hide unsupported slots (no focus target), preserve reserved group on
+  loss until confirmed park, retain surviving positions. Parked-only group admission avoids
+  moving existing interaction geometry while unconfirmed. Supported lock state and on/off
+  color/slash use EN/VI localized names/state and disabled toggle semantics.
+- This is a SOURCE design proof only, not runtime visual measurement, accessibility or
+  ergonomic proof. Actual supported font/locale rendering, clipping, target/collision checks,
+  day/night, notification sizes, loss/recovery and OEM preview precedence require applicable
+  Compose/physical evidence. Existing Android test dependencies do not include Compose UI
+  test API; no new dependency is introduced without review.
+
+## Verification and outstanding evidence
+
+EBS-COR-01 / EBS-UX-01 / EBS-RES-01: test-first JVM cases cover geometry bounds and
+zero support, group reservation, confirmed state, single pending, explicit tap/fake backend,
+rejection, cancellation/loss of park, no deferred intent, timeout and independent failure,
+plus replacement binding between admission and execution (zero writer calls).
+The earlier audit-only Android CI run 52224991739 failed lint (5 errors; first reported
+MissingPermission at the active subscription getter; public annotations did not expose the
+remaining precise locations). The combined branch now checks existing permissions, and
+handles SecurityException directly at permission-sensitive getters, callbacks and writers
+without a lint suppression, baseline, or extra privilege. Full fresh CI is necessary to
+verify the fix. Targeted tests and full Gradle gate attempted locally, but wrapper 9.9.3 cannot download
+(network unreachable); no JVM, Android, Compose or physical test success is claimed.
+Host 18 tests and shift-left gate are independent from runtime evidence. Android SDK/API
+compatibility, build/lint/JVM tests, exact mock and accessibility/physical review still
+required. Physical 10+ hour CPU/memory/thermal/UX evidence remains HOLD. Do not merge,
+install, deploy or perform a vehicle action on the strength of this draft.
