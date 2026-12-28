@@ -29,11 +29,92 @@ def sdk_tools(sdk):
         path for path in root.iterdir()
         if re.fullmatch(r"\d+(?:\.\d+)+", path.name)
         and (path / "apksigner").is_file()
-        and (path / "aapt2").is_file()
     ]
     if not candidates:
         raise ValueError("No complete installed Android SDK build-tools directory")
     return max(candidates, key=lambda path: tuple(map(int, path.name.split("."))))
+
+
+def apk_analyzer(sdk):
+    root = sdk / "cmdline-tools"
+    latest = root / "latest" / "bin" / "apkanalyzer"
+    if latest.is_file():
+        return latest
+    candidates = [
+        path for path in root.iterdir()
+        if re.fullmatch(r"\d+(?:\.\d+)*", path.name)
+        and (path / "bin" / "apkanalyzer").is_file()
+    ] if root.is_dir() else []
+    if not candidates:
+        raise ValueError("Android SDK command-line APK Analyzer is unavailable")
+    return max(candidates, key=lambda path: tuple(map(int, path.name.split(".")))) / "bin" / "apkanalyzer"
+
+
+def sdk_output(command, cwd, label):
+    try:
+        return subprocess.check_output([str(arg) for arg in command], cwd=cwd,
+                                       text=True, stderr=subprocess.PIPE).strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise ValueError(f"Android SDK {label} command failed") from exc
+
+
+def manifest_metadata(sdk, apk, repo):
+    analyzer = apk_analyzer(sdk)
+    values = {}
+    validators = {
+        "application-id": r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+",
+        "version-code": r"[0-9]{1,10}",
+        "version-name": r"[0-9]+(?:\.[0-9]+){1,3}",
+        "min-sdk": r"[0-9]{1,3}",
+        "target-sdk": r"[0-9]{1,3}",
+    }
+    for attribute, pattern in validators.items():
+        value = sdk_output([analyzer, "manifest", attribute, apk], repo, attribute)
+        # Official manifest subcommands return a single scalar. Do not accept multiple
+        # or conflicting values, arbitrary diagnostics, or a guessed SDK default.
+        if len(value) > 128 or not re.fullmatch(pattern, value):
+            raise ValueError(f"APK Analyzer {attribute}: missing, ambiguous or invalid scalar")
+        values[attribute] = value
+    # All values above are bounded, public build metadata; no manifest dump or keys.
+    print("Verified APK metadata: " + " ".join(f"{key}={value}" for key, value in values.items()))
+    return values
+
+
+def native_abis(apk):
+    # APK is a ZIP. Inspect actual packaged native entries, not a variable human badging line.
+    try:
+        with zipfile.ZipFile(apk) as archive:
+            entries = archive.infolist()
+            if len(entries) > 100_000:
+                raise ValueError("APK contains too many entries to validate native ABI")
+            abis = set()
+            for entry in entries:
+                if not entry.filename.startswith("lib/") or entry.is_dir():
+                    continue
+                parts = entry.filename.split("/")
+                if (len(parts) < 3 or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", parts[1])
+                        or any(part in {"", ".", ".."} or "\\" in part for part in parts[2:])):
+                    raise ValueError("APK native ABI path is malformed")
+                abis.add(parts[1])
+            return abis
+    except zipfile.BadZipFile as exc:
+        raise ValueError("APK has invalid ZIP structure") from exc
+
+
+def signer_sha256(cert_info):
+    certs = []
+    for line in cert_info.splitlines():
+        match = re.fullmatch(
+            r"\s*Signer\s+#\d+\s+certificate SHA-256 digest:\s*([0-9a-fA-F]{64}|(?:[0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2})\s*",
+            line,
+        )
+        if re.match(r"\s*Signer\s+#\d+\s+certificate SHA-256 digest:", line) and not match:
+            raise ValueError("Malformed APK signer certificate SHA-256")
+        if match:
+            certs.append(match.group(1).replace(":", "").lower())
+    if len(certs) != 1:
+        raise ValueError(f"Expected exactly one verified APK signer certificate SHA-256; found {len(certs)}")
+    return certs[0]
 
 
 def prepare(repo, head, sdk, out):
@@ -60,25 +141,22 @@ def prepare(repo, head, sdk, out):
     if apk.is_symlink() or not apk.is_file() or not apk.name.endswith(f"-arm64-v8a-release-{short}.apk"):
         raise ValueError("APK name does not match tested revision and expected variant")
 
-    tools = sdk_tools(sdk)
-    badging = checked_output([tools / "aapt2", "dump", "badging", apk], repo)
-    package = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",
-                        badging, re.MULTILINE)
-    if package is None or package.group(1) != PACKAGE or package.group(2) != version_code:
+    package = manifest_metadata(sdk, apk, repo)
+    if package["application-id"] != PACKAGE or package["version-code"] != version_code:
         raise ValueError("APK package/versionCode does not match tested source")
-    if apk.name != f"za002-launcher-v{package.group(3)}-arm64-v8a-release-{short}.apk":
+    if apk.name != f"za002-launcher-v{package['version-name']}-arm64-v8a-release-{short}.apk":
         raise ValueError("APK filename/versionName mismatch")
-    if not re.search(r"^sdkVersion:'29'$", badging, re.MULTILINE):
-        raise ValueError("APK minimum SDK is not the project API29 target")
-    if not re.search(r"^native-code: 'arm64-v8a'\s*$", badging, re.MULTILINE):
-        raise ValueError("APK does not report the expected arm64-only native ABI")
+    if package["min-sdk"] != "29" or package["target-sdk"] != "31":
+        raise ValueError(f"APK SDK mismatch: min-sdk={package['min-sdk']} target-sdk={package['target-sdk']}; expected 29/31")
+    abis = native_abis(apk)
+    if abis != {"arm64-v8a"}:
+        raise ValueError(f"APK native ABI mismatch: found {', '.join(sorted(abis)[:8]) or 'none'}; expected arm64-v8a")
+    print("Verified APK native ABI: arm64-v8a")
 
-    cert_info = checked_output([tools / "apksigner", "verify", "--min-sdk-version", "29",
-                                "--print-certs", apk], repo)
-    certs = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})\s*$",
-                       cert_info, re.MULTILINE)
-    if len(certs) != 1:
-        raise ValueError("Expected exactly one verified APK signer certificate SHA-256")
+    tools = sdk_tools(sdk)
+    cert_info = sdk_output([tools / "apksigner", "verify", "--min-sdk-version", "29",
+                           "--print-certs", apk], repo, "apksigner verify")
+    signer = signer_sha256(cert_info)
     with apk.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
 
@@ -97,8 +175,11 @@ def prepare(repo, head, sdk, out):
         "apk_sha256": digest,
         "package": PACKAGE,
         "version_code": int(version_code),
-        "version_name": package.group(3),
-        "signer_certificate_sha256": certs[0].lower(),
+        "version_name": package["version-name"],
+        "min_sdk": int(package["min-sdk"]),
+        "target_sdk": int(package["target-sdk"]),
+        "native_abis": sorted(abis),
+        "signer_certificate_sha256": signer,
         "signing": "Existing project debug signing configuration on ephemeral CI runner; upgrade compatibility unverified.",
         "variant": "arm64-v8a optimized release-variant test candidate",
         "physical_evidence": "Not established by CI. Not a release or installation authorization.",

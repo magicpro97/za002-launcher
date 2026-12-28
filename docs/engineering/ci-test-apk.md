@@ -31,9 +31,16 @@ full commit SHAs and common tree SHA, and validates the filename and actual vers
 against the tested commit. This is exact-source provenance, not a claim of byte-identical
 reproducibility across separately signed runs.
 
-Only the single already-built arm64 optimized release-variant APK is staged. SDK
-`aapt2 dump badging` validates package, versionCode, versionName, API29 minimum and native
-ABI; `apksigner verify --min-sdk-version 29 --print-certs` verifies and reports the actual
+Only the single already-built arm64 optimized release-variant APK is staged. The official Android command-line
+[APK Analyzer](https://developer.android.com/tools/apkanalyzer) manifest scalar commands
+validate actual package, versionCode, versionName, exact minimum SDK 29 and target SDK 31.
+No inferred SDK defaults and no ambiguous/multiple values are accepted; check exact native
+ABI directly from the signed APK ZIP's packaged `lib/<abi>/` entries. A bounded CI diagnostic
+reports only these validated public build metadata fields or the failing attribute name, never
+a raw manifest dump. Run 52232018729 completed all Android verification commands but the
+prior brittle aapt2 badging line parser rejected the APK minimum SDK display format; this
+revision replaces that parser, not the min/target/ABI requirements.
+`apksigner verify --min-sdk-version 29 --print-certs` verifies and reports the actual
 signer's SHA-256 certificate digest. A deterministic, bounded ZIP contains precisely the APK, its SHA-256
 in `SHA256SUMS`, and `manifest.json` with source, signing and recipient-certificate fingerprint. Before any upload,
 OpenSSL CMS encrypts that ZIP with authenticated AES-256-GCM to the verified recipient

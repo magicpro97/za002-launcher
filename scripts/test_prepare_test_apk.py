@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from prepare_test_apk import prepare, stage_encrypted
+from prepare_test_apk import prepare, signer_sha256, stage_encrypted
 
 
 class TestPrepareTestApk(unittest.TestCase):
@@ -36,16 +36,18 @@ class TestPrepareTestApk(unittest.TestCase):
         self.sdk_tools = self.root / "sdk" / "build-tools" / "37.0.0"
         self.sdk_tools.mkdir(parents=True)
         self.cert = "ab" * 32
-        self.tool("apksigner", f"printf 'Signer #1 certificate SHA-256 digest: {self.cert}\\n'")
-        version_code = self.git("rev-list", "--count", "HEAD")
-        self.tool("aapt2", "cat <<'END'\n" +
-                  f"package: name='com.magicpro97.za002launcher' versionCode='{version_code}' versionName='0.2.0'\n" +
-                  "sdkVersion:'29'\nnative-code: 'arm64-v8a'\nEND")
+        self.tool("apksigner", f"printf '  Signer #1 certificate SHA-256 digest: {self.cert}\\r\\n'")
+        self.analyzer_dir = self.root / "sdk" / "cmdline-tools" / "latest" / "bin"
+        self.analyzer_dir.mkdir(parents=True)
+        self.version_code = self.git("rev-list", "--count", "HEAD")
+        self.analyzer()
         self.apkdir = self.repo / "app/build/outputs/apk/release"
         self.apkdir.mkdir(parents=True)
         short = self.git("rev-parse", "--short=7", "HEAD")
         self.apk = self.apkdir / f"za002-launcher-v0.2.0-arm64-v8a-release-{short}.apk"
-        self.apk.write_bytes(b"fake artifact bytes, NOT an actual apk")
+        with zipfile.ZipFile(self.apk, "w") as archive:
+            archive.writestr("AndroidManifest.xml", b"fake artifact bytes, NOT an actual apk")
+            archive.writestr("lib/arm64-v8a/libfixture.so", b"fake native library")
         self.out = self.root / "artifact"
 
     def git(self, *args):
@@ -54,6 +56,20 @@ class TestPrepareTestApk(unittest.TestCase):
     def tool(self, name, body):
         p = self.sdk_tools / name
         p.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
+        p.chmod(0o755)
+
+    def analyzer(self, package="com.magicpro97.za002launcher", minimum="29", target="31", version_code=None):
+        # Official apkanalyzer manifest scalar commands; include leading/trailing whitespace
+        # and CRLF to approximate varied command-line output without pretending to run SDK.
+        p = self.analyzer_dir / "apkanalyzer"
+        p.write_text("#!/bin/sh\nset -eu\n"
+            "test \"$1\" = manifest\ncase \"$2\" in\n"
+            f"application-id) printf ' {package} \\r\\n';;\n"
+            f"version-code) printf ' {version_code or self.version_code} \\r\\n';;\n"
+            "version-name) printf ' 0.2.0 \\r\\n';;\n"
+            f"min-sdk) printf ' {minimum} \\r\\n';;\n"
+            f"target-sdk) printf ' {target} \\r\\n';;\n"
+            "*) exit 7;;\nesac\n")
         p.chmod(0o755)
 
     def recipient(self, bits=2048):
@@ -171,7 +187,31 @@ class TestPrepareTestApk(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
     def test_wrong_package_or_version_is_rejected(self):
-        self.tool("aapt2", "printf \"package: name='com.example.other' versionCode='1' versionName='0.2.0'\\nsdkVersion:'29'\\nnative-code: 'arm64-v8a'\\n\"")
+        self.analyzer(package="com.example.other")
+        with self.assertRaises(ValueError):
+            prepare(self.repo, self.head, self.root / "sdk", self.out)
+        self.analyzer(version_code="1")
+        with self.assertRaises(ValueError):
+            prepare(self.repo, self.head, self.root / "sdk", self.out)
+        self.assertFalse(self.out.exists())
+
+    def test_manifest_sdk_values_must_be_exact_and_noncontradictory(self):
+        for minimum, target in (("28", "31"), ("29", "32"), ("29\\n30", "31"), ("29", "31\\n32"), ("unknown", "31")):
+            self.analyzer(minimum=minimum, target=target)
+            with self.assertRaises(ValueError):
+                prepare(self.repo, self.head, self.root / "sdk", self.out)
+            self.assertFalse(self.out.exists())
+
+    def test_single_signer_digest_normalizes_whitespace_and_colons_but_rejects_duplicates(self):
+        colon = ":".join(["AB"] * 32)
+        self.assertEqual(signer_sha256(f"  Signer #1 certificate SHA-256 digest: {colon}  "), self.cert)
+        for extra in (f"Signer #2 certificate SHA-256 digest: {self.cert}", "Signer #2 certificate SHA-256 digest: invalid"):
+            with self.assertRaises(ValueError):
+                signer_sha256(f"Signer #1 certificate SHA-256 digest: {self.cert}\n{extra}")
+
+    def test_actual_zip_native_abi_and_single_signer_are_verified(self):
+        with zipfile.ZipFile(self.apk, "a") as archive:
+            archive.writestr("lib/x86_64/libfixture.so", b"wrong ABI")
         with self.assertRaises(ValueError):
             prepare(self.repo, self.head, self.root / "sdk", self.out)
         self.assertFalse(self.out.exists())
