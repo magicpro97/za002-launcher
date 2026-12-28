@@ -167,3 +167,46 @@ explicit guard-loss interruption allows one additional eligible event retry. No 
 hash, new timer, or automatic install retry. The helper's fake tests distinguish same
 version/signer different bytes and installed identity change during read; actual filesystem/
 vehicle/resource validation remains HOLD.
+
+
+### Provider loading and non-atomic publication
+
+A private SAF provider may return cached partial directory rows together with
+[DocumentsContract.EXTRA_LOADING](https://developer.android.com/reference/android/provider/DocumentsContract#EXTRA_LOADING).
+A loading cursor never proves that an object is absent or unique. One bounded
+directory snapshot (at most 128 rows) per daily check is admitted only when loading
+is not reported before or after iteration, and no error/information or malformed
+loading metadata indicates uncertainty. Absence of the optional flag is the documented
+ordinary listing case, not an independent guarantee of cloud completeness. An incomplete
+or ambiguous snapshot is not re-queried in the same check; duplicate approved object
+names, directory/unknown-type candidates and aliased document IDs are rejected.
+Count all 128 rows, but retain only exact fixed metadata names or the 81-character
+immutable APK name; do not read unrelated IDs/MIME/flags into app objects. Candidate
+IDs must be nonblank and at most 4096 UTF-8 bytes (project compatibility cap), with
+bounded retained names/type strings. Manifest MIME is text/plain or
+application/octet-stream, detached signature application/octet-stream, and APK
+application/vnd.android.package-archive or application/octet-stream. Missing, blank,
+unknown or unexpected types fail closed. Public
+[document flags](https://developer.android.com/reference/android/provider/DocumentsContract.Document)
+are read as integer metadata: FLAG_PARTIAL is loading/paused, FLAG_VIRTUAL_DOCUMENT
+or missing/malformed flags are unavailable; other ordinary flags are not treated as
+permission or proof of completeness. This caps our retained index, not the provider's
+own cursor window or transient single-column allocations. MIME and flags do not
+authenticate bytes or imply that the provider has finished cloud synchronization.
+The existing paused/unknown status and durable daily admission remain; no observer,
+polling, wakeup, automatic chooser or bypass. A signed matching manifest/signature pair
+whose immutable APK is absent or unavailable remains a transient read failure, never
+READY or installed evidence.
+
+An eventual separately authorized publisher must stage the immutable hash-named APK
+first, independently read back exact size/hash/verification, and publish exactly one
+manifest and one detached signature under the fixed approved names. Verify coherent
+complete provider readback of the exact trio before announcing eligible release.
+SAF/Drive does not provide a guaranteed atomic pair publication; old/new metadata and
+signature may be observed in either order. A mismatched pair fails signature validation;
+even a valid pair remains nonready until the exact immutable APK is visible and validated
+under current consent. Coherent listing is a snapshot, not proof that a remote provider
+cannot change later; signed bytes and hash verification remain authoritative. No daily
+stamp refund or same-check retry for loading or a mixed pair. Do not interfere with
+installed app or local handoff state. Cross-feature shared optional IO lease with log
+sync, actual provider capability/publication and physical evidence remain HOLD.
