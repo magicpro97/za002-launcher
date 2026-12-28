@@ -45,8 +45,26 @@ jobs:
           packages: platform-tools
       - name: Install target compile SDK
         run: sdkmanager 'platforms;android-37.0'
+      - name: Restore CI debug keystore for authorized integrated test artifact
+        if: >-
+          ${{ github.event.pull_request.number == 19 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/integrated-network-log' && github.event.pull_request.user.login == github.repository_owner && contains(github.event.pull_request.body, '<!-- Test APK artifact: YES -->') }}
+        env:
+          ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          [[ -n "$ANDROID_DEBUG_KEYSTORE_B64" ]] || { echo "Compatible CI signing configuration unavailable" >&2; exit 1; }
+          umask 077
+          mkdir -p "$HOME/.android"
+          printf '%s' "$ANDROID_DEBUG_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
       - name: Compile and verify
         run: bash ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin :autocan-sim:testDebugUnitTest :autocan-sim:assembleDebug :baselineprofile:assemble
+      - name: Verify release APK and print signing certificate SHA-256
+        run: |
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          [[ ${#apks[@]} -eq 1 ]] || { echo "Expected one release APK" >&2; exit 1; }
+          apksigner=$(printf '%s\n' "$ANDROID_SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$apksigner" verify --print-certs "${apks[0]}"
       - name: Report bounded lint error locations
         if: ${{ failure() }}
         run: python3 scripts/report_lint_errors.py

@@ -56,8 +56,21 @@ Gradle output remains in its standard CI build directory and is not uploaded sep
 The sole uploaded file is ciphertext, never the ZIP or APK. Missing OpenSSL, certificate
 validation, staging or encryption failure blocks upload. It contains no keystore,
 secrets, local.properties, Drive credentials, install scripts, or logs. Current project
-release variant already uses debug signing for measurement; each ephemeral CI runner may
-have a different debug signing certificate. **Do not assume in-place upgrade compatibility**.
+release variant uses debug signing for measurement. For the explicitly opted-in, owner-created same-repository integrated test PR #19
+(`test/integrated-network-log`), the Android job restores the existing
+`ANDROID_DEBUG_KEYSTORE_B64` debug key in its temporary runner before Gradle runs.
+Missing configuration fails this opted-in build; normal non-opted-in tests do not
+restore the shared key. No additional secret access is authorized. Build code on
+that runner can read the key; only opt in after independent exact-head review, and
+remove opt-in when finished. The branch/PR restriction is not an immutable SHA review
+gate: same-repository collaborators with workflow write access remain trusted.
+The job prints the verified release APK certificate SHA-256 regardless of opt-in.
+The previous delivered APK's verified certificate digest is
+`a70c71dc06ad28257e902db918f26cd9f66b42f24af63a1221686b6398edcce0`.
+For #19, a different digest or unverifiable signer is a delivery HOLD, not an invitation
+to change keys. The encrypted artifact policy and all runtime/physical HOLDs remain
+unchanged.
+**Do not assume in-place upgrade compatibility**.
 Compare package, versionCode and signer SHA-256 to the user's existing installed APK or
 known prior APK before any installation. If signing differs or compatibility is uncertain,
 do not install over the current app; no uninstall, key acquisition, or re-signing is authorized.
