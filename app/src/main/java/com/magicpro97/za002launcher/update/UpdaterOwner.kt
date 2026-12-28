@@ -1,0 +1,694 @@
+package com.magicpro97.za002launcher.update
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.CancellationSignal
+import android.os.PowerManager
+import android.os.StatFs
+import android.os.SystemClock
+import android.provider.DocumentsContract
+import com.magicpro97.za002launcher.BuildConfig
+import com.magicpro97.za002launcher.ResourceManager
+import com.magicpro97.za002launcher.data.driving.DrivingLock
+import com.magicpro97.za002launcher.data.gear.GearSource
+import com.magicpro97.za002launcher.detect.CameraPreviewBridge
+import com.magicpro97.za002launcher.detect.DetectGate
+import com.magicpro97.za002launcher.detect.Stock360Handover
+import com.magicpro97.za002launcher.domain.DrivingState
+import com.magicpro97.za002launcher.domain.camera.SideCamOverlay
+import com.magicpro97.za002launcher.domain.drivingState
+import com.magicpro97.za002launcher.domain.update.*
+import com.magicpro97.za002launcher.thermal.ThermalTier
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.Channel
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import javax.inject.Inject
+import javax.inject.Singleton
+
+internal enum class UpdaterStatus { UNAVAILABLE, LOCAL_DISABLED_UNKNOWN, INSTALLED_IDENTITY_UNVERIFIED, OFF, WAITING, CHECKING, VERIFYING, READY, PAUSED }
+
+internal data class UpdaterUi(val status: UpdaterStatus = UpdaterStatus.UNAVAILABLE,
+    val canChoose: Boolean = false, val enabled: Boolean = false, val percent: Int? = null,
+    val recoverable: Boolean = false, val installerAvailable: Boolean = false,
+    val homeState: UpdateHomeState = UpdateHomeState.HIDDEN,
+    val candidateVersion: String? = null, val candidateCode: Long? = null, val candidateBytes: Long? = null)
+
+/** One optional process owner. No runtime work unless a real authorized trust provision exists. */
+@Singleton
+internal class UpdaterOwner @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val scope: CoroutineScope,
+    private val trust: UpdaterTrust,
+    private val driving: DrivingLock,
+    private val gear: GearSource,
+    private val resources: ResourceManager,
+    private val detect: DetectGate,
+    private val camera: CameraPreviewBridge,
+    private val stock: Stock360Handover,
+) {
+    private val base by lazy { File(context.filesDir, "app-updater") }
+    private val store by lazy { UpdateConsentStore(base) }
+    private val installer by lazy { StockUpdateInstaller(context) }
+    private val stage by lazy { UpdateStage(File(base, "staging"), ::syncUpdaterDirectory) }
+    private val localLock = Any()
+    private val started = AtomicBoolean(false)
+    private val mutating = AtomicBoolean(false)
+    private val active = AtomicBoolean(false)
+    private val selecting = AtomicBoolean(false)
+    private val installing = AtomicBoolean(false)
+    @Volatile private var readyCandidate: VerifiedUpdateManifest? = null
+    @Volatile private var readyExpiry: Job? = null
+    @Volatile private var bootCount: Int? = null
+    @Volatile private var corruptState = false
+    private val signal = AtomicReference<CancellationSignal?>()
+    @Volatile private var consent = UpdateConsent()
+    @Volatile private var watcher: Job? = null
+    @Volatile private var worker: Job? = null
+    @Volatile private var cancellationTask: Job? = null
+    @Volatile private var selectionGuard: Job? = null
+    @Volatile private var stableSince = 0L
+    @Volatile private var networkOkay = false
+    private val _ui = MutableStateFlow(UpdaterUi())
+    val ui = _ui.asStateFlow()
+
+    private fun parked(): Boolean = !BuildConfig.FAKE_SIGNALS && !gear.reversing &&
+        !camera.fullScreen360Open && !camera.homeCovered.value && camera.requestedSideOverlay == SideCamOverlay.NONE &&
+        !stock.blocked() && driving.driving.value.drivingState(SystemClock.elapsedRealtime(), gear.reversing) == DrivingState.PARKED
+
+    private fun normal(now: Long): Boolean =
+        resources.pressure.value == ThermalTier.NORMAL && detect.thermalTier.value == ThermalTier.NORMAL &&
+            resources.memorySampleAtMs.value > 0 && now - resources.memorySampleAtMs.value in 0..45_000L &&
+            try { (context.getSystemService(PowerManager::class.java)?.currentThermalStatus ?: Int.MAX_VALUE) <
+                PowerManager.THERMAL_STATUS_MODERATE } catch (_: RuntimeException) { false }
+
+    private fun readGrant(uri: Uri): Boolean = try {
+        context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+    } catch (_: RuntimeException) { false }
+
+    private fun canChooseProvider(): Boolean = try {
+        Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).resolveActivity(context.packageManager) != null
+    } catch (_: RuntimeException) { false }
+
+    /** Only while the settings panel is visible; freshness expires even if CAN stops. */
+    fun configurationAllowed(): Flow<Boolean> = channelFlow {
+        var expiry: Job? = null
+        try {
+            merge(driving.driving.map { Unit }, gear.reverseChanges.map { Unit }, camera.homeCovered.map { Unit }).conflate().collect {
+                val safe = parked()
+                trySend(safe)
+                if (!safe) { expiry?.cancel(); expiry = null }
+                else if (expiry?.isActive != true) expiry = launch {
+                    while (parked()) {
+                        val at = driving.driving.value?.atMs ?: break
+                        val remaining = 5_000 - (SystemClock.elapsedRealtime() - at)
+                        if (remaining <= 0) break
+                        delay(remaining)
+                    }
+                    trySend(false)
+                }
+            }
+        } finally { expiry?.cancel() }
+    }.buffer(Channel.CONFLATED).distinctUntilChanged()
+
+    fun start() {
+        if (!started.compareAndSet(false, true) || !trust.configured || BuildConfig.FAKE_SIGNALS) return
+        scope.launch {
+            bootCount = updateBootCount(context)
+            consent = try { store.load() } catch (_: Exception) {
+                corruptState = true
+                _ui.value = UpdaterUi(UpdaterStatus.PAUSED, recoverable = true); return@launch
+            }
+            if (consent.ledgerUnknown) {
+                _ui.value = UpdaterUi(UpdaterStatus.LOCAL_DISABLED_UNKNOWN); return@launch
+            }
+            active.set(consent.usable && !consent.handoffPending)
+            _ui.value = UpdaterUi(if (consent.guard || consent.handoffPending) UpdaterStatus.PAUSED else if (consent.usable) UpdaterStatus.WAITING else UpdaterStatus.OFF,
+                canChooseProvider() && consent.source == null && !consent.guard, consent.enabled,
+                recoverable = consent.guard || consent.source != null || consent.handoffPending)
+            if (active.get()) watch() else if (consent.handoffPending) recoverKnownHandoff()
+        }
+    }
+
+    fun beginSelection(): Boolean {
+        if (!trust.configured || corruptState || consent.ledgerUnknown || !ui.value.canChoose || !parked() || mutating.get() ||
+            active.get() || !selecting.compareAndSet(false, true)) return false
+        selectionGuard = scope.launch {
+            val events = launch {
+                merge(driving.driving.map { Unit }, gear.reverseChanges.map { Unit }, camera.homeCovered.map { Unit })
+                    .conflate().collect { if (!parked()) selecting.set(false) }
+            }
+            try {
+                while (selecting.get() && parked()) {
+                    val at = driving.driving.value?.atMs ?: break
+                    val remaining = 5_000 - (SystemClock.elapsedRealtime() - at)
+                    if (remaining <= 0) break
+                    delay(remaining)
+                }
+                selecting.set(false)
+            } finally { events.cancel() }
+        }
+        return true
+    }
+
+    fun cancelSelection() { selecting.set(false); selectionGuard?.cancel() }
+
+    /** Explicit returned read-only grant. Prior/shared grants are not acquired as feature-owned. */
+    fun acceptSelection(uri: Uri?, flags: Int) {
+        if (!selecting.compareAndSet(true, false) || uri == null || !trust.configured || !parked() ||
+            uri.scheme != "content" || !DocumentsContract.isTreeUri(uri) ||
+            flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0 ||
+            flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION == 0 || !mutating.compareAndSet(false, true)) return
+        selectionGuard?.cancel()
+        scope.launch {
+            try {
+                // This draft refuses replacement of any existing source without explicit successful OFF.
+                val prior = consent
+                if (prior.source != null || !parked() || !saveGuard()) return@launch
+                val alreadyHeld = context.contentResolver.persistedUriPermissions.any { it.uri == uri }
+                // Separate updater read-only source; never borrow a previous/shared app grant.
+                if (alreadyHeld || !parked()) return@launch
+                // Persist acquisition intent before the OS grant; a restart while guarded never starts.
+                if (!save(consent.copy(enabled = false, source = uri.toString(), ownedRead = false))) return@launch
+                if (!parked()) return@launch
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (!readGrant(uri)) return@launch
+                // Persist known ownership while still disabled even if park was lost after the OS call.
+                if (!save(consent.copy(enabled = false, guard = true, ownedRead = true))) return@launch
+                if (!parked() || !readGrant(uri) || !save(consent.copy(enabled = true, guard = false))) return@launch
+                active.set(true)
+                _ui.value = UpdaterUi(UpdaterStatus.WAITING, false, true)
+                watch()
+            } catch (_: RuntimeException) {
+                active.set(false)
+            } finally {
+                mutating.set(false)
+                if (!active.get()) _ui.value = UpdaterUi(UpdaterStatus.PAUSED, false, consent.enabled, recoverable = consent.guard || consent.source != null)
+            }
+        }
+    }
+
+    fun disable() {
+        if (!trust.configured || !parked() || !mutating.compareAndSet(false, true)) return
+        active.set(false)
+        readyCandidate = null
+        readyExpiry?.cancel()
+        recoveryWatch?.cancel()
+        cancelSelection()
+        watcher?.cancel()
+        cancelWorker()
+        _ui.value = UpdaterUi(UpdaterStatus.PAUSED, false, consent.enabled, recoverable = true)
+        scope.launch {
+            try {
+                if (corruptState) {
+                    // Explicit local disable only: unknown high-water/ownership cannot be reset to
+                    // a usable ledger. Leave external grants and potentially handed-off bytes untouched.
+                    if (parked() && save(UpdateConsent(ledgerUnknown = true))) {
+                        corruptState = false
+                        _ui.value = UpdaterUi(UpdaterStatus.LOCAL_DISABLED_UNKNOWN)
+                    }
+                    return@launch
+                }
+                if (!saveGuard() || !save(consent.copy(enabled = false))) return@launch
+                // Do not remove bytes potentially open by an external installer. OFF already vetoes admission.
+                if (consent.handoffPending) return@launch
+                // Never revoke grants or remove open staging while an old provider operation is live.
+                if (withTimeoutOrNull(1_000) { worker?.join(); cancellationTask?.join(); true } != true || !parked()) return@launch
+                val uri = consent.source?.let(Uri::parse)
+                if (uri != null && consent.ownedRead) {
+                    val held = context.contentResolver.persistedUriPermissions.firstOrNull { it.uri == uri }
+                    when (updateReadReleaseDecision(true, held?.isReadPermission == true,
+                        held?.isWritePermission == true, true, parked())) {
+                        ReadReleaseDecision.BLOCKED -> return@launch
+                        ReadReleaseDecision.RELEASE -> {
+                            if (!parked()) return@launch
+                            context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            if (context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }) return@launch
+                        }
+                        ReadReleaseDecision.PRESERVE, ReadReleaseDecision.ALREADY_ABSENT -> Unit
+                    }
+                }
+                if (!stage.clear()) return@launch
+                if (save(consent.copy(source = null, ownedRead = false, guard = false, readyProof = null, handoff = null)))
+                    _ui.value = UpdaterUi(UpdaterStatus.OFF, canChooseProvider(), false)
+            } catch (_: RuntimeException) {
+                // Ambiguous storage/permission remains disabled in RAM and guarded durably if established.
+            } finally { mutating.set(false) }
+        }
+    }
+
+    private suspend fun saveGuard(): Boolean = synchronized(localLock) {
+        val next = guardedUpdateMutation(consent, store::save) ?: return@synchronized false
+        consent = next
+        true
+    }
+
+    private suspend fun save(value: UpdateConsent): Boolean = synchronized(localLock) {
+        if (!store.save(value)) false else { consent = value; true }
+    }
+
+    private fun cancelWorker() {
+        worker?.cancel()
+        signal.getAndSet(null)?.let { pending -> cancellationTask = scope.launch { runCatching { pending.cancel() } } }
+    }
+
+    private fun networkEvents(): Flow<Unit> = callbackFlow {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { networkOkay = false; stableSince = 0; cancelWorker(); trySend(Unit) }
+            override fun onLost(network: Network) { networkOkay = false; stableSince = 0; cancelWorker(); trySend(Unit) }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                if (!updateWifiEligible(caps)) { networkOkay = false; stableSince = 0; cancelWorker() }
+                trySend(Unit)
+            }
+        }
+        val registered = try {
+            if (manager == null) false else { manager.registerDefaultNetworkCallback(callback); true }
+        } catch (_: RuntimeException) { false }
+        if (!registered) { active.set(false); networkOkay = false; _ui.value = UpdaterUi(UpdaterStatus.PAUSED, false, consent.enabled); close(); return@callbackFlow }
+        trySend(Unit)
+        awaitClose { networkOkay = false; try { manager?.unregisterNetworkCallback(callback) } catch (_: RuntimeException) {} }
+    }.conflate().onEach { networkOkay = currentUpdateWifi(context) }
+
+    private fun watch() {
+        if (watcher?.isCompleted == false || !active.get()) return
+        stableSince = 0
+        networkOkay = false
+        watcher = scope.launch {
+            merge(resources.memorySampleAtMs.map { Unit }, resources.pressure.map { Unit },
+                detect.thermalTier.map { Unit }, driving.driving.map { parked() }.distinctUntilChanged().map { Unit },
+                gear.reverseChanges.map { Unit }, camera.homeCovered.map { Unit }, networkEvents()).conflate().collect {
+                val now = SystemClock.elapsedRealtime()
+                if (!active.get() || !parked() || !normal(now) || !networkOkay) {
+                    stableSince = 0
+                    cancelWorker()
+                    readyExpiry?.cancel()
+                    _ui.value = _ui.value.copy(homeState = UpdateHomeState.HIDDEN)
+                } else {
+                    if (stableSince == 0L) stableSince = now
+                    if (now - stableSince >= 60_000 && worker?.isCompleted != false && cancellationTask?.isCompleted != false && !installing.get()) {
+                        if (consent.readyProof != null) {
+                            if (readyCandidate == null) worker = scope.launch { restoreReady() }
+                            else publishReady()
+                        } else if (updateCheckDue(consent, now, System.currentTimeMillis(), bootCount))
+                            worker = scope.launch { checkOnce(now) }
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun checkOnce(now: Long) {
+        val uri = consent.source?.let(Uri::parse) ?: return
+        val generation = consent.generation
+        val installed = installedUpdateIdentity(context) ?: return
+        val job = currentCoroutineContext()[Job] ?: return
+        val cancel = CancellationSignal()
+        if (!signal.compareAndSet(null, cancel)) return
+        val deadline = scope.launch { delay(120_000); if (job.isActive) cancelWorker() }
+        val freshness = scope.launch {
+            while (job.isActive && parked()) {
+                val at = driving.driving.value?.atMs ?: break
+                val remaining = 5_000 - (SystemClock.elapsedRealtime() - at)
+                if (remaining <= 0) break
+                delay(remaining)
+            }
+            if (job.isActive && !parked()) cancelWorker()
+        }
+        fun allowed(): Boolean {
+            val current = consent
+            val sample = resources.memorySampleAtMs.value
+            return job.isActive && current.generation == generation && active.get() && current.enabled &&
+                !current.guard && trust.configured && !mutating.get() && parked() && networkOkay &&
+                resources.pressure.value == ThermalTier.NORMAL && detect.thermalTier.value == ThermalTier.NORMAL &&
+                sample > 0 && SystemClock.elapsedRealtime() - sample in 0..45_000L
+        }
+        fun fullAdmission(): Boolean {
+            if (!allowed()) return false
+            val disk = try { StatFs(context.filesDir.path).availableBytes >= UPDATE_APK_MAX_BYTES + 32L*1024*1024 }
+                catch (_: RuntimeException) { false }
+            return UpdateEligibility(true, true, trust.configured && readGrant(uri), parked(),
+                currentUpdateWifi(context), normal(SystemClock.elapsedRealtime()), disk,
+                !stock.blocked(), !mutating.get()).permitted && allowed()
+        }
+        try {
+            if (!fullAdmission()) return
+            val admitted = synchronized(localLock) {
+                if (!active.get() || consent.generation != generation || mutating.get()) return@synchronized false
+                val next = updateCheckAdmission(consent, now, System.currentTimeMillis(), bootCount, store::save) ?: return@synchronized false
+                consent = next
+                true
+            }
+            if (!admitted || !fullAdmission()) return
+            _ui.value = UpdaterUi(UpdaterStatus.CHECKING, false, true)
+            val source = SafReadOnlyUpdateSource(context.contentResolver, uri, cancel, ::allowed, ::fullAdmission)
+            var transientAttempt = false
+            var candidate: VerifiedUpdateManifest? = null
+            val verified = runUpdateCheck(source, stage, trust.publicKey, installed.versionCode,
+                consent.acceptedSequence, installed.signerSha256, System.currentTimeMillis()/1000,
+                ::allowed, { true }, { manifest ->
+                    synchronized(localLock) {
+                        if (!active.get() || consent.generation != generation || mutating.get()) false
+                        else {
+                            val next = admitUpdateCandidate(consent, manifest, store::save)
+                            if (next == null) false else { consent = next; candidate = manifest; true }
+                        }
+                    }
+                }, FullUpdatePackageVerifier { file, manifest ->
+                    fullAdmission() && archiveMatchesUpdateMetadata(context, file, context.packageName, manifest.versionCode, manifest.signerSha256) &&
+                        trust.fullVerifier.verify(file, manifest)
+                }, progress = { percent ->
+                    if (!fullAdmission()) { networkOkay = false; cancelWorker() }
+                    else if (allowed()) {
+                        val available = installer.available()
+                        _ui.value = UpdaterUi(if (percent == 100) UpdaterStatus.VERIFYING else UpdaterStatus.CHECKING,
+                            false, true, percent, installerAvailable = available,
+                            homeState = updateHomeState(true, parked(), true, percent, false, false, available),
+                            candidateVersion = candidate?.versionName, candidateCode = candidate?.versionCode, candidateBytes = candidate?.bytes)
+                    }
+                }, now = { System.currentTimeMillis() / 1000 }, onAttemptFinished = { manifest, outcome ->
+                    if (outcome == UpdateTransferResult.TRANSIENT) transientAttempt = true
+                    if (outcome == UpdateTransferResult.TRANSIENT) synchronized(localLock) {
+                        if (active.get() && !mutating.get() && consent.generation == generation &&
+                            consent.lastAttemptedHash == manifest.sha256 && !consent.guard) {
+                            val next = consent.copy(attemptRetryable = true)
+                            if (store.save(next)) consent = next
+                        }
+                    }
+                })
+            val committed = verified != null && fullAdmission() &&
+                updateManifestFresh(verified, System.currentTimeMillis()/1000) &&
+                installedUpdateIdentity(context) == installed && synchronized(localLock) {
+                    if (active.get() && !mutating.get() && consent.generation == generation && !consent.guard) {
+                        val next = consent.copy(readyProof = ReadyUpdateProof(generation, verified.signedMetadata, verified.signatureBase64))
+                        if (!store.save(next)) false else { consent = next; true }
+                    } else false
+                }
+            if (!committed) {
+                stage.clear()
+                _ui.value = UpdaterUi(if (transientAttempt || !allowed()) UpdaterStatus.WAITING else UpdaterStatus.PAUSED,
+                    false, consent.enabled, recoverable = !transientAttempt && allowed())
+            } else {
+                readyCandidate = verified
+                publishReady()
+            }
+        } finally {
+            deadline.cancel()
+            freshness.cancel()
+            signal.compareAndSet(cancel, null)
+        }
+    }
+
+    private fun readyFast(allowHandoff: Boolean = false): Boolean =
+        active.get() && !mutating.get() && trust.configured && consent.usable && (allowHandoff || !consent.handoffPending) && parked() && networkOkay &&
+            resources.pressure.value == ThermalTier.NORMAL && detect.thermalTier.value == ThermalTier.NORMAL &&
+            resources.memorySampleAtMs.value > 0 && SystemClock.elapsedRealtime() - resources.memorySampleAtMs.value in 0..45_000L
+
+    private fun readyAllowed(allowHandoff: Boolean = false): Boolean {
+        if (!readyFast(allowHandoff) || !credibleUpdateWallMs(System.currentTimeMillis())) return false
+        val uri = consent.source?.let(Uri::parse) ?: return false
+        val disk = try { StatFs(context.filesDir.path).availableBytes >= 32L * 1024 * 1024 }
+            catch (_: RuntimeException) { false }
+        return disk && readGrant(uri) && normal(SystemClock.elapsedRealtime()) && currentUpdateWifi(context) && readyFast(allowHandoff)
+    }
+
+    private fun publishReady() {
+        val manifest = readyCandidate ?: return
+        val proof = consent.readyProof ?: return
+        if (!credibleUpdateWallMs(System.currentTimeMillis()) || !updateManifestFresh(manifest, System.currentTimeMillis()/1000)) {
+            readyCandidate = null
+            _ui.value = UpdaterUi(UpdaterStatus.PAUSED, false, consent.enabled, recoverable = true)
+            synchronized(localLock) {
+                if (consent.readyProof == proof && !mutating.get() && !consent.handoffPending) {
+                    val next = consent.copy(readyProof = null)
+                    if (store.save(next)) { consent = next; stage.clear() }
+                }
+            }
+            return
+        }
+        val valid = proof.generation == consent.generation &&
+            readyAllowed() && stage.readyFile() != null
+        val available = valid && installer.available()
+        _ui.value = UpdaterUi(if (valid) UpdaterStatus.READY else UpdaterStatus.PAUSED, false, consent.enabled,
+            if (valid) 100 else null, recoverable = true, installerAvailable = available,
+            homeState = if (available) UpdateHomeState.READY else UpdateHomeState.HIDDEN,
+            candidateVersion = manifest.versionName, candidateCode = manifest.versionCode, candidateBytes = manifest.bytes)
+        if (available && readyExpiry?.isActive != true) readyExpiry = scope.launch {
+            while (parked() && updateManifestFresh(manifest, System.currentTimeMillis()/1000)) {
+                val at = driving.driving.value?.atMs ?: break
+                val remaining = 5_000 - (SystemClock.elapsedRealtime() - at)
+                val untilExpiry = (manifest.expiresAt - System.currentTimeMillis()/1000) * 1000
+                if (remaining <= 0 || untilExpiry <= 0) break
+                delay(minOf(remaining, untilExpiry))
+            }
+            _ui.value = _ui.value.copy(homeState = UpdateHomeState.HIDDEN)
+        }
+    }
+
+    private suspend fun restoreReady() {
+        val proof = consent.readyProof ?: return
+        val installed = installedUpdateIdentity(context) ?: return
+        val manifest = try {
+            verifyUpdateManifest(proof.metadata.toByteArray(Charsets.US_ASCII),
+                java.util.Base64.getDecoder().decode(proof.signatureBase64), trust.publicKey,
+                installed.versionCode, consent.acceptedSequence, installed.signerSha256, System.currentTimeMillis()/1000)
+        } catch (_: RuntimeException) { null }
+        val job = currentCoroutineContext()[Job] ?: return
+        fun allowed() = job.isActive && readyFast() && consent.readyProof == proof && proof.generation == consent.generation
+        if (!allowed() || !readyAllowed()) return
+        val file = stage.readyFile()
+        val valid = manifest != null && file != null && manifest.sha256 == consent.lastAttemptedHash &&
+            manifest.releaseSequence == consent.attemptedSequence && manifest.versionCode == consent.attemptedVersion &&
+            verifyReadyUpdateBytes(file, manifest, ::allowed) && allowed() &&
+            archiveMatchesUpdateMetadata(context, file, context.packageName, manifest.versionCode, manifest.signerSha256) &&
+            trust.fullVerifier.verify(file, manifest) && allowed() && readyAllowed() && updateManifestFresh(manifest, System.currentTimeMillis()/1000)
+        if (!allowed()) return
+        if (valid) {
+            readyCandidate = manifest
+            publishReady()
+        } else synchronized(localLock) {
+            if (consent.readyProof == proof && consent.generation == proof.generation && !mutating.get()) {
+                val next = consent.copy(readyProof = null)
+                if (store.save(next)) { consent = next; stage.clear() }
+            }
+        }
+    }
+
+    /** Explicit user tap only. Full verification is repeated before the stock confirmation handoff. */
+    fun requestInstall(foreground: () -> Boolean, launch: (Intent) -> Boolean) {
+        val observed = readyCandidate ?: return
+        val proof = consent.readyProof ?: return
+        if (_ui.value.homeState != UpdateHomeState.READY || !parked() || worker?.isCompleted == false ||
+            cancellationTask?.isCompleted == false || !installing.compareAndSet(false, true)) return
+        _ui.value = _ui.value.copy(homeState = UpdateHomeState.VERIFYING)
+        worker = scope.launch {
+            try {
+                val file = stage.readyFile() ?: return@launch
+                val installed = installedUpdateIdentity(context) ?: return@launch
+                fun current() = consent.readyProof == proof && consent.generation == proof.generation &&
+                    readyCandidate === observed && readyFast() && updateManifestFresh(observed, System.currentTimeMillis()/1000)
+                if (!current() || !readyAllowed()) return@launch
+                val manifest = verifyUpdateManifest(proof.metadata.toByteArray(Charsets.US_ASCII),
+                    java.util.Base64.getDecoder().decode(proof.signatureBase64), trust.publicKey,
+                    installed.versionCode, consent.acceptedSequence, installed.signerSha256, System.currentTimeMillis()/1000)
+                if (manifest != observed || !verifyReadyUpdateBytes(file, observed, ::current) || !current() ||
+                    !archiveMatchesUpdateMetadata(context, file, context.packageName, observed.versionCode, observed.signerSha256) ||
+                    !trust.fullVerifier.verify(file, observed) || !current() || !readyAllowed()) return@launch
+                if (!current() || !readyAllowed() || installedUpdateIdentity(context) != installed) return@launch
+                val checkedAt = System.currentTimeMillis() / 1000
+                if (!credibleUpdateWallMs(System.currentTimeMillis()) || !updateManifestFresh(observed, checkedAt)) return@launch
+                val prepared = UpdateHandoff(HandoffPhase.PREPARED, checkedAt, installed.versionCode,
+                    installed.signerSha256, observed.sha256)
+                val admitted = synchronized(localLock) {
+                    if (!current() || consent.handoffPending) false else {
+                        val next = consent.copy(handoff = prepared)
+                        if (!store.save(next)) false else { consent = next; true }
+                    }
+                }
+                if (!admitted) return@launch
+                fun validHandoff(handoff: UpdateHandoff): Boolean =
+                    consent.readyProof == proof && consent.handoff == handoff &&
+                        readyCandidate === observed && readyAllowed(true) && updateManifestFresh(observed, System.currentTimeMillis()/1000)
+                if (!validHandoff(prepared) || installedUpdateIdentity(context) != installed || !installer.available()) {
+                    recoverKnownHandoff()
+                    return@launch
+                }
+                val dispatching = prepared.copy(phase = HandoffPhase.DISPATCHING)
+                val dispatchSaved = synchronized(localLock) {
+                    if (consent.handoff != prepared || mutating.get() || consent.readyProof != proof) false else {
+                        val next = consent.copy(handoff = dispatching)
+                        if (!store.save(next)) false else { consent = next; true }
+                    }
+                }
+                if (!dispatchSaved) return@launch
+                // Both previous checks may have gone stale during fsync. Resolve current
+                // explicit system component and permission only after durable DISPATCHING.
+                if (!validHandoff(dispatching) || installedUpdateIdentity(context) != installed) {
+                    markKnownNotLaunched(dispatching)
+                    return@launch
+                }
+                val intent = installer.confirmation(file)
+                val capabilityCheckedAt = SystemClock.elapsedRealtime()
+                if (intent == null || !validHandoff(dispatching) || installedUpdateIdentity(context) != installed) {
+                    markKnownNotLaunched(dispatching)
+                    return@launch
+                }
+                val launched = withContext(Dispatchers.Main.immediate) {
+                    val evidence = VerifiedInstallEvidence(proof.generation, observed.versionCode, observed.signerSha256, true, true)
+                    dispatchStockConfirmation(evidence, consent.generation, installed.versionCode, installed.signerSha256,
+                        explicitTap = true, freshRealPark = {
+                            !BuildConfig.FAKE_SIGNALS && parked() && active.get() && !mutating.get() && networkOkay &&
+                                resources.pressure.value == ThermalTier.NORMAL && detect.thermalTier.value == ThermalTier.NORMAL &&
+                                resources.memorySampleAtMs.value > 0 && SystemClock.elapsedRealtime() - resources.memorySampleAtMs.value in 0..45_000L
+                        }, installerAvailable = {
+                            intent.component != null && intent.data != null &&
+                                SystemClock.elapsedRealtime() - capabilityCheckedAt in 0..1_000L
+                        }, freshCandidate = { consent.readyProof == proof && consent.handoff == dispatching &&
+                            readyCandidate === observed && updateManifestFresh(observed, System.currentTimeMillis()/1000) },
+                        foreground = foreground, launchConfirmation = {
+                            if (parked() && active.get() && !mutating.get() && consent.handoff == dispatching &&
+                                consent.readyProof == proof && foreground()) launch(intent) else false
+                        })
+                }
+                if (!launched) markKnownNotLaunched(dispatching)
+
+            } catch (_: RuntimeException) { /* No installer success claim. */ }
+            finally { installing.set(false); _ui.value = _ui.value.copy(homeState = UpdateHomeState.HIDDEN) }
+        }
+    }
+
+
+    private fun markKnownNotLaunched(dispatching: UpdateHandoff) {
+        synchronized(localLock) {
+            if (consent.handoff == dispatching && !mutating.get()) {
+                val next = consent.copy(handoff = dispatching.copy(phase = HandoffPhase.RETURNED))
+                if (store.save(next)) consent = next
+            }
+        }
+        recoverKnownHandoff()
+    }
+
+    private val recovering = AtomicBoolean(false)
+    private val recoveryRequested = AtomicBoolean(false)
+    @Volatile private var recoveryWatch: Job? = null
+    @Volatile private var lastInstalledProofAttempt: InstalledUpdateIdentity? = null
+    private val proofRetryUsed = AtomicBoolean(false)
+
+    /** Existing coarse events only; one waiter, not a periodic scan of the installed package. */
+    private fun waitForEligibleRecovery() {
+        if (!consent.handoffPending || recoveryWatch?.isActive == true) return
+        recoveryWatch = scope.launch {
+            merge(resources.memorySampleAtMs.map { Unit }, resources.pressure.map { Unit },
+                detect.thermalTier.map { Unit }, driving.driving.map { parked() }.distinctUntilChanged().map { Unit },
+                gear.reverseChanges.map { Unit }, camera.homeCovered.map { Unit })
+                .conflate().first { parked() && normal(SystemClock.elapsedRealtime()) || !consent.handoffPending }
+            recoveryWatch = null
+            if (consent.handoffPending) recoverKnownHandoff()
+        }
+    }
+
+    /** Bounded parked local readback; no OS launch and no automatic replay. */
+    fun recoverKnownHandoff() {
+        if (!consent.handoffPending || !recovering.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                if (!parked() || !normal(SystemClock.elapsedRealtime())) recoveryRequested.set(true)
+                else inspectInstalledAfterHandoff()
+            } finally {
+                recovering.set(false)
+                if (recoveryRequested.getAndSet(false)) waitForEligibleRecovery()
+            }
+        }
+    }
+
+    fun onInstallerReturned() {
+        val observed = consent.handoff ?: return
+        if (observed.phase != HandoffPhase.DISPATCHING) return
+        scope.launch {
+            // Local metadata only, even if vehicle is no longer parked. No provider queries.
+            synchronized(localLock) {
+                if (consent.handoff == observed) {
+                    val next = consent.copy(handoff = observed.copy(phase = HandoffPhase.RETURNED))
+                    if (store.save(next)) consent = next
+                }
+            }
+            recoverKnownHandoff()
+        }
+    }
+
+    private suspend fun inspectInstalledAfterHandoff() {
+        if (!parked()) return
+        val proof = consent.readyProof ?: return
+        val handoff = consent.handoff ?: return
+        val installed = installedUpdateIdentity(context) ?: return
+        if (!parked()) return
+        val manifest = try {
+            // Historical trusted proof only for readback; no current clock or expiry requirement.
+            verifyUpdateManifest(proof.metadata.toByteArray(Charsets.US_ASCII),
+                java.util.Base64.getDecoder().decode(proof.signatureBase64), trust.publicKey,
+                handoff.priorVersion, consent.acceptedSequence, handoff.priorSigner, handoff.verifiedAtSeconds)
+        } catch (_: RuntimeException) { null } ?: return
+        if (manifest.sha256 != consent.lastAttemptedHash || proof.generation != consent.generation) return
+        val outcome = classifyHandoffRecovery(handoff, manifest, installed.versionCode, installed.signerSha256)
+        if (outcome == HandoffRecovery.UNRESOLVED || !parked()) return
+        val matchedMetadata = outcome == HandoffRecovery.INSTALLED_IDENTITY_MATCH
+        if (matchedMetadata) {
+            if (!normal(SystemClock.elapsedRealtime())) { recoveryRequested.set(true); return }
+            // Once per observed actual package identity. Exact mismatch is not a retry trigger.
+            if (lastInstalledProofAttempt == installed) return
+            lastInstalledProofAttempt = installed
+            fun proofGate(): Boolean {
+                val sample = resources.memorySampleAtMs.value
+                return parked() && !mutating.get() && consent.readyProof == proof && consent.handoff == handoff &&
+                    resources.pressure.value == ThermalTier.NORMAL && detect.thermalTier.value == ThermalTier.NORMAL &&
+                    sample > 0 && SystemClock.elapsedRealtime() - sample in 0..45_000L
+            }
+            val exact = verifyInstalledCandidateBytes(manifest, installed, { installedUpdateIdentity(context) },
+                { path -> openInstalledBase(path, manifest.bytes) }, ::proofGate)
+            if (!exact || !proofGate() || !normal(SystemClock.elapsedRealtime()) || installedUpdateIdentity(context) != installed) {
+                _ui.value = UpdaterUi(UpdaterStatus.INSTALLED_IDENTITY_UNVERIFIED, false, consent.enabled, recoverable = true)
+                // One follow-up eligible event only for explicit guard loss, not a hash mismatch.
+                if (!proofGate() && proofRetryUsed.compareAndSet(false, true)) {
+                    lastInstalledProofAttempt = null
+                    recoveryRequested.set(true)
+                }
+                return
+            }
+        }
+        val stillFresh = credibleUpdateWallMs(System.currentTimeMillis()) &&
+            updateManifestFresh(manifest, System.currentTimeMillis()/1000)
+        synchronized(localLock) {
+            if (consent.readyProof != proof || consent.handoff != handoff || mutating.get() || !parked()) return@synchronized
+            if (matchedMetadata && (resources.pressure.value != ThermalTier.NORMAL ||
+                    detect.thermalTier.value != ThermalTier.NORMAL || resources.memorySampleAtMs.value <= 0 ||
+                    SystemClock.elapsedRealtime() - resources.memorySampleAtMs.value !in 0..45_000L)) {
+                if (proofRetryUsed.compareAndSet(false, true)) {
+                    lastInstalledProofAttempt = null
+                    recoveryRequested.set(true)
+                }
+                return@synchronized
+            }
+            val actualInstalled = matchedMetadata
+            val keepCandidate = !actualInstalled && consent.usable && stillFresh
+            val next = consent.copy(handoff = null, readyProof = if (keepCandidate) proof else null,
+                acceptedSequence = if (actualInstalled) manifest.releaseSequence else consent.acceptedSequence)
+            if (store.save(next)) {
+                consent = next
+                readyCandidate = null
+                if (!keepCandidate) stage.clear()
+                active.set(next.usable)
+                _ui.value = UpdaterUi(if (next.usable) UpdaterStatus.WAITING else UpdaterStatus.PAUSED,
+                    false, next.enabled, recoverable = !next.usable)
+            }
+        }
+        if (active.get()) watch()
+    }
+}

@@ -6,6 +6,7 @@ import com.magicpro97.za002launcher.domain.gearText
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.TrimCallbacks
 import android.app.Application
+import com.magicpro97.za002launcher.update.UpdaterOwner
 import android.content.ComponentCallbacks2
 import android.util.Log
 import androidx.work.Configuration
@@ -39,6 +40,7 @@ class Za002App : Application(), Configuration.Provider {
     @Inject lateinit var appLog: AppLog
     @Inject internal lateinit var bootHomeGuard: BootHomeGuard
     @Inject internal lateinit var resourceManager: ResourceManager
+    @Inject internal lateinit var updaterOwner: UpdaterOwner
     @Inject internal lateinit var diagnosticSsh: DiagnosticSsh
     @Inject lateinit var launcherWindow: LauncherWindow
     @Inject lateinit var detectionBus: DetectionBus
@@ -59,6 +61,7 @@ class Za002App : Application(), Configuration.Provider {
         OemSteeringReceiver(this, appLog, cameraPreviewBridge.verifiedReverseSteering, gearSource).start()
         bootHomeGuard.install(this)
         resourceManager.start(this)
+        updaterOwner.start()
     }
 
     override fun onTrimMemory(level: Int) {

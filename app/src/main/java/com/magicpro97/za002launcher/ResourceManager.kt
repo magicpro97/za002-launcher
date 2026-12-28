@@ -55,6 +55,8 @@ internal class ResourceManager @Inject constructor(
     private val policy = ThermalAdasPolicy()
     private var sampled = ThermalTier.NORMAL
     val pressure = kotlinx.coroutines.flow.MutableStateFlow(ThermalTier.NORMAL)
+    /** Existing successful 30s sample only; optional work must not invent resource freshness. */
+    val memorySampleAtMs = kotlinx.coroutines.flow.MutableStateFlow(0L)
     var resumed = WeakReference<MainActivity>(null)
 
     fun trim(level: Int) {
@@ -98,6 +100,7 @@ internal class ResourceManager @Inject constructor(
                         val info = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
                         val pss = Debug.getPss()
                         update(sample = memoryPressure(pss, info.availMem, info.threshold, info.lowMemory))
+                        memorySampleAtMs.value = SystemClock.elapsedRealtime()
                         log.writeProbe("resource pssKb=$pss availMb=${info.availMem shr 20} low=${info.lowMemory} tier=${pressure.value}")
                     } catch (failure: RuntimeException) {
                         log.writeProbe("resource sample failed=${failure.javaClass.simpleName}")

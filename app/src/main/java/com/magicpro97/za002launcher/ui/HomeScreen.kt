@@ -125,6 +125,7 @@ internal fun HomeScreen(
     var editingPlate by rememberSaveable(parked) { mutableStateOf(false) }
     var showLauncherSettings by rememberSaveable { mutableStateOf(false) }
     var quickPickSlot by remember { mutableStateOf<QuickLaunchSlot?>(null) }
+    var bubbleDragging by remember { mutableStateOf(false) }
     val activityCenter by activityCenterFlow.collectAsStateWithLifecycle()
     val tilesByPackage = remember(state.tiles) { state.tiles.associateBy { it.packageName } }
     val extraFullscreenPkgs = remember(state.quickApps) { state.quickApps.extraFullscreenPackages() }
@@ -213,6 +214,12 @@ internal fun HomeScreen(
                     onClosePane = actions.onClosePane,
                     onToggleMedia = actions.onToggleMedia,
                     onToggleCalendar = actions.onToggleCalendar,
+                    updateObscured = !parked || editingPlate || showLauncherSettings || quickPickSlot != null ||
+                        activityCenter.open || activityCenter.screenTools.isRecording ||
+                        state.fallbackSideOverlay != SideCamOverlay.NONE || state.fallbackFull360Open ||
+                        (state.showBubble && (bubbleDragging || !state.bubbleX.isFinite() || !state.bubbleY.isFinite() ||
+                            (state.bubbleX < 1362 && state.bubbleX + BUBBLE_SIZE_DP > 1282 &&
+                                state.bubbleY < 72 && state.bubbleY + BUBBLE_SIZE_DP > 0))),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(Home.STATUS.dp)
@@ -249,6 +256,7 @@ internal fun HomeScreen(
                 y = state.bubbleY,
                 onMove = actions.onBubbleMove,
                 onTap = actions.onOpen360,
+                onDragState = { bubbleDragging = it },
             )
         }
         if (activityCenter.screenTools.isRecording) {
@@ -952,7 +960,7 @@ private fun StatusStrip(
 }
 
 @Composable
-private fun Car360Bubble(x: Float, y: Float, onMove: (Float, Float) -> Unit, onTap: () -> Unit) {
+private fun Car360Bubble(x: Float, y: Float, onMove: (Float, Float) -> Unit, onTap: () -> Unit, onDragState: (Boolean) -> Unit = {}) {
     val palette = LocalLauncherPalette.current
     val size = BUBBLE_SIZE_DP.toFloat()
     val density = LocalDensity.current.density
@@ -974,10 +982,11 @@ private fun Car360Bubble(x: Float, y: Float, onMove: (Float, Float) -> Unit, onT
             .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
             .pointerInput(density) {
                 detectDragGestures(
-                    onDragStart = { dragging = true },
-                    onDragCancel = { dragging = false },
+                    onDragStart = { dragging = true; onDragState(true) },
+                    onDragCancel = { dragging = false; onDragState(false) },
                     onDragEnd = {
                         dragging = false
+                        onDragState(false)
                         onMove(pos.x, pos.y)
                     },
                 ) { change, drag ->

@@ -7,6 +7,7 @@ import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.ResourceManager
+import com.magicpro97.za002launcher.update.UpdaterOwner
 import com.magicpro97.za002launcher.DiagnosticSsh
 import com.magicpro97.za002launcher.activitycenter.ActiveRecording
 import com.magicpro97.za002launcher.activitycenter.TpmsDebugOverride
@@ -33,6 +34,7 @@ import dagger.hilt.components.SingletonComponent
 internal interface AppEntryPoints {
     fun bootHomeGuard(): BootHomeGuard
     fun resourceManager(): ResourceManager
+    fun updaterOwner(): UpdaterOwner
     fun diagnosticSsh(): DiagnosticSsh
     fun airScan(): AirScan
     fun appLog(): AppLog

@@ -123,6 +123,11 @@ internal fun LauncherSettingsDialog(
         DrivingSettingsLockedDialog(telemetry, onDismiss)
         return
     }
+    var updaterOpen by remember { mutableStateOf(false) }
+    if (updaterOpen) {
+        AppUpdateDialog(onDismiss = { updaterOpen = false })
+        return
+    }
     var pickingSlot by remember { mutableStateOf<QuickLaunchSlot?>(null) }
     var calibratingTurnCamera by remember { mutableStateOf(false) }
     val tilesByPkg = remember(state.tiles) { state.tiles.associateBy { it.packageName } }
@@ -872,6 +877,13 @@ internal fun LauncherSettingsDialog(
                                 bg = palette.actionFill,
                                 fg = palette.onAccent,
                                 onClick = actions.onReconnectUsbCan,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            ActionPill(
+                                label = stringResource(R.string.update_title),
+                                bg = palette.panel,
+                                fg = palette.ink,
+                                onClick = { updaterOpen = true },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             AnrServiceSetting()
