@@ -1,0 +1,8 @@
+{
+  "mock_path": "docs/mockups/network-capability-v4/za002-network-capability-v4.png",
+  "mock_sha256": "124c4730afb2c7a9fcf64c2c87b9650083b0561aa999bf3ffc72ccf5ec2bd7f5",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-28T11:15:16+07:00",
+  "approval_reference": "ChatGPT owner picker selection: Sentinel_43ad10ccc728819188657a38c9a63576",
+  "scope": "Network controls only, mock v4: three individually capability-gated direct 64×64 dp icon controls (Wi-Fi, mobile data/4G, airplane mode), fixed positions, on/off glyph slash plus color, locked when park is not freshly confirmed, unsupported controls hidden individually, read-only capability checks only, no active probes, no API or permission bypass. All controls may be hidden if unsupported. Day/night illustrations and surrounding UI are context only; no other visual or behavioral change approved."
+}
