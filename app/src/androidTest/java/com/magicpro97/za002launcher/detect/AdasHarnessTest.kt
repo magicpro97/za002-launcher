@@ -75,98 +75,105 @@ class AdasHarnessTest {
                 return
             }
 
-        val tracker = Tracker(holdMs = LIVE_HOLD_MS, minHits = LIVE_MIN_HITS)
-        val report = FileWriter(REPORT_PATH)
-        var totalRaw = 0
-        var totalKept = 0
-        var totalAlerts = 0
-        var nowMs = 0L
-
-        FrameDetector(ctx).use { detector ->
-            for (file in frames) {
-                val bitmap: Bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: continue
-                val warnings = detector.detect(bitmap)
-                val scene = tracker.update(warnings, nowMs, bitmap.width.toFloat())
-                val alertFired = selectEmergencyAlert(
-                    // Build a minimal Frame for alert evaluation.
-                    com.magicpro97.za002launcher.detect.Frame(
-                        bitmap = bitmap,
-                        tracks = scene.tracks,
-                        ghosts = scene.ghosts,
-                        lane = null,
-                        detectMs = 0L,
-                        surround = buildSurroundSnapshot(
-                            SideRiskSummary(SurroundSide.FRONT, objectCount = scene.tracks.size),
-                            SideRiskSummary(SurroundSide.LEFT),
-                            SideRiskSummary(SurroundSide.RIGHT),
-                            SideRiskSummary(SurroundSide.REAR),
-                        ),
-                        rawBoxCount = detector.lastRawCount,
-                        filteredBoxCount = detector.lastFilteredCount,
-                        maxBoxAreaFrac = detector.lastMaxBoxAreaFrac,
-                        topScore = detector.lastTopScore,
-                    ),
-                    currentSpeedKmh = null,
-                )?.kind?.name
-
-                totalRaw += detector.lastRawCount
-                totalKept += (detector.lastRawCount - detector.lastFilteredCount)
-                if (alertFired == "COLLISION") totalAlerts++
-
-                // JSONL line: one JSON object per frame.
-                report.write(buildString {
-                    append("{")
-                    append("\"file\":\"${file.name}\"")
-                    append(",\"t_ms\":$nowMs")
-                    append(",\"raw\":${detector.lastRawCount}")
-                    append(",\"kept\":${detector.lastRawCount - detector.lastFilteredCount}")
-                    append(",\"filtered\":${detector.lastFilteredCount}")
-                    append(",\"top_score\":${"%.3f".format(detector.lastTopScore)}")
-                    append(",\"max_area\":${"%.3f".format(detector.lastMaxBoxAreaFrac)}")
-                    append(",\"confirmed\":${scene.tracks.size}")
-                    append(",\"alert\":${if (alertFired != null) "\"$alertFired\"" else "null"}}")
-                    append("\n")
-                })
-
-                bitmap.recycle()
-                nowMs += FRAME_INTERVAL_MS
+        val reportName = InstrumentationRegistry.getArguments().getString("harnessReportName")
+        val reportFile = if (reportName == null) File(REPORT_PATH) else {
+            require(Regex("adas_harness_report-[A-Za-z0-9]+\\.jsonl").matches(reportName))
+            File("/sdcard", reportName).apply {
+                check(createNewFile()) { "Replay report path already exists" }
             }
         }
+        FileWriter(reportFile).use { report ->
+            val tracker = Tracker(holdMs = LIVE_HOLD_MS, minHits = LIVE_MIN_HITS)
+            var totalRaw = 0
+            var totalKept = 0
+            var totalAlerts = 0
+            var nowMs = 0L
 
-        report.flush()
-        report.close()
+            FrameDetector(ctx).use { detector ->
+                for (file in frames) {
+                    val bitmap: Bitmap = checkNotNull(BitmapFactory.decodeFile(file.absolutePath)) { "Unreadable replay frame: ${file.name}" }
+                    try {
+                        val warnings = detector.detect(bitmap)
+                        val scene = tracker.update(warnings, nowMs, bitmap.width.toFloat())
+                        val alertFired = selectEmergencyAlert(
+                            // Build a minimal Frame for alert evaluation.
+                            com.magicpro97.za002launcher.detect.Frame(
+                                bitmap = bitmap,
+                                tracks = scene.tracks,
+                                ghosts = scene.ghosts,
+                                lane = null,
+                                detectMs = 0L,
+                                surround = buildSurroundSnapshot(
+                                    SideRiskSummary(SurroundSide.FRONT, objectCount = scene.tracks.size),
+                                    SideRiskSummary(SurroundSide.LEFT),
+                                    SideRiskSummary(SurroundSide.RIGHT),
+                                    SideRiskSummary(SurroundSide.REAR),
+                                ),
+                                rawBoxCount = detector.lastRawCount,
+                                filteredBoxCount = detector.lastFilteredCount,
+                                maxBoxAreaFrac = detector.lastMaxBoxAreaFrac,
+                                topScore = detector.lastTopScore,
+                            ),
+                            currentSpeedKmh = null,
+                        )?.kind?.name
 
-        val durationMin = nowMs / 60_000.0
-        val alertsPerMin = if (durationMin > 0) totalAlerts / durationMin else 0.0
-        val avgRaw = if (frames.isNotEmpty()) totalRaw.toDouble() / frames.size else 0.0
-        val avgKept = if (frames.isNotEmpty()) totalKept.toDouble() / frames.size else 0.0
+                        totalRaw += detector.lastRawCount
+                        totalKept += (detector.lastRawCount - detector.lastFilteredCount)
+                        if (alertFired == "COLLISION") totalAlerts++
 
-        println("""
-            |=== AdasHarness Results ===
-            |Frames: ${frames.size} | Duration: ${"%.1f".format(durationMin)} min
-            |Avg raw boxes/frame: ${"%.2f".format(avgRaw)}
-            |Avg kept boxes/frame: ${"%.2f".format(avgKept)}
-            |Collision alerts total: $totalAlerts  (${
-            "%.1f".format(alertsPerMin)
-        } /min)
-            |COLLISION_TTC_S: $COLLISION_TTC_S | NEAR_THRESHOLD: $NEAR_THRESHOLD | MIN_HITS: $LIVE_MIN_HITS
-            |Report: $REPORT_PATH
-            |=========================
-        """.trimMargin())
+                        // JSONL line: one JSON object per frame.
+                        report.write(buildString {
+                            append("{")
+                            append("\"file\":${org.json.JSONObject.quote(file.name)}")
+                            append(",\"t_ms\":$nowMs")
+                            append(",\"raw\":${detector.lastRawCount}")
+                            append(",\"kept\":${detector.lastRawCount - detector.lastFilteredCount}")
+                            append(",\"filtered\":${detector.lastFilteredCount}")
+                            append(",\"top_score\":${"%.3f".format(java.util.Locale.US, detector.lastTopScore)}")
+                            append(",\"max_area\":${"%.3f".format(java.util.Locale.US, detector.lastMaxBoxAreaFrac)}")
+                            append(",\"confirmed\":${scene.tracks.size}")
+                            append(",\"alert\":${if (alertFired != null) "\"$alertFired\"" else "null"}}")
+                            append("\n")
+                        })
+                    } finally {
+                        bitmap.recycle()
+                    }
+                    nowMs += FRAME_INTERVAL_MS
+                }
+            }
 
-        // Not an assertion: harness reports numbers, does not fail.
-        // Log to Logcat and to the JSONL summary line.
-        report.append(buildString {
-            append("{\"summary\":true,\"frames\":${frames.size}")
-            append(",\"avg_raw\":${"%.3f".format(avgRaw)}")
-            append(",\"avg_kept\":${"%.3f".format(avgKept)}")
-            append(",\"alerts_total\":$totalAlerts")
-            append(",\"alerts_per_min\":${"%.2f".format(alertsPerMin)}")
-            append(",\"NEAR_THRESHOLD\":$NEAR_THRESHOLD")
-            append(",\"LIVE_MIN_HITS\":$LIVE_MIN_HITS")
-            append(",\"COLLISION_TTC_S\":$COLLISION_TTC_S}")
-            append("\n")
-        })
+            val durationMin = nowMs / 60_000.0
+            val alertsPerMin = if (durationMin > 0) totalAlerts / durationMin else 0.0
+            val avgRaw = if (frames.isNotEmpty()) totalRaw.toDouble() / frames.size else 0.0
+            val avgKept = if (frames.isNotEmpty()) totalKept.toDouble() / frames.size else 0.0
+
+            println("""
+                |=== AdasHarness Results ===
+                |Frames: ${frames.size} | Duration: ${"%.1f".format(durationMin)} min
+                |Avg raw boxes/frame: ${"%.2f".format(java.util.Locale.US, avgRaw)}
+                |Avg kept boxes/frame: ${"%.2f".format(java.util.Locale.US, avgKept)}
+                |Collision alerts total: $totalAlerts  (${
+                "%.1f".format(java.util.Locale.US, alertsPerMin)
+            } /min)
+                |COLLISION_TTC_S: $COLLISION_TTC_S | NEAR_THRESHOLD: $NEAR_THRESHOLD | MIN_HITS: $LIVE_MIN_HITS
+                |Report: ${reportFile.path}
+                |=========================
+            """.trimMargin())
+
+            // Metrics are descriptive, but input and report I/O failures must fail the test.
+            // Append the terminal summary while the writer is still open.
+            report.append(buildString {
+                append("{\"summary\":true,\"frames\":${frames.size}")
+                append(",\"avg_raw\":${"%.3f".format(java.util.Locale.US, avgRaw)}")
+                append(",\"avg_kept\":${"%.3f".format(java.util.Locale.US, avgKept)}")
+                append(",\"alerts_total\":$totalAlerts")
+                append(",\"alerts_per_min\":${"%.2f".format(java.util.Locale.US, alertsPerMin)}")
+                append(",\"NEAR_THRESHOLD\":$NEAR_THRESHOLD")
+                append(",\"LIVE_MIN_HITS\":$LIVE_MIN_HITS")
+                append(",\"COLLISION_TTC_S\":$COLLISION_TTC_S}")
+                append("\n")
+            })
+        }
     }
 
     /**
