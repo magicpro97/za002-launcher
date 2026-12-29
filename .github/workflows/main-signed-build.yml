@@ -1,0 +1,54 @@
+name: Main signed Android build
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  main-android:
+    name: Main Android build and signer verification
+    if: ${{ github.repository == 'magicpro97/za002-launcher' && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify reviewed main checkout
+        run: bash scripts/main_signed_build.sh guard
+      - name: Test CI scripts
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Write API keys from repository secrets
+        env:
+          VIETMAP_APIKEY: ${{ secrets.VIETMAP_APIKEY }}
+          GOONG_APIKEY: ${{ secrets.GOONG_APIKEY }}
+          TOMTOM_APIKEY: ${{ secrets.TOMTOM_APIKEY }}
+        run: python3 scripts/write_ci_api_keys.py
+      - name: Install target compile SDK
+        run: sdkmanager 'platforms;android-37.0'
+      - name: Restore main-only configured signing key
+        id: restore_main_key
+        env:
+          ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: bash scripts/main_signed_build.sh restore
+      - name: Compile and verify
+        run: bash ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin :autocan-sim:testDebugUnitTest :autocan-sim:assembleDebug :baselineprofile:assemble
+      - name: Verify release APK on API 29 and record build evidence
+        run: |
+          shopt -s nullglob
+          bash scripts/main_signed_build.sh verify app/build/outputs/apk/release/*.apk
+      - name: Remove temporary signing key
+        if: ${{ always() && steps.restore_main_key.outcome == 'success' }}
+        run: rm -f "$HOME/.android/debug.keystore"
