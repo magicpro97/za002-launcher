@@ -1,31 +1,46 @@
 # Main-only signed Android CI
 
-The owner explicitly approved CI build/signing on main, not the runtime feature PRs,
-publishing, or installation. The prior PR build only runs on pull-request events.
-Keep those existing checks, including the evidence gate, without the shared debug
-signing key. This separate workflow runs on canonical repository main pushes only,
-checks out the event SHA without persisted Git credentials and confirms exact HEAD.
-The reviewed main code and build tools are trusted on the ephemeral runner; this
-is not permission to add an arbitrary signing branch or event.
+On 2026-12-29 the owner approved automatic verified Google Drive publishing
+for pushes to `main` in `magicpro97/za002-launcher`. Each job checks out the
+event SHA without persisted Git credentials. The script checks repository,
+event, ref and exact HEAD before every operation. Pull-request checks keep
+their evidence gate and receive neither signing nor Drive credentials.
 
-The configured signing secret is scoped to the restore step, decoded silently to
-a new mode-0600 debug keystore, and removed in cleanup. Missing or invalid inputs,
-existing key, invalid checkout, unexpected APK multiplicity, failed API-29-minimum
-signature verification, or wrong certificate are failures. Both PR and main use
-the existing Android compile/lint/unit/simulator/profile task set. Main reports the
-exact event commit, APK digest, size, package/version and verified signer; it does
-not upload an APK, create a release or share a public Drive link. The workflow
-does not change versionCode generation. A main build can have a lower versionCode
-than the separately delivered probe APK 419, so CI success is not an installable
-or distributable update. Any future delivery is separately authorized, private
-and requires exact APK checks against the installed and previously delivered versions.
+## Signing and verification
 
-Scope: host-only CI tooling; no Android runtime, permission, dependency, vehicle
-or driver-state behavior changes. One ephemeral job per main push, bounded to 45
-minutes with no service/timer or resource burden on the vehicle. Unit tests use
-synthetic command and key bytes only; no genuine credentials or APK are read by
-the host fixtures. Prior to implementation the new test suite fails because the
-guard/restore/verify entrypoint and main workflow do not yet exist. Run
-`python3 -m unittest discover -s scripts -p 'test_*.py'` and the existing PR
-Android CI; real main signer verification is post-merge operational evidence,
-not a result that synthetic fixtures or PR build can establish.
+The restore step decodes the signing secret into a new mode-0600 debug keystore.
+It refuses to overwrite an existing key. Cleanup runs after a successful restore
+even if the build or publish step fails. Both workflows retain the Android
+compile, lint, unit, simulator and profile tasks.
+
+Verification and publishing each require exactly one regular release APK
+and reject symlinks. Both check the signature from API 29 onward, exactly one
+expected signer certificate, package `com.magicpro97.za002launcher` and a
+nonempty version name. Build evidence includes the commit, version, signer
+digest, byte count and APK SHA-256. Publishing additionally requires
+`versionCode > 419` to exceed the previous probe build. A lower code fails
+publishing. Version generation is unchanged.
+
+## Drive delivery and public logs
+
+Only the publish step receives `RCLONE_CONF_B64`. It requires a base64-encoded
+rclone config with a `[gdrive]` section. The script passes a temporary mode-0600
+config explicitly to rclone and removes it and the downloaded copy on exit.
+It uploads with checksum comparison to
+`gdrive:za002-launcher/za002-launcher-v<versionName>-<versionCode>-arm64-v8a-release-<short SHA>.apk`.
+
+CI APKs embed `VIETMAP_APIKEY`, `GOONG_APIKEY` and `TOMTOM_APIKEY`. Anyone with
+the link can download the APK. The public job suppresses raw transfer output
+and immediately registers the validated Drive URL and file ID with GitHub
+Actions `::add-mask::`. Neither value is printed in public logs.
+
+The anonymous download must start with `PK` and match the verified APK's
+byte count and SHA-256. A failure stops the job and can leave an uploaded
+or shared object on Drive. Check it privately before distributing the build.
+Publishing does not authorize installation or establish vehicle compatibility.
+
+One ephemeral job per main push has a 45-minute limit. No vehicle runtime,
+permissions or resource use change. Run
+`python3 -B -m unittest discover -s scripts -p 'test_*.py'` for offline fixtures
+with synthetic signing and transfer tools. Real signing and Drive delivery
+can only be confirmed on an authorized main run.
