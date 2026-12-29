@@ -3,6 +3,14 @@
 set -euo pipefail
 fail() { echo "$1" >&2; exit 1; }
 
+decode_base64() {
+    local LC_ALL=C encoded=$1
+    # GNU base64 also accepts concatenated padded inputs.
+    [[ -n $encoded && $((${#encoded} % 4)) == 0 && $encoded =~ ^[A-Za-z0-9+/]+={0,2}$ ]] ||
+        return 1
+    printf '%s' "$encoded" | base64 -d 2>/dev/null
+}
+
 guard() {
     [[ ${GITHUB_REPOSITORY:-} == magicpro97/za002-launcher &&
        ${GITHUB_REF:-} == refs/heads/main &&
@@ -53,7 +61,7 @@ case ${1:-} in
         [[ ! -e $key && ! -L $key ]] || fail "Refusing to overwrite existing debug keystore"
         tmp=$(mktemp "$HOME/.android/.debug-keystore.XXXXXX")
         trap 'rm -f -- "$tmp"' EXIT
-        printf '%s' "$ANDROID_DEBUG_KEYSTORE_B64" | base64 --decode > "$tmp" 2>/dev/null ||
+        decode_base64 "${ANDROID_DEBUG_KEYSTORE_B64//$'\n'/}" > "$tmp" ||
             fail "Invalid signing key encoding"
         [[ -s $tmp ]] || fail "Empty decoded signing key"
         chmod 600 "$tmp"
@@ -76,7 +84,7 @@ case ${1:-} in
         trap 'rm -f -- "$tmp_conf" "$tmp_dl"' EXIT
         tmp_dl=$(mktemp)
         chmod 600 "$tmp_conf"
-        printf '%s' "$RCLONE_CONF_B64" | tr -d '\r\n ' | base64 -d > "$tmp_conf" 2>/dev/null ||
+        decode_base64 "${RCLONE_CONF_B64//[$' \t\r\n']/}" > "$tmp_conf" ||
             fail "Invalid Drive configuration encoding"
         unset RCLONE_CONF_B64
         [[ -s $tmp_conf ]] && grep -Eq '^\[gdrive\]'$'\r''?$' "$tmp_conf" ||

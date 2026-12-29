@@ -25,7 +25,7 @@ class MainSignedBuildTest(unittest.TestCase):
 
     def run_script(self, *args, ok=True):
         result = subprocess.run(["bash", str(SCRIPT), *args], cwd=ROOT, env=self.env,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.assertEqual(result.returncode == 0, ok, result.stdout)
         return result.stdout
 
@@ -40,7 +40,7 @@ class MainSignedBuildTest(unittest.TestCase):
             self.env[key] = value
             self.run_script("guard", ok=False)
             self.run_script("restore", ok=False)
-            self.assertIn("Checkout" if key == "GITHUB_SHA" else "authorized",
+            self.assertIn(b"Checkout" if key == "GITHUB_SHA" else b"authorized",
                           self.run_script("publish", self.apk, ok=False))
             self.env[key] = old
         self.assertFalse((self.home / ".android/debug.keystore").exists())
@@ -51,9 +51,12 @@ class MainSignedBuildTest(unittest.TestCase):
         self.env["ANDROID_DEBUG_KEYSTORE_B64"] = "invalid data!"
         self.run_script("restore", ok=False)
         self.assertFalse(key.exists())
+        self.env["ANDROID_DEBUG_KEYSTORE_B64"] = "YQ==Yg=="
+        self.run_script("restore", ok=False)
+        self.assertFalse(key.exists())
         self.env["ANDROID_DEBUG_KEYSTORE_B64"] = base64.b64encode(b"synthetic only").decode()
         out = self.run_script("restore")
-        self.assertNotIn("synthetic only", out)
+        self.assertNotIn(b"synthetic only", out)
         self.assertEqual(key.read_bytes(), b"synthetic only")
         self.assertEqual(key.stat().st_mode & 0o777, 0o600)
         self.run_script("restore", ok=False)
@@ -78,7 +81,7 @@ class MainSignedBuildTest(unittest.TestCase):
         apk = self.apk
         for label in ("Signer #1", "V3.0 Signer:"):
             self.env["REPORT"] = f"{label} certificate SHA-256 digest: {CERT}\nSource Stamp Signer certificate SHA-256 digest: {'0'*64}"
-            self.assertIn(CERT, self.run_script("verify", str(apk)))
+            self.assertIn(CERT.encode(), self.run_script("verify", str(apk)))
         for report in (f"Signer #1 certificate SHA-256 digest: {'0'*64}",
                        f"Signer #1 certificate SHA-256 digest: {CERT}\nSigner #2 certificate SHA-256 digest: {CERT}",
                        f"Source Stamp Signer certificate SHA-256 digest: {CERT}",
@@ -97,17 +100,18 @@ class MainSignedBuildTest(unittest.TestCase):
         self.temp.mkdir()
         self.trace = self.home / "trace"
         self.drive_id = "Synthetic_ID-789"
-        config = base64.b64encode(b"[gdrive]\r\ntoken = synthetic-token\r\n").decode()
+        self.config = b"[gdrive]\r\ntoken = synthetic-token\r\n"
+        config = base64.b64encode(self.config).decode()
         self.env.update(PATH=f"{self.home}:{self.env['PATH']}", TMPDIR=str(self.temp),
                         CODE="420", RCLONE_CONF_B64=config[:5] + " \r\n" + config[5:] + "\r\n",
                         LINK=f"https://drive.google.com/open?id={self.drive_id}",
                         FAKE_ID=self.drive_id, FAILURE="")
         for name, script in {
             "rclone": r'''
+echo "${@:3}" >> "$HOME/trace"
 [[ $1 == --config && $2 == "$TMPDIR/"* && $(stat -c %a "$2") == 600 ]]
 grep -q synthetic-token "$2"
 shift 2
-echo "$*" >> "$HOME/trace"
 echo "$LINK synthetic-token" >&2
 if [[ $1 == copyto ]]; then echo "$LINK synthetic-token"; else echo "$LINK"; fi
 [[ $FAILURE != "$1" ]]
@@ -130,16 +134,49 @@ esac > "$4"
             tool.write_text("#!/bin/bash\nset -eu\n" + script)
             tool.chmod(0o700)
 
+    def assert_no_leaks(self, out, *, masked=False):
+        masks = f"::add-mask::{self.env['LINK']}\n::add-mask::{self.drive_id}\n".encode()
+        if masked:
+            self.assertTrue(out.startswith(masks) or b"\n" + masks in out)
+        self.assertEqual(out.count(masks), int(masked))
+        encoded = self.env.get("RCLONE_CONF_B64", "").encode()
+        for value in (self.config, self.config.replace(b"\r\n", b"\n"), b"synthetic-token",
+                      encoded, b"".join(encoded.split())):
+            if value:
+                self.assertNotIn(value, out)
+        visible = out.replace(masks, b"")
+        for value in (self.env["LINK"].encode(), self.drive_id.encode(), b"https://"):
+            if value:
+                self.assertNotIn(value, visible)
+
+    def test_raw_config_leak_on_stderr(self):
+        self.prepare_publish()
+        # Isolate the full-config check from the separate synthetic-token check.
+        self.config = b"[gdrive]\r\ntoken = fake\r\n"
+        signer = self.home / "build-tools/37.0.0/apksigner"
+        signer.write_text('#!/bin/bash\nprintf "%s" "$FAKE_CONFIG" >&2\nprintf "%s\\n" "$REPORT"\n')
+        self.env["FAKE_CONFIG"] = self.config.decode()
+        out = self.run_script("verify", self.apk)
+        self.assertIn(self.config, out)
+        with self.assertRaises(AssertionError):
+            self.assert_no_leaks(out)
+
+    def test_publish_invalid_base64(self):
+        self.prepare_publish()
+        header = base64.b64encode(b"[gdrive]\r\n")
+        for config in (header + base64.b64encode(b"token = fake\r\n"),
+                       header[:-1], header[:-3] + b"===", header[:-4] + b"====",
+                       header[:-4] + b"=A==", b"!" + header[1:]):
+            with self.subTest(config=config):
+                self.env["RCLONE_CONF_B64"] = config.decode()
+                self.assertEqual(self.publish(error="Invalid Drive configuration encoding"), [])
+
     def publish(self, *, ok=False, masked=False, error=None):
         self.trace.unlink(missing_ok=True)
         out = self.run_script("publish", self.apk, ok=ok)
         if error:
-            self.assertIn(error, out)
-        masks = f"::add-mask::{self.env['LINK']}\n::add-mask::{self.drive_id}\n"
-        self.assertEqual(out.count(masks), int(masked))
-        for value in (self.drive_id, "https://", "synthetic-token", self.env.get("RCLONE_CONF_B64")):
-            if value:
-                self.assertNotIn(value, out.replace(masks, ""))
+            self.assertIn(error.encode(), out)
+        self.assert_no_leaks(out, masked=masked)
         self.assertEqual(list(self.temp.iterdir()), [])
         self.assertFalse((self.home / ".config/rclone").exists())
         return self.trace.read_text().splitlines() if self.trace.exists() else []
@@ -173,6 +210,7 @@ esac > "$4"
 
     def test_publish_success(self):
         self.prepare_publish()
+        self.env["RCLONE_CONF_B64"] += "\t"
         dest = f"gdrive:za002-launcher/za002-launcher-v0.2.0-420-arm64-v8a-release-{self.env['GITHUB_SHA'][:7]}.apk"
         for link in (self.env["LINK"], f"https://drive.google.com/file/d/{self.drive_id}/view?usp=sharing"):
             self.env["LINK"] = link
