@@ -15,6 +15,8 @@ Driver UX: NOT RUN |
 Soak: NOT RUN |
 
 <!-- Status: PASS, NOT RUN, or N/A. PASS needs actual evidence and revision; N/A needs a reason. -->
+<!-- Only Performance, Driver UX and Soak may use DEFERRED | On-car <checklist for this gate>, file defects as GitHub issues. -->
+<!-- Applicable off-car Unit and Build checks must PASS before merge. -->
 <!-- Applicable missing evidence is HOLD. Physical test evidence is not inferred from an emulator. -->
 
 ## Review decision and remaining risks
