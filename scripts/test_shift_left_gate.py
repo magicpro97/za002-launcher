@@ -25,6 +25,25 @@ class ShiftLeftGateTest(unittest.TestCase):
                 body = f"{self.evidence()}\n{opening}\nUnit: NOT RUN | pending\n{closing}"
                 self.assertTrue(evidence_errors(body, {"Unit"}))
 
+    def test_mixed_blocks_preserve_visible_duplicates(self):
+        for block in ("<pre>\n~~~\n</pre>\n", "<pre>\n```\n</pre>",
+                      "<pre><!--</pre>", "<!-- <pre> --> ", "<!--\n<pre>\n-->",
+                      "<pre>x</pre><!-- y --> "):
+            with self.subTest(block=block):
+                body = f"{self.evidence()}\n{block}Unit: NOT RUN | pending"
+                self.assertTrue(evidence_errors(body, {"Unit"}))
+
+    def test_fenced_html_does_not_hide_evidence(self):
+        for example in ("<pre>", "<!--"):
+            with self.subTest(example=example):
+                body = f"```html\n{example}\n```\n{self.evidence()}"
+                self.assertEqual([], evidence_errors(body, {"Unit"}))
+
+    def test_space_before_colon_cannot_hide_invalid_unit(self):
+        for prefix, required in (("", set()), (self.evidence() + "\n", {"Unit"})):
+            with self.subTest(required=required):
+                self.assertTrue(evidence_errors(prefix + "Unit : NOT RUN | pending", required))
+
     def test_pre_is_not_evidence(self):
         body = f'<pre class="example">\n{self.evidence()}\n</pre>'
         self.assertTrue(evidence_errors(body, set(self.lines)))

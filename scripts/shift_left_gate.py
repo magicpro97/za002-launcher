@@ -60,7 +60,7 @@ def evidence_errors(body: str, required: set[str]) -> list[str]:
     errors = []
     for label in LABELS:
         # Docs-only PRs may omit fields, but blank or duplicate fields still fail.
-        if not required and not re.search(rf"^[ \t]*{re.escape(label)}:", body, re.M):
+        if not required and not re.search(rf"^[ \t]*{re.escape(label)}[ \t]*:", body, re.M):
             continue
         line = field(body, label)
         match = re.fullmatch(r"(PASS|NOT RUN|N/A|DEFERRED)[ \t]*\|(.*)", line or "")
@@ -89,24 +89,42 @@ def public_body(body: str) -> str:
     """Only visible prose counts as evidence, not examples inside code/comments."""
     visible = []
     fence: tuple[str, int] | None = None
+    html_open = re.compile(r"<!--|<pre\b[^>]*>", re.I)
+    pre_end = re.compile(r"</pre\s*>", re.I)
+    comment_end = re.compile(r"-->")
+    html_end = None
     for line in body.splitlines():
         marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
         if fence is not None:
             if marker and marker[1][0] == fence[0] and len(marker[1]) >= fence[1] and not marker[2].strip():
                 fence = None
             continue
-        if marker:
+        if html_end is None and marker:
             fence = (marker[1][0], len(marker[1]))
             continue
-        if re.match(r"^ {4}|^ {0,3}\t", line):
+        if html_end is None and re.match(r"^ {4}|^ {0,3}\t", line):
             continue
-        visible.append(line)
-    body = re.sub(r"<pre\b[^>]*>.*?(?:</pre\s*>|\Z)", "\n", "\n".join(visible), flags=re.I | re.S)
-    return re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S)
+
+        # Inside either HTML block, only its own closing delimiter matters.
+        parts = []
+        pos = 0
+        while match := (html_end or html_open).search(line, pos):
+            if html_end is None:
+                parts.append(line[pos:match.start()])
+                html_end = comment_end if match[0] == "<!--" else pre_end
+            else:
+                if html_end is pre_end:
+                    parts.append("\n")
+                html_end = None
+            pos = match.end()
+        if html_end is None:
+            parts.append(line[pos:])
+        visible.append("".join(parts))
+    return "\n".join(visible)
 
 
 def field(body: str, label: str) -> str | None:
-    values = re.findall(rf"^[ \t]*{re.escape(label)}:[ \t]*([^\r\n]*)$", body, flags=re.M)
+    values = re.findall(rf"^[ \t]*{re.escape(label)}[ \t]*:[ \t]*([^\r\n]*)$", body, flags=re.M)
     return values[0].strip() if len(values) == 1 and values[0].strip() else None
 
 
