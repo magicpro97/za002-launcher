@@ -11,7 +11,8 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-LABELS = ("Unit", "Build", "Performance", "Driver UX", "Soak")
+PHYSICAL = ("Performance", "Driver UX", "Soak")
+LABELS = ("Unit", "Build", *PHYSICAL)
 
 
 def runtime_path(path: str) -> bool:
@@ -61,17 +62,21 @@ def evidence_errors(body: str, required: set[str]) -> list[str]:
     body = public_body(body)
     errors = []
     for label in LABELS:
-        matches = re.findall(
-            rf"^[ \t]*{re.escape(label)}:[ \t]*(PASS|NOT RUN|N/A)[ \t]*\|([^\r\n]*)$",
-            body,
-            flags=re.M,
-        )
-        if len(matches) != 1:
+        line = field(body, label)
+        match = re.fullmatch(r"(PASS|NOT RUN|N/A|DEFERRED)[ \t]*\|(.*)", line or "")
+        if not match:
             errors.append(f"{label}: exactly one status and evidence line required")
             continue
-        status, detail = matches[0]
+        status, detail = match.groups()
         if not detail.strip():
             errors.append(f"{label}: actual evidence or rationale required")
+        elif status == "DEFERRED":
+            # Check the declaration only. Reviewers verify the checklist's substance.
+            if label not in PHYSICAL:
+                errors.append(f"{label}: HOLD — cannot defer off-car checks")
+            elif not re.search(r"\bon[- ]car\b.*\w.*\b(?:file|raise|report|open)\b.*\bGitHub issues?\b",
+                               detail, re.I):
+                errors.append(f"{label}: HOLD — state on-car checklist and file bugs as GitHub issues")
         elif label in required and status != "PASS":
             errors.append(f"{label}: HOLD — applicable evidence must PASS")
         elif status == "NOT RUN":

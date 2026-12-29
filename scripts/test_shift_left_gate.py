@@ -43,6 +43,47 @@ class ShiftLeftGateTest(unittest.TestCase):
         self.assertEqual([], evidence_errors(body, {"Unit", "Build", "Performance", "Driver UX"}))
         self.assertTrue(evidence_errors(body, {"Soak"}))
 
+    lines = {
+        "Unit": "PASS | JVM tests at revision",
+        "Build": "PASS | lint and assembly at revision",
+        "Performance": "DEFERRED | On-car compare startup and PSS, file bugs as GitHub issues",
+        "Driver UX": "DEFERRED | On-car check parked reverse handoff, file defects as GitHub issues",
+        "Soak": "DEFERRED | On-car track ANRs for 10 hours, file bugs as GitHub issues",
+    }
+
+    def evidence(self, **changes):
+        return "\n".join(f"{label}: {value}" for label, value in (self.lines | changes).items()
+                         if value is not None)
+
+    def test_physical_deferral_with_plan_and_issue_followup(self):
+        for required in (set(self.lines), {"Unit", "Build"}):
+            self.assertEqual([], evidence_errors(self.evidence(), required))
+
+    def test_deferral_requires_visible_plan_and_github_issue_followup(self):
+        for label in ("Performance", "Driver UX", "Soak"):
+            for detail in ("", "  ", "<!-- hidden -->", "later", "On-car measure PSS",
+                           "File bugs as GitHub issues", "On-car: file bugs as GitHub issues"):
+                with self.subTest(label=label, detail=detail):
+                    body = self.evidence(**{label: f"DEFERRED | {detail}"})
+                    self.assertTrue(any(e.startswith(label + ":") for e in evidence_errors(body, set(self.lines))))
+
+    def test_off_car_checks_cannot_defer(self):
+        for label in ("Unit", "Build"):
+            body = self.evidence(**{label: self.lines["Performance"]})
+            self.assertTrue(any(e.startswith(label + ":") for e in evidence_errors(body, set(self.lines))))
+
+    def test_each_status_must_be_unique_complete_and_applicable(self):
+        for label in self.lines:
+            for value in (None, "PASS |  ", "N/A | unaffected", "NOT RUN | pending",
+                          f"PASS | measured\n{label}: DEFERRED | later",
+                          f"PASS | measured\n{label}: invalid"):
+                with self.subTest(label=label, value=value):
+                    errors = evidence_errors(self.evidence(**{label: value}), set(self.lines))
+                    self.assertTrue(any(e.startswith(label + ":") for e in errors))
+            other = {"Build"} if label == "Unit" else {"Unit"}
+            body = self.evidence(**{label: "NOT RUN | pending"})
+            self.assertTrue(any(e.startswith(label + ":") for e in evidence_errors(body, other)))
+
     def test_lock(self):
         self.assertEqual([], validate_lock())
 
@@ -78,6 +119,11 @@ class ReviewLoopTest(unittest.TestCase):
         self.assertEqual([], review_errors(self.body(), ["scripts/foo.py"], self.docs, self.base, self.head))
         self.assertTrue(review_errors(self.body(), ["scripts/foo.py"], [], self.base, self.head))
         self.assertTrue(review_errors(self.body(reviewer="WORKER-1"), [], self.docs, self.base, self.head))
+
+    def test_review_and_ui_approval_cannot_defer(self):
+        body = self.body(ui=True)
+        for invalid in (body.replace("PASS", "DEFERRED"), body.replace(self.path, "DEFERRED")):
+            self.assertTrue(review_errors(invalid, [], self.docs, self.base, self.head, self.files()))
 
     def test_stale_review_and_hidden_evidence_fail(self):
         self.assertTrue(review_errors(self.body(reviewed=self.base), [], self.docs, self.base, self.head))
