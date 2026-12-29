@@ -9,6 +9,25 @@ class ShiftLeftGateTest(unittest.TestCase):
     def test_docs_only(self):
         self.assertEqual(set(), required_checks(["AGENTS.md", ".agents/skills/x/SKILL.md"]))
         self.assertEqual([], evidence_errors("", set()))
+        self.assertEqual([], evidence_errors("Unit: PASS | tests\nBuild: N/A | docs only", set()))
+
+    def test_docs_only_rejects_invalid_supplied_fields(self):
+        for body in ("Unit: NOT RUN | pending", "Unit: DEFERRED | later",
+                     "Build: DEFERRED | later", "Build: PASS | ", "Performance: invalid",
+                     "Driver UX: N/A | docs\nDriver UX: N/A | twice", "Soak:",
+                     "Soak: DEFERRED | On-car measure PSS"):
+            with self.subTest(body=body):
+                self.assertTrue(evidence_errors(body, set()))
+
+    def test_code_comments_cannot_hide_visible_duplicate(self):
+        for opening, closing in (("```\n<!--\n```", "```\n-->\n```"), ("    <!--", "    -->")):
+            with self.subTest(opening=opening):
+                body = f"{self.evidence()}\n{opening}\nUnit: NOT RUN | pending\n{closing}"
+                self.assertTrue(evidence_errors(body, {"Unit"}))
+
+    def test_pre_is_not_evidence(self):
+        body = f'<pre class="example">\n{self.evidence()}\n</pre>'
+        self.assertTrue(evidence_errors(body, set(self.lines)))
 
     def test_ui_requires_performance_and_driver_ux(self):
         self.assertEqual({"Unit", "Build", "Performance", "Driver UX"},

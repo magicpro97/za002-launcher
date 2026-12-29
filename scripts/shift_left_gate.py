@@ -56,12 +56,12 @@ def required_checks(paths: list[str]) -> set[str]:
 
 
 def evidence_errors(body: str, required: set[str]) -> list[str]:
-    if not required:
-        return []
-    # Ignore HTML comments; an unchecked template or hidden example is not evidence.
     body = public_body(body)
     errors = []
     for label in LABELS:
+        # Docs-only PRs may omit fields, but blank or duplicate fields still fail.
+        if not required and not re.search(rf"^[ \t]*{re.escape(label)}:", body, re.M):
+            continue
         line = field(body, label)
         match = re.fullmatch(r"(PASS|NOT RUN|N/A|DEFERRED)[ \t]*\|(.*)", line or "")
         if not match:
@@ -87,7 +87,6 @@ def evidence_errors(body: str, required: set[str]) -> list[str]:
 
 def public_body(body: str) -> str:
     """Only visible prose counts as evidence, not examples inside code/comments."""
-    body = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S)
     visible = []
     fence: tuple[str, int] | None = None
     for line in body.splitlines():
@@ -102,7 +101,8 @@ def public_body(body: str) -> str:
         if re.match(r"^ {4}|^ {0,3}\t", line):
             continue
         visible.append(line)
-    return "\n".join(visible)
+    body = re.sub(r"<pre\b[^>]*>.*?(?:</pre\s*>|\Z)", "\n", "\n".join(visible), flags=re.I | re.S)
+    return re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S)
 
 
 def field(body: str, label: str) -> str | None:
@@ -254,7 +254,7 @@ def main() -> int:
                 output.write(f"android={'true' if checks else 'false'}\n")
         if checks:
             print("Applicable gates:", ", ".join(sorted(checks)))
-            errors.extend(evidence_errors(pr.get("body") or "", checks))
+        errors.extend(evidence_errors(pr.get("body") or "", checks))
     if errors:
         for error in errors:
             print(error, file=sys.stderr)
