@@ -23,6 +23,27 @@ class EngineSoundTest {
         assertNull(EnginePolicy.target(context().copy(pedal = sample(value = 1.1))))
     }
 
+    @Test fun invalidInputsNeverOpenEitherModeAndAgeCannotOverflow() {
+        val c = context().copy(nowMs = Long.MAX_VALUE)
+        val sink = FakeSink()
+        val owner = EngineAudioSession(sink)
+        var demand = 0L
+        val invalid = listOf(sample(at = -1), sample(at = Long.MIN_VALUE), sample(at = 0),
+            sample(at = Long.MAX_VALUE - 500)) +
+            listOf(-0.1, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NaN)
+                .map { sample(at = Long.MAX_VALUE, value = it) }
+        for (input in invalid) {
+            val drive = c.copy(pedal = input, load = input.copy(kind = InputKind.LOAD))
+            owner.step({ drive }, ++demand)
+            owner.step({ drive.copy(gear = "P", parked = true, speedKmh = 0) }, ++demand, Long.MAX_VALUE)
+        }
+        assertEquals(0, sink.opens)
+        assertEquals(0, sink.writes)
+        owner.step({ c.copy(pedal = sample(at = Long.MAX_VALUE - 499)) }, ++demand)
+        assertEquals(1, sink.writes)
+        owner.close()
+    }
+
     @Test fun admissionFailsClosed() {
         val c = context()
         listOf(c.copy(available = false), c.copy(thermalNormal = false), c.copy(resourceNormal = false),
@@ -76,6 +97,7 @@ class EngineSoundTest {
         b.fill(out, EngineTarget(InputKind.PEDAL, 1.0, 100, EngineStyle.DEEP))
         assertFalse(copy.contentEquals(out))
         assertTrue(copy.any { it != 0.toShort() })
+        assertTrue(out.any { it != 0.toShort() })
         assertTrue(copy.all { kotlin.math.abs(it.toInt()) <= EngineSynth.MAX_PCM })
         assertTrue(out.all { kotlin.math.abs(it.toInt()) <= EngineSynth.MAX_PCM })
     }
@@ -123,6 +145,44 @@ class EngineSoundTest {
         owner.step({ error("unavailable") }, 1)
         assertEquals(1, sink.writes)
         assertEquals(1, sink.closes)
+    }
+
+    @Test fun previewRejectsClockRollbackEvenWithFreshSamples() {
+        val sink = FakeSink()
+        val owner = EngineAudioSession(sink)
+        fun parked(at: Long) = context().copy(gear = "P", parked = true, speedKmh = 0,
+            nowMs = at, pedal = sample(at = at))
+        owner.step({ parked(now + 2999) }, 1, now)
+        assertEquals(1, sink.writes)
+        owner.step({ parked(now + 100) }, 1, now)
+        owner.step({ parked(now + 2999) }, 1, now)
+        assertEquals(1, sink.writes)
+        assertEquals(1, sink.closes)
+    }
+
+    @Test fun checkedProviderFailureAfterOpenTerminatesDemand() {
+        val sink = FakeSink()
+        val owner = EngineAudioSession(sink)
+        var reads = 0
+        owner.step({ if (++reads == 3) throw java.io.IOException() else context() }, 1)
+        owner.step({ context() }, 1)
+        assertEquals(1, sink.opens)
+        assertEquals(0, sink.writes)
+        assertEquals(1, sink.closes)
+    }
+
+    @Test fun closeDuringContextReadIsTerminal() {
+        for (closeAt in 1..3) {
+            val sink = FakeSink()
+            val owner = EngineAudioSession(sink)
+            var reads = 0
+            owner.step({ if (++reads == closeAt) owner.close(); context() }, 1)
+            owner.step({ context() }, 2)
+            owner.close()
+            assertEquals(if (closeAt == 1) 0 else 1, sink.opens)
+            assertEquals(0, sink.writes)
+            assertEquals(sink.opens, sink.closes)
+        }
     }
 
     private class FakeSink : EnginePcmSink {

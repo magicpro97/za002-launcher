@@ -138,6 +138,7 @@ internal class EngineAudioSession(private val sink: EnginePcmSink) : AutoCloseab
     private var epoch = 0L
     private var kind: InputKind? = null
     private var previewStart: Long? = null
+    private var lastNowMs = 0L
 
     /** Demand IDs are monotonic and only minted by a fresh authorized lifecycle transition. */
     fun step(readCurrent: () -> EngineContext, demandId: Long, previewStartMs: Long? = null) {
@@ -148,11 +149,16 @@ internal class EngineAudioSession(private val sink: EnginePcmSink) : AutoCloseab
             blocked = false
             kind = null
             previewStart = previewStartMs
+            lastNowMs = 0L
         }
         if (blocked) return
         if (previewStart != previewStartMs) { stop(); return }
-        fun target(c: EngineContext) =
-            if (previewStartMs == null) EnginePolicy.target(c) else EnginePolicy.preview(c, previewStartMs)
+        fun target(c: EngineContext): EngineTarget? {
+            // A provider may synchronously close us. A clock rollback can revive stale input.
+            if (closed || c.nowMs < lastNowMs) return null
+            lastNowMs = c.nowMs
+            return if (previewStartMs == null) EnginePolicy.target(c) else EnginePolicy.preview(c, previewStartMs)
+        }
         try {
             val current = readCurrent()
             val wanted = target(current)
@@ -176,7 +182,7 @@ internal class EngineAudioSession(private val sink: EnginePcmSink) : AutoCloseab
             val latest = target(after)
             if (latest == null || after.sourceEpoch != epoch || latest.kind != kind ||
                 !sink.write(buffer)) stop()
-        } catch (_: RuntimeException) {
+        } catch (_: Exception) {
             stop()
         }
     }
@@ -189,7 +195,7 @@ internal class EngineAudioSession(private val sink: EnginePcmSink) : AutoCloseab
     private fun release() {
         if (active) {
             active = false
-            try { sink.release() } catch (_: RuntimeException) { /* terminal; no retry */ }
+            try { sink.release() } catch (_: Exception) { /* terminal; no retry */ }
         }
         synth.reset()
         buffer.fill(0)
