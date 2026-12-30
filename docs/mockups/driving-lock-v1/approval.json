@@ -1,0 +1,12 @@
+{
+  "mock_path": "docs/mockups/driving-lock-v1/za002-driving-lock-v1.png",
+  "mock_sha256": "dbb84e6d0969083fe4a7b195dbc017aecef0de9bb6fbb5299364b8deae00caf7",
+  "design_readme_path": "docs/mockups/driving-lock-v1/README.md",
+  "design_readme_sha256": "17b8d247236980d31eca00928d6834ae1dc1b4679b893df9ae750af53ca2d38a",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-31T06:34:52+07:00",
+  "approval_reference": "ChatGPT owner selection: driving-lock v1 — Sentinel_9cef84671eb0819193b59228a2d09108",
+  "question_reference": "Sentinel_91bd2ff1b9388191a85c89856b8287b7",
+  "image_reference": "Sentinel_d1b613d61ef0819190d5072c71a8c5f4",
+  "scope": "Exact driving-lock v1 visual and state matrix: existing HOME left-rail and right-radio shortcut long-press picker and existing 360 bubble drag/configuration are available only when fresh real confirmed PARKED (P + zero speed, no reverse and no higher-priority OEM state). Immediately dismiss/cancel on park authorization or lifecycle/focus loss, restore saved position without writes on cancellation, reject stale gesture/selection/late callback and revalidate at persistence admission. No automatic reopen, replay, deferred writes, popup, new layout, changed touch bounds, additional icons or single-tap behavior changes; preserve applicable existing OEM/camera priority. README is original proposal text and this record supplies subsequent visual approval. No permission acquisition, device operation, deployment, release, or physical evidence claimed."
+}
