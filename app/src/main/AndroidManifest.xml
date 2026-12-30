@@ -17,6 +17,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The card asks ConnectivityManager which network this uid was handed, and requests one. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Read-only Wi-Fi radio-state audit; not a grant of permission to change Wi-Fi. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <!-- The speed readout falls back to GPS, like the stock car card; asked for at runtime. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- The weather card asks Open-Meteo for the unit's own position; coarse is enough. -->

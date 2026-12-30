@@ -299,4 +299,9 @@
     <string name="thermal_suspended">ADAS tạm dừng do nhiệt hoặc RAM thấp</string>
     <string name="engine_sound_title">Tiếng động cơ</string>
     <string name="engine_sound_unavailable">Không khả dụng · Thiếu tín hiệu đã xác minh</string>
+    <string name="network_wifi">Wi-Fi</string>
+    <string name="network_mobile">Dữ liệu di động</string>
+    <string name="network_locked">Đang khóa</string>
+    <string name="network_on">Đang bật</string>
+    <string name="network_off">Đang tắt</string>
 </resources>
