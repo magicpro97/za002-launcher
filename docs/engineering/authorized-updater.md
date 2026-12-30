@@ -4,10 +4,13 @@ Base main ed6cfe638a7fec1d6d4493a429c2309d5ff7891f has the owner-approved
 [Settings v1](../mockups/auto-update-v1/README.md) and
 [HOME v2](../mockups/auto-update-home-v2/README.md) records. They remain immutable.
 This draft adds independently testable policy, a private read-only SAF adapter, durable
-consent/attempt ledger and a conditional process IO owner. **No authorized stable feed or production publisher key is configured.** The
-automatic update remains unavailable and OFF by default; no provider query, update
-check, transfer, or installer launch without the separate gates below. A capability-only
-bootstrap is available independently of update trust.
+consent/attempt ledger and a conditional process IO owner. **The owner-approved
+public publisher verification pin is configured in the current build. No actual
+authorized stable feed, private-key correspondence or production publication has
+been independently established.** The automatic update remains OFF by default;
+no provider query, update check, transfer, or installer launch without the
+separate gates below. A capability-only bootstrap is available independently of
+update trust; legacy probe-only consent does not become download authority.
 The normal Android per-calling-package REQUEST_INSTALL_PACKAGES declaration and
 non-exported FileProvider are compiled only for a future explicitly authorized handoff;
 no permission dialog is opened or authority assumed. No actual cloud, package installation, secret,
@@ -16,7 +19,7 @@ device, release or publication is part of this draft.
 ## Trust and resource contract
 
 A canonical ASCII ordered signed manifest, detached ECDSA SHA-256 signature, pinned public
-key provision (absent by default), fixed stable channel/schema/package/API29/target31/
+key provision (owner-approved public build pin below), fixed stable channel/schema/package/API29/target31/
 arm64 metadata, positive monotonically newer versionCode and releaseSequence, SHA-256
 and bounded payload size, actual installed single signer digest, revision/tree/CI run,
 signed apkVerification=apksigner-api29 attestation,
@@ -25,7 +28,7 @@ metadata/256-byte signature bounds. The authority signing the release record is 
 for independently approved stable CI promotion and globally allocated monotonic versions;
 the current Git commit count is not an authoritative release sequence. Manifest syntax and
 signature do not independently consult GitHub or prove release policy. No arbitrary URL,
-account/folder identifier, OAuth token, private key or actual production public key in source.
+account/folder identifier, OAuth token or private key in source. The later owner-approved public verification pin is documented below.
 
 Read-only SAF selected tree, exact three names, bounded ≤128 child entries per open,
 duplicate/unknown rejection, public persisted read grant and CancellationSignal descriptor
@@ -68,14 +71,18 @@ read-only tree grant; never require or borrow a grant automatically.
 The typed download/stage pipeline checks exact length and SHA-256 incrementally and
 requires both archive metadata corroboration and the FullUpdatePackageVerifier boundary
 before any successful stage result. Android PackageManager archive metadata alone is
-**not full cryptographic signature verification**. Default verifier explicitly rejects when no valid public publisher key is configured,
-and no production key or installer capability is fabricated. A future approved publisher
-can attest that actual apksigner verification of the exact artifact for min SDK29 passed,
-with verified signer digest, tested revision/tree/run and exact SHA/size bound by its
-independent signature. This would cryptographically link downloaded bytes to publisher
-verification, not locally verify the APK's signature scheme by itself. A separately
-reviewed trusted attestation verifier/provision is required before this alternative is
-accepted; the current default remains unavailable.
+**not full cryptographic signature verification**. The verifier explicitly
+rejects when a valid public publisher key is unavailable at runtime. The
+current portable attestation implementation and owner-approved public build pin
+allow verification of a future actual stable record: the approved publisher
+must attest that apksigner verification of the exact artifact for min SDK29
+passed, with verified signer digest, tested revision/tree/run and exact SHA/size
+bound by its independent signature. This cryptographically links downloaded
+bytes to publisher verification, not local verification of the APK's signature
+scheme by itself. The private key's correspondence, actual signed manifest,
+authorized provider and independent stable publication remain unverified;
+an explicit parked key-bound consent and all runtime gates are still required.
+No installer capability is fabricated.
 
 A durable signed ready proof (same consent generation, metadata and detached signature)
 is distinct from actual installed release. Re-read exact local staged hash, re-verify
@@ -138,7 +145,7 @@ Test contracts EBS-COR/RES/ARCH/UX: fixture keys only, invalid signature/channel
 expiry/size/hash, strict post-consent source and installed signer boundary, durable failure and
 restart, one attempt/no replay, fake installer stale generation/park loss, fixed geometry,
 progress neutral until full validation. Android JVM/lint/actual Compose, provider-capability
-evidence, actual full verifier provision, Android stock installer capability and real upgrade, actual installed signer, migrations,
+evidence, actual publisher attestation with the corresponding key, Android stock installer capability and real upgrade, actual installed signer, migrations,
 physical stationary UX and 10+ hour performance/thermal soak all remain HOLD.
 
 
@@ -348,13 +355,14 @@ independent review remain required.
 ## Portable publisher-attestation capability
 
 This candidate implements the previously approved alternative rather than
-requiring a one-ROM or one-vehicle qualification. Supply only the separately
-authorized public key at build time using explicit Gradle property
-`updatePublisherPublicSpki`: canonical Base64 of a named prime256v1/P-256
-uncompressed public SPKI (91 DER bytes). No committed key, private material,
-token, default trust, dynamic provider key or silent fallback. Missing,
-malformed, alternate curve/algorithm/encoding, unsupported API/ABI or fake
-signals leave the feature unavailable for real update transfer. Key import
+requiring a one-ROM or one-vehicle qualification. The original portable
+implementation used an explicit public-only Gradle property. The separately
+owner-approved public verification pin is now checked in as canonical Base64
+of a named prime256v1/P-256 uncompressed public SPKI (91 DER bytes), documented
+below. No private material, token, dynamic provider key or silent fallback.
+A mismatched override or failed build validation aborts configuration;
+unsupported API/ABI or fake signals still leave the feature unavailable
+for real update transfer. Key import
 requires canonical DER and valid point, and both manifest checks independently
 authenticate the exact ASCII record using ECDSA/SHA-256. Manifest syntax,
 scope, expiry, positive monotonic version/release and actual installed signer
@@ -429,16 +437,19 @@ network/USB/thermal pressure/cleanup and memory/stall trends; file defects
 in GitHub issues. No actual installation, private key, stable feed publication
 or device contact performed.
 
-Independent review correction: before embedding any opt-in public property,
-the Gradle build uses the checked-in JDK validator over bounded stdin only,
-no command-line key argument or echo, constant VALID/INVALID status, 10 s
-process limit. It verifies canonical named P-256 DER and valid public point,
-then the app independently repeats the check. Default keyless and invalid
-syntax builds do not launch a process. The host fixture exercises the actual
-Java validator with generated synthetic public/private, alternate curve,
-invalid same-length and invalid-point inputs, and constant output; the local
-cloud has JRE only (no javac), so this fixture is explicitly skipped locally
-and required in CI with JDK. No actual key material provisioned.
+Historical independent review correction (before the owner-approved pin):
+before embedding an opt-in public property, the Gradle build used the
+checked-in JDK validator over bounded stdin only, no command-line key argument
+or echo, constant VALID/INVALID status, 10 s process limit. It verifies
+canonical named P-256 DER and a valid public point; the app independently
+repeats the check. At that earlier stage no actual publisher pin had been
+provisioned, and keyless/invalid syntax builds did not launch a process.
+The current checked-in public pin and mandatory successful build validation
+supersede that keyless behavior (see the public pin section below). The host
+fixture exercises the actual Java validator with generated synthetic
+public/private, alternate curve, invalid same-length and invalid-point inputs,
+constant output, and now the approved public pin. The local cloud lacks javac,
+so this fixture is explicitly skipped locally and required in CI with JDK.
 
 The existing READY expiry job now captures the admitted thermal owner/epoch,
 proof and consent generation. Its wait is the minimum current thermal tick
@@ -470,8 +481,9 @@ artifact and actual provider authorization remain prerequisites.
 Performance, Driver UX and Soak remain DEFERRED for merge only with the
 above concrete stationary baseline/candidate, approved-layout/drive-state
 controlled replay and 10+ hour resource/failure-check plans, followed by
-GitHub issue reporting. No actual physical result, JVM success, key provision
-or release is inferred. Reviewed exact current head and applicable Android
+GitHub issue reporting. No actual physical result, JVM success, private-key
+correspondence, stable feed authorization or release is inferred. The current
+public pin is documented below; its exact reviewed head and applicable Android
 unit/lint/build/instrumentation compilation CI are still required. No new
 UI or permission scope.
 
@@ -483,3 +495,46 @@ only the qualified boolean plus bounded remaining duration to pure domain
 expiry calculation. No architecture gate exception, duplicate thermal owner,
 changed deadline, or altered consent/proof semantics. The same silent-stall
 and epoch-change fixtures evaluate the same admission and remaining duration.
+
+
+## Owner-approved public publisher verification pin
+
+The user supplied the local-agent receipt that environment
+`za002-stable-release` contains `ZA002_UPDATE_SIGNING_KEY_PEM`, recorded
+2026-12-30T07:59:42Z, and that the private temporary material was deleted.
+This is **owner-supplied receipt context**, not an independently authenticated
+secret-state or private-key correspondence proof. No secret was read or
+accessed for this change. The approved public SPKI alone was independently
+recognized as canonical Base64 DER91 named P-256, validated as a public
+point, with SHA-256 fingerprint:
+
+`1552fa100bc8dfbb00c28a76077de3eeda60318cccd8c7d754ae501faf742e1a`
+
+The exact public bytes are pinned in `app/build.gradle.kts` as
+`pinnedUpdatePublisherPublicSpki`; an omitted property uses this pin in
+ordinary main CI/builds. An explicit `updatePublisherPublicSpki` property
+may only repeat the exact pin; empty, alternate valid key, malformed or
+different value fails configuration. The existing strict JDK validator
+must return the exact verified material before BuildConfig embedding.
+An unavailable/failed validator is also a build failure, not a silent
+keyless or substitute-key artifact. The Android import independently checks
+the existing canonical named-P256 rules and existing API/ABI/fake-signal
+restrictions. No signing workflow, secret injection, new permissions,
+network call, provider authorization or private-key data is added.
+
+Default feature OFF, legacy schema-4 probe-only behavior, explicit parked
+source selection/consent binding and all current thermal/resource/driving,
+provenance, signed record, installer/confirmation and readiness gates
+remain unchanged. Enabling a public key is not authorization to select
+a provider, promote an APK, create a stable feed or install anything.
+Actual protected manifest signing with the corresponding private key,
+readback using this public pin, exact artifact authorization and physical
+release verification remain separate required evidence.
+
+Host regression checks the exact canonical pin fingerprint, public point and
+source wiring (absent override/default pin, exact override only, failed
+validation cannot silently embed an empty value). The existing JDK fixture
+now also validates the pinned public bytes; Android JVM regression checks
+actual generated BuildConfig and runtime parser fingerprint. No local
+Android/Gradle result is inferred where the wrapper or JDK is unavailable;
+fresh actual Android/JDK CI and independent exact-head review are required.
