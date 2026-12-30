@@ -11,6 +11,7 @@ import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.detect.LauncherWindow
 import com.magicpro97.za002launcher.detect.Stock360Handover
 import com.magicpro97.za002launcher.di.IoDispatcher
+import com.magicpro97.za002launcher.domain.DrivingSample
 import com.magicpro97.za002launcher.thermal.ThermalTier
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.atomic.AtomicLong
@@ -35,6 +36,19 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class TailscaleState(val auto: Boolean? = null, val link: Link = Link())
+
+internal fun DrivingLock.parkTrigger(
+    parked: (DrivingSample?) -> Boolean,
+    arrival: DrivingSample? = driving.value,
+    current: () -> Boolean,
+): ReconnectTrigger {
+    val generation = arrival?.parkGeneration
+    return ReconnectTrigger({
+        val live = driving.value
+        generation != null && live?.parkGeneration == generation && parked(live) &&
+            parkGeneration == generation
+    }, current)
+}
 
 @Singleton
 internal class TailscaleOwner @Inject constructor(
@@ -62,42 +76,43 @@ internal class TailscaleOwner @Inject constructor(
     private fun record(reason: String) = log.writeProbe("tailscale $reason")
 
     fun onWake() {
+        val arrival = driving.driving.value
         val active = session.get()
         if (active == null || !active.job.isActive) return record("skip=background-wake")
         wakeGeneration.incrementAndGet()
-        val wake = authorization()
+        val wake = authorization(arrival)
         if (!wake.allowedAtArrival) return record("skip=unsafe-wake")
         active.wake.value = wake
     }
 
-    private fun parked() = driving.driving.value.permitsConnect(
+    private fun parked(sample: DrivingSample?) = sample.permitsConnect(
         SystemClock.elapsedRealtime(), gear.reversing, window.visible && session.get()?.job?.isActive == true,
     )
 
     /** Capture before switching dispatchers, so even a brief loss of P or reverse invalidates a tap. */
-    private fun authorization(): ReconnectTrigger {
+    private fun authorization(arrival: DrivingSample? = driving.driving.value): ReconnectTrigger {
         val owner = session.get()
-        val park = driving.parkGeneration
         val reverse = gear.reverseGeneration
         val generation = wakeGeneration.get()
-        return ReconnectTrigger(::parked) {
-            owner === session.get() && park == driving.parkGeneration &&
+        return driving.parkTrigger(::parked, arrival) {
+            owner === session.get() &&
                 reverse == gear.reverseGeneration && generation == wakeGeneration.get() &&
                 resources.pressure.value != ThermalTier.SUSPENDED && !stock.blocked()
         }
     }
 
     suspend fun observeResumed() {
+        val arrival = driving.driving.value
         val active = Session(currentCoroutineContext().job)
         if (!session.compareAndSet(null, active)) return
         try {
-            val resume = authorization()
+            val resume = authorization(arrival)
             delay(1_500)
             withContext(io) {
                 val manager = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
                 var last: Link? = null
                 val events = ReconnectEvents(resume)
-                val links = manager.linkChanges(resume, ::authorization) {
+                val links = manager.linkChanges(resume, { authorization() }) {
                     record("unregister=${it.javaClass.simpleName}")
                 }
                 val changes = combine(links, active.wake) { network, wake -> network to wake }

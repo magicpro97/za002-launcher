@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -80,16 +81,19 @@ internal fun Context.tailscaleLink(manager: ConnectivityManager): Link {
     )
 }
 
+internal class LinkCallback(private val invalidate: () -> Unit) : ConnectivityManager.NetworkCallback() {
+    override fun onAvailable(network: Network) = invalidate()
+    override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = invalidate()
+    override fun onLost(network: Network) = invalidate()
+    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = invalidate()
+}
+
 internal fun ConnectivityManager.linkChanges(
     resume: ReconnectTrigger,
     capture: () -> ReconnectTrigger,
     onFailure: (Exception) -> Unit,
 ) = callbackFlow {
-    val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) { trySend(capture()) }
-        override fun onLost(network: Network) { trySend(capture()) }
-        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { trySend(capture()) }
-    }
+    val callback = LinkCallback { trySend(capture()) }
     // Include VPNs even without INTERNET and remove the builder's default NOT_VPN constraint.
     val request = NetworkRequest.Builder()
         .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)

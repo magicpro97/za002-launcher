@@ -17,6 +17,7 @@ internal data class DrivingSample(
     val speedKmh: Int,
     val parkedConfirmed: Boolean,
     val atMs: Long,
+    val parkGeneration: Long = 0L,
 )
 
 internal fun DrivingSample?.drivingState(now: Long, reverse: Boolean, fallbackSpeed: Int? = null): DrivingState {

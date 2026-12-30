@@ -1,10 +1,17 @@
 package com.magicpro97.za002launcher.tailscale
 
+import android.net.LinkProperties
+import android.net.Network
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.readTailscaleAutoConnect
 import com.magicpro97.za002launcher.data.writeTailscaleAutoConnect
 import com.magicpro97.za002launcher.domain.DrivingSample
 import com.magicpro97.za002launcher.domain.accStatus
+import com.magicpro97.za002launcher.domain.parseVf3CanFrame
+import java.io.File
+import java.net.InetAddress
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,8 +21,6 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.File
-import java.net.InetAddress
 
 class ReconnectTest {
     @get:Rule val folder = TemporaryFolder()
@@ -28,6 +33,120 @@ class ReconnectTest {
         now: Long = 0, link: Link = ready, auto: Boolean = true, manual: Boolean = false,
         safe: () -> Boolean = { true },
     ) = cycle.request(now, link, auto, manual, safe) { sends++ }
+
+    private fun parkedFrame() = ByteArray(20).let { raw ->
+        byteArrayOf(0x2e, 3, 0x10).copyInto(raw)
+        raw[19] = 0xec.toByte()
+        checkNotNull(parseVf3CanFrame(raw))
+    }
+
+    @Test fun concurrentInterruptionCannotReplayAfterRecovery() {
+        val park = parkedFrame()
+        for (clear in listOf(false, true)) {
+            val lock = DrivingLock()
+            lock.updateDriving(park, park, 100)
+            var now = 150L
+            fun capture() = lock.parkTrigger({ it.permitsConnect(now, false, true) }) { true }
+            val before = capture()
+            assertTrue(before.safe())
+            // Pause StateFlow publication at the same point as the independent review reproducer.
+            val monitor = DrivingLock::class.java.getDeclaredField("_driving")
+                .apply { isAccessible = true }.get(lock)
+            val writer = thread(start = false, isDaemon = true) {
+                if (clear) lock.clear() else lock.updateDriving(park, null, 150)
+            }
+            val during = synchronized(checkNotNull(monitor)) {
+                writer.start()
+                val deadline = System.nanoTime() + 5_000_000_000L
+                while (writer.state != Thread.State.BLOCKED && System.nanoTime() < deadline) Thread.yield()
+                assertEquals(Thread.State.BLOCKED, writer.state)
+                capture()
+            }
+            writer.join(5000)
+            assertFalse(writer.isAlive)
+            val interrupted = capture()
+            assertFalse(interrupted.allowedAtArrival)
+            now = 250
+            lock.updateDriving(park, park, now)
+            for (pending in listOf(before, during, interrupted)) {
+                for (manual in listOf(false, true)) {
+                    ReconnectCycle().request(now, ready, true, manual, pending.safe) { sends++ }
+                }
+                assertEquals(0, sends)
+                assertFalse("toggle and wake reset must stay blocked", pending.safe())
+            }
+            assertTrue(capture().safe())
+        }
+    }
+
+    @Test fun staleGapBlocksPreferenceWriteAndWakeResetUntilNewTrigger() = runBlocking {
+        val lock = DrivingLock()
+        val park = parkedFrame()
+        var now = 100L
+        fun capture() = lock.parkTrigger({ it.permitsConnect(now, false, true) }) { true }
+        lock.updateDriving(park, park, now)
+        val old = capture()
+        repeat(3) { request(it * 60_000L) }
+        now += 5_000
+        assertFalse(old.safe())
+        lock.updateDriving(park, park, now)
+        val job = Job()
+        try {
+            val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) {
+                File(folder.root, "gap.preferences_pb")
+            }
+            assertFalse(store.writeTailscaleAutoConnect(false, old.safe))
+            assertTrue(store.readTailscaleAutoConnect())
+            if (old.safe()) cycle.reset()
+            request(180_000)
+            assertEquals(3, sends)
+            val fresh = capture()
+            assertTrue(store.writeTailscaleAutoConnect(false, fresh.safe))
+            if (fresh.safe()) cycle.reset()
+            request(180_000, safe = fresh.safe)
+            assertEquals(4, sends)
+        } finally {
+            job.cancelAndJoin()
+        }
+    }
+
+    @Test fun interruptionDuringExecutionCheckInvalidatesInFlightAttempt() {
+        val lock = DrivingLock()
+        val park = parkedFrame()
+        lock.updateDriving(park, park, 100)
+        val pending = lock.parkTrigger({ it.permitsConnect(300, false, true) }) {
+            lock.updateDriving(park, null, 150)
+            lock.updateDriving(park, park, 250)
+            true
+        }
+        assertTrue(pending.allowedAtArrival)
+        request(safe = pending.safe)
+        assertEquals(0, sends)
+        assertFalse(pending.safe())
+    }
+
+    @Test fun linkPropertiesAloneRefreshCarrierMappingInBothDirections() {
+        // Host android.jar stub only. The callback uses neither argument as cached evidence.
+        val network = Network::class.java.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+        val address = InetAddress.getByName("100.64.0.1")
+        var mapped = false
+        fun snapshot() = ready.copy(vpn = vpnEvidence(false, address.vpnHint(true, false, mapped)))
+        var link = snapshot()
+        assertNull(link.vpn)
+        val callback = LinkCallback {
+            link = snapshot()
+            request(link = link)
+        }
+        mapped = true
+        callback.onLinkPropertiesChanged(network, LinkProperties())
+        assertTrue(link.canConnect)
+        assertEquals(1, sends)
+        mapped = false
+        callback.onLinkPropertiesChanged(network, LinkProperties())
+        assertNull(link.vpn)
+        request(2000, link, manual = true)
+        assertEquals(1, sends)
+    }
 
     @Test fun cgnatAndInterfaceBoundaries() {
         fun match(ip: String, up: Boolean = true, loop: Boolean = false) =
