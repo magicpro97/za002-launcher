@@ -12,7 +12,7 @@ import java.security.PublicKey
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Public-only build provision. No embedded real key, secret, arbitrary provider trust or fallback. */
+/** Public-only pinned build provision. No private key, secret, arbitrary provider trust or fallback. */
 @Singleton
 internal class UpdaterTrust @Inject constructor(@ApplicationContext context: Context) {
     val publicKey: PublicKey? = if (Build.VERSION.SDK_INT >= 29 && "arm64-v8a" in Build.SUPPORTED_ABIS &&

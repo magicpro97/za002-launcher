@@ -18,9 +18,8 @@ val localProps: Properties = Properties().apply {
 val vietmapApiKey: String = localProps.getProperty("vietmap.apikey", "").trim()
 val goongApiKey: String = localProps.getProperty("goong.apikey", "").trim()
 val tomtomApiKey: String = localProps.getProperty("tomtom.apikey", "").trim()
-// Public SPKI only, explicit opt-in build property. Check strict canonical named
-// P-256 DER and public point before embedding ANY bytes. No child process for
-// default empty/invalid-syntax config, no property in command args or logs.
+// Public SPKI only. Check strict canonical named P-256 DER and public point
+// before embedding ANY bytes. No property in command arguments or logs.
 fun validatedPublisherKey(raw: String?): String {
     if (raw == null || !Regex("[A-Za-z0-9+/]{122}==").matches(raw)) return ""
     var process: Process? = null
@@ -37,7 +36,18 @@ fun validatedPublisherKey(raw: String?): String {
     } catch (_: Exception) { "" }
     finally { process?.takeIf { it.isAlive }?.destroyForcibly() }
 }
-val updatePublisherPublicSpki = validatedPublisherKey(findProperty("updatePublisherPublicSpki") as? String)
+// Owner-approved public verification pin, not an APK signing or publisher private key.
+// An omitted property uses this exact pin. An explicit override can only repeat it.
+// Missing/invalid validation is a build failure, never a silently keyless build.
+val pinnedUpdatePublisherPublicSpki = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEyAvyT3+fI/pOCQ4abEBgNt2/WujY3WE3sSH8CRDYZcTkuyLd5yALcbdFCJJjhWCZZacL4cUStEt1KV7uiP/YbA=="
+val requestedUpdatePublisherPublicSpki = findProperty("updatePublisherPublicSpki")
+require(requestedUpdatePublisherPublicSpki == null || requestedUpdatePublisherPublicSpki == pinnedUpdatePublisherPublicSpki) {
+    "Updater publisher verification pin override is not authorized"
+}
+val updatePublisherPublicSpki = validatedPublisherKey(pinnedUpdatePublisherPublicSpki)
+require(updatePublisherPublicSpki == pinnedUpdatePublisherPublicSpki) {
+    "Updater publisher verification pin validation failed"
+}
 // Screenshot-only stand-in for the CAN bus on an emulator: -PfakeSignals=true, off by default.
 val fakeSignals: Boolean = (project.findProperty("fakeSignals") as String?)?.toBoolean() ?: false
 // Speed the fake signals report, so two screenshots can show the streaks at two speeds.
