@@ -58,6 +58,10 @@ internal class ResourceManager @Inject constructor(
     private val policy = ThermalAdasPolicy()
     private var sampled = ThermalTier.NORMAL
     val pressure = kotlinx.coroutines.flow.MutableStateFlow(ThermalTier.NORMAL)
+    /** Diagnostic-only interruption epoch from this one producer, not an idle collector. */
+    internal data class MemoryQualification(val tier: ThermalTier, val epoch: Long)
+    private val _memoryQualification = kotlinx.coroutines.flow.MutableStateFlow(MemoryQualification(ThermalTier.NORMAL, 0))
+    val memoryQualification: kotlinx.coroutines.flow.StateFlow<MemoryQualification> = _memoryQualification
     private val _memorySampleAtMs = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val memorySampleAtMs: kotlinx.coroutines.flow.StateFlow<Long> = _memorySampleAtMs
     val lastMemorySampleAtMs: Long get() = _memorySampleAtMs.value
@@ -71,7 +75,10 @@ internal class ResourceManager @Inject constructor(
     @Synchronized
     private fun update(trim: ThermalTier = ThermalTier.NORMAL, sample: ThermalTier? = null) {
         if (sample != null) sampled = sample
-        pressure.value = policy.update(maxOf(trim, sampled), SystemClock.elapsedRealtime())
+        val next = policy.update(maxOf(trim, sampled), SystemClock.elapsedRealtime())
+        val before = _memoryQualification.value
+        if (next != before.tier) _memoryQualification.value = MemoryQualification(next, before.epoch + 1)
+        pressure.value = next
     }
 
     fun start(app: Za002App) = monitor.startOnce {
