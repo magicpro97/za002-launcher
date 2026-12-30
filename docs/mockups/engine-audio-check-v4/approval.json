@@ -1,0 +1,13 @@
+{
+  "mock_path": "docs/mockups/engine-audio-check-v4/za002-engine-audio-check-v4.png",
+  "mock_sha256": "259e00a732ef34905874ad49eb6a14055cac14def25474a72d769c32a4d64ad7",
+  "design_readme_path": "docs/mockups/engine-audio-check-v4/README.md",
+  "design_readme_sha256": "ac66daae59ed79935c42d501d77ed41053e2eb94358d9bb42cbcd388a9d6685f",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-30T21:51:07+07:00",
+  "approval_reference": "ChatGPT owner picker selection index 0: Settings diagnostic visual v4 — Sentinel_1dccd8bb181481918e86d8da14f4932c",
+  "question_reference": "Sentinel_b6ad180b027c819185f7a49ceea3d2ef",
+  "image_reference": "Sentinel_a7cc045b0d288191a6881cd862bf45ba",
+  "scope_reference": "Explicit one-time parked diagnostic concept selection 2026-12-30T21:40:12+07:00 — Sentinel_250e5406b4b88191bdd04e217bc31429, picker Sentinel_b2a07a27066c8191a077f4952df87cbc",
+  "scope": "Exact v4 Settings visual: a distinct explicitly initiated, one-attempt, foreground low capped audio diagnostic of <=3 seconds only with freshly proven real P+0+READY/not reverse, NORMAL memory and qualified thermal state, verified suitable audio route, no active competing priority and actual admitted audio focus. No system volume changes, no automatic retry, immediate cancellation on gate loss. Parked user hearing confirmation is diagnostic self-report only, not proof of ongoing OEM priority or permanent playback capability. Preserve separate existing v2 normal preview and real-drive preference and v3 HOME; no driving activation from diagnostic. README preserves original proposal bytes, this approval records subsequent owner choice. No actual vehicle operation, deployment, release, permission acquisition/bypass, physical or source evidence, credential changes or gate waiver approved."
+}
