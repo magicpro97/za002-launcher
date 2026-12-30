@@ -4,6 +4,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.magicpro97.za002launcher.data.readTailscaleAutoConnect
 import com.magicpro97.za002launcher.data.writeTailscaleAutoConnect
 import com.magicpro97.za002launcher.domain.DrivingSample
+import com.magicpro97.za002launcher.domain.accStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,10 +41,103 @@ class ReconnectTest {
         assertFalse(match("100.64.0.1", up = false))
         assertFalse(match("100.64.0.1", loop = true))
         assertEquals(true, vpnEvidence(true, null))
-        assertEquals(true, vpnEvidence(null, true))
+        assertEquals(true, vpnEvidence(true, true))
+        assertNull(vpnEvidence(null, true))
         assertNull(vpnEvidence(false, null))
         assertNull(vpnEvidence(null, false))
         assertEquals(false, vpnEvidence(false, false))
+    }
+
+    @Test fun bufferedEventsCannotAcquireParkedAuthorizationLater() {
+        for (manual in listOf(false, true)) {
+            for (initial in listOf(null, parked.copy(atMs = 0), parked.copy(parkedConfirmed = false), parked)) {
+                var sample = initial
+                var generation = 0
+                val start = generation
+                val pending = ReconnectTrigger({ sample.permitsConnect(5_000, false, true) }) {
+                    generation == start
+                }.safe
+                if (initial == parked) generation++ // P lost and restored inside the buffer window
+                sample = parked
+                request(manual = manual, safe = pending)
+                assertEquals(0, sends)
+            }
+        }
+        request()
+        assertEquals(1, sends)
+    }
+
+    @Test fun recoveryDuringSettleOrCoalescingCannotReplayWakeOrResetAttempts() {
+        var parkedNow = false
+        fun trigger() = ReconnectTrigger({ parkedNow }) { true }
+        val events = ReconnectEvents(trigger())
+        val staleNetwork = trigger()
+        val staleWake = trigger()
+        assertFalse(staleWake.allowedAtArrival)
+        parkedNow = true
+        assertFalse(events.consume(trigger(), null, initial = true).safe())
+        val pending = events.consume(trigger(), staleWake, initial = false)
+        request(safe = pending.safe)
+        assertEquals(0, sends)
+        val next = events.consume(staleNetwork, staleWake, initial = false)
+        assertFalse(next.wake)
+        assertFalse(next.safe())
+        repeat(3) { request(it * 60_000L) }
+        if (pending.wake && pending.safe()) cycle.reset()
+        request(180_000)
+        assertEquals(3, sends)
+        val fresh = events.consume(staleNetwork, trigger(), initial = false)
+        if (fresh.wake && fresh.safe()) cycle.reset()
+        request(180_000, safe = fresh.safe)
+        assertEquals(4, sends)
+    }
+
+    @Test fun malformedAccCannotResetOrSend() {
+        repeat(3) { request(it * 60_000L) }
+        for (extra in listOf(null, false, 0, 1, "true", "false", 1L)) {
+            if (accStatus(extra) == true) cycle.reset()
+            request(180_000)
+            assertEquals(3, sends)
+        }
+        assertEquals(false, accStatus(false))
+        assertEquals(true, accStatus(true))
+    }
+
+    @Test fun portalAndUnvalidatedLinksStayOfflineUntilValidation() {
+        for (validated in listOf(false, true)) for (portal in listOf(true, false)) {
+            val link = ready.copy(internet = usableInternet(true, validated, portal, true))
+            if (!validated || portal) {
+                request(link = link)
+                request(link = link, manual = true)
+                assertEquals(0, sends)
+                assertFalse(link.canConnect)
+            } else {
+                request(link = link)
+                assertEquals(1, sends)
+            }
+        }
+        assertFalse(usableInternet(false, true, false, true))
+        assertFalse(usableInternet(true, true, false, false))
+    }
+
+    @Test fun cellularCgnatIsNeitherVpnNorSuccess() {
+        val hint = InetAddress.getByName("100.64.0.1").vpnHint(true, false, knownNonVpn = true)
+        val cellular = ready.copy(vpn = vpnEvidence(false, hint))
+        assertTrue(cellular.canConnect)
+        repeat(3) { request(it * 60_000L, cellular) }
+        cycle.observe(cellular)
+        request(180_000)
+        assertEquals(3, sends)
+    }
+
+    @Test fun unmappedSharedAddressIsUnknownAndCannotResetLimit() {
+        repeat(3) { request(it * 60_000L) }
+        val unknown = ready.copy(vpn = vpnEvidence(false, true))
+        assertNull(unknown.vpn)
+        assertFalse(unknown.canConnect)
+        cycle.observe(unknown)
+        request(180_000)
+        assertEquals(3, sends)
     }
 
     @Test fun parkedOnlyIncludingAtExecution() {

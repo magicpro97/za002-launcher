@@ -13,6 +13,7 @@ import com.magicpro97.za002launcher.detect.Stock360Handover
 import com.magicpro97.za002launcher.di.IoDispatcher
 import com.magicpro97.za002launcher.thermal.ThermalTier
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -47,51 +48,61 @@ internal class TailscaleOwner @Inject constructor(
     private val resources: ResourceManager,
     private val log: AppLog,
 ) {
-    private val session = AtomicReference<Job?>()
-    private val wake = MutableStateFlow(0L)
+    private class Session(val job: Job) {
+        val wake = MutableStateFlow<ReconnectTrigger?>(null)
+    }
+
+    private val session = AtomicReference<Session?>()
+    private val wakeGeneration = AtomicLong()
     private val lock = Mutex()
     private val cycle = ReconnectCycle()
-    private var seenWake = 0L
     private val status = MutableStateFlow(TailscaleState())
     val state = status.asStateFlow()
 
     private fun record(reason: String) = log.writeProbe("tailscale $reason")
 
     fun onWake() {
-        wake.update { it + 1 }
-        if (session.get()?.isActive != true) record("skip=background-wake")
+        val active = session.get()
+        if (active == null || !active.job.isActive) return record("skip=background-wake")
+        wakeGeneration.incrementAndGet()
+        val wake = authorization()
+        if (!wake.allowedAtArrival) return record("skip=unsafe-wake")
+        active.wake.value = wake
     }
 
     private fun parked() = driving.driving.value.permitsConnect(
-        SystemClock.elapsedRealtime(), gear.reversing, window.visible && session.get()?.isActive == true,
+        SystemClock.elapsedRealtime(), gear.reversing, window.visible && session.get()?.job?.isActive == true,
     )
 
     /** Capture before switching dispatchers, so even a brief loss of P or reverse invalidates a tap. */
-    private fun authorization(): () -> Boolean {
+    private fun authorization(): ReconnectTrigger {
         val owner = session.get()
         val park = driving.parkGeneration
         val reverse = gear.reverseGeneration
-        val generation = wake.value
-        val allowed = parked()
-        return {
-            allowed && owner === session.get() && park == driving.parkGeneration &&
-                reverse == gear.reverseGeneration && generation == wake.value && parked() &&
+        val generation = wakeGeneration.get()
+        return ReconnectTrigger(::parked) {
+            owner === session.get() && park == driving.parkGeneration &&
+                reverse == gear.reverseGeneration && generation == wakeGeneration.get() &&
                 resources.pressure.value != ThermalTier.SUSPENDED && !stock.blocked()
         }
     }
 
     suspend fun observeResumed() {
-        val job = currentCoroutineContext().job
-        if (!session.compareAndSet(null, job)) return
+        val active = Session(currentCoroutineContext().job)
+        if (!session.compareAndSet(null, active)) return
         try {
+            val resume = authorization()
             delay(1_500)
             withContext(io) {
                 val manager = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
                 var last: Link? = null
-                combine(manager.linkChanges { record("unregister=${it.javaClass.simpleName}") }, wake) { _, epoch ->
-                    epoch
-                }.conflate().collect { epoch ->
-                    val safe = authorization()
+                val events = ReconnectEvents(resume)
+                val links = manager.linkChanges(resume, ::authorization) {
+                    record("unregister=${it.javaClass.simpleName}")
+                }
+                val changes = combine(links, active.wake) { network, wake -> network to wake }
+                changes.conflate().collect { (network, wake) ->
+                    val event = events.consume(network, wake, initial = last == null)
                     lock.withLock {
                         guarded {
                             if (resources.pressure.value == ThermalTier.SUSPENDED) {
@@ -99,16 +110,15 @@ internal class TailscaleOwner @Inject constructor(
                                 record("skip=pressure")
                                 return@guarded
                             }
-                            val woke = seenWake != epoch
-                            if (woke) cycle.reset()
-                            seenWake = epoch
                             val auto = prefs.tailscaleAutoConnect()
                             if (status.value.auto != auto) status.update { it.copy(auto = auto) }
                             val link = context.tailscaleLink(manager)
                             status.value = TailscaleState(auto, link)
                             cycle.observe(link)
+                            val woke = event.wake && event.safe()
+                            if (woke) cycle.reset()
                             if (woke || link != last) {
-                                request(auto, link, manual = false, safe)
+                                request(auto, link, manual = false, event.safe)
                             }
                             last = link
                         }
@@ -122,13 +132,15 @@ internal class TailscaleOwner @Inject constructor(
             record("observer=${error.javaClass.simpleName}")
         } finally {
             status.value = TailscaleState()
-            session.compareAndSet(job, null)
+            session.compareAndSet(active, null)
         }
     }
 
     /** Called undispatched by the row's composition scope. No user event waits behind another. */
     suspend fun tap(toggleTo: Boolean? = null) {
-        val safe = authorization()
+        val tap = authorization()
+        if (!tap.allowedAtArrival) return record("skip=unsafe-tap")
+        val safe = tap.safe
         if (!lock.tryLock()) return record("skip=busy")
         try {
             withContext(io) {

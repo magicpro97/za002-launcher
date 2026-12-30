@@ -26,6 +26,8 @@ internal fun bootDecisionDelayMs(reversing: Boolean, visible: Boolean, resumedFo
 internal const val ACTION_MCU_ACC = "android.mcu.device.action.ACC"
 internal const val EXTRA_ACC_STATUS = "AccStatus"
 
+internal fun accStatus(extra: Any?): Boolean? = extra as? Boolean
+
 /** Car head-unit vendor settings package where `startup_navigator` can be toggled off by owner. */
 internal const val CAR_SETTINGS_PACKAGE = "com.hcn.autosetting"
 

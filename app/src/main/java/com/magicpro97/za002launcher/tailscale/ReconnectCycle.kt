@@ -9,14 +9,38 @@ import java.net.InetAddress
 internal fun DrivingSample?.permitsConnect(now: Long, reverse: Boolean, resumed: Boolean) =
     resumed && this?.speedKmh == 0 && drivingState(now, reverse) == DrivingState.PARKED
 
-internal fun InetAddress.vpnHint(up: Boolean, loopback: Boolean): Boolean {
-    if (!up || loopback || this !is Inet4Address) return false
+internal fun InetAddress.vpnHint(up: Boolean, loopback: Boolean, knownNonVpn: Boolean = false): Boolean {
+    if (knownNonVpn || !up || loopback || this !is Inet4Address) return false
     val bytes = address
     return bytes[0].toInt() == 100 && bytes[1].toInt() in 64..127
 }
 
+/** Never let a buffered event acquire authorization it lacked at arrival. */
+internal class ReconnectTrigger(parked: () -> Boolean, stillCurrent: () -> Boolean) {
+    val allowedAtArrival = parked()
+    val safe = { allowedAtArrival && stillCurrent() && parked() }
+}
+
+/** Single collector per resumed session. A conflated wake keeps its own guard only once. */
+internal class ReconnectEvents(private val resume: ReconnectTrigger) {
+    private var seenWake: ReconnectTrigger? = null
+    class Event(val wake: Boolean, val safe: () -> Boolean)
+
+    fun consume(network: ReconnectTrigger, wake: ReconnectTrigger?, initial: Boolean): Event {
+        if (wake != null && wake !== seenWake) {
+            seenWake = wake
+            return Event(true, wake.safe)
+        }
+        // Registration also reports existing networks. They cannot re-authorize resume.
+        return Event(false) { (!initial || resume.safe()) && network.safe() }
+    }
+}
+
+internal fun usableInternet(internet: Boolean, validated: Boolean, portal: Boolean, nonVpn: Boolean) =
+    internet && nonVpn && validated && !portal
+
 internal fun vpnEvidence(transport: Boolean?, address: Boolean?): Boolean? = when {
-    transport == true || address == true -> true
+    transport == true -> true
     transport == false && address == false -> false
     else -> null
 }

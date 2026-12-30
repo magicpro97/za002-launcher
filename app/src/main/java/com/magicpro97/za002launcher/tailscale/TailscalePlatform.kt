@@ -29,11 +29,13 @@ private fun Context.hasReceiver(): Boolean =
             (info.permission == null || checkSelfPermission(info.permission) == PackageManager.PERMISSION_GRANTED)
     }
 
-private fun interfaceEvidence(): Boolean? = try {
+private fun interfaceEvidence(nonVpn: Set<String>): Boolean? = try {
     NetworkInterface.getNetworkInterfaces()?.asSequence()?.any { device ->
         val up = device.isUp
         val loopback = device.isLoopback
-        up && !loopback && device.inetAddresses.asSequence().any { it.vpnHint(up, loopback) }
+        up && !loopback && device.inetAddresses.asSequence().any {
+            it.vpnHint(up, loopback, knownNonVpn = device.name in nonVpn)
+        }
     }
 } catch (_: Exception) {
     null
@@ -50,27 +52,43 @@ internal fun Context.tailscaleLink(manager: ConnectivityManager): Link {
     var complete = true
     var internet = false
     var vpn = false
+    val nonVpnInterfaces = mutableSetOf<String>()
     for (network in manager.allNetworks) {
         val caps = manager.getNetworkCapabilities(network)
         when {
             caps == null -> complete = false
             caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> vpn = true
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> internet = true
+            else -> {
+                val nonVpn = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                if (nonVpn) {
+                    manager.getLinkProperties(network)?.interfaceName?.let(nonVpnInterfaces::add)
+                }
+                internet = internet || usableInternet(
+                    internet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                    validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                    portal = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
+                    nonVpn = nonVpn,
+                )
+            }
         }
     }
     return Link(
         installed = app != null,
         receiver = route,
         internet = internet.takeIf { it || complete },
-        vpn = vpnEvidence(vpn.takeIf { it || complete }, if (vpn) null else interfaceEvidence()),
+        vpn = vpnEvidence(vpn.takeIf { it || complete }, if (vpn) null else interfaceEvidence(nonVpnInterfaces)),
     )
 }
 
-internal fun ConnectivityManager.linkChanges(onFailure: (Exception) -> Unit) = callbackFlow {
+internal fun ConnectivityManager.linkChanges(
+    resume: ReconnectTrigger,
+    capture: () -> ReconnectTrigger,
+    onFailure: (Exception) -> Unit,
+) = callbackFlow {
     val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) { trySend(Unit) }
-        override fun onLost(network: Network) { trySend(Unit) }
-        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { trySend(Unit) }
+        override fun onAvailable(network: Network) { trySend(capture()) }
+        override fun onLost(network: Network) { trySend(capture()) }
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { trySend(capture()) }
     }
     // Include VPNs even without INTERNET and remove the builder's default NOT_VPN constraint.
     val request = NetworkRequest.Builder()
@@ -79,7 +97,7 @@ internal fun ConnectivityManager.linkChanges(onFailure: (Exception) -> Unit) = c
         .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
         .build()
     registerNetworkCallback(request, callback)
-    trySend(Unit)
+    trySend(resume)
     awaitClose {
         try {
             unregisterNetworkCallback(callback)
