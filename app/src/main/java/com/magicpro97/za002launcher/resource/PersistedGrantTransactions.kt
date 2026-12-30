@@ -2,6 +2,7 @@ package com.magicpro97.za002launcher.resource
 
 import android.content.Context
 import com.magicpro97.za002launcher.logsync.DiagnosticSyncStore
+import com.magicpro97.za002launcher.update.UpdateConsentStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.Closeable
 import java.io.File
@@ -35,7 +36,7 @@ internal class PersistedGrantTransactions(
                 else PersistedGrantClaim.Absent
         },
         readUpdaterClaim = {
-            priorUpdaterClaim(File(context.filesDir, "app-updater"))
+            updaterClaim(File(context.filesDir, "app-updater"))
         },
     )
 
@@ -77,3 +78,14 @@ internal fun priorUpdaterClaim(path: File, read: (File) -> Unit = {
 } catch (_: Exception) {
     PersistedGrantClaim.Unknown
 }
+
+internal fun updaterClaim(directory: File): PersistedGrantClaim = try {
+    val state = UpdateConsentStore(directory).load()
+    when {
+        state.ledgerUnknown -> PersistedGrantClaim.Unknown
+        state.source != null && state.source.isNotBlank() -> PersistedGrantClaim.Reserved(state.source)
+        state.source != null || state.enabled || state.ownedRead || state.guard || state.handoffPending ||
+            state.readyProof != null -> PersistedGrantClaim.Unknown
+        else -> PersistedGrantClaim.Absent
+    }
+} catch (_: Exception) { PersistedGrantClaim.Unknown }

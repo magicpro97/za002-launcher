@@ -123,6 +123,11 @@ internal fun LauncherSettingsDialog(
         DrivingSettingsLockedDialog(telemetry, onDismiss)
         return
     }
+    var updaterOpen by remember { mutableStateOf(false) }
+    if (updaterOpen) {
+        AppUpdateDialog(onDismiss = { updaterOpen = false })
+        return
+    }
     var diagnosticSyncOpen by remember { mutableStateOf(false) }
     if (diagnosticSyncOpen) {
         DiagnosticLogSyncDialog(onDismiss = { diagnosticSyncOpen = false })
@@ -884,6 +889,13 @@ internal fun LauncherSettingsDialog(
                                 bg = palette.panel,
                                 fg = palette.ink,
                                 onClick = { diagnosticSyncOpen = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            ActionPill(
+                                label = stringResource(R.string.update_title),
+                                bg = palette.panel,
+                                fg = palette.ink,
+                                onClick = { updaterOpen = true },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             AnrServiceSetting()

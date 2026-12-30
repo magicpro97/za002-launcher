@@ -8,6 +8,7 @@ import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.BootHomeGuard
 import com.magicpro97.za002launcher.ResourceManager
 import com.magicpro97.za002launcher.logsync.DiagnosticSyncCoordinator
+import com.magicpro97.za002launcher.update.UpdaterOwner
 import com.magicpro97.za002launcher.DiagnosticSsh
 import com.magicpro97.za002launcher.activitycenter.ActiveRecording
 import com.magicpro97.za002launcher.activitycenter.TpmsDebugOverride
@@ -35,6 +36,7 @@ internal interface AppEntryPoints {
     fun bootHomeGuard(): BootHomeGuard
     fun resourceManager(): ResourceManager
     fun diagnosticSync(): DiagnosticSyncCoordinator
+    fun updaterOwner(): UpdaterOwner
     fun diagnosticSsh(): DiagnosticSsh
     fun airScan(): AirScan
     fun appLog(): AppLog

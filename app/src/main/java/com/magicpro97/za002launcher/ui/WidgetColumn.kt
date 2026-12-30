@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,6 +20,26 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import com.magicpro97.za002launcher.di.appEntryPoints
+import com.magicpro97.za002launcher.domain.update.UpdateHomeState
+import com.magicpro97.za002launcher.domain.update.updateHeaderFits
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.ceil
+import kotlin.math.floor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +99,7 @@ internal fun RightPaneHeaderStrip(
     onToggleMedia: () -> Unit,
     onToggleCalendar: () -> Unit,
     modifier: Modifier = Modifier,
+    updateObscured: Boolean = true,
 ) {
     val palette = LocalLauncherPalette.current
     val fallbackLabel = stringResource(R.string.right_header_active_fallback)
@@ -89,8 +112,33 @@ internal fun RightPaneHeaderStrip(
         fallbackLabel = fallbackLabel,
     )
 
+    val context = LocalContext.current
+    val view = LocalView.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val owner = remember(context) { runCatching { context.appEntryPoints().updaterOwner() }.getOrNull() }
+    val fallback = remember { kotlinx.coroutines.flow.MutableStateFlow(com.magicpro97.za002launcher.update.UpdaterUi()) }
+    val update by (owner?.ui ?: fallback).collectAsStateWithLifecycle()
+    val measure = !updateObscured && update.homeState != UpdateHomeState.HIDDEN
+    val density = LocalDensity.current.density
+    val configuration = LocalConfiguration.current
+    var headerBounds by remember(headerState, density, configuration, measure) { mutableStateOf<Rect?>(null) }
+    var leftBounds by remember(headerState, density, configuration, measure) { mutableStateOf<Rect?>(null) }
+    var rightBounds by remember(headerState, density, configuration, measure) { mutableStateOf<Rect?>(null) }
+    val header = headerBounds
+    val leftEdge = if (headerState is RightPaneHeaderState.ActiveRightApp) 1048
+        else leftBounds?.let { ceil(it.right / density).toInt() }
+    val rightEdge = if (headerState is RightPaneHeaderState.WidgetControls && !headerState.canMoveLeftAppToRight) 1496
+        else rightBounds?.let { floor(it.left / density).toInt() }
+    val fits = measure && header != null && floor(header.left / density).toInt() == 1040 &&
+        floor(header.top / density).toInt() == 0 && floor(header.height / density).toInt() >= 64 &&
+        updateHeaderFits(floor(header.width / density).toInt(), leftEdge, rightEdge, updateObscured)
+    val stillFits by rememberUpdatedState(fits)
+    val install = if (owner != null && update.status != com.magicpro97.za002launcher.update.UpdaterStatus.UNAVAILABLE)
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { owner.onInstallerReturned() }
+        else null
+    Box(modifier.then(if (measure) Modifier.onGloballyPositioned { headerBounds = it.boundsInRoot() } else Modifier)) {
     Row(
-        modifier.padding(horizontal = 8.dp),
+        Modifier.fillMaxSize().padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -105,6 +153,7 @@ internal fun RightPaneHeaderStrip(
                     cutout = palette.green,
                     description = stringResource(R.string.cd_right_header_expand),
                     onClick = onExpandPane,
+                    modifier = if (measure) Modifier.onGloballyPositioned { rightBounds = it.boundsInRoot() } else Modifier,
                 )
                 HeaderActionButton(
                     item = Rail.CLOSE_PANE,
@@ -136,13 +185,14 @@ internal fun RightPaneHeaderStrip(
                         calendarLabel,
                     ),
                     onClick = onToggleCalendar,
+                    modifier = if (measure) Modifier.onGloballyPositioned { leftBounds = it.boundsInRoot() } else Modifier,
                 )
                 Spacer(Modifier.weight(1f))
                 if (headerState.canMoveLeftAppToRight) {
                     val moveShape = RoundedCornerShape(32.dp)
                     val moveDesc = stringResource(R.string.cd_right_header_move_right)
                     Row(
-                        Modifier
+                        (if (measure) Modifier.onGloballyPositioned { rightBounds = it.boundsInRoot() } else Modifier)
                             .height(64.dp)
                             .clip(moveShape)
                             .background(palette.panel.copy(alpha = 0.92f), moveShape)
@@ -172,6 +222,20 @@ internal fun RightPaneHeaderStrip(
             }
         }
     }
+        if (fits && owner != null && install != null) {
+            val mounted = remember { AtomicBoolean(true) }
+            DisposableEffect(Unit) { mounted.set(true); onDispose { mounted.set(false) } }
+            UpdateHomeIndicator(update.homeState, update.percent,
+                Modifier.offset(x = 250.dp).size(64.dp)) {
+                fun foreground() = mounted.get() && stillFits &&
+                    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && view.isAttachedToWindow && view.hasWindowFocus()
+                owner.requestInstall(::foreground) { intent ->
+                    if (foreground()) { install.launch(intent); true } else false
+                }
+            }
+        }
+    }
+
 }
 
 @Composable
@@ -183,11 +247,12 @@ private fun HeaderActionButton(
     cutout: Color,
     description: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(14.dp)
     // 64×64 dp fills the 64 dp pane header strip (>= 64 dp touch target).
     Box(
-        Modifier
+        modifier
             .size(64.dp)
             .clip(shape)
             .background(bg, shape)
@@ -206,6 +271,7 @@ private fun HeaderWidgetTogglePill(
     checked: Boolean,
     description: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalLauncherPalette.current
     val shape = RoundedCornerShape(32.dp)
@@ -213,7 +279,7 @@ private fun HeaderWidgetTogglePill(
     val border = if (checked) palette.actionFill else palette.ink.copy(alpha = 0.16f)
     val ink = if (checked) palette.onAccent else palette.inkDim
     Box(
-        Modifier
+        modifier
             .height(64.dp)
             .widthIn(min = 64.dp)
             .clip(shape)

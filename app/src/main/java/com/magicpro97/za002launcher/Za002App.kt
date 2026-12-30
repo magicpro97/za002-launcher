@@ -10,6 +10,7 @@ import com.magicpro97.za002launcher.logsync.toDiagnosticMarker
 import com.magicpro97.za002launcher.domain.logsync.DiagnosticMarker
 import com.magicpro97.za002launcher.data.TrimCallbacks
 import android.app.Application
+import com.magicpro97.za002launcher.update.UpdaterOwner
 import android.content.ComponentCallbacks2
 import android.util.Log
 import androidx.work.Configuration
@@ -45,6 +46,7 @@ class Za002App : Application(), Configuration.Provider {
     @Inject internal lateinit var diagnosticSync: DiagnosticSyncCoordinator
     @Inject internal lateinit var bootHomeGuard: BootHomeGuard
     @Inject internal lateinit var resourceManager: ResourceManager
+    @Inject internal lateinit var updaterOwner: UpdaterOwner
     @Inject internal lateinit var diagnosticSsh: DiagnosticSsh
     @Inject lateinit var launcherWindow: LauncherWindow
     @Inject lateinit var detectionBus: DetectionBus
@@ -69,6 +71,7 @@ class Za002App : Application(), Configuration.Provider {
         networkCapabilityAudit.start(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) { observation, raw ->
             appLog.writeDiagnostic(observation.toDiagnosticMarker(), raw)
         }
+        updaterOwner.start()
     }
 
     override fun onTrimMemory(level: Int) {

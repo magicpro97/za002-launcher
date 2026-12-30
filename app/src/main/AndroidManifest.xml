@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- The weather card reads Open-Meteo over HTTPS. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Optional updater: normal user-confirmed sideload only, never silent or privileged install. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- The card asks ConnectivityManager which network this uid was handed, and requests one. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Read-only Wi-Fi radio-state audit; not a grant of permission to change Wi-Fi. -->
@@ -123,6 +125,15 @@
             android:permission="com.magicpro97.za002launcher.permission.DIAGNOSTICS"
             android:screenOrientation="landscape"
             android:supportsPictureInPicture="true" />
+
+        <!-- Temporary exact candidate URI grant to the resolved system installer only. -->
+        <provider
+            android:name=".update.UpdateFileProvider"
+            android:authorities="${applicationId}.updater-files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_file_paths" />
+        </provider>
 
         <!-- Ordered cold-start bootstrap via Jetpack App Startup; WorkManager initializes on-demand
              via Za002App.workManagerConfiguration off the cold-start Main Thread. -->
