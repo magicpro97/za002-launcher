@@ -9,8 +9,12 @@ public final class Settings {
     public static final class System {
         public static final Map<String, Integer> values = new ConcurrentHashMap<>();
 
+        public static volatile java.util.function.Consumer<String> beforeRead;
         public static int getInt(ContentResolver resolver, String key, int fallback) {
-            return values.getOrDefault(key, fallback);
+            int value = values.getOrDefault(key, fallback);
+            java.util.function.Consumer<String> hook = beforeRead;
+            if (hook != null) hook.accept(key);
+            return value;
         }
     }
 

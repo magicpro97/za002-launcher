@@ -1,49 +1,31 @@
 package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
-import com.magicpro97.za002launcher.data.AUTOCAN_SERVICE
 import com.magicpro97.za002launcher.data.PROBE_FRAME_MAX
 import com.magicpro97.za002launcher.data.PROBE_KEY_MAX
 import com.magicpro97.za002launcher.data.PROBE_VALUE_MAX
-import com.magicpro97.za002launcher.data.binderCall
-import com.magicpro97.za002launcher.data.binderCallLine
-import com.magicpro97.za002launcher.data.binderMatches
-import com.magicpro97.za002launcher.data.canLayerLine
-import com.magicpro97.za002launcher.data.canPushLine
-import com.magicpro97.za002launcher.data.hexFrame
-import com.magicpro97.za002launcher.data.inspectBinder
 import com.magicpro97.za002launcher.data.network.netDiag
 import com.magicpro97.za002launcher.data.network.netDiag2
 import com.magicpro97.za002launcher.data.network.netInfo
 import com.magicpro97.za002launcher.data.network.netSettings
-import com.magicpro97.za002launcher.data.procGroupsLine
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.Http
 import com.magicpro97.za002launcher.data.logChunkName
 import com.magicpro97.za002launcher.domain.climate.ClimateState
-import com.magicpro97.za002launcher.domain.climate.RANK_POLL
-import com.magicpro97.za002launcher.domain.climate.RANK_PUSH
 import com.magicpro97.za002launcher.domain.network.appHttpFailLine
 import com.magicpro97.za002launcher.domain.network.appHttpLine
 import com.magicpro97.za002launcher.domain.network.appNetLine
 import com.magicpro97.za002launcher.domain.network.netSettingsLine
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.content.ServiceConnection
-import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
-import android.os.IBinder
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
-import com.hcn.autocan.aidl.ICustomDataCallBack
-import com.hcn.autocan.aidl.ICustomDataServices
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,12 +34,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
-import java.io.FileInputStream
 import java.io.IOException
 import java.time.Instant
 import java.time.format.DateTimeFormatter
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /** The one property dump per chunk can be large; the log line stays readable at this cap. */
 internal const val PROBE_PROP_MAX = 4096
@@ -165,9 +144,9 @@ internal fun selectCarProps(dump: String?): List<String> = dump.orEmpty().lineSe
  * - the `persist.vendor.*`, `persist.sys.*` and `init.svc.*` properties once per chunk, through
  *   `android.os.SystemProperties` by reflection; a hidden-API refusal is logged once with the exact
  *   exception class and never retried;
- * - every AutoCan `ICustomDataServices` frame (byte as hex + length, string cut) with the gap since
- *   the previous frame, so the bus cadence shows even when nobody touches anything;
- * - the climate state from the existing `IAirCtrlServices` binding, one line per change.
+ * - climate state from the existing runtime binding, one line per change;
+ * - explicit unavailable markers for retired speculative vendor data binding/serial probes.
+ * No duplicate vendor binding and no diagnostic input into the climate state.
  *
  * A chunk header carries the app version and the boot time. Nothing here writes to the car.
  *
@@ -193,99 +172,23 @@ class CarProbe(
     private var started = false
     private var appLinkProbed = false
     private var propError: String? = null
-    @Volatile private var dataBound = false
-    @Volatile private var dataService: ICustomDataServices? = null
-    @Volatile private var lastFrameAt = 0L
     private var climateJob: Job? = null
-    @Volatile private var frames = 0
-    @Volatile private var canServices = 0
-    @Volatile private var canBound = 0
     @Volatile private var stopped = false
 
-    /** Pushes the vendor's AIR callback actually delivered; 0 means it never fired, not "no AC". */
+    /** Observed runtime climate state changes; not a count of raw vendor AIDL callbacks. */
     @Volatile private var airPushes = 0
 
-    /** `/dev/ttyS2` open result: the raw bus is the one channel a root/system uid could add. */
-    @Volatile private var serialError: String? = null
 
-    /** Distinct `key=value` pushes already logged, so one value is not written on every frame. */
-    private val pushed = java.util.Collections.synchronizedSet(HashSet<String>())
-    private val frameLock = Any()
-    @Volatile private var pushCount = 0
-    private var lastPushCount = 0
 
     private val tick = object : Runnable {
         override fun run() {
             ensureChunk()
-            // Heartbeat once a minute: frames seen, the vendor's own speed mirror and a verdict per
-            // channel, so a silent bus and an idle bus are told apart without waiting for a change.
-            log("can frames=$frames sys_speed=${readCarSpeed() ?: "unset"}")
-            log(canChannelsLine(frames, readCarSpeed(), readCarGear(), airPushes, serialError))
-            // The push layer's verdict changes only when a new key arrives; say it once at the change.
-            if (pushCount != lastPushCount) {
-                lastPushCount = pushCount
-                log(canLayerLine("push", "ok"))
-            }
+            log("can channels data=unavailable settings_speed=${readCarSpeed() ?: "unset"} settings_gear=${readCarGear() ?: "unset"} climate_changes=$airPushes")
             handler?.postDelayed(this, TICK_MS)
         }
     }
 
     private var observer: ContentObserver? = null
-
-    private val dataCallback = object : ICustomDataCallBack.Stub() {
-        override fun CallBackDatatEventByte(value: ByteArray?) {
-            val bytes = value ?: return
-            // First eight bytes are the head of the frame; the cadence shows on the `frame` line.
-            log("can cb bytes=${bytes.size} first=${hexFrame(bytes).take(16)}")
-            frame("byte", bytes.size, hexFrame(bytes))
-            printablePairs(bytes).forEach { (key, value) -> pushValue(key, value) }
-        }
-
-        override fun CallBackDatatEventString(value: String?) {
-            val text = value ?: return
-            frame("string", text.length, text.take(PROBE_VALUE_MAX))
-            pushPairs(text).forEach { (key, value) -> pushValue(key, value) }
-        }
-    }
-
-    private val dataConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            // The vendor's CanService picks the binder from the Intent action; a wrong interface
-            // arrives as a live binder of another type and every method call on it throws from the
-            // platform. Check the descriptor and skip, then let nothing escape this callback: it runs
-            // on the main looper, so an uncaught exception is a process crash.
-            try {
-                val b = binder
-                val descriptor = runCatching { b?.interfaceDescriptor }.getOrNull().orEmpty()
-                log("can action bind ok descriptor=${descriptor.ifBlank { "none" }}")
-                if (b == null || !binderMatches(b, DATA_IFACE, ::log)) return
-                val remote = ICustomDataServices.Stub.asInterface(b)
-                if (remote == null) {
-                    log("data service: binder is not ICustomDataServices")
-                    return
-                }
-                binderCall("registerDataCallBack", ::log) {
-                    remote.registerDataCallBack(dataCallback)
-                    dataService = remote
-                    log("data service bound, callback registered")
-                }
-                // The AIDL this build holds is a copy; the unit's own proxy is read here so a getter
-                // this file never declared still gets called and logged.
-                handler?.post {
-                    inspectBinder(appContext, b, DATA_IFACE, remote, ::log) { key, value ->
-                        carSignals.climateSource.absorb(key, value, RANK_POLL)
-                    }
-                }
-            } catch (e: Exception) {
-                log(binderCallLine("data onServiceConnected", e))
-            }
-        }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            dataService = null
-            log("data service disconnected")
-        }
-    }
 
     /**
      * The second source. AutoCan's decoders write the bus values into Settings.System
@@ -324,6 +227,7 @@ class CarProbe(
         observer = nsObserver
         carObserver = sysCarObserver
         probeHandler.post {
+            if (stopped) return@post
             runCatching {
                 ensureChunk()
                 PROBE_NAMESPACES.forEach {
@@ -341,18 +245,15 @@ class CarProbe(
                         )
                     } catch (_: Throwable) {}
                 }
-                bindDataService()
+                log("can discovery data=unavailable serial=unavailable; runtime climate observed")
                 logDecoder()
-                probeSerialPort()
             }.onFailure { log("probe start failed ${it.javaClass.simpleName}: ${it.message}") }
             probeHandler.postDelayed(tick, TICK_MS)
         }
-        probeHandler.postDelayed(silentCheck, CAN_SILENT_MS)
-        discoverCan()
         climateJob = scope.launch {
             var initial = true
             carSignals.climate.map { it.value ?: ClimateState() }.distinctUntilChanged().collect { climate ->
-                // StateFlow replays its initial value immediately on subscribe; don't count that as a push.
+                // StateFlow replays its initial value; count subsequent state changes, not raw pushes.
                 if (initial) {
                     initial = false
                 } else {
@@ -369,26 +270,22 @@ class CarProbe(
     fun stop() {
         stopped = true
         scope.cancel()
-        observer?.let { obs ->
-            try { appContext.contentResolver.unregisterContentObserver(obs) } catch (_: Throwable) {}
-        }
-        carObserver?.let { obs ->
-            try { appContext.contentResolver.unregisterContentObserver(obs) } catch (_: Throwable) {}
-        }
+        val oldObserver = observer
+        val oldCarObserver = carObserver
         observer = null
         carObserver = null
-        handler?.removeCallbacksAndMessages(null)
+        val ownerHandler = handler
+        val ownerThread = thread
         handler = null
-        try {
-            dataService?.unRegisterDataCallBack(dataCallback)
-            if (dataBound) appContext.unbindService(dataConnection)
-        } catch (_: Throwable) {}
-        dataBound = false
-        dataService = null
-        synchronized(pushed) { pushed.clear() }
-        lastDump.clear()
-        thread?.quitSafely()
         thread = null
+        ownerHandler?.removeCallbacksAndMessages(null)
+        ownerHandler?.post {
+            for (old in listOfNotNull(oldObserver, oldCarObserver)) {
+                try { appContext.contentResolver.unregisterContentObserver(old) } catch (_: Throwable) {}
+            }
+            lastDump.clear()
+            ownerThread?.quitSafely()
+        }
     }
 
     /** New 15-minute chunk: header, a full dump of all three namespaces and the property dump. */
@@ -508,118 +405,6 @@ class CarProbe(
     }
 
     /** One minute with no frame: say how many vendor services were found and how many answered. */
-    private val silentCheck = Runnable {
-        if (frames == 0) log(canSilentLine(canServices, canBound))
-    }
-
-    /**
-     * One-shot CAN discovery, because the bind that was made answered but never delivered a frame:
-     * every service of every vendor package is logged and bound once (2 s each, then unbound), and
-     * the two other places this unit could mirror car values are read - Settings keys `car_*` /
-     * `hcn_*` and `*can*` properties. Runs on its own thread; bindService callbacks land on the main
-     * looper, so the wait is a latch and nothing here blocks the UI. No exception escapes.
-     */
-    private fun discoverCan() {
-        Thread({
-            runCatching {
-                val services = vendorServices()
-                services.forEach { log("can svc ${it.packageName}/${it.className}") }
-                canServices = services.size
-                canBound = services.count { !stopped && probeBind(it) }
-                if (stopped) return@runCatching
-                logCarSettings()
-                logCarProps()
-                log("can discovery services=$canServices bound=$canBound")
-            }.onFailure { log("can discovery failed ${it.javaClass.name}: ${it.message}") }
-        }, "can-discovery").start()
-    }
-
-    /** Every service of a vendor package; the packages are matched by prefix, not guessed by name. */
-    private fun vendorServices(): List<ComponentName> {
-        val packages = runCatching {
-            appContext.packageManager.getInstalledPackages(PackageManager.GET_SERVICES)
-        }.getOrElse { emptyList() }
-        return packages
-            .filter { info -> CAN_VENDOR_PREFIXES.any { info.packageName.startsWith(it) } }
-            .flatMap { info ->
-                info.services.orEmpty().map { ComponentName(info.packageName, it.name) }
-            }
-    }
-
-    /** One bind, 2 s at most, descriptor read then unbound: what answers on this unit, and how. */
-    private fun probeBind(component: ComponentName): Boolean {
-        log(procGroupsLine(component.flattenToShortString()))
-        val latch = CountDownLatch(1)
-        var descriptor = "none"
-        val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-                descriptor = runCatching { binder?.interfaceDescriptor }
-                    .getOrNull()?.takeIf { it.isNotBlank() } ?: "none"
-                latch.countDown()
-            }
-
-            override fun onServiceDisconnected(name: ComponentName?) = Unit
-        }
-        val bound = runCatching {
-            appContext.bindService(
-                Intent().setComponent(component), connection, Context.BIND_AUTO_CREATE,
-            )
-        }.getOrElse { e ->
-            log("can bind ${component.className} fail=${e.javaClass.name}: ${e.message}")
-            return false
-        }
-        if (!bound) {
-            log("can bind ${component.className} fail=bindService returned false")
-            return false
-        }
-        val answered = runCatching { latch.await(CAN_BIND_MS, TimeUnit.MILLISECONDS) }.getOrDefault(false)
-        try { appContext.unbindService(connection) } catch (_: Throwable) {}
-        log(
-            if (answered) "can bind ${component.className} ok descriptor=$descriptor"
-            else "can bind ${component.className} fail=no callback in ${CAN_BIND_MS}ms",
-        )
-        return answered
-    }
-
-    /** Settings keys this unit could mirror car values in, read-only, first 30 that match. */
-    private fun logCarSettings() {
-        val all = readNamespace("global") + readNamespace("system")
-        val wanted = all.entries
-            .filter { (key, _) -> key.startsWith("car_") || key.startsWith("hcn_") }
-            .take(PROBE_CAN_KEYS)
-        wanted.forEach { log("can settings ${it.key}=${it.value.take(PROBE_VALUE_MAX)}") }
-        if (wanted.isEmpty()) log("can settings none")
-        log(canLayerLine("settings", if (wanted.isEmpty()) "empty" else "ok"))
-    }
-
-    /** `*can*` properties from either a `ro.`/`persist.sys.` prefix or an `hcn` package: read-only. */
-    private fun logCarProps() {
-        val text = runCatching {
-            val process = Runtime.getRuntime().exec("getprop")
-            process.inputStream.bufferedReader().use { it.readText() }.also { process.waitFor() }
-        }.getOrNull() ?: return
-        selectCarProps(text)
-            .take(PROBE_CAN_KEYS)
-            .forEach { log("can prop ${it.take(PROBE_PROP_MAX)}") }
-    }
-
-    /** Bind AutoCan's data binder; the action is what CanService.onBind reads to pick it. */
-    private fun bindDataService() {
-        val intent = Intent(DATA_CTRL_ACTION)
-            .setComponent(ComponentName(AUTOCAN_PACKAGE, AUTOCAN_SERVICE))
-        if (appContext.packageManager.resolveService(intent, 0) == null) {
-            log("data service: no $AUTOCAN_SERVICE on this build")
-            return
-        }
-        log(procGroupsLine("$AUTOCAN_PACKAGE/$AUTOCAN_SERVICE"))
-        dataBound = runCatching {
-            appContext.bindService(intent, dataConnection, Context.BIND_AUTO_CREATE)
-        }.getOrElse {
-            log("data service bind refused ${it.javaClass.simpleName}: ${it.message}")
-            false
-        }
-    }
-
     /**
      * Which vendor decoder this unit's own settings select, so a later log line names it instead of
      * a guess. `hcnhw/can_type_settings` is the bus type, `hcnhw/car_model_settings` the car model
@@ -655,43 +440,6 @@ class CarProbe(
         Settings.System.getInt(appContext.contentResolver, CAR_SYS_KEYS[1], Int.MIN_VALUE)
     }.getOrNull()?.takeIf { it != Int.MIN_VALUE }
 
-    /**
-     * The raw CAN UART, opened read-only and closed at once. An untrusted app is denied the tty's
-     * SELinux label on this ROM, and the exact errno is the answer for "can the launcher read the bus
-     * itself": no, without system uid.
-     */
-    private fun probeSerialPort() {
-        val path = "/dev/ttyS2"
-        serialError = runCatching { FileInputStream(path).use { "ok" } }
-            .getOrElse { "${it.javaClass.simpleName}: ${it.message}" }
-        log("can serial path=$path read=$serialError")
-    }
-
-    /** One pushed key: logged the first time this pair is seen, always fed to the car pane. */
-    private fun pushValue(key: String, value: String) {
-        val added = synchronized(pushed) {
-            if (pushed.size >= PUSH_SEEN_MAX) pushed.clear()
-            pushed.add("$key=$value")
-        }
-        if (added) {
-            pushCount++
-            log(canPushLine(key, value))
-        }
-        carSignals.climateSource.absorb(key, value, RANK_PUSH)
-    }
-
-    /** One frame line, with the gap since the previous frame so the idle cadence is visible. */
-    private fun frame(kind: String, length: Int, data: String) {
-        val since = synchronized(frameLock) {
-            val now = SystemClock.elapsedRealtime()
-            val gap = if (lastFrameAt == 0L) -1L else now - lastFrameAt
-            lastFrameAt = now
-            frames++
-            gap
-        }
-        log(probeFrameLine(kind, length, since, data))
-    }
-
     /** One carprobe line; a write failure is logcat-only, it must never stop the probe. */
     private fun log(text: String) {
         Log.i(CAR_PROBE, text)
@@ -702,13 +450,9 @@ class CarProbe(
 /** Logcat tag for the probe; the file copy lives in [AppLog] under `tag=carprobe`. */
 internal const val CAR_PROBE = "Za002Probe"
 
-/** CanService.onBind hands back the data binder only for this action. */
-private const val DATA_CTRL_ACTION = "com.hcn.autocan.action.DATA_CTRL_SERVICE"
-
-/** The two vendor interfaces this unit answers on CanService; named for the proxy lookup. */
+/** Historical descriptor used by pure diagnostics/tests; no runtime data binding. */
 internal const val DATA_IFACE = "com.hcn.autocan.aidl.ICustomDataServices"
 /** Distinct pushed pairs remembered before the set is dropped whole (a noisy bus stays bounded). */
-private const val PUSH_SEEN_MAX = 2000
 
 /**
  * Settings.System keys AutoCan's decoders mirror the bus into (`Settings$System.putInt`, see
@@ -734,23 +478,11 @@ private const val APP_PROBE_URL =
     "https://api.open-meteo.com/v1/forecast?latitude=16.0544&longitude=108.2022&current=temperature_2m"
 
 /** Vendor packages whose services the CAN discovery binds once: the launcher's own car suppliers. */
-private val CAN_VENDOR_PREFIXES = listOf(
-    "com.hcn.autocan",
-    "com.hcn.autofloatwindow",
-    "com.hcn.swc",
-    "com.hcn.autosetting",
-    "com.tmas.",
-    "com.rambo.tmas",
-    "com.ahzc.",
-    "com.autochips.",
-    "ivicar.cn.ivicaravm",
-)
+
 
 /** One discovery bind waits this long for onServiceConnected. */
-private const val CAN_BIND_MS = 2_000L
 
 /** No CAN frame for this long after start is logged once as `can silent`. */
-private const val CAN_SILENT_MS = 60_000L
 
 /** Settings / property keys the discovery logs, capped so a noisy vendor dump cannot flood the file. */
 private const val PROBE_CAN_KEYS = 30
