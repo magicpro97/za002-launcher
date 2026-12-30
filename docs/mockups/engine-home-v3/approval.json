@@ -1,0 +1,12 @@
+{
+  "mock_path": "docs/mockups/engine-home-v3/za002-engine-home-v3.png",
+  "mock_sha256": "6b21e20cdd4929bab95711b21c29497c9b9dc30f84b71b72becdcf9e58cf73ba",
+  "design_readme_path": "docs/mockups/engine-home-v3/README.md",
+  "design_readme_sha256": "1ca5630842dab9afcadf136eb15569b46ae9be40123d5df2146b565b2f57cdd1",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-30T21:11:11+07:00",
+  "approval_reference": "ChatGPT owner picker selection index 0: HOME visual v3 — Sentinel_db7f8e5a27908191a8aff1d0c4039f9c",
+  "question_reference": "Sentinel_a1771ebdf59c8191a11b567757c91fdb",
+  "image_reference": "Sentinel_8bec23e71cdc819194014cd1a50e68be",
+  "scope": "Exact v3 HOME artwork: separate fixed 64x64dp preference-only switch at x1218..1282/y0..64, only freshly parked/READY with verified real-drive source, resource/priority/route and actual measured fit; no PCM or preview on tap, confirmation of persisted preference only, hidden when unsupported/unverified/restricted or overlapping. Preserve other controls, reserved conditional slots and v2 Settings synthetic preview independently. README preserves original proposal bytes and this record supplies subsequent approval. Approval does not authorize runtime deployment, release, vehicle operation, credential access, fabricated physical/capability evidence or gate waiver."
+}
