@@ -30,18 +30,21 @@ class StablePublisherTest(unittest.TestCase):
         self.apk = self.root / "fixture.apk"
         self.apk.write_bytes(b"PKsynthetic fixture, NOT an Android package")
         self.receipt = {
-            "schema": 1, "repository": pub.REPOSITORY, "ref": "refs/heads/main", "event": "push",
+            "schema": 2, "repository": pub.REPOSITORY, "ref": "refs/heads/main", "event": "push",
             "revision": rev, "sourceTree": tree, "reviewedRevision": rev, "reviewedSourceTree": tree,
-            "ciRevision": rev, "ciSourceTree": tree, "ciRun": 12345, "ciConclusion": "success",
+            "ciRevision": rev, "ciSourceTree": tree, "ciRun": 12345, "ciAttempt": 1, "ciConclusion": "success",
             "crossReview": "PASS", "reviewReference": "fixture-review-1",
             "physicalRelease": "PASS", "physicalReference": "fixture-physical-1",
+            "physicalInstallationObserved": False,
             "ownerApproval": "fixture-owner-1", "package": pub.PACKAGE, "versionCode": 450,
             "versionName": "0.3.0", "minSdk": 29, "targetSdk": 31, "abi": "arm64-v8a",
             "size": self.apk.stat().st_size, "sha256": hashlib.sha256(self.apk.read_bytes()).hexdigest(),
             "signerSha256": pub.APK_SIGNER, "apkVerification": "apksigner-api29",
         }
-        self.ledger = {"schema": 1, "channel": "stable", "versionCode": 430,
-                       "maxDeliveredVersion": 449, "releaseSequence": 12}
+        self.receipt["physicalArtifact"] = self.prior_artifact(evidenceReference=self.receipt["physicalReference"])
+        self.ledger = {"schema": 2, "channel": "stable", "versionCode": 430,
+                       "maxDeliveredVersion": 449, "maxInstalledVersion": 448, "releaseSequence": 12,
+                       "maxDeliveredArtifact": None, "maxInstalledArtifact": None}
         self.tools = self.root / "build-tools"
         self.tools.mkdir()
         self.signer_report = "Signer #1 certificate SHA-256 digest: " + pub.APK_SIGNER + "\n"
@@ -117,12 +120,85 @@ class StablePublisherTest(unittest.TestCase):
                 self.stage(**kw)
         self.assertFalse(self.out.exists())
 
+    def prior_artifact(self, **overrides):
+        keys = ("package", "versionCode", "versionName", "minSdk", "targetSdk", "abi",
+                "size", "sha256", "signerSha256", "revision", "sourceTree", "ciRun",
+                "ciAttempt", "apkVerification")
+        return {**{key: self.receipt[key] for key in keys},
+                "evidenceReference": "fixture-exact-observation", **overrides}
+
+    def test_promote_same_exact_tested_apk_at_both_high_water_marks(self):
+        prior = self.prior_artifact()
+        ledger = {**self.ledger, "maxDeliveredVersion": 450, "maxInstalledVersion": 450,
+                  "maxDeliveredArtifact": prior, "maxInstalledArtifact": prior}
+        receipt = {**self.receipt, "physicalInstallationObserved": True}
+        self.stage(ledger=ledger, receipt=receipt)
+        self.assertEqual("450", self.verify(ledger=ledger, receipt=receipt)["versionCode"])
+        # The actual manifest has not changed schema or added CI attempt.
+        data = (self.out / pub.MANIFEST_NAME).read_bytes()
+        self.assertNotIn(b"ciAttempt=", data)
+        with self.assertRaises(pub.Rejected):
+            pub.parse_manifest(data, ledger, self.now)
+        with self.assertRaises(pub.Rejected):
+            self.verify(ledger={**ledger, "releaseSequence": 13})
+        with self.assertRaises(pub.Rejected):
+            self.verify(ledger={**ledger, "versionCode": 450})
+
+    def test_equal_floor_requires_every_matching_authoritative_identity(self):
+        prior = self.prior_artifact()
+        base = {**self.ledger, "maxDeliveredVersion": 450, "maxInstalledVersion": 450,
+                "maxDeliveredArtifact": prior, "maxInstalledArtifact": prior}
+        for kind in ("maxDeliveredArtifact", "maxInstalledArtifact"):
+            for change in (None, {**prior, "sha256": "a"*64}, {**prior, "size": prior["size"]+1},
+                           {**prior, "signerSha256": "b"*64}, {**prior, "package": "other"},
+                           {**prior, "versionName": "0.4.0"}, {**prior, "revision": "a"*40},
+                           {**prior, "sourceTree": "b"*40}, {**prior, "ciRun": 12346},
+                           {**prior, "ciAttempt": 2}, {**prior, "evidenceReference": ""}):
+                with self.subTest(kind=kind, change=change), self.assertRaises(pub.Rejected):
+                    self.stage(ledger={**base, kind: change})
+        for higher in ("maxDeliveredVersion", "maxInstalledVersion"):
+            with self.subTest(higher=higher), self.assertRaises(pub.Rejected):
+                self.stage(ledger={**base, higher: 451,
+                    ("maxDeliveredArtifact" if higher == "maxDeliveredVersion" else "maxInstalledArtifact"): None})
+        with self.assertRaises(pub.Rejected):
+            self.stage(ledger=base, receipt={**self.receipt, "ciAttempt": 2})
+        self.assertFalse(self.out.exists())
+
+    def test_equal_only_delivered_or_installed_floor_allowed_with_exact_identity(self):
+        prior = self.prior_artifact()
+        delivered = {**self.ledger, "maxDeliveredVersion": 450, "maxDeliveredArtifact": prior}
+        installed = {**self.ledger, "maxInstalledVersion": 450, "maxInstalledArtifact": prior}
+        for ledger in (delivered, installed):
+            data, fields = pub.build_manifest(self.receipt, ledger, 13, self.now+600, self.now)
+            self.assertEqual("450", fields["versionCode"])
+            self.assertEqual(fields, pub.parse_manifest(data, ledger, self.now, receipt=self.receipt))
+
+    def test_physical_receipt_binds_exact_artifact_and_cannot_hide_observed_install(self):
+        for physical in (None, {**self.receipt["physicalArtifact"], "sha256": "a"*64},
+                         {**self.receipt["physicalArtifact"], "ciAttempt": 2},
+                         {**self.receipt["physicalArtifact"], "evidenceReference": "unrelated"}):
+            with self.subTest(physical=physical), self.assertRaises(pub.Rejected):
+                self.stage(receipt={**self.receipt, "physicalArtifact": physical})
+        with self.assertRaises(pub.Rejected):
+            self.stage(receipt={**self.receipt, "physicalInstallationObserved": True})
+        self.assertFalse(self.out.exists())
+
+    def test_legacy_ledger_or_receipt_without_installed_attempt_evidence_fails_closed(self):
+        legacy = {"schema": 1, "channel": "stable", "versionCode": 430,
+                  "maxDeliveredVersion": 449, "releaseSequence": 12}
+        with self.assertRaises(pub.Rejected):
+            self.stage(ledger=legacy)
+        old_receipt = {k:v for k,v in self.receipt.items() if k != "ciAttempt"}
+        old_receipt["schema"] = 1
+        with self.assertRaises(pub.Rejected):
+            self.stage(receipt=old_receipt)
+
     def test_receipt_and_checkout_must_match_exact_protected_main_review(self):
         for key, value in (("repository","other/repo"), ("ref","refs/heads/pr"), ("event","pull_request"),
                            ("reviewedRevision","a"*40), ("reviewedSourceTree","a"*40),
                            ("ciRevision","a"*40), ("ciSourceTree","a"*40), ("ciConclusion","failure"),
                            ("crossReview","HOLD"), ("physicalRelease","DEFERRED"), ("ownerApproval",""),
-                           ("ciRun",True), ("sha256","a"*64), ("package","other"),
+                           ("ciRun",True), ("ciAttempt",True), ("sha256","a"*64), ("package","other"),
                            ("versionName","0.3.0\nextra=x"), ("abi","x86"), ("signerSha256","b"*64),
                            ("apkVerification","archive-only"), ("size",1)):
             with self.subTest(key=key), self.assertRaises(pub.Rejected):
