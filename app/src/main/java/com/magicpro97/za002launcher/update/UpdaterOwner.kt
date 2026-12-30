@@ -551,7 +551,8 @@ internal class UpdaterOwner @Inject constructor(
         fun remaining(): Long {
             if (!sameReady() || !readyFast()) return 0
             val now = SystemClock.elapsedRealtime()
-            return updateReadyEvidenceRemaining(admission, detect.optionalThermal.changes.value, stableSince,
+            val thermal = detect.optionalThermal.changes.value
+            return updateReadyEvidenceRemaining(admission.permits(thermal, stableSince, now), thermal.remainingAt(now),
                 resources.memorySampleAtMs.value, driving.driving.value?.atMs ?: return 0,
                 now, System.currentTimeMillis(), manifest.expiresAt, sameReady())
         }

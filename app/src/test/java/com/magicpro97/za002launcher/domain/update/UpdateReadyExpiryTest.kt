@@ -13,7 +13,7 @@ class UpdateReadyExpiryTest {
         val admission = requireNotNull(snapshot.admit(10_000, 70_000, 60_000))
         val proof = ReadyUpdateProof(4, "fixture", "signature")
         val consent = UpdateConsent(true, 4, false, "content://fixture/tree", true, readyProof = proof)
-        fun remaining(now: Long) = updateReadyEvidenceRemaining(admission, snapshot, 10_000,
+        fun remaining(now: Long) = updateReadyEvidenceRemaining(admission.permits(snapshot, 10_000, now), snapshot.remainingAt(now),
             70_000, 70_000, now, 1_800_000_000_000L + now - 70_000, 1_800_100_000L,
             sameReady = consent.generation == proof.generation && consent.readyProof == proof)
         assertEquals(3_001L, remaining(70_000))
@@ -30,7 +30,7 @@ class UpdateReadyExpiryTest {
         val admission = requireNotNull(snapshot.admit(10_000, 70_000, 60_000))
         fun remaining(s: OptionalThermalEvidence.Snapshot = snapshot, stable: Long = 10_000,
             memory: Long = 70_000, park: Long = 70_000, expiry: Long = 1_800_100_000L,
-            same: Boolean = true) = updateReadyEvidenceRemaining(admission, s, stable, memory, park,
+            same: Boolean = true) = updateReadyEvidenceRemaining(admission.permits(s, stable, 70_000), s.remainingAt(70_000), memory, park,
             70_000, 1_800_000_000_000L, expiry, same)
         assertEquals(2L, remaining()) // fallback actual expiry is earlier than tick expiry
         assertEquals(0L, remaining(s = snapshot.copy(normalEpoch = Any())))

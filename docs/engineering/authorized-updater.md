@@ -474,3 +474,12 @@ GitHub issue reporting. No actual physical result, JVM success, key provision
 or release is inferred. Reviewed exact current head and applicable Android
 unit/lint/build/instrumentation compilation CI are still required. No new
 UI or permission scope.
+
+Architecture correction after actual PR #38 Android CI: the existing
+`DomainImportsTest.domainImportsNoOtherProjectLayer` rejected the domain
+READY deadline helper's dependency on the platform thermal layer. The updater
+owner now evaluates the exact captured thermal snapshot/admission and passes
+only the qualified boolean plus bounded remaining duration to pure domain
+expiry calculation. No architecture gate exception, duplicate thermal owner,
+changed deadline, or altered consent/proof semantics. The same silent-stall
+and epoch-change fixtures evaluate the same admission and remaining duration.

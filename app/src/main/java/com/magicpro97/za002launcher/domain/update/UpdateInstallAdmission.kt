@@ -1,7 +1,6 @@
 package com.magicpro97.za002launcher.domain.update
 
 import com.magicpro97.za002launcher.domain.USB_CAN_STALE_TIMEOUT_MS
-import com.magicpro97.za002launcher.thermal.OptionalThermalEvidence
 
 /** Only an explicit tapped, verified candidate can request ordinary external confirmation. */
 internal data class VerifiedInstallEvidence(
@@ -22,15 +21,15 @@ internal fun dispatchStockConfirmation(
 
 /** Bound the existing READY expiry wait to every freshness deadline, not a coarse event.
  * Zero is unavailable. This is a projection only: no change to durable proof/consent. */
-internal fun updateReadyEvidenceRemaining(admission: OptionalThermalEvidence.Admission,
-    thermal: OptionalThermalEvidence.Snapshot, stableSince: Long, memoryAt: Long, parkAt: Long,
+internal fun updateReadyEvidenceRemaining(thermalQualified: Boolean, thermalRemainingMs: Long,
+    memoryAt: Long, parkAt: Long,
     nowMs: Long, wallMs: Long, expiresAtSeconds: Long, sameReady: Boolean,
 ): Long {
-    if (!sameReady || !admission.permits(thermal, stableSince, nowMs) ||
+    if (!sameReady || !thermalQualified || thermalRemainingMs <= 0 ||
         memoryAt <= 0 || memoryAt !in 0..nowMs || parkAt !in 0..nowMs ||
         !credibleUpdateWallMs(wallMs)) return 0
     val wallSeconds = wallMs / 1000
     if (expiresAtSeconds <= wallSeconds || expiresAtSeconds - wallSeconds > 30L * 24 * 3600) return 0
-    return minOf(thermal.remainingAt(nowMs), 45_001 - (nowMs - memoryAt),
+    return minOf(thermalRemainingMs, 45_001 - (nowMs - memoryAt),
         USB_CAN_STALE_TIMEOUT_MS - (nowMs - parkAt), expiresAtSeconds * 1000 - wallMs).coerceAtLeast(0)
 }
