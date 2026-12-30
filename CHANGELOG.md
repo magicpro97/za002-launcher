@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.0](https://github.com/magicpro97/za002-launcher/compare/za002-launcher-v0.2.0...za002-launcher-v0.3.0) (2026-12-29)
+
+
+### Features
+
+* add fail-closed engine sound v1 candidate ([d00584b](https://github.com/magicpro97/za002-launcher/commit/d00584bab6e31103e103d3a7317259e0d7da53c3))
+* **dev:** add Google Android skills and shift-left quality gates ([7ba378a](https://github.com/magicpro97/za002-launcher/commit/7ba378ae6a1362656e9112cc29a3f23712cfb69c))
+* **dev:** enforce cross-review, docs and mock-first review loop ([ddea7b3](https://github.com/magicpro97/za002-launcher/commit/ddea7b39311241421d8c4297c376db217cacdf9a))
+* fail-closed cabin engine sound v1 candidate ([226e536](https://github.com/magicpro97/za002-launcher/commit/226e53672f6d45e535f423317c50788858fe575c))
+
+
+### Bug Fixes
+
+* **ci:** restore Android SDK setup and build verification ([927d0b5](https://github.com/magicpro97/za002-launcher/commit/927d0b571190fbb31f473dcfa152cd675739ba57))
+* stop engine sessions on rollback, provider closure and checked failures ([dc76955](https://github.com/magicpro97/za002-launcher/commit/dc7695511b62e2a54f2a832a2dddf17f693f6532))
+
 ## [0.2.0](https://github.com/magicpro97/za002-launcher/compare/za002-launcher-v0.1.0...za002-launcher-v0.2.0) (2026-12-27)
 
 

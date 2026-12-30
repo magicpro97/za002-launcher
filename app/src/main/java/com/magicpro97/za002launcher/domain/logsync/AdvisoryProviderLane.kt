@@ -18,10 +18,14 @@ internal class AdvisoryProviderLane(private val scope: CoroutineScope) {
         return try { action() } finally { release() }
     }
 
-    suspend fun read(timeoutMs: Long, query: suspend () -> Boolean): Boolean {
-        if (!tryAcquire()) return false
+    suspend fun read(timeoutMs: Long, query: suspend () -> Boolean): Boolean =
+        readAdmitted(timeoutMs, {}, query) == true
+
+    /** null is pre-admission contention; false is failure of an admitted attempt. */
+    suspend fun readAdmitted(timeoutMs: Long, onComplete: () -> Unit, query: suspend () -> Boolean): Boolean? {
+        if (!tryAcquire()) return null
         val operation = scope.async(start = CoroutineStart.LAZY) { query() }
-        operation.invokeOnCompletion { release() }
+        operation.invokeOnCompletion { try { release() } finally { onComplete() } }
         operation.start()
         return withTimeoutOrNull(timeoutMs) { operation.await() } == true
     }

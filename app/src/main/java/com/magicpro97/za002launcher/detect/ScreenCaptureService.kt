@@ -552,6 +552,7 @@ class ScreenCaptureService : Service() {
     private var lastMaskLine: String? = null
 
     private var thermalMonitor: AndroidThermalMonitor? = null
+    private var optionalThermalOwner: com.magicpro97.za002launcher.thermal.OptionalThermalEvidence.Owner? = null
     @Volatile private var thermalPolicyGen = 0L
     private var thermalSkippedInferences = 0L
     private var lastThermalSummaryMs = 0L
@@ -562,9 +563,11 @@ class ScreenCaptureService : Service() {
         thread = HandlerThread("detect").also { it.start() }
         handler = Handler(thread!!.looper)
         val heat = kotlinx.coroutines.flow.MutableStateFlow(ThermalTier.NORMAL)
+        val thermalOwner = detectGate.optionalThermal.begin().also { optionalThermalOwner = it }
         thermalMonitor = AndroidThermalMonitor(getSystemService(android.os.PowerManager::class.java), {
             heat.value = it
-        }, ::log, diagnosticLog = { marker -> Log.i(TAG, marker.probeText()); appLog.writeDiagnostic(marker) }).also { it.start(serviceScope) }
+        }, ::log, diagnosticLog = { marker -> Log.i(TAG, marker.probeText()); appLog.writeDiagnostic(marker) },
+            optionalEvidence = thermalOwner::publish).also { it.start(serviceScope) }
         serviceScope.launch {
             kotlinx.coroutines.flow.combine(heat, resourceManager.pressure) { temperature, memory ->
                 maxOf(temperature, memory)
@@ -2210,6 +2213,8 @@ class ScreenCaptureService : Service() {
         cameraDestroying = true
         ++sourceGeneration
         cameraMode = false
+        optionalThermalOwner?.close()
+        optionalThermalOwner = null
         thermalMonitor?.close()
         detectGate.thermalTier.value = ThermalTier.NORMAL
         serviceScope.cancel()

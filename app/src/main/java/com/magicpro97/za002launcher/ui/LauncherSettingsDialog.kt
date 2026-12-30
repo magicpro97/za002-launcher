@@ -887,6 +887,18 @@ internal fun LauncherSettingsDialog(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             AnrServiceSetting()
+                            // No verified pedal/load or audio-priority/thermal provider exists.
+                            // Only the approved passive unavailable state, no toggle or preview.
+                            Text(
+                                stringResource(R.string.engine_sound_title),
+                                color = palette.ink,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                stringResource(R.string.engine_sound_unavailable),
+                                color = palette.inkDim,
+                                fontSize = 15.sp,
+                            )
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),

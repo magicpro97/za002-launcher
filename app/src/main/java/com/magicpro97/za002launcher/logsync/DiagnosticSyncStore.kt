@@ -2,8 +2,14 @@ package com.magicpro97.za002launcher.logsync
 
 import android.system.Os
 import android.system.OsConstants
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import com.magicpro97.za002launcher.domain.logsync.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -38,22 +44,44 @@ internal fun syncDiagnosticDirectory(directory: File) {
 /** Explicit durable local replacement. No AtomicFile void finishWrite acknowledgement. */
 internal class DurableDiagnosticState(
     private val dir: File,
-    private val syncFile: (java.io.FileDescriptor) -> Unit = { it.sync() },
+    private val syncFile: (FileChannel) -> Unit = { it.force(true) },
     private val replace: (File, File) -> Unit = { from, to ->
         Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     },
     private val syncDirectory: (File) -> Unit = ::syncDiagnosticDirectory,
+    private val attributes: (File) -> BasicFileAttributes = {
+        Files.readAttributes(it.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+    },
 ) {
     private val state = File(dir, "diagnostic-sync-v1.json")
     private val temporary = File(dir, "diagnostic-sync-v1.json.pending")
 
-    fun read(): ByteArray? {
-        if (temporary.exists()) error("Interrupted diagnostic state replacement")
-        if (!state.exists()) return null
-        return readBounded(state)
+    /** Permission denial, malformed filesystem entries and I/O failures are not absence.
+     * Recheck pending around the bounded read because grant claims use this same reader. */
+    private fun attributesOrAbsent(file: File): BasicFileAttributes? = try {
+        attributes(file)
+    } catch (_: NoSuchFileException) { null }
+
+    private fun validateParent() {
+        val observed = attributes(dir)
+        check(observed.isDirectory && !observed.isSymbolicLink) { "Unknown diagnostic ledger parent" }
     }
 
-    private fun readBounded(file: File): ByteArray = file.inputStream().use { input ->
+    private fun validateCommittedOrAbsent(): BasicFileAttributes? = attributesOrAbsent(state)?.also {
+        check(it.isRegularFile && !it.isSymbolicLink && it.size() in 1..MAX_STATE_BYTES.toLong())
+    }
+
+    fun read(): ByteArray? {
+        validateParent()
+        check(attributesOrAbsent(temporary) == null) { "Interrupted diagnostic state replacement" }
+        val observed = validateCommittedOrAbsent()
+        val bytes = observed?.let { readBounded(state) }
+        validateParent()
+        check(attributesOrAbsent(temporary) == null) { "Interrupted diagnostic state replacement" }
+        return bytes
+    }
+
+    private fun readBounded(file: File): ByteArray = Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { input ->
         val out = java.io.ByteArrayOutputStream()
         val buf = ByteArray(4096)
         while (true) {
@@ -68,16 +96,28 @@ internal class DurableDiagnosticState(
     /** Uncertain stages never authorize an external action. A leftover pending file vetoes restart. */
     fun write(bytes: ByteArray): Boolean = try {
         require(bytes.isNotEmpty() && bytes.size <= MAX_STATE_BYTES)
-        temporary.outputStream().use { output ->
-            output.write(bytes)
-            output.flush()
-            syncFile(output.fd)
+        validateParent()
+        validateCommittedOrAbsent()
+        check(attributesOrAbsent(temporary) == null) { "Interrupted diagnostic state replacement" }
+        // Do not truncate, follow, repair or delete a pre-existing entry. CREATE_NEW
+        // is exclusive even if a pending file appears after the attribute check.
+        FileChannel.open(temporary.toPath(), StandardOpenOption.CREATE_NEW,
+            StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
+            val buffer = ByteBuffer.wrap(bytes)
+            while (buffer.hasRemaining()) check(channel.write(buffer) > 0)
+            syncFile(channel)
         }
         // Make the recovery veto entry durable before attempting replacement.
         syncDirectory(dir)
+        validateParent()
+        validateCommittedOrAbsent()
+        val ownedPending = attributes(temporary)
+        check(ownedPending.isRegularFile && !ownedPending.isSymbolicLink && ownedPending.size() == bytes.size.toLong())
         replace(temporary, state)
         syncDirectory(dir)
-        check(!temporary.exists() && readBounded(state).contentEquals(bytes))
+        validateParent()
+        check(validateCommittedOrAbsent() != null && attributesOrAbsent(temporary) == null &&
+            readBounded(state).contentEquals(bytes))
         true
     } catch (_: Exception) {
         // Do not delete a surviving pending marker and reveal old consent after a failure.

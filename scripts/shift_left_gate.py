@@ -11,7 +11,8 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-LABELS = ("Unit", "Build", "Performance", "Driver UX", "Soak")
+PHYSICAL = ("Performance", "Driver UX", "Soak")
+LABELS = ("Unit", "Build", *PHYSICAL)
 
 
 def runtime_path(path: str) -> bool:
@@ -55,23 +56,27 @@ def required_checks(paths: list[str]) -> set[str]:
 
 
 def evidence_errors(body: str, required: set[str]) -> list[str]:
-    if not required:
-        return []
-    # Ignore HTML comments; an unchecked template or hidden example is not evidence.
     body = public_body(body)
     errors = []
     for label in LABELS:
-        matches = re.findall(
-            rf"^[ \t]*{re.escape(label)}:[ \t]*(PASS|NOT RUN|N/A)[ \t]*\|([^\r\n]*)$",
-            body,
-            flags=re.M,
-        )
-        if len(matches) != 1:
+        # Docs-only PRs may omit fields, but blank or duplicate fields still fail.
+        if not required and not re.search(rf"^[ \t]*{re.escape(label)}[ \t]*:", body, re.M):
+            continue
+        line = field(body, label)
+        match = re.fullmatch(r"(PASS|NOT RUN|N/A|DEFERRED)[ \t]*\|(.*)", line or "")
+        if not match:
             errors.append(f"{label}: exactly one status and evidence line required")
             continue
-        status, detail = matches[0]
+        status, detail = match.groups()
         if not detail.strip():
             errors.append(f"{label}: actual evidence or rationale required")
+        elif status == "DEFERRED":
+            # Check the declaration only. Reviewers verify the checklist's substance.
+            if label not in PHYSICAL:
+                errors.append(f"{label}: HOLD — cannot defer off-car checks")
+            elif not re.search(r"\bon[- ]car\b.*\w.*\b(?:file|raise|report|open)\b.*\bGitHub issues?\b",
+                               detail, re.I):
+                errors.append(f"{label}: HOLD — state on-car checklist and file bugs as GitHub issues")
         elif label in required and status != "PASS":
             errors.append(f"{label}: HOLD — applicable evidence must PASS")
         elif status == "NOT RUN":
@@ -82,26 +87,44 @@ def evidence_errors(body: str, required: set[str]) -> list[str]:
 
 def public_body(body: str) -> str:
     """Only visible prose counts as evidence, not examples inside code/comments."""
-    body = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S)
     visible = []
     fence: tuple[str, int] | None = None
+    html_open = re.compile(r"<!--|<pre\b[^>]*>", re.I)
+    pre_end = re.compile(r"</pre\s*>", re.I)
+    comment_end = re.compile(r"-->")
+    html_end = None
     for line in body.splitlines():
         marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
         if fence is not None:
             if marker and marker[1][0] == fence[0] and len(marker[1]) >= fence[1] and not marker[2].strip():
                 fence = None
             continue
-        if marker:
+        if html_end is None and marker:
             fence = (marker[1][0], len(marker[1]))
             continue
-        if re.match(r"^ {4}|^ {0,3}\t", line):
+        if html_end is None and re.match(r"^ {4}|^ {0,3}\t", line):
             continue
-        visible.append(line)
+
+        # Inside either HTML block, only its own closing delimiter matters.
+        parts = []
+        pos = 0
+        while match := (html_end or html_open).search(line, pos):
+            if html_end is None:
+                parts.append(line[pos:match.start()])
+                html_end = comment_end if match[0] == "<!--" else pre_end
+            else:
+                if html_end is pre_end:
+                    parts.append("\n")
+                html_end = None
+            pos = match.end()
+        if html_end is None:
+            parts.append(line[pos:])
+        visible.append("".join(parts))
     return "\n".join(visible)
 
 
 def field(body: str, label: str) -> str | None:
-    values = re.findall(rf"^[ \t]*{re.escape(label)}:[ \t]*([^\r\n]*)$", body, flags=re.M)
+    values = re.findall(rf"^[ \t]*{re.escape(label)}[ \t]*:[ \t]*([^\r\n]*)$", body, flags=re.M)
     return values[0].strip() if len(values) == 1 and values[0].strip() else None
 
 
@@ -249,7 +272,7 @@ def main() -> int:
                 output.write(f"android={'true' if checks else 'false'}\n")
         if checks:
             print("Applicable gates:", ", ".join(sorted(checks)))
-            errors.extend(evidence_errors(pr.get("body") or "", checks))
+        errors.extend(evidence_errors(pr.get("body") or "", checks))
     if errors:
         for error in errors:
             print(error, file=sys.stderr)

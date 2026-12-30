@@ -13,6 +13,9 @@ import android.os.StatFs
 import android.os.SystemClock
 import com.magicpro97.za002launcher.BuildConfig
 import com.magicpro97.za002launcher.ResourceManager
+import com.magicpro97.za002launcher.resource.OptionalIoLease
+import com.magicpro97.za002launcher.resource.PersistedGrantTransactions
+import com.magicpro97.za002launcher.resource.GrantOwner
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.DiagnosticCapture
 import com.magicpro97.za002launcher.data.driving.DrivingLock
@@ -26,6 +29,7 @@ import com.magicpro97.za002launcher.domain.camera.SideCamOverlay
 import com.magicpro97.za002launcher.domain.drivingState
 import com.magicpro97.za002launcher.domain.logsync.*
 import com.magicpro97.za002launcher.thermal.ThermalTier
+import com.magicpro97.za002launcher.thermal.OptionalThermalEvidence
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -65,6 +69,8 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
     private val camera: CameraPreviewBridge,
     private val stock: Stock360Handover,
     private val appLog: AppLog,
+    private val optionalIo: OptionalIoLease,
+    private val grantTransactions: PersistedGrantTransactions,
 ) {
     private val store by lazy { DiagnosticSyncStore(context.filesDir) }
     private val source by lazy { DiagnosticLogSource(File(context.filesDir, "diagnostic-sync-records")) }
@@ -86,17 +92,33 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
     private val pickerChecking = AtomicBoolean(false)
     private val settingsValidating = AtomicBoolean(false)
     private val advisory = AdvisoryProviderLane(scope)
-    private suspend fun validateWritable(uri: Uri): Boolean = advisory.read(1_000L) { destination.writable(uri) }
+    private enum class WritableObservation { AVAILABLE, UNAVAILABLE, CONTENDED }
+
+    private suspend fun observeWritable(uri: Uri): WritableObservation {
+        // Neither lease queues. An admitted operation owns the token through its actual completion.
+        val token = optionalIo.tryAcquire() ?: return WritableObservation.CONTENDED
+        val result = advisory.readAdmitted(1_000L, token::close) { destination.writable(uri) }
+        return when (result) {
+            null -> { token.close(); WritableObservation.CONTENDED }
+            true -> WritableObservation.AVAILABLE
+            false -> WritableObservation.UNAVAILABLE
+        }
+    }
+
+    private suspend fun validateWritable(uri: Uri): Boolean = observeWritable(uri) == WritableObservation.AVAILABLE
     @Volatile private var stored = SyncStored()
     @Volatile private var watcher: Job? = null
     @Volatile private var worker: Job? = null
     private val activeSignal = AtomicReference<CancellationSignal?>()
     @Volatile private var cancellationTask: Job? = null
+    private val cancellationLock = Any()
     private fun cancelWorker() {
         worker?.cancel()
         // A remote provider cancellation callback itself may block. Never call it on UI,
         // and at most one cancellation task exists for the single in-flight worker.
-        activeSignal.getAndSet(null)?.let { signal -> cancellationTask = scope.launch { runCatching { signal.cancel() } } }
+        synchronized(cancellationLock) {
+            activeSignal.getAndSet(null)?.let { signal -> cancellationTask = scope.launch { runCatching { signal.cancel() } } }
+        }
     }
     private suspend fun quiescent(): Boolean {
         watcher?.cancel()
@@ -143,8 +165,20 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
                 snapshot.destinationGeneration != null && !snapshot.acquisitionPending &&
                 snapshot.pending?.attempted != true
             if (!locallyEligible || uri == null || controlBusy.get()) return@launch
-            val validGrant = validateWritable(uri)
-            val startup = restoreDiagnosticSession(snapshot.enabled, snapshot.paused, validGrant,
+            fun startupCurrent() = canApplyDiagnosticAdvisory(stored == snapshot, observedEpoch, mutationEpoch.get(),
+                controlBusy.get(), settingsPersistenceFailed)
+            var observed = observeWritable(uri)
+            while (observed == WritableObservation.CONTENDED && startupCurrent()) {
+                // No provider attempt was admitted. Reevaluate on an existing coarse sample,
+                // never enqueue a provider request or retry an actual failed query.
+                resources.memorySampleAtMs.drop(1).first {
+                    (!optionalIo.busy && !advisory.busy) || !startupCurrent()
+                }
+                if (!startupCurrent()) return@launch
+                observed = observeWritable(uri)
+            }
+            val startup = restoreDiagnosticSession(snapshot.enabled, snapshot.paused,
+                observed == WritableObservation.AVAILABLE,
                 snapshot.pending?.attempted == true, snapshot.consentMutation != null)
             // The snapshot is stale after any explicit mutation, including a failed durable admission.
             if (!canApplyDiagnosticAdvisory(stored == snapshot, observedEpoch, mutationEpoch.get(),
@@ -351,6 +385,7 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
         cancelWorker()
         publish()
         scope.launch {
+            var grantTransaction: PersistedGrantTransactions.Transaction? = null
             try {
                 if (!admitMutation(mutation)) return@launch
                 if (!quiescent()) { interruptedConsent = true; forcedPaused = true; return@launch }
@@ -362,7 +397,15 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
                     pause()
                     return@launch
                 }
+                val transaction = grantTransactions.tryAcquire(GrantOwner.LOG_SYNC) ?: run { pause(); return@launch }
+                grantTransaction = transaction
+                fun grantTouch(target: Uri) = grantEligible() && transaction.canTouch(target.toString()) && grantEligible()
                 val previous = stored.destination?.let(Uri::parse)
+                if (!transaction.canTouch(uri.toString()) ||
+                    (previous != null && !transaction.canTouch(previous.toString()))) {
+                    pause()
+                    return@launch
+                }
                 val previousModes = stored.ownedModes
                 if (stored.acquisitionPending && previous != null && advisory.exclusive { destination.heldModes(previous) } != 0) {
                     // Interrupted acquisition: cannot prove ownership of a now-existing app-level
@@ -377,7 +420,7 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
                     advisory.exclusive { destination.hasGrant(uri) } ?: run { pause(); return@launch }
                 else false
                 if (previous != null && !reuse) {
-                    if (!grantEligible() || !(advisory.exclusive { if (grantEligible()) destination.releaseOwned(previous, previousModes) else false } == true)) {
+                    if (!grantEligible() || !(advisory.exclusive { destination.releaseOwned(previous, previousModes) { grantTouch(previous) } } == true)) {
                         revokeIncomplete = true
                         pause()
                         return@launch
@@ -397,7 +440,7 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
                         pause()
                         return@launch
                     }
-                    val result = advisory.exclusive { destination.persist(uri, flags, ::grantEligible) }
+                    val result = advisory.exclusive { destination.persist(uri, flags) { grantTouch(uri) } }
                         ?: run { pause(); return@launch }
                     modes = result.ownedModes
                     when (result.status) {
@@ -420,7 +463,7 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
                     // Persist our exact URI/modes immediately, still disabled until read-only validation.
                     if (!update { it.copy(enabled = false, destination = uri.toString(), ownedModes = modes,
                             destinationGeneration = generation, acquisitionPending = false, paused = true) }) {
-                        revokeIncomplete = !grantEligible() || !(advisory.exclusive { if (grantEligible()) destination.releaseOwned(uri, modes) else false } == true)
+                        revokeIncomplete = !grantEligible() || !(advisory.exclusive { destination.releaseOwned(uri, modes) { grantTouch(uri) } } == true)
                         return@launch
                     }
                 }
@@ -438,7 +481,7 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
                         destinationGeneration = generation, acquisitionPending = false, paused = false,
                         cursor = null, identities = emptyList(), pending = null,
                         gaps = incrementGap(it.gaps, retired.droppedGap), acceptedAt = null) }) {
-                    if (!reuse) revokeIncomplete = !grantEligible() || !(advisory.exclusive { if (grantEligible()) destination.releaseOwned(uri, modes) else false } == true)
+                    if (!reuse) revokeIncomplete = !grantEligible() || !(advisory.exclusive { destination.releaseOwned(uri, modes) { grantTouch(uri) } } == true)
                     return@launch
                 }
                 // A local fsync may have crossed the park freshness deadline.
@@ -450,6 +493,7 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
                 allowSettingsClear.set(true)
                 // Guard is still durable; no writer until positively completed settings exit.
             } finally {
+                grantTransaction?.close()
                 cancelSelection()
                 controlBusy.set(false)
                 publish()
@@ -521,6 +565,7 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
         watcher?.cancel()
         publish()
         scope.launch {
+            var grantTransaction: PersistedGrantTransactions.Transaction? = null
             try {
                 if (!admitMutation(mutation)) return@launch
                 fun stillEligible() = settingsToken.get() == mutation && stored.consentMutation == mutation &&
@@ -542,9 +587,20 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
                 }
                 val stopped = quiescent()
                 revokeIncomplete = uri != null && when {
-                    !stopped || !stillEligible() -> true
-                    ambiguousGrant -> advisory.exclusive { destination.heldModes(uri) } != 0
-                    else -> advisory.exclusive { if (stillEligible()) destination.releaseOwned(uri, modes) else false } != true
+                    !saved || !stopped || !stillEligible() -> true
+                    else -> {
+                        // An explicit OFF is already durable; contention/ambiguous ownership only
+                        // prevents cleanup, never resumes export or queues a revoke.
+                        val transaction = grantTransactions.tryAcquire(GrantOwner.LOG_SYNC)
+                        grantTransaction = transaction
+                        if (transaction == null || !transaction.canTouch(uri.toString()) || !stillEligible()) true
+                        else if (ambiguousGrant) advisory.exclusive { destination.heldModes(uri) } != 0
+                        else advisory.exclusive {
+                            destination.releaseOwned(uri, modes) {
+                                stillEligible() && transaction.canTouch(uri.toString()) && stillEligible()
+                            }
+                        } != true
+                    }
                 }
                 if (saved && stopped && !revokeIncomplete) {
                     val cleared = update { it.copy(paused = false, destination = null, ownedModes = 0,
@@ -555,6 +611,7 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
                 if (!saved || !stopped) revokeIncomplete = true
                 if (revokeIncomplete) { forcedPaused = true; interruptedConsent = true; resumeGrantKnown = false }
             } finally {
+                grantTransaction?.close()
                 disabling = false
                 controlBusy.set(false)
                 publish()
@@ -606,16 +663,19 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
         !camera.fullScreen360Open && !camera.homeCovered.value && camera.requestedSideOverlay == SideCamOverlay.NONE &&
         driving.driving.value.drivingState(SystemClock.elapsedRealtime(), gear.reversing) == DrivingState.PARKED
 
-    private fun resourcesOkay(now: Long): Boolean = resources.pressure.value == ThermalTier.NORMAL &&
-        detection.thermalTier.value == ThermalTier.NORMAL &&
-        resources.lastMemorySampleAtMs > 0 && now - resources.lastMemorySampleAtMs in 0..45_000 &&
-        try {
-            (context.getSystemService(PowerManager::class.java)?.currentThermalStatus ?: Int.MAX_VALUE) <
-                PowerManager.THERMAL_STATUS_MODERATE
-        } catch (_: RuntimeException) { false }
+    private fun resourcesOkay(now: Long): Boolean {
+        val thermal = detection.optionalThermal.changes.value
+        return resources.pressure.value == ThermalTier.NORMAL && thermal.normalAt(now) &&
+            detection.thermalTier.value == ThermalTier.NORMAL &&
+            resources.lastMemorySampleAtMs > 0 && now - resources.lastMemorySampleAtMs in 0..45_000 &&
+            thermal.corroborateForExport(
+                try { context.getSystemService(PowerManager::class.java)?.currentThermalStatus }
+                catch (_: RuntimeException) { null }
+            ) { stableSince = 0 }
+    }
 
     private fun fastEligible(now: Long): Boolean = enabled.get() && !controlBusy.get() && !forcedPaused && !settingsPersistenceFailed && stored.consentMutation == null && realParked() && networkOkay &&
-        resources.pressure.value == ThermalTier.NORMAL && detection.thermalTier.value == ThermalTier.NORMAL &&
+        resources.pressure.value == ThermalTier.NORMAL && detection.optionalThermal.normalAt(now) && detection.thermalTier.value == ThermalTier.NORMAL &&
         resources.lastMemorySampleAtMs > 0 && now - resources.lastMemorySampleAtMs in 0..45_000
 
     /**
@@ -704,31 +764,52 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
         stableSince = 0
         networkOkay = false
         watcher = scope.launch {
+            var stableEpoch: Any? = null
             // CAN samples can be high-rate. Only park transitions and the existing 30 s
             // successful resource sample event reach admission; no new periodic wake-up.
             merge(driving.driving.map { realParked() }.distinctUntilChanged().map { Unit },
                 gear.reverseChanges.map { Unit }, resources.pressure.map { Unit },
                 resources.memorySampleAtMs.map { Unit }, detection.thermalTier.map { Unit },
+                detection.optionalThermal.changes.map { it.normalEpoch }.distinctUntilChanged().map { Unit },
                 camera.homeCovered.map { Unit }, networkEvents()).conflate().collect {
                 val now = SystemClock.elapsedRealtime()
                 if (!fastEligible(now)) {
                     stableSince = 0
+                    stableEpoch = null
                     cancelWorker()
                 } else {
+                    val thermal = detection.optionalThermal.changes.value
+                    val epoch = thermal.normalEpoch ?: return@collect
+                    if (stableEpoch !== epoch) {
+                        stableEpoch = epoch
+                        stableSince = now
+                        cancelWorker()
+                    }
                     if (stableSince == 0L) stableSince = now
-                    if (now - stableSince >= STABLE_MS && now >= nextBatchAt &&
+                    val admission = thermal.admit(stableSince, now, STABLE_MS)
+                    if (admission != null && now >= nextBatchAt &&
                         worker?.isCompleted != false && cancellationTask?.isCompleted != false && !advisory.busy && enabled.get()) {
-                        nextBatchAt = nextDiagnosticBatchAt(now, now)
-                        worker = scope.launch { batch() }
+                        worker = scope.launch { sharedBatch(admission) }
                     }
                 }
             }
         }
     }
 
-    private suspend fun batch() {
+    private suspend fun sharedBatch(admitted: OptionalThermalEvidence.Admission) {
+        val lease = optionalIo.tryAcquire() ?: return
+        try { batch(admitted) } finally {
+            // A cancellation callback may still be in provider IPC after the batch returns.
+            val cancellation = synchronized(cancellationLock) { cancellationTask }
+            try { withContext(NonCancellable) { cancellation?.join() } } finally { lease.close() }
+        }
+    }
+
+    private suspend fun batch(admitted: OptionalThermalEvidence.Admission) {
         val tree = stored.destination?.let(Uri::parse) ?: return
         val generation = stored.destinationGeneration ?: return
+        fun stillQualified(now: Long) = admitted.permits(detection.optionalThermal.changes.value, stableSince, now)
+        if (!stillQualified(SystemClock.elapsedRealtime())) return
         val job = currentCoroutineContext()[Job] ?: return
         if (!advisory.tryAcquire()) return
         val signal = CancellationSignal()
@@ -738,7 +819,7 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
             val now = SystemClock.elapsedRealtime()
             // Veto cheap conditions before any IO/Binder rechecks, then recheck actual
             // network/thermal/grant and park again immediately at every provider boundary.
-            if (!job.isActive || !fastEligible(now) || stored.destinationGeneration != generation ||
+            if (!job.isActive || !fastEligible(now) || !stillQualified(now) || stored.destinationGeneration != generation ||
                 stored.destination != tree.toString() || stored.ownedModes != DIAGNOSTIC_GRANT_MODES) return false
             val resourceNormal = resourcesOkay(now)
             val network = networkNow()
@@ -750,7 +831,8 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
             return LogSyncEligibility(
                 optedIn = job.isActive && enabled.get(),
                 realFreshPark = realParked(),
-                stableNormalResources = resourceNormal && fastEligible(SystemClock.elapsedRealtime()),
+                stableNormalResources = resourceNormal && fastEligible(SystemClock.elapsedRealtime()) &&
+                    stillQualified(SystemClock.elapsedRealtime()),
                 validatedUnmetered = network && networkOkay,
                 diskAvailable = disk,
                 currentOwnedGrant = grant && current.ownedModes == DIAGNOSTIC_GRANT_MODES,
@@ -763,18 +845,26 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
         val expiry = scope.launch {
             while (job.isActive) {
                 val at = driving.driving.value?.atMs ?: break
-                val remaining = USB_CAN_STALE_TIMEOUT_MS - (SystemClock.elapsedRealtime() - at)
+                val now = SystemClock.elapsedRealtime()
+                val thermal = detection.optionalThermal.changes.value
+                if (!admitted.permits(thermal, stableSince, now)) break
+                val remaining = minOf(USB_CAN_STALE_TIMEOUT_MS - (now - at),
+                    thermal.remainingAt(now))
                 if (remaining <= 0) break
                 delay(remaining)
             }
-            if (!realParked() && job.isActive) cancelWorker()
+            val thermal = detection.optionalThermal.changes.value
+            if (job.isActive && (!realParked() || !admitted.permits(thermal, stableSince, SystemClock.elapsedRealtime()))) cancelWorker()
         }
         var pendingId: String? = null
         try {
             withTimeout(DEADLINE_MS) {
                 if (!allowed()) return@withTimeout
+                val admittedAt = SystemClock.elapsedRealtime()
                 if (!update { value -> if (value.destinationGeneration == generation && enabled.get())
-                    value.copy(lastBatchStartedAtMs = SystemClock.elapsedRealtime()) else value }) return@withTimeout
+                    value.copy(lastBatchStartedAtMs = admittedAt) else value }) return@withTimeout
+                nextBatchAt = admittedDiagnosticBatchNextAt(admittedAt, stored.lastBatchStartedAtMs,
+                    stored.destinationGeneration == generation) ?: return@withTimeout
                 if (!allowed()) return@withTimeout
                 if (!destination.writable(tree, signal)) { pause(); return@withTimeout }
                 val before = stored
@@ -825,7 +915,7 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
         } finally {
             expiry.cancel()
             deadline.cancel()
-            activeSignal.compareAndSet(signal, null)
+            synchronized(cancellationLock) { activeSignal.compareAndSet(signal, null) }
             advisory.release()
             if (pendingId != null && stored.destinationGeneration == generation &&
                 stored.pending?.destinationGeneration == generation && stored.pending?.attempted == true && stored.pending?.plan?.chunk?.id == pendingId) {

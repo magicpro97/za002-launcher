@@ -23,12 +23,16 @@ cannot move into a new consent generation. If the typed slot is occupied, drop t
 optional typed copy, never the original raw line. Absence of a marker is not proof the
 event never happened.
 
-The separately reviewed but not assumed merged network PR (#14) defines
-`networkCapability` and `networkCommand`; their typed schemas are prepared here.
-When that feature is integrated, its actual typed producers must be connected to
-`writeDiagnostic` (mapping fixed enums/booleans, never parsing arbitrary raw text).
-Until then this base has no such producer and absence is not evidence of unsupported
-hardware or a successful/failed network operation.
+Main now contains the independently reviewed network controls (#14). The
+existing `networkCapability` audit and `networkCommand` terminal observation
+are connected through the typed composition bridge, mapping fixed enums and
+booleans only. Raw local diagnostic text is preserved; no raw parser, control
+policy, network probe, permission or UI change. The post-consent typed capture
+may miss a startup observation if restoration is not yet complete; it is not
+replayed. Absence is not evidence of unsupported hardware or a successful/failed
+network operation. The bridge and privacy regression are the already-tested
+test-integration design, scoped to existing network producers only; updater
+probe diagnostics remain separate.
 
 Canonical ASCII JSONL is a positive allowlist with exact field order, known enums/booleans
 and bounded numeric metrics. Source epoch minute replaces precise timestamp; uptime and
@@ -236,3 +240,88 @@ A late provider response cannot confirm an invalidated attempt; the durable atte
 is not replayed. This checks the app-visible default network only: SAF providers
 may perform independent transfers/routing beyond app control, so provider/cloud
 path and physical behavior remain unverified.
+
+## Optional IO qualification and integration follow-up
+
+The effective ADAS tier historically defaults to NORMAL before the camera service owns
+a thermal monitor, and is reset on destruction. A failed sysfs fallback can also
+retain NORMAL. This is not affirmative thermal evidence for diagnostic provider work.
+The existing monitor now publishes a separate, owner-fenced optional evidence
+snapshot without altering ADAS tier calculation, camera demand or warning behavior.
+No additional monitor, sensor polling, job, or permission is introduced. Require
+registered affirmative HAL status or successful complete fresh sysfs fallback;
+HAL NONE alone, unregistered/failed fallback, stale or closed owner are unavailable.
+Use an existing tick (1 s) with optional evidence age ≤3 s and fallback age ≤15 s
+(10 s existing poll); these are conservative freshness design bounds, not measured
+hardware characteristics. Existing 60 s resource stability must restart after a
+qualification gap. Owner replacement invalidates prior callbacks. An active batch
+reuses its existing expiry loop to cancel on stale thermal evidence or park loss.
+Provider boundary rechecks remain required; a provider blocked in IPC may not return
+immediately. Normal operation when the camera thermal owner is absent remains
+local-only, as does a device with no usable thermal observation. No user copying.
+
+Port the existing tested integration's shared nonqueued optional provider token and
+persisted grant transaction guard, including cancellation quiescence, no pacing
+consumption before matching durable admission, and OFF-before-cleanup. Standalone
+log sync reserves unknown for any prior updater ledger directory (including old
+probe APK residue); only a definite absent directory allows grant mutation. The
+future updater integration must bind an exact fail-closed updater ledger reader
+to this same owner. No auto-revoke, raw log export, or new UI scope.
+
+Test-first adds owner replacement, stale/invalid/unknown thermal and continuity
+fixtures; execution locally could not reach JVM compilation because Gradle 9.9.3
+distribution is uncached and offline bootstrap fails. Shared lane/grant and admission
+regressions are retained from the integration candidate; final exact-head Android
+CI and independent review required. Physical tests are not claimed: compare parked
+on-car HOME/navigation/media startup and PSS, thermal-owner absence/recovery and
+provider wait/cancellation without disrupting camera; verify v1/v1.1 day/night
+Settings, stale driving-state transitions and OFF; 10+ hour mixed stationary workload,
+PSS/FD/thread/ANR and reconnect recovery. File defects as GitHub issues.
+
+Independent review correction: a batch captures the exact thermal owner and
+continuous-normal epoch plus the watcher stability start at launch. At actual
+admission and each provider boundary those identities and at least 60 s elapsed
+stable qualification must still match; owner replacement or a gap (even at the
+same monotonic millisecond) invalidates queued work. The existing expiry loop
+honors both the absolute 15 s age of the last successful fallback read and the
+3 s monitor-tick age, not the sum. A direct HAL read must corroborate the source
+(HAL LIGHT vs NONE with qualified sysfs), so delayed listener transitions cannot
+convert a provisional HAL NONE into evidence. The shared log claim loader now
+distinguishes definitive missing ledger/pending paths from access denial, malformed
+entries and read errors; the latter are UNKNOWN and veto changes by another owner.
+Regression fixtures cover replacement between launch and worker admission, equal
+timestamp loss/recovery, absolute fallback age, source mismatch, and inaccessible
+ledger/pending paths. No new physical evidence or scope.
+
+A direct HAL read that is missing, throws, or contradicts the qualified source
+also invalidates the watcher stability start immediately. Even if the HAL
+recovers before a listener sees the change, the current admission is revoked
+and the next export needs a new 60 s window from existing events; no extra
+polling or periodic work is added. Regression covers mismatch and recovery with
+unchanged cached snapshot.
+
+Shared-ownership review also tightened the durable diagnostic ledger write path.
+Read and write require an inspected non-symlink, real local parent directory;
+only a known regular, bounded committed file or definitive missing file is
+accepted. Pending-path presence/denial is an interrupted state, not permission to
+overwrite it. A new pending entry must be atomically created with CREATE_NEW,
+WRITE and NOFOLLOW_LINKS, written in bounded chunks, forced to disk, and checked
+as a regular exact-size file before atomic replacement. The existing directory
+fsync and exact readback remain mandatory. No preexisting pending or nonregular
+entry is truncated, followed, removed or automatically repaired. A failed owned
+write leaves the pending veto in place; OFF remains locally disabled and
+interrupted consent is not represented as a confirmed save or grant change.
+Tests cover regular pending, directory, denial, symlink target and parent (where
+supported), fault injection, and an emulator-only public filesystem save/replace
+fixture; physical execution remains unverified.
+
+
+## Current-main integration
+
+The verified #14 main tree (exact base f223c731) already contains approved
+network v5, engine candidate unavailable text, main-only signer/Drive workflow
+and monotonic version metadata. This candidate preserves those source and policy
+paths; the build adds only full source provenance, the parked v1/v1.1 settings
+entry is inserted beside the existing settings, and the categorical network
+bridge binds existing read-only audit/terminal observations under the existing
+consent gate. No #19 branch is merged or production updater enabled.

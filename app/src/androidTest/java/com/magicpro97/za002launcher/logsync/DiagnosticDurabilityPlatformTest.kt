@@ -23,6 +23,13 @@ class DiagnosticDurabilityPlatformTest {
             assertTrue(runCatching { syncDiagnosticDirectory(regular) }.isFailure)
             // Actual platform/filesystem directory fsync is required, not silently bypassed.
             syncDiagnosticDirectory(directory)
+            val ledger = DurableDiagnosticState(directory)
+            assertTrue(ledger.write("initial".toByteArray()))
+            assertTrue(ledger.write("replacement".toByteArray()))
+            assertTrue(ledger.read()?.contentEquals("replacement".toByteArray()) == true)
+            val pending = File(directory, "diagnostic-sync-v1.json.pending").apply { writeText("interrupted") }
+            assertTrue(!ledger.write("never-truncate".toByteArray()))
+            assertTrue(pending.readText() == "interrupted")
         } finally {
             directory.deleteRecursively()
         }
