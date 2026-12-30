@@ -1,0 +1,12 @@
+{
+  "mock_path": "docs/mockups/engine-sound-v2/za002-engine-sound-v2.png",
+  "mock_sha256": "56dd9c6ca13c075bb4fdad999374f45e5b7b44e7a50daec4911913843378ed5f",
+  "design_readme_path": "docs/mockups/engine-sound-v2/README.md",
+  "design_readme_sha256": "e30808dceee9a8b97ff99d6dfd80867e53f50036d2dd7be2226d251c0bf1b1ac",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-30T19:56:41+07:00",
+  "approval_reference": "ChatGPT owner picker selection index 0: Settings visual v2 — Sentinel_b0367abe2e688191b25fb432c46a1407",
+  "question_reference": "Sentinel_2c7e9ffff6108191b213557742014e57",
+  "image_reference": "Sentinel_0000d82a78c88191a507740f57aa0cc8",
+  "scope": "Exact v2 Settings artwork and described split of synthetic parked <=3s explicit preview from verified real-drive preference. Preview requires independently proven P+0+READY/no reverse and NORMAL memory/thermal plus verified route/audio priority; real-drive preference remains separately opt-in OFF until source verified. No HOME changes in this Settings record; subsequent separately approved v3 governs HOME only. README preserves original proposal bytes and this record supplies subsequent approval, not a claim that approval existed when drafted. No runtime, release, deployment, source/vehicle/physical evidence, credential changes, or gate waiver approved."
+}
