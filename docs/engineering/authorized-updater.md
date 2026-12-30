@@ -538,3 +538,10 @@ now also validates the pinned public bytes; Android JVM regression checks
 actual generated BuildConfig and runtime parser fingerprint. No local
 Android/Gradle result is inferred where the wrapper or JDK is unavailable;
 fresh actual Android/JDK CI and independent exact-head review are required.
+
+The separate [protected non-release key correspondence proof](protected-update-key-proof.md)
+is preparation for independently confirming that the protected private key
+matches this approved public pin. Its fixed binary nonmanifest challenge cannot
+serve as a release record. A separately authorized actual protected run and
+verified result would establish correspondence only, not stable feed or
+production readiness; no dispatch or key access is performed by this change.
