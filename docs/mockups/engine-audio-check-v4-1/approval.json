@@ -1,0 +1,13 @@
+{
+  "mock_path": "docs/mockups/engine-audio-check-v4-1/za002-engine-audio-check-v4-1.png",
+  "mock_sha256": "5473e829011e83e7d8fada6db81abc19f55b36ff2601334594d3afe34912bdd8",
+  "design_readme_path": "docs/mockups/engine-audio-check-v4-1/README.md",
+  "design_readme_sha256": "30876af68cf433757f654ecd0597aab28b24e422198aebdaa7ad2f653cc519a9",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-30T22:16:46+07:00",
+  "approval_reference": "ChatGPT owner picker selection index 0: exact v4.1 diagnostic consent visual — Sentinel_0fe413e125a881919154d58ec406bbe9",
+  "question_reference": "Sentinel_71c46ef5b778819192e9b2be03e51544",
+  "image_reference": "Sentinel_1119d9d6973c81919cfb5bc5c860f805",
+  "scope_reference": "Explicit test-only transient audio focus concept selection despite possible brief interruption of hidden/unobserved audio 2026-12-30T22:13:18+07:00 — Sentinel_728944ac16d881918774d4844a0b67a7, picker Sentinel_0524973f86ac81919da00e166363ba11",
+  "scope": "Exact v4.1 Settings micro-amendment, same geometry and controls as approved v4, only wording of existing explanatory lines in test-available states and artwork version title. Explicitly visible and accessible VI/EN disclosure that other hidden/unobserved audio may be briefly interrupted; tap consents only to standard immediate transient focus for one bounded low-capped <=3 second stationary diagnostic, after freshly proven P+0+READY/not reverse and all other affirmatively checkable v4 admission gates, current public idle/mode/route observations, no observed competing priority, actual immediate focus grant. Public observations are not authoritative absence of hidden audio or OEM proof. No duck/delay/retry/system volume/permission changes; immediate stop/release on any gate/focus/route/camera/warning loss. No normal preview or real-drive/HOME qualification, enable or source change; v1–v4 retained except this explicit test-only disclosure/policy amendment. README is original proposal text and this record supplies subsequent visual approval. Owner does not authorize actual test/vehicle operation, dynamic/physical evidence, deployment, release, credential or permission acquisition, or gate waiver."
+}
