@@ -44,3 +44,12 @@ permissions or resource use change. Run
 `python3 -B -m unittest discover -s scripts -p 'test_*.py'` for offline fixtures
 with synthetic signing and transfer tools. Real signing and Drive delivery
 can only be confirmed on an authorized main run.
+
+## Separate stable updater preparation
+
+Main push Drive delivery is not a stable promotion. For the offline
+canonical manifest/attestation generator, independent validation and the
+future protected manual promotion checklist, see
+[stable updater publisher boundary](stable-update-publisher.md).
+No stable feed, manifest key or promotion workflow is configured by that
+preparation; keep actual release approval and physical evidence separate.
