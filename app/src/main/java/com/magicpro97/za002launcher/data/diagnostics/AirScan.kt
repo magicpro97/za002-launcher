@@ -1,37 +1,20 @@
 package com.magicpro97.za002launcher.data.diagnostics
 
-import com.magicpro97.za002launcher.data.AIR_IFACE
-import com.magicpro97.za002launcher.data.AUTOCAN_PACKAGE
-import com.magicpro97.za002launcher.data.AUTOCAN_SERVICE
-import com.magicpro97.za002launcher.data.binderMatches
-import com.magicpro97.za002launcher.data.broadcastFlow
+import com.magicpro97.za002launcher.data.listenBroadcasts
 import com.magicpro97.za002launcher.data.climate.airBroadcastFields
-import com.magicpro97.za002launcher.data.listenerFlow
 import com.magicpro97.za002launcher.data.readSettingsInt
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.LOG_RESULT_MAX
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.content.ServiceConnection
 import android.os.Handler
-import android.os.IBinder
-import android.os.Looper
-import com.hcn.autocan.aidl.IAirCallBack
-import com.hcn.autocan.aidl.IAirCtrlServices
+import android.os.HandlerThread
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import com.hcn.autocan.hiworld.gm.air.AIR
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.buffer
-import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.launch
 
 /** One summary line a minute: a 5 s cadence would bury the channel that actually moves. */
 internal const val AIR_SCAN_MS = 60_000L
@@ -39,8 +22,6 @@ internal const val AIR_SCAN_MS = 60_000L
 /** Fifteen rounds then stop, so a forgotten scan cannot keep waking the unit. */
 internal const val AIR_SCAN_ROUNDS = 15
 
-/** The bind action `CanService.onBind` reads to hand back `IAirCtrlServices` (same as CarSignals). */
-private const val SCAN_ACTION = "com.hcn.autocan.CanService"
 
 /**
  * Every action the vendor code can put climate on, taken from AutoCan's own strings:
@@ -85,10 +66,11 @@ internal fun airText(air: AIR?): String {
 
 /**
  * `air-scan`: with zero trusted frames the only honest answer is a measurement of every channel the
- * vendor code leaves open. Registers the AutoCan AIDL callback, each climate action above and polls
+ * vendor code leaves open. Observes the known broadcast actions and polls
  * the settings mirrors, counts what arrives, and writes one `tag=carprobe` summary line a minute.
  * The owner changes the AC on the car's own panel while it runs; whichever counter moves is the
- * channel the unit's own screen is reading.
+ * channel the unit's own screen is reading. Duplicate AIDL registration is retired: the normal
+ * climate owner is the sole vendor callback source; scan reports aidl=unavailable.
  */
 @Singleton
 internal class AirScan @Inject constructor(
@@ -96,119 +78,121 @@ internal class AirScan @Inject constructor(
     private val appLog: AppLog,
 ) {
 
-    private var log: AppLog? = null
-    private var handler: Handler? = null
-    private val hits = ConcurrentHashMap<String, Int>()
-    private val last = ConcurrentHashMap<String, String>()
-    private val rounds = AirScanRounds()
-    private var running = false
+    // One lazy process diagnostic owner, not a second vendor Binder link.
+    private val workerOwner = lazy { HandlerThread("air-scan").apply { start() } }
+    private val handler by lazy { Handler(workerOwner.value.looper) }
 
-    /** Unconfined: a hit is counted on the thread that delivered it. */
-    private val scope = CoroutineScope(Dispatchers.Unconfined)
-    private var jobs = emptyList<Job>()
-
-    private fun broadcastHits(): Flow<Pair<String, String>> =
-        appContext.broadcastFlow(*AIR_SCAN_ACTIONS.toTypedArray()) { note("airinfo-err", it.javaClass.simpleName) }
-            .mapNotNull { intent ->
-                val channel = airScanChannel(intent.action) ?: return@mapNotNull null
-                channel to airBroadcastFields(intent).entries.joinToString(" ") { "${it.key}=${it.value}" }
+    private class Session(requestedRounds: Int) {
+        val rounds = AirScanRounds().apply { reset(requestedRounds) }
+        val hits = ConcurrentHashMap<String, Int>()
+        val last = ConcurrentHashMap<String, String>()
+        var unregister: (() -> Unit)? = null // worker only
+        var activated = false
+    }
+    private val desired = AtomicReference<Session?>(null)
+    private val admission = Any() // admission and observation commit only, never I/O
+    private var current: Session? = null // worker only
+    private val posted = AtomicBoolean(false)
+    private val reconcile = Runnable {
+        try {
+            val old = current
+            if (old !== desired.get()) {
+                old?.let(::stopOnWorker)
+                current = null
+                val next = desired.get()
+                if (next != null) {
+                    current = next
+                    startOnWorker(next)
+                }
             }
-
-    /** The climate callback, bound once and never retried: a scan measures the link, it does not keep it. */
-    private fun aidlHits(): Flow<Pair<String, String>> = listenerFlow<Pair<String, String>> { sink ->
-        val callback = object : IAirCallBack.Stub() {
-            override fun CallBackEvent(air: AIR?) = sink("aidl" to airText(air))
+        } finally {
+            posted.set(false)
+            if (current !== desired.get()) schedule()
         }
-        var service: IAirCtrlServices? = null
-        val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-                val b = binder ?: return
-                if (!binderMatches(b, AIR_IFACE, { log?.writeProbe(it) })) return
-                val remote = IAirCtrlServices.Stub.asInterface(b) ?: return
-                runCatching {
-                    remote.registerCallBack(callback)
-                    service = remote
-                }.onFailure { sink("aidl-err" to it.javaClass.simpleName) }
-            }
+    }
+    private fun schedule() {
+        if (posted.compareAndSet(false, true) && !handler.post(reconcile)) posted.set(false)
+    }
 
-            override fun onServiceDisconnected(name: ComponentName?) {
-                service = null
+    /** Caller admission installs the token; the worker can never recreate a retired session. */
+    fun start(rounds: Int = AIR_SCAN_ROUNDS): String {
+        synchronized(admission) { desired.set(Session(rounds)) }
+        schedule()
+        return "air-scan start scheduled"
+    }
+
+    fun stop(): String {
+        synchronized(admission) { desired.set(null) }
+        if (!workerOwner.isInitialized()) return "air-scan stopped"
+        schedule()
+        return "air-scan stop scheduled"
+    }
+
+    private fun startOnWorker(scan: Session) {
+        if (desired.get() !== scan) return
+        val receiverOn = runCatching {
+            scan.unregister = appContext.listenBroadcasts(*AIR_SCAN_ACTIONS.toTypedArray()) { intent ->
+                val channel = airScanChannel(intent.action)
+                if (channel != null) note(scan, channel, airBroadcastFields(intent).entries
+                    .joinToString(" ") { "${it.key}=${it.value}" }.take(LOG_RESULT_MAX))
             }
-        }
-        val bound = runCatching {
-            appContext.bindService(
-                Intent(SCAN_ACTION).setComponent(ComponentName(AUTOCAN_PACKAGE, AUTOCAN_SERVICE)),
-                connection,
-                Context.BIND_AUTO_CREATE,
-            )
+            true
         }.getOrElse {
-            note("aidl-bind-err", it.javaClass.simpleName)
+            note(scan, "airinfo-err", it.javaClass.simpleName)
             false
         }
-        if (!bound) return@listenerFlow null
-        ({
-            try { service?.unRegisterCallBack(callback) } catch (_: Throwable) {}
-            try { appContext.unbindService(connection) } catch (_: Throwable) {}
-        })
-    }.buffer(Channel.UNLIMITED)
+        synchronized(admission) {
+            if (desired.get() !== scan) return
+            scan.activated = true
+            handler.postDelayed(tick, AIR_SCAN_MS)
+        }
+        note(scan, "scan", "start actions=${AIR_SCAN_ACTIONS.size} aidl=unavailable receiver=$receiverOn rounds=${scan.rounds.limit}")
+    }
 
     private val tick = object : Runnable {
         override fun run() {
-            emit()
-            if (rounds.advance()) {
-                stop()
-            } else {
-                handler?.postDelayed(this, AIR_SCAN_MS)
+            val scan = current ?: return
+            if (desired.get() !== scan) return
+            emit(scan)
+            if (scan.rounds.advance()) {
+                synchronized(admission) { desired.compareAndSet(scan, null) }
+                schedule()
+            } else synchronized(admission) {
+                if (desired.get() === scan) handler.postDelayed(this, AIR_SCAN_MS)
             }
         }
     }
 
-    /** Starts (or restarts) the scan; returns a line for the probe reply. */
-    fun start(rounds: Int = AIR_SCAN_ROUNDS): String {
-        if (running) stop()
-        hits.clear()
-        last.clear()
-        log = appLog
-        this.rounds.reset(rounds)
-        this.running = true
-        handler = Handler(Looper.getMainLooper()).also {
-            it.postDelayed(tick, AIR_SCAN_MS)
+    private fun stopOnWorker(scan: Session) {
+        handler.removeCallbacks(tick)
+        scan.unregister?.invoke()
+        scan.unregister = null
+        if (scan.activated) emit(scan)
+    }
+
+    private fun note(scan: Session, channel: String, payload: String) {
+        val bounded = payload.take(LOG_RESULT_MAX)
+        val count = synchronized(admission) {
+            if (desired.get() !== scan) return
+            val next = scan.hits.merge(channel, 1) { old, _ -> if (old == Int.MAX_VALUE) old else old + 1 } ?: 1
+            if (bounded.isNotEmpty()) scan.last[channel] = bounded
+            next
         }
-        jobs = listOf(broadcastHits(), aidlHits()).map { hits -> scope.launch { hits.collect { (channel, payload) -> note(channel, payload) } } }
-        val (receiverOn, bound) = jobs.map { it.isActive }
-        note("scan", "start actions=${AIR_SCAN_ACTIONS.size} aidl=$bound receiver=$receiverOn rounds=${this.rounds.limit}")
-        return "air-scan started actions=${AIR_SCAN_ACTIONS.size} aidl=$bound receiver=$receiverOn"
+        // Admitted observations are historical; never hold the lock across logging. No
+        // retired callback can mutate a new session (maps belong to the admitted token).
+        if (desired.get() === scan)
+            appLog.writeProbe("air-scan hit channel=$channel n=$count $bounded".trim())
     }
 
-    /** Stops the scan and writes the final tally; safe to call when it is not running. */
-    fun stop(): String {
-        val wasRunning = running
-        running = false
-        handler?.removeCallbacks(tick)
-        handler = null
-        jobs.forEach { it.cancel() }
-        if (wasRunning) emit()
-        hits.clear()
-        last.clear()
-        log = null
-        return "air-scan stopped"
-    }
-
-    private fun note(channel: String, payload: String) {
-        val count = hits.merge(channel, 1, Int::plus) ?: 1
-        if (payload.isNotEmpty()) last[channel] = payload
-        log?.writeProbe("air-scan hit channel=$channel n=$count $payload".trim())
-    }
-
-    /** The one line the owner reads: every channel's count, then what that channel last carried. */
-    private fun emit() {
-        val counts = listOf("aidl", "airinfo", "airctrl", "outdoortemp", "outdoortempshow", "mcu", "other")
-            .joinToString(" ") { "$it=${hits[it] ?: 0}" }
+    private fun emit(scan: Session) {
+        val counts = listOf("airinfo", "airctrl", "outdoortemp", "outdoortempshow", "mcu", "other")
+            .joinToString(" ") { "$it=${scan.hits[it] ?: 0}" }
         val settings = AIR_SCAN_KEYS.joinToString(",") { "$it=${appContext.readSettingsInt(it) ?: "unset"}" }
-        val lastText = last.entries.joinToString(" | ") { "${it.key}: ${it.value}" }.take(LOG_RESULT_MAX)
-        val round = "round=${rounds.current}/${rounds.limit}"
-        log?.writeProbe("air-scan $round $counts settings[$settings] last[$lastText]")
+        val lastText = scan.last.entries.joinToString(" | ") { "${it.key}: ${it.value}" }.take(LOG_RESULT_MAX)
+        val round = "round=${scan.rounds.current}/${scan.rounds.limit}"
+        appLog.writeProbe("air-scan $round aidl=unavailable $counts settings[$settings] last[$lastText]")
     }
+
 }
 
 internal class AirScanRounds {
@@ -219,7 +203,7 @@ internal class AirScanRounds {
 
     fun reset(rounds: Int) {
         completed = 0
-        limit = rounds.coerceAtLeast(1)
+        limit = rounds.coerceIn(1, AIR_SCAN_ROUNDS)
     }
 
     fun advance(): Boolean = ++completed >= limit

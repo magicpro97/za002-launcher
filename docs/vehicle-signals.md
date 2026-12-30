@@ -14,23 +14,17 @@ em dash means. Everything here is read-only: the app binds, listens, and never s
 | Left / right set temperature | same callback → `AIR.leftTempNum` / `rightTempNum`, falling back to `leftTempValue` / `rightTempValue` when the string is empty | Printed as `L 22.5`, `R 22.5`. |
 | Fan level | same callback → `AIR.wind_level` | The number inside the blue fan pill. |
 | Weather card location | `LocationManager.getCurrentLocation(network, gps)` then `getLastKnownLocation`, `ACCESS_COARSE_LOCATION` | Coordinates go to Open-Meteo; the city label still comes from the timezone (`zoneCity`). No permission, no fix, or no provider → Đà Nẵng's own coordinates, and the reason is logged as `Za002Weather`. |
-| Battery % | `Settings.System.getInt("car_battery_volume")` first, then the vendor `android.carsource.IMcuManager.getBattery()` when a service for action `android.carsource.IMcuManager` resolves | See "Battery" below. When neither answers, the pane prints `—%`. |
+| Battery % | `Settings.System.getInt("car_battery_volume")` first, otherwise unavailable (no verified traction-percent MCU contract) | See "Battery" below. When neither answers, the pane prints `—%`. |
 
 ## Battery
 
-Two sources, tried in this order, never a guess:
-
-1. `Settings.System.getInt(contentResolver, "car_battery_volume", -1)` - no permission needed; the
-   value is used only when it is 0..100. On the emulator the key does not exist, so the read returns
-   the `-1` default and the pane keeps `—%` (`adb shell settings get system car_battery_volume` ->
-   `null`).
-2. `android.carsource.IMcuManager.getBattery()` (`app/src/main/aidl/android/carsource/IMcuManager.aidl`)
-   bound by action `android.carsource.IMcuManager`. The app binds best-effort only when
-   `resolveService` finds something (`CarSignals.bindMcu`); on the emulator `cmd package
-   query-services -a android.carsource.IMcuManager` reports `No services found`, so no bind is made.
-   On the real unit the service is system-owned: a call from this app throws `SecurityException`
-   because it does not hold uid system (the manifest's `sharedUserId` is left unchanged by design),
-   which the code catches and turns into a dash.
+The USB frame is preferred when live; otherwise `Settings.System.getInt(contentResolver,
+"car_battery_volume", -1)` is used only for values 0..100. No verified traction-percent
+MCU getter exists in the documented ROM evidence. In the observed ZA002 interface,
+the method called getBattery is accessory voltage, with an incompatible transaction layout.
+Service presence, descriptor match and numeric range cannot prove traction-percent semantics.
+Therefore no speculative MCU bind or call is made; absent Settings yields unknown.
+A future ROM-independent documented read-only contract requires independent evidence first.
 
 ## Km / odometer
 
@@ -43,7 +37,7 @@ car_total_mileage` is `null`. Add a source here if one is ever found.
 | Value | Reason |
 | --- | --- |
 | Range (`— Km`) | An MCU value with no published API, and km is the odometer with no source (see above). |
-| Battery (`—%`) only when both sources decline | `car_battery_volume` absent / outside 0..100 and no `android.carsource.IMcuManager` service (or its call is refused); otherwise the real percent is shown. |
+| Battery (`—%`) when live USB and Settings decline | `car_battery_volume` absent / outside 0..100 and no live USB percent; unverified MCU unavailable. |
 | Door, trunk, TPMS, outdoor temperature, lights other than the headlight | Same. `android.carstatus` carries the headlight bit only, which this pane does not draw. |
 | The three red telltales (park brake, door, seatbelt) | Art copied from the owner's screenshot, not live values - the bits they would draw are in the list above. |
 | Climate on the emulator | AutoCan is not installed there, so `CarSignals` resolves no service and stays silent; the pane keeps the dashes. That is the expected emulator state, not a failure. |
@@ -70,6 +64,46 @@ car_total_mileage` is `null`. Add a source here if one is ever found.
   is a getter, so a cold home sees the last pushed frame and nothing newer until AutoCan's own air
   window refreshes. The values shown are therefore real, but they can be stale: they are the last
   frame the vendor itself emitted.
+
+## Vendor callback ownership and overload (SOURCE audit, 2026-12-31)
+
+- The production reverse and parking receiver has no coroutine mailbox: apply the delivered
+  event directly. Reverse transitions never enter a drop-oldest queue. No change to reverse
+  authority, OEM camera priority, vehicle controls or permissions.
+- Normal climate ServiceConnection notifications use the platform main callback only to
+  invalidate the old token, clear state and offer the latest typed lifecycle event to a one-slot
+  mailbox. Descriptor check, registration and cleanup are on a single process-wide optional
+  IPC worker isolated from the essential mirror handler. Never queue/drop opaque Android
+  executor runnables; no main vendor Binder call. One current plus latest
+  desired source and one reconciliation task; a blocked vendor call cannot create replacement
+  workers on HOME recreation. Reconnect remains one delayed callback with 1–30 s backoff;
+  retired binding tokens are rejected at actual state commit. Climate persistence is a latest
+  snapshot mailbox on the same serial optional owner; previously admitted historical cache
+  writes cannot overwrite later writes, queued frames are discarded on revocation. State commit
+  locks contain no Binder or disk operations. A stopped mirror cannot publish an in-flight
+  read, and only the current owner can publish/clear the process-wide reverse fallback.
+  Binder may still block optional climate; stationary slow-ROM workload and soak remain required.
+- Runtime and optional scan observations are direct callbacks, not buffered flows. Diagnostic
+  last payloads and counters are bounded by fixed channel set; raw log admission is separate.
+  No mailbox stores an unlimited backlog of frames or intents. AirScan has one lazily allocated process-owned
+  diagnostics worker, no background polling once stopped, and at most one reconciliation task
+  plus one current and latest desired session. Admission and observation commits are fenced by
+  per-session identity; caller stop cannot be undone by a blocked worker. Duplicate vendor
+  AIDL binding is retired from AirScan; it reports aidl=unavailable rather than a false count.
+  CarProbe debug vendor-data binding, arbitrary service discovery and raw serial access are
+  retired; it observes the existing runtime climate stream and Settings only and explicitly logs
+  unavailable for retired probes. No diagnostic callback can inject climate values.
+  A wedged remote IPC is not cancellable by claiming a timeout stopped it; the runtime shared
+  climate owner does not launch replacement workers.
+- Supported: described climate callback, Settings, accessibility/cache fallback. Missing service,
+  unknown/mismatched descriptor or denied call: no guessed reading. Vendor reflection is
+  metadata only: no method invocation based on name/signature/return type, and no guessed
+  control. The observed TMAS climate interface above has no getter; a future documented
+  vendor getter requires independent read-only evidence and test before enabling.
+- Acceptance: regression tests check ordinary 1000-event and 4096-event direct bursts and overload/coalescing,
+  retired callback rejection across reconnect, unverified MCU non-binding, blocked registration/mirror lifetime and commit fences.
+  Unit/Build must run in CI; parked comparison, OEM reverse handoff and 10-hour PSS/FD/
+  thread/CPU soak remain physical evidence, not source conclusions.
 
 ## VF3 audit (on-car, 2026-12-12)
 
@@ -164,8 +198,9 @@ code alone, the launcher now measures it on the car - see below.
 
 ## `air-scan`: the measurement that settles it
 
-`ProbeReceiver` answers one more command, which registers every channel the vendor code leaves open
-and counts what arrives:
+`ProbeReceiver` answers the existing scan command, which observes known broadcast channels and
+Settings mirrors. The duplicate debug AIDL bind is retired; normal runtime climate is the only
+registered climate callback, and the scan labels AIDL unavailable rather than guessing.
 
 ```sh
 am broadcast -n com.magicpro97.za002launcher/.ProbeReceiver --es cmd air-scan
@@ -176,17 +211,17 @@ am broadcast -n com.magicpro97.za002launcher/.ProbeReceiver --es cmd air-scan-st
 One `tag=carprobe` line a minute, fifteen rounds then it stops by itself:
 
 ```
-air-scan round=3/15 aidl=0 airinfo=0 airctrl=0 outdoortemp=0 outdoortempshow=0 mcu=0 other=0 \
+air-scan round=3/15 aidl=unavailable airinfo=0 airctrl=0 outdoortemp=0 outdoortempshow=0 mcu=0 other=0 \
   settings[air_navigationbar_data=1,air_temp_reverse_flag=0,outdoor_temp_show=unset] last[]
 ```
 
-`aidl` is the AutoCan callback (`IAirCtrlServices`), `airinfo` is `ACTION_AIR_INFO` decoded from its
+`aidl=unavailable` means the scan deliberately does not acquire a second callback; `airinfo` is `ACTION_AIR_INFO` decoded from its
 `KEY_VALUE_*` extras, `airctrl` is `action.hcn.air.control`, `outdoortemp`/`outdoortempshow` are the
 outdoor-temperature pair, and `mcu` is the `android.mcu.device.action.*` family (`McuConstant.GID_AIRCON`
 exists in `carservices.jar:5`, but `McuService` only ever fans `onByteEvent` out of the MCU-IAP path,
 `McuService.java:1830-1853`, so it is counted to prove that, not because it can carry climate).
-A counter that stays at 0 while the panel is being used is a channel ruled out on the hardware; a
-counter that moves names the channel to wire into the car pane.
+A zero counter is only a scoped observation during the active scan, not proof of unsupported
+hardware. A moving counter provides evidence for review, not authorization to invoke vendor code.
 
 ## AIR parcel layout
 

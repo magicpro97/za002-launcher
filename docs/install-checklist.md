@@ -110,7 +110,7 @@ Gửi lại tất cả `*.log` vừa lấy. Các dòng cần có, theo thứ t�
   mobile_data=... hcn_AirplaneMode=... data_saver_mode=...`, `weather via=ktor ok=<temp>`
   (hoặc `weather via=ktor failed ...`), và `http code=... bytes=... url=<host>` cho từng lần gọi mạng
 - `can action bind ok descriptor=...`, `can cb bytes=... first=...`, `can decoder=<class>
-  type=<can_type_settings>`, `can sys car_speed_value=...`, `can frames=<n> sys_speed=<v>`
+  type=<can_type_settings>`, `can sys car_speed_value=...`, `can channels data=unavailable settings_speed=<v>` (retired debug data bind)
 - khi 360 đang mở: `ovl perm=true`, `ovl add ok`, rồi mỗi phút `ovl draw objs=<n> lane=ok|off`; lúc
   tắt `ovl remove`. Nếu `ovl perm=false` thì cấp quyền "Hiển thị trên ứng dụng khác" cho launcher rồi
   khởi động lại app (chỉ hỏi một lần mỗi lần mở tiến trình).

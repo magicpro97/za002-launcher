@@ -1,5 +1,8 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.domain.HomeEditPermit
+import com.magicpro97.za002launcher.domain.HomeEditFocus
+
 import com.magicpro97.za002launcher.domain.CAR_MODELS
 import com.magicpro97.za002launcher.domain.CarColor
 import com.magicpro97.za002launcher.domain.CarModel
@@ -226,9 +229,9 @@ internal data class HomeActions(
     val onToggleReturnHomeAfterBoot: () -> Unit = {},
     val onOpenCarSettings: () -> Unit = {},
     val onRequestOverlayPermission: () -> Unit = {},
-    val onSetQuickSlotPackage: (QuickLaunchSlot, String?) -> Unit = { _, _ -> },
-    val onToggleQuickSlotFullscreen: (QuickLaunchSlot) -> Unit = {},
-    val onResetQuickApps: () -> Unit = {},
+    val onSetQuickSlotPackage: (HomeEditPermit, HomeEditFocus, QuickLaunchSlot, String?, () -> Unit) -> Unit = { _, _, _, _, _ -> },
+    val onToggleQuickSlotFullscreen: (HomeEditPermit, HomeEditFocus, QuickLaunchSlot) -> Unit = { _, _, _ -> },
+    val onResetQuickApps: (HomeEditPermit, HomeEditFocus) -> Unit = { _, _ -> },
     val onDismissFallbackSideCam: () -> Unit = {},
     val onSelectFull360Angle: (CameraViewAngle) -> Unit = {},
     val onCloseFull360: () -> Unit = {},
@@ -237,7 +240,7 @@ internal data class HomeActions(
     val onOpenStock360: () -> Unit = {},
     val onReconnectUsbCan: () -> Unit,
     val onRetryCamera: () -> Unit,
-    val onBubbleMove: (Float, Float) -> Unit,
+    val onBubbleMove: (HomeEditPermit, HomeEditFocus, Float, Float) -> Unit,
     val onOpen360: () -> Unit,
     val onOpenCamera360: (CameraViewAngle) -> Unit = {},
     val onImportModel: (Uri) -> Unit,

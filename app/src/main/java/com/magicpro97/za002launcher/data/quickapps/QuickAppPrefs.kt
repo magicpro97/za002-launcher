@@ -40,10 +40,12 @@ internal suspend fun writeQuickSlotPackage(
     dataStore: DataStore<Preferences>,
     slot: QuickLaunchSlot,
     packageName: String?,
+    authorized: () -> Boolean = { true },
 ) {
     val clean = packageName?.trim()?.takeIf { it.isNotEmpty() }
     val key = quickSlotKey(slot)
     dataStore.edit { p ->
+        if (!authorized()) return@edit
         if (clean == null) p.remove(key) else p[key] = clean
     }
 }
@@ -52,16 +54,21 @@ internal suspend fun writeQuickSlotFullscreen(
     dataStore: DataStore<Preferences>,
     slot: QuickLaunchSlot,
     fullscreen: Boolean,
+    authorized: () -> Boolean = { true },
 ) {
     dataStore.edit { p ->
+        if (!authorized()) return@edit
         val current = parseFullscreenQuickSlots(p[KEY_QUICK_FULLSCREEN_SLOTS])
         val updated = if (fullscreen) current + slot else current - slot
         p[KEY_QUICK_FULLSCREEN_SLOTS] = encodeFullscreenQuickSlots(updated)
     }
 }
 
-internal suspend fun resetQuickAppsInDataStore(dataStore: DataStore<Preferences>) {
+internal suspend fun resetQuickAppsInDataStore(dataStore: DataStore<Preferences>, authorized: () -> Boolean = { true }): Boolean {
+    var admitted = false
     dataStore.edit { p ->
+        if (!authorized()) return@edit
+        admitted = true
         p.remove(KEY_QUICK_NAV_PKG)
         p.remove(KEY_QUICK_MEDIA1_PKG)
         p.remove(KEY_QUICK_BROWSER_PKG)
@@ -70,4 +77,5 @@ internal suspend fun resetQuickAppsInDataStore(dataStore: DataStore<Preferences>
         p.remove(KEY_QUICK_RADIO_PKG)
         p.remove(KEY_QUICK_FULLSCREEN_SLOTS)
     }
+    return admitted
 }

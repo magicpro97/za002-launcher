@@ -206,16 +206,16 @@ interface CarPrefsRepository {
     suspend fun setAutoOpen360OnHazard(enabled: Boolean)
     suspend fun setAutoOpen360OnReverse(enabled: Boolean)
     suspend fun setReturnHomeAfterBootEnabled(enabled: Boolean)
-    suspend fun setQuickSlotPackage(slot: QuickLaunchSlot, packageName: String?)
-    suspend fun setQuickSlotFullscreen(slot: QuickLaunchSlot, fullscreen: Boolean)
-    suspend fun resetQuickApps()
+    suspend fun setQuickSlotPackage(slot: QuickLaunchSlot, packageName: String?, authorized: () -> Boolean)
+    suspend fun setQuickSlotFullscreen(slot: QuickLaunchSlot, fullscreen: Boolean, authorized: () -> Boolean)
+    suspend fun resetQuickApps(authorized: () -> Boolean): Boolean
     suspend fun setShowMedia(shown: Boolean)
     suspend fun setShowCalendar(shown: Boolean)
     suspend fun setCarModel(id: String)
     suspend fun setCarColor(id: String)
     suspend fun setPlate(raw: String)
     suspend fun setShowBubble(shown: Boolean)
-    suspend fun setBubblePosition(x: Float, y: Float)
+    suspend fun setBubblePosition(x: Float, y: Float, authorized: () -> Boolean)
     suspend fun importModel(uri: Uri): Result<ImportedModel>
     suspend fun deleteImportedModel(model: ImportedModel)
     fun modelFile(model: ImportedModel): File
@@ -497,16 +497,16 @@ internal class DefaultCarPrefsRepository(
         writeReturnHomeAfterBootEnabled(dataStore, enabled)
     }
 
-    override suspend fun setQuickSlotPackage(slot: QuickLaunchSlot, packageName: String?) {
-        writeQuickSlotPackage(dataStore, slot, packageName)
+    override suspend fun setQuickSlotPackage(slot: QuickLaunchSlot, packageName: String?, authorized: () -> Boolean) {
+        writeQuickSlotPackage(dataStore, slot, packageName, authorized)
     }
 
-    override suspend fun setQuickSlotFullscreen(slot: QuickLaunchSlot, fullscreen: Boolean) {
-        writeQuickSlotFullscreen(dataStore, slot, fullscreen)
+    override suspend fun setQuickSlotFullscreen(slot: QuickLaunchSlot, fullscreen: Boolean, authorized: () -> Boolean) {
+        writeQuickSlotFullscreen(dataStore, slot, fullscreen, authorized)
     }
 
-    override suspend fun resetQuickApps() {
-        resetQuickAppsInDataStore(dataStore)
+    override suspend fun resetQuickApps(authorized: () -> Boolean): Boolean {
+        return resetQuickAppsInDataStore(dataStore, authorized)
     }
 
     override suspend fun setShowMedia(shown: Boolean) {
@@ -544,9 +544,10 @@ internal class DefaultCarPrefsRepository(
         dataStore.edit { it[KEY_BUBBLE] = shown }
     }
 
-    override suspend fun setBubblePosition(x: Float, y: Float) {
+    override suspend fun setBubblePosition(x: Float, y: Float, authorized: () -> Boolean) {
         val (nx, ny) = clampBubble(x, y, BUBBLE_SIZE_DP.toFloat())
         dataStore.edit {
+            if (!authorized()) return@edit
             it[KEY_BUBBLE_X] = nx
             it[KEY_BUBBLE_Y] = ny
         }

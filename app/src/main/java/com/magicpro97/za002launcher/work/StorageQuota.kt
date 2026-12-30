@@ -59,7 +59,8 @@ internal fun <T> StorageQuota.prune(
             deleteErrors++
         }
     }
-    return QuotaResult(used <= bytes - reserve, removed, used, deleteErrors)
+    // A failed deletion must not admit another entry merely because byte usage is low.
+    return QuotaResult(used <= bytes - reserve && count <= maxEntries, removed, used, deleteErrors)
 }
 
 internal fun StorageQuota.pruneFiles(
