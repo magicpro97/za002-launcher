@@ -40,6 +40,13 @@ existing `maxLines = 1` / `TextOverflow.Ellipsis` in `MainActivity.kt`:
   `BuildConfig.VIETMAP_APIKEY` (`buildFeatures { buildConfig = true }`). No key in source, no key in
   tests, no key in docs.
 - `local.properties` is in `.gitignore` (line 4) and stays untracked; missing property → empty string.
+- GitHub Actions has no `local.properties`, so the Android job of `shift-left.yml` runs
+  `scripts/write_ci_api_keys.py`, which writes one from the repository secrets `VIETMAP_APIKEY`,
+  `GOONG_APIKEY` and `TOMTOM_APIKEY`. An unset secret, and every fork PR, becomes an empty property:
+  same keyless build as above. A value with characters no key uses fails the job by secret name.
+  The script prints `set` / `not set`, never a value, and refuses to overwrite an existing file.
+- An APK from that job contains the keys. The job uploads no APK; a step that does must not publish
+  a plain APK, since artifacts and releases of a public repository are open to others.
 - The key is inside the built APK's `classes.dex` by design (that is how the app reads it); it is in
   no committed file and in no commit: `git grep -I -n <first 14 chars of the key>` is empty and
   `git log --all -S <first 14 chars of the key>` has no hits.

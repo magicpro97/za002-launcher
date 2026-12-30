@@ -125,3 +125,9 @@ Host 18 tests and shift-left gate are independent from runtime evidence. Android
 compatibility, build/lint/JVM tests, exact mock and accessibility/physical review still
 required. Physical 10+ hour CPU/memory/thermal/UX evidence remains HOLD. Do not merge,
 install, deploy or perform a vehicle action on the strength of this draft.
+
+## Current-main reconciliation (2026-12-30)
+
+This is the standalone v5 candidate, reconciled onto main `05c35960af27a512ffaa0a1e4109fc5e19f482eb`. Keep main's signed-build and Drive workflow, CI gate, engine Settings strings and versioning; retire the old PR-only test APK packaging changes from this branch's final tree. Network source and existing regression fixtures are unchanged from `60616634831d05efd98f806fe6101b6a8f51113d`; the five network strings are added alongside current main's two engine strings. The typed diagnostic bridge changes in the test-only integrated #19 belong to future log-sync integration; this standalone candidate keeps its original categorical log sink. Never merge #19 as a branch.
+
+Current owner policy permits only Performance, Driver UX and Soak to be DEFERRED for merge, with separate matched stationary VF3 checks and a commitment to file defects as GitHub issues. Check actual standard Android unit/lint/build/compile evidence on the reconciled exact head; no old CI result is carried forward. Physical safety, availability and release remain unverified. No action or capability write probe is performed while merging. On car, use only confirmed parked explicit actions and only when supported. Verify cold/warm HOME startup and frame timing, binder latency, CPU/PSS/FD/thread against matched baseline; day/night geometry, stationary reach, actual state and lock/hidden transition using controlled replay, zero OEM/REC/bell interference; and 10+ hour mixed stationary soak with resource/thermal and ownership cleanup. File defects as GitHub issues. No manual driving-time interaction is requested.

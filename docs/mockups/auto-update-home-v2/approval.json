@@ -1,0 +1,13 @@
+{
+  "mock_path": "docs/mockups/auto-update-home-v2/za002-auto-update-home-v2.png",
+  "mock_sha256": "51e646d06df8e14192b2bbaa0946d13f7a365bcd4d99919a6605791dbd7750ff",
+  "design_readme_path": "docs/mockups/auto-update-home-v2/README.md",
+  "design_readme_sha256": "db8efaef0ce4792378527b01f0faffff408a5283fab3e3d9d8623560e2b98a35",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-28T16:58:45+07:00",
+  "approval_reference": "ChatGPT owner picker selection: Duyệt cập nhật v2 — Sentinel_7948e85240048191ac0357a9603a7175",
+  "question_reference": "Sentinel_3346b2ca8eb881919e157ea66c03413f",
+  "image_reference": "Sentinel_dcfd12e3f0988191bdd12f2150fbd3c5",
+  "independent_design_review_reference": "reviewer-updater-home-v2-2",
+  "scope": "Joint approval of HOME v2 supplement and Settings v1: one fixed 64dp right-header slot only with measured safe fit and live capability/park/OEM/resource gates; hidden when ineligible, bounded passive progress and neutral unverified complete state, fully verified green READY only, explicit parked single tap to ordinary stock Android installer confirmation. Preserve other HOME controls. No public release, PR/test candidate, silent installation, auto restart, root, cloud or device access. Immutable README retains original proposal wording; this approval records the owner decision and does not approve implementation, deployment, release or physical evidence."
+}
