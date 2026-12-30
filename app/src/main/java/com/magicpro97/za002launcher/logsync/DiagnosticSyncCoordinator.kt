@@ -71,6 +71,7 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
     private val appLog: AppLog,
     private val optionalIo: OptionalIoLease,
     private val grantTransactions: PersistedGrantTransactions,
+    private val processThermal: com.magicpro97.za002launcher.thermal.ProcessThermalMonitor,
 ) {
     private val store by lazy { DiagnosticSyncStore(context.filesDir) }
     private val source by lazy { DiagnosticLogSource(File(context.filesDir, "diagnostic-sync-records")) }
@@ -674,9 +675,33 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
             ) { stableSince = 0 }
     }
 
-    private fun fastEligible(now: Long): Boolean = enabled.get() && !controlBusy.get() && !forcedPaused && !settingsPersistenceFailed && stored.consentMutation == null && realParked() && networkOkay &&
-        resources.pressure.value == ThermalTier.NORMAL && detection.optionalThermal.normalAt(now) && detection.thermalTier.value == ThermalTier.NORMAL &&
-        resources.lastMemorySampleAtMs > 0 && now - resources.lastMemorySampleAtMs in 0..45_000
+    private fun nonthermalEligible(now: Long): Boolean = enabled.get() && !controlBusy.get() && !forcedPaused &&
+        !settingsPersistenceFailed && stored.consentMutation == null && realParked() && networkOkay &&
+        resources.pressure.value == ThermalTier.NORMAL && resources.lastMemorySampleAtMs > 0 &&
+        now - resources.lastMemorySampleAtMs in 0..45_000 && !stock.blocked()
+
+    private fun thermalWanted(now: Long): Boolean {
+        if (!nonthermalEligible(now) || (worker?.isCompleted != false && now < nextBatchAt) ||
+            (worker?.isCompleted != false && advisory.busy)) return false
+        val state = stored
+        val tree = state.destination?.let(Uri::parse) ?: return false
+        return com.magicpro97.za002launcher.thermal.ThermalDemandEligibility(
+            consent = enabled.get() && !controlBusy.get() && !forcedPaused && !settingsPersistenceFailed &&
+                state.consentMutation == null && state.destinationGeneration != null && !state.acquisitionPending,
+            parked = realParked(),
+            freshMemory = resources.pressure.value == ThermalTier.NORMAL && resources.lastMemorySampleAtMs > 0 &&
+                now - resources.lastMemorySampleAtMs in 0..45_000,
+            network = networkOkay && networkNow(),
+            ownedGrant = state.ownedModes == DIAGNOSTIC_GRANT_MODES && destination.hasGrant(tree),
+            disk = try { StatFs(context.filesDir.absolutePath).availableBytes >= 16L * 1024 * 1024 }
+                catch (_: RuntimeException) { false },
+            essentialClear = !stock.blocked(), due = now >= nextBatchAt,
+            activeWork = worker?.isCompleted == false,
+        ).wanted
+    }
+
+    private fun fastEligible(now: Long): Boolean = nonthermalEligible(now) &&
+        detection.optionalThermal.normalAt(now) && detection.thermalTier.value == ThermalTier.NORMAL
 
     /**
      * Satellite is public on API35 OR Android 14/U extension 12. The direct extension
@@ -764,35 +789,40 @@ internal class DiagnosticSyncCoordinator @Inject constructor(
         stableSince = 0
         networkOkay = false
         watcher = scope.launch {
+            val thermalDemand = processThermal.open(com.magicpro97.za002launcher.thermal.ThermalDemand.LOG)
             var stableEpoch: Any? = null
-            // CAN samples can be high-rate. Only park transitions and the existing 30 s
-            // successful resource sample event reach admission; no new periodic wake-up.
-            merge(driving.driving.map { realParked() }.distinctUntilChanged().map { Unit },
-                gear.reverseChanges.map { Unit }, resources.pressure.map { Unit },
-                resources.memorySampleAtMs.map { Unit }, detection.thermalTier.map { Unit },
-                detection.optionalThermal.changes.map { it.normalEpoch }.distinctUntilChanged().map { Unit },
-                camera.homeCovered.map { Unit }, networkEvents()).conflate().collect {
-                val now = SystemClock.elapsedRealtime()
-                if (!fastEligible(now)) {
-                    stableSince = 0
-                    stableEpoch = null
-                    cancelWorker()
-                } else {
-                    val thermal = detection.optionalThermal.changes.value
-                    val epoch = thermal.normalEpoch ?: return@collect
-                    if (stableEpoch !== epoch) {
-                        stableEpoch = epoch
-                        stableSince = now
+            try {
+                // CAN samples can be high-rate. Only park transitions and the existing 30 s
+                // successful resource sample event reach admission; no new periodic wake-up.
+                merge(driving.driving.map { realParked() }.distinctUntilChanged().map { Unit },
+                    gear.reverseChanges.map { Unit }, resources.pressure.map { Unit },
+                    resources.memorySampleAtMs.map { Unit }, detection.thermalTier.map { Unit },
+                    detection.optionalThermal.changes.map { it.normalEpoch }.distinctUntilChanged().map { Unit },
+                    camera.homeCovered.map { Unit }, networkEvents()).conflate().collect {
+                    val now = SystemClock.elapsedRealtime()
+                    val wanted = thermalWanted(now)
+                    thermalDemand.set(wanted)
+                    if (!wanted || !fastEligible(now)) {
+                        stableSince = 0
+                        stableEpoch = null
                         cancelWorker()
-                    }
-                    if (stableSince == 0L) stableSince = now
-                    val admission = thermal.admit(stableSince, now, STABLE_MS)
-                    if (admission != null && now >= nextBatchAt &&
-                        worker?.isCompleted != false && cancellationTask?.isCompleted != false && !advisory.busy && enabled.get()) {
-                        worker = scope.launch { sharedBatch(admission) }
+                    } else {
+                        val thermal = detection.optionalThermal.changes.value
+                        val epoch = thermal.normalEpoch ?: return@collect
+                        if (stableEpoch !== epoch) {
+                            stableEpoch = epoch
+                            stableSince = now
+                            cancelWorker()
+                        }
+                        if (stableSince == 0L) stableSince = now
+                        val admission = thermal.admit(stableSince, now, STABLE_MS)
+                        if (admission != null && now >= nextBatchAt &&
+                            worker?.isCompleted != false && cancellationTask?.isCompleted != false && !advisory.busy && enabled.get()) {
+                            worker = scope.launch { sharedBatch(admission) }
+                        }
                     }
                 }
-            }
+            } finally { thermalDemand.close() }
         }
     }
 
