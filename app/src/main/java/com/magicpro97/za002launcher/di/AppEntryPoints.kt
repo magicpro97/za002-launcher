@@ -38,6 +38,8 @@ internal interface AppEntryPoints {
     fun bootHomeGuard(): BootHomeGuard
     fun resourceManager(): ResourceManager
     fun processThermalMonitor(): ProcessThermalMonitor
+    fun engineControlsOwner(): com.magicpro97.za002launcher.engine.EngineControlsOwner
+    fun engineCapabilityAudit(): com.magicpro97.za002launcher.engine.AndroidEngineCapabilityAudit
     fun diagnosticSync(): DiagnosticSyncCoordinator
     fun updaterOwner(): UpdaterOwner
     fun diagnosticSsh(): DiagnosticSsh

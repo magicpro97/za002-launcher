@@ -54,6 +54,33 @@ internal sealed interface DiagnosticMarker {
     data class NetworkTerminal(val control: Control, val outcome: Outcome, val accepted: Boolean) : DiagnosticMarker {
         override fun probeText() = "networkCommand control=$control outcome=$outcome requestAcceptanceObserved=$accepted"
     }
+    enum class EngineFlag { YES, NO, UNKNOWN }
+    enum class EnginePlayback { ACTIVE, IDLE_OBSERVED, UNKNOWN }
+    enum class EnginePedalReason { NOT_AAOS, PERMISSION_ABSENT, PERMISSION_NOT_GRANTED, PROPERTY_NOT_VERIFIED, OBSERVATION_UNKNOWN }
+    enum class EngineAudioReason { BUSY, ROUTE_PRIORITY_UNVERIFIED, OBSERVATION_UNKNOWN }
+    data class EngineCapability(val automotive: EngineFlag, val permissionDefined: EngineFlag,
+        val permissionGranted: EngineFlag, val playback: EnginePlayback) : DiagnosticMarker {
+        val pedal: EnginePedalReason get() = when {
+            automotive == EngineFlag.NO -> EnginePedalReason.NOT_AAOS
+            automotive != EngineFlag.YES -> EnginePedalReason.OBSERVATION_UNKNOWN
+            permissionDefined == EngineFlag.NO -> EnginePedalReason.PERMISSION_ABSENT
+            permissionDefined != EngineFlag.YES -> EnginePedalReason.OBSERVATION_UNKNOWN
+            permissionGranted == EngineFlag.NO -> EnginePedalReason.PERMISSION_NOT_GRANTED
+            permissionGranted != EngineFlag.YES -> EnginePedalReason.OBSERVATION_UNKNOWN
+            else -> EnginePedalReason.PROPERTY_NOT_VERIFIED
+        }
+        val audio: EngineAudioReason get() = when (playback) {
+            EnginePlayback.ACTIVE -> EngineAudioReason.BUSY
+            EnginePlayback.IDLE_OBSERVED -> EngineAudioReason.ROUTE_PRIORITY_UNVERIFIED
+            EnginePlayback.UNKNOWN -> EngineAudioReason.OBSERVATION_UNKNOWN
+        }
+        override fun probeText() = "engineCapability automotive=$automotive permissionDefined=$permissionDefined" +
+            " permissionGranted=$permissionGranted playback=$playback pedal=$pedal audio=$audio"
+    }
+    enum class EngineTerminal { COMPLETED_OR_REVOKED, WARNING, SINK_FAILED, OBSERVATION_FAILED, CANCELLED }
+    data class EnginePreviewTerminal(val outcome: EngineTerminal) : DiagnosticMarker {
+        override fun probeText() = "enginePreviewTerminal outcome=$outcome"
+    }
     enum class UpdaterSource { NOT_CHECKED, LISTING_AVAILABLE, CONTENT_READ_CONFIRMED, CONTENT_UNVERIFIED, INCOMPLETE, UNAVAILABLE }
     data class UpdaterCapability(val sdk: Int, val picker: Boolean, val installerPermission: Boolean,
         val installerComponent: Boolean, val network: Boolean, val source: UpdaterSource) : DiagnosticMarker {

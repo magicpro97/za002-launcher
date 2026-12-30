@@ -273,6 +273,25 @@ internal class DetectGate @Inject constructor() {
     @Volatile
     var launcherHoldingCamera0: Boolean = false
 
+    /** One atomic camera/ADAS interruption snapshot for optional engine controls.
+     * Retains every actual transition even when a bool observer conflates true/false. */
+    internal data class EngineInterruption(val generation: Long = 0, val mask: Int = 0) {
+        val blocked: Boolean get() = mask != 0
+    }
+    private val _engineInterruption = MutableStateFlow(EngineInterruption())
+    val engineInterruption = _engineInterruption.asStateFlow()
+
+    // Serialize the existing Boolean publication with its interruption generation. The
+    // snapshot is authoritative for engine admission, not the asynchronously read mirrors.
+    @Synchronized
+    private fun publishInterruption(bit: Int, value: Boolean, mirror: MutableStateFlow<Boolean>) {
+        val before = _engineInterruption.value
+        val mask = if (value) before.mask or bit else before.mask and bit.inv()
+        if (mask == before.mask) return
+        _engineInterruption.value = EngineInterruption(before.generation + 1, mask)
+        mirror.value = value
+    }
+
     private val _live = MutableStateFlow(false)
     val liveFlow: StateFlow<Boolean> = _live.asStateFlow()
 
@@ -291,27 +310,29 @@ internal class DetectGate @Inject constructor() {
     var live: Boolean
         get() = _live.value
         set(value) {
-            _live.value = value
+            publishInterruption(1, value, _live)
             if (!value) {
                 _source.value = AdasSource.NONE
-                _previewActive.value = false
+                previewActive = false
                 _cameraErrorReason.value = null
             }
         }
 
     /** True while we want the camera and another app holds it, across every refused retry. */
-    val cameraBusy = MutableStateFlow(false)
+    private val _cameraBusy = MutableStateFlow(false)
+    val cameraBusy = _cameraBusy.asStateFlow()
+    fun setCameraBusy(value: Boolean) = publishInterruption(4, value, _cameraBusy)
 
     /** Analysis mode can change while the existing Camera2 preview remains streaming. */
     fun setAnalysisLive(value: Boolean) {
-        _live.value = value
+        publishInterruption(1, value, _live)
     }
 
     var source: AdasSource
         get() = _source.value
         set(value) {
             _source.value = value
-            if (value != AdasSource.CAMERA) _previewActive.value = false
+            if (value != AdasSource.CAMERA) previewActive = false
             if (value != AdasSource.CAMERA_ERROR) _cameraErrorReason.value = null
         }
 
@@ -324,12 +345,12 @@ internal class DetectGate @Inject constructor() {
     fun reportCameraError(reason: String) {
         _cameraErrorReason.value = reason
         _source.value = AdasSource.CAMERA_ERROR
-        _previewActive.value = false
+        previewActive = false
     }
 
     var previewActive: Boolean
         get() = _previewActive.value
         set(value) {
-            _previewActive.value = value
+            publishInterruption(2, value, _previewActive)
         }
 }

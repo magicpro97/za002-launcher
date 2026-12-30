@@ -243,6 +243,14 @@ internal fun HomeScreen(
                     onClosePane = actions.onClosePane,
                     onToggleMedia = actions.onToggleMedia,
                     onToggleCalendar = actions.onToggleCalendar,
+                    engineObscured = !parked || editingPlate || showLauncherSettings || quickPickSlot != null ||
+                        activityCenter.open || activityCenter.screenTools.isRecording ||
+                        state.fallbackSideOverlay != SideCamOverlay.NONE || state.fallbackFull360Open ||
+                        (state.showBubble && (bubbleDragging || !state.bubbleX.isFinite() || !state.bubbleY.isFinite() ||
+                            (state.bubbleX < 1290 && state.bubbleX + BUBBLE_SIZE_DP > 1210 &&
+                                state.bubbleY < 72 && state.bubbleY + BUBBLE_SIZE_DP > 0))),
+                    engineBubble = if (state.showBubble) com.magicpro97.za002launcher.domain.engine.EngineRect(
+                        state.bubbleX, state.bubbleY, state.bubbleX + BUBBLE_SIZE_DP, state.bubbleY + BUBBLE_SIZE_DP) else null,
                     updateObscured = !parked || editingPlate || showLauncherSettings || quickPickSlot != null ||
                         activityCenter.open || activityCenter.screenTools.isRecording ||
                         state.fallbackSideOverlay != SideCamOverlay.NONE || state.fallbackFull360Open ||
