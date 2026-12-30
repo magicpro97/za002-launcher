@@ -16,7 +16,7 @@ internal const val OPTIONAL_QUALIFICATION_LIMIT_MS = 210_000L
 internal const val OPTIONAL_MONITOR_SESSION_LIMIT_MS = 360_000L
 internal const val OPTIONAL_MONITOR_COOLDOWN_MS = 900_000L
 
-internal enum class ThermalDemand { CAMERA, LOG, UPDATE }
+internal enum class ThermalDemand { CAMERA, LOG, UPDATE, ENGINE_DIAGNOSTIC }
 
 /** Registration uncertainty is distinct from unproven actual worker quiescence. */
 internal enum class ThermalCleanup { JOINED_REMOVED, JOINED_LISTENER_UNKNOWN, JOIN_UNKNOWN }

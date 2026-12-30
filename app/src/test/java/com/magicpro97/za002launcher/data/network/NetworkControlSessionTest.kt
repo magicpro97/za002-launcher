@@ -195,4 +195,41 @@ class NetworkControlSessionTest {
         assertEquals("networkCommand control=WIFI outcome=TIMEOUT requestAcceptanceObserved=true",
             messages.last().logLine())
     }
+
+    @Test fun initialRefreshAfterRestartUsesNewExactOwnerNotOldBinding() = runTest {
+        var platformOwner: kotlinx.coroutines.Job? = null
+        val reads = mutableListOf<Boolean>()
+        val ownerEvents = mutableListOf<kotlinx.coroutines.Job?>()
+        val events = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val controller = NetworkControlSession(
+            scope = this, io = StandardTestDispatcher(testScheduler),
+            events = { error("Legacy events must not run") }, observe = { error("Legacy observe must not run") },
+            request = { _, _ -> error("No request expected") }, parkedNow = { true },
+            eventsForOwner = { token -> platformOwner = token; events },
+            observeForOwner = { token ->
+                val matching = platformOwner === token
+                reads += matching
+                if (matching) NetworkCommandState(wifi = AuditState.ON, wifiIdentity = wifiIdentity)
+                else NetworkCommandState()
+            },
+            ownerChanged = { ownerEvents += it },
+        )
+        controller.start()
+        runCurrent()
+        assertEquals(listOf(false), reads)
+        events.tryEmit(Unit)
+        runCurrent()
+        assertEquals(AuditState.ON, controller.state.value.wifi)
+        val prior = platformOwner
+        controller.stop() // platform binding deliberately remains old during teardown
+        controller.start()
+        runCurrent()
+        assertEquals(false, reads.last())
+        assertNotSame(prior, platformOwner)
+        assertEquals(AuditState.UNKNOWN, controller.state.value.wifi)
+        assertNull(ownerEvents[1])
+        assertNotSame(ownerEvents[0], ownerEvents[2])
+        controller.stop()
+        runCurrent()
+    }
 }

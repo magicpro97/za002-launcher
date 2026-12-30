@@ -90,3 +90,54 @@ There is **no current physical ZA002 capability, UI or performance proof**; appl
 [quality gate](quality-gate.md) requirements remain HOLD, including 10+ hour physical evidence
 for this resource/lifecycle runtime change. No publication, deployment, actual device activity
 or privilege acquisition.
+
+## Direct-only visibility evidence
+
+The owner selected DIRECT ONLY (2026-12-30): no Settings fallback, new permission, layout
+or write change. Existing startup audit proves only read-only prerequisites. Foreground
+event registration and actual header layout need separate categorical evidence. Design:
+emit only at existing foreground registration/observation and committed header state;
+reuse AppLog's bounded typed capture and provenance, no raw parsing or identifier.
+Deduplicate and rate-limit optional output; a subsequent foreground event after consent
+can emit new evidence, not replay pre-consent records. Physical exact reason remains
+unknown until a matching build's live log arrives. No on-car probe, SDK/lint/unit gates
+pending fresh CI.
+
+The foreground `networkObserver` record reports the primary missing Wi-Fi/mobile
+prerequisite and its actual YES/NO/UNKNOWN/DENIED flag, plus whether observer
+registration was attempted/registered/unavailable. CANDIDATE is not a successful
+toggle. `networkHeader` reports actual command state categories, fresh park flag,
+pending flag and applied layout reason (inactive/no-capability/park-required/
+geometry/reserved-locked/visible). No identifiers, dimensions, exact positions or
+raw exception text. Two fixed CAS reporters have at most eight attempts per
+foreground/capture, deduplicating consecutive admitted identical evidence. Shared
+AppLog optional slot never queues a fallback on contention, including before
+consent; loss of an event is possible and not a proof of availability. A later
+real event or foreground recaptures; no retained export queue or timer. A capture
+identity mismatch rejects admission; revocation before writer execution rejects
+typed output. Existing startup/terminal markers, layout and direct writer gates
+are unchanged.
+
+EBS-COR-01/RES-01/ARCH-01: pure tests cover role/permission/hardware/unknown,
+geometry vs park, schema tampering, post-consent only capture and bounded
+deduplication. No new SDK or dependency. Actual JVM/Android tests require CI;
+the cloud computer has no Android SDK. No physical or cloud receipt claimed.
+
+Local host gate: 72 tests discovered, 71 passed and one skipped; skill/evidence
+checker passed. Focused `bash ./gradlew --offline --no-daemon :app:testDebugUnitTest
+--tests '*NetworkAvailability*'` could not start: missing Gradle 9.9.3 distribution
+and network unavailable. JVM tests are NOT RUN, not PASS.
+
+Cross-review correction: observer evidence now lives in one immutable CAS
+snapshot per exact foreground binding, with exact mobile generation. A rebind
+invalidates old generation before unregistration, and an observation commits
+only by matching the pre-read snapshot and generation. Successful listener
+registration alone is REGISTRATION_ATTEMPTED; only the existing default
+stability read may mark REGISTERED, otherwise STALE_BINDING. No additional
+platform read. Session passes its actual Job token through events and reads;
+initial refresh cannot attach to a previous session's lingering binding.
+Reporter CAS includes exact owner; old callbacks cannot consume a new owner's
+budget, and admission rechecks the immutable snapshot and owner. Already
+admitted historical observations remain subject to existing capture-generation
+veto on append. Regression fixtures cover deterministic stale A/B interleave,
+new owner before old callback and initial refresh after stop/restart.

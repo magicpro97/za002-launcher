@@ -42,23 +42,35 @@ import kotlinx.coroutines.sync.withLock
 internal class AndroidNetworkControlBackend(
     context: Context,
     private val allowRealWrites: Boolean,
+    private val onAvailability: (Any, NetworkObserverEvidence, () -> Boolean) -> Unit = { _, _, _ -> },
 ) {
     private val appContext = context.applicationContext
     private val reader = AndroidNetworkCapabilityReader(appContext)
 
     private data class MobileBinding(val id: Int, val identity: NetworkBindingIdentity)
-    private class Binding {
+    private class Binding(val owner: Any) {
         val wifiIdentity = NetworkBindingIdentity()
         @Volatile var wifiObserved = false
+        val diagnostics = ObserverSnapshotLane(owner)
         @Volatile var mobile: MobileBinding? = null
     }
     private val binding = AtomicReference<Binding?>()
     private val eventLock = Mutex()
 
+    private fun report(active: Binding, snapshot: ObserverSnapshot = active.diagnostics.current) {
+        fun current() = binding.get() === active && active.diagnostics.isCurrent(snapshot)
+        if (!current()) return
+        val wifi = snapshot.wifi
+        val mobile = snapshot.mobile
+        try { onAvailability(active.owner, NetworkObserverEvidence(wifi.reason, wifi.flag, wifi.observer,
+            mobile.reason, mobile.flag, mobile.observer), ::current) }
+        catch (_: RuntimeException) { /* Optional diagnostics. */ }
+    }
+
     @Suppress("DEPRECATION")
-    fun events(): Flow<Unit> = callbackFlow {
+    fun events(owner: Any): Flow<Unit> = callbackFlow {
         eventLock.withLock {
-            val active = Binding()
+            val active = Binding(owner)
             binding.set(active)
             val rebind = Channel<Unit>(Channel.CONFLATED)
             val receiver = object : BroadcastReceiver() {
@@ -82,6 +94,12 @@ internal class AndroidNetworkControlBackend(
                     catch (_: RuntimeException) { false }
                     active.wifiObserved = registeredWifi
                 }
+                active.diagnostics.replaceWifi(wifi.radioEvidence(when {
+                    registeredWifi -> ObserverEvidence.REGISTERED
+                    wifi.hardware == AuditFlag.YES && wifi.existingRole == AuditFlag.YES &&
+                        wifi.readPermission == AuditFlag.YES && wifi.changePermission == AuditFlag.YES -> ObserverEvidence.UNAVAILABLE
+                    else -> ObserverEvidence.NOT_ATTEMPTED
+                }))
                 ensureActive()
                 val mobile = readMobile()
                 ensureActive()
@@ -106,7 +124,12 @@ internal class AndroidNetworkControlBackend(
                     } catch (_: SecurityException) { false }
                     catch (_: RuntimeException) { false }
                 }
+                active.diagnostics.replaceMobile(null, mobile.radioEvidence(
+                    if (!registeredSubscriptions && mobile.hardware == AuditFlag.YES &&
+                        mobile.existingAuthorization == AuditFlag.YES) ObserverEvidence.UNAVAILABLE
+                    else ObserverEvidence.NOT_ATTEMPTED))
                 if (!registeredWifi && !registeredSubscriptions) {
+                    report(active)
                     close()
                     return@withLock
                 }
@@ -117,11 +140,17 @@ internal class AndroidNetworkControlBackend(
                         for (ignored in rebind) {
                             val id = currentDefaultId()
                             if (id != null && id == active.mobile?.id) { trySend(Unit); continue }
+                            active.diagnostics.replaceMobile(null, RadioEvidence(AvailabilityReason.SUBSCRIPTION,
+                                AuditFlag.UNKNOWN, ObserverEvidence.STALE_BINDING))
                             active.mobile = null
                             mobileListener?.let { old -> unregisterMobileListener(manager, old) }
                             manager = null
                             mobileListener = null
-                            if (registeredSubscriptions && id != null && readMobile(id).candidate) {
+                            val observation = id?.let { readMobile(it) }
+                            var evidence = observation?.radioEvidence(ObserverEvidence.NOT_ATTEMPTED)
+                                ?: RadioEvidence(AvailabilityReason.SUBSCRIPTION, AuditFlag.UNKNOWN, ObserverEvidence.NOT_ATTEMPTED)
+                            if (registeredSubscriptions && id != null && observation?.candidate == true) {
+                                evidence = evidence.copy(observer = ObserverEvidence.UNAVAILABLE)
                                 ensureActive()
                                 try {
                                     val current = appContext.getSystemService(TelephonyManager::class.java)
@@ -135,11 +164,17 @@ internal class AndroidNetworkControlBackend(
                                         manager = current
                                         mobileListener = callback
                                         active.mobile = MobileBinding(id, NetworkBindingIdentity())
+                                        // Successful registration is not proof the default is still this subscription.
+                                        evidence = evidence.copy(observer = ObserverEvidence.REGISTRATION_ATTEMPTED)
                                     }
                                 } catch (cancelled: CancellationException) { throw cancelled }
                                 catch (_: SecurityException) { /* No subscription-specific access. */ }
                                 catch (_: RuntimeException) { /* No observable mobile state, fail closed. */ }
                             }
+                            val published = active.diagnostics.replaceMobile(active.mobile?.identity, evidence)
+                            // An unbound attempt may be reported from the event owner; bound radio state
+                            // must wait for the existing observe() default stability check.
+                            if (active.mobile == null) report(active, published)
                             trySend(Unit)
                         }
                     } finally {
@@ -147,6 +182,7 @@ internal class AndroidNetworkControlBackend(
                         mobileListener?.let { old -> unregisterMobileListener(manager, old) }
                     }
                 }
+                if (!registeredSubscriptions) report(active)
                 rebind.trySend(Unit)
                 trySend(Unit)
                 awaitClose { rebind.close() }
@@ -188,14 +224,22 @@ internal class AndroidNetworkControlBackend(
         catch (_: SecurityException) { MobileAudit(state = AuditState.DENIED) }
         catch (_: RuntimeException) { MobileAudit() }
 
-    fun observe(): NetworkCommandState {
-        val active = binding.get() ?: return NetworkCommandState()
+    fun observe(owner: Any): NetworkCommandState {
+        val active = binding.get()?.takeIf { it.diagnostics.belongsTo(owner) } ?: return NetworkCommandState()
+        val before = active.diagnostics.current
         val wifi = if (active.wifiObserved) readWifi() else WifiAudit()
         val mobileBinding = active.mobile
         val mobile = if (mobileBinding != null && mobileBinding.id == currentDefaultId()) readMobile(mobileBinding.id) else MobileAudit()
         if (binding.get() !== active) return NetworkCommandState()
         val mobileStable = mobileBinding != null && active.mobile === mobileBinding &&
             mobileBinding.id == currentDefaultId()
+        val wifiEvidence = if (active.wifiObserved) wifi.radioEvidence(ObserverEvidence.REGISTERED) else before.wifi
+        val mobileEvidence = when {
+            mobileStable -> mobile.radioEvidence(ObserverEvidence.REGISTERED)
+            mobileBinding != null -> RadioEvidence(AvailabilityReason.SUBSCRIPTION, AuditFlag.UNKNOWN, ObserverEvidence.STALE_BINDING)
+            else -> before.mobile
+        }
+        active.diagnostics.observe(before, mobileBinding?.identity, wifiEvidence, mobileEvidence)?.let { report(active, it) }
         return NetworkCommandState(
             wifi = if (active.wifiObserved && wifi.candidate) wifi.state else AuditState.UNKNOWN,
             mobile = if (mobileStable && mobile.candidate) mobile.state else AuditState.UNKNOWN,

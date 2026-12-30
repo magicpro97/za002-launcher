@@ -91,20 +91,23 @@ internal class EngineSynth {
         gain = 0.0
     }
 
-    fun fill(out: ShortArray, target: EngineTarget) {
+    fun fill(out: ShortArray, target: EngineTarget) = fill(out, target.load, target.gainPercent, target.style)
+    fun fill(out: ShortArray, target: SyntheticPreviewTarget) = fill(out, target.envelope, target.gainPercent, target.style)
+
+    private fun fill(out: ShortArray, envelope: Double, gainPercent: Int, style: EngineStyle) {
         require(out.size == CHUNK_SAMPLES)
-        val load = target.load.coerceIn(0.0, 1.0)
-        val desiredPitch = when (target.style) {
+        val load = envelope.coerceIn(0.0, 1.0)
+        val desiredPitch = when (style) {
             EngineStyle.SPORT -> 46.0 + 135.0 * load
             EngineStyle.DEEP -> 32.0 + 88.0 * load
         }
-        val desiredGain = (0.10 + 0.70 * load) * target.gainPercent.coerceIn(0, 100) / 100
+        val desiredGain = (0.10 + 0.70 * load) * gainPercent.coerceIn(0, 100) / 100
         for (i in out.indices) {
             pitch += (desiredPitch - pitch) * 0.002
             gain += (desiredGain - gain) * 0.002
             phase += 2 * PI * pitch / SAMPLE_RATE
             if (phase >= 2 * PI) phase -= 2 * PI
-            val f = when (target.style) {
+            val f = when (style) {
                 EngineStyle.SPORT -> 0.48 * sin(phase) + 0.32 * sin(2 * phase) + 0.2 * sin(4 * phase)
                 EngineStyle.DEEP -> 0.65 * sin(phase) + 0.25 * sin(2 * phase) + 0.1 * sin(3 * phase)
             }
