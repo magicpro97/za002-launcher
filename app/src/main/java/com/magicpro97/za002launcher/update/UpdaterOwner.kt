@@ -82,6 +82,7 @@ internal class UpdaterOwner @Inject constructor(
     private val appLog: AppLog,
     private val optionalIo: OptionalIoLease,
     private val grantTransactions: PersistedGrantTransactions,
+    private val processThermal: com.magicpro97.za002launcher.thermal.ProcessThermalMonitor,
 ) {
     private val base by lazy { File(context.filesDir, "app-updater") }
     private val store by lazy { UpdateConsentStore(base) }
@@ -131,6 +132,46 @@ internal class UpdaterOwner @Inject constructor(
     private fun parked(): Boolean = !BuildConfig.FAKE_SIGNALS && !gear.reversing &&
         !camera.fullScreen360Open && !camera.homeCovered.value && camera.requestedSideOverlay == SideCamOverlay.NONE &&
         !stock.blocked() && driving.driving.value.drivingState(SystemClock.elapsedRealtime(), gear.reversing) == DrivingState.PARKED
+
+    private val thermalDemandLock = Any()
+    private val thermalDemand by lazy { processThermal.open(com.magicpro97.za002launcher.thermal.ThermalDemand.UPDATE) }
+    private var watchThermalWanted = false
+    private var recoveryThermalWanted = false
+    // One logical UPDATE demand even when local installed-handoff readback overlaps the watch.
+    private fun setThermalWanted(watch: Boolean, wanted: Boolean) = synchronized(thermalDemandLock) {
+        if (watch) watchThermalWanted = wanted else recoveryThermalWanted = wanted
+        thermalDemand.set(watchThermalWanted || recoveryThermalWanted)
+    }
+
+    private fun memoryOkay(now: Long) = resources.pressure.value == ThermalTier.NORMAL &&
+        resources.memorySampleAtMs.value > 0 && now - resources.memorySampleAtMs.value in 0..45_000L
+
+    private fun watchThermalEligible(now: Long): Boolean {
+        if (!active.get() || mutating.get() || !consent.usable || (consent.handoffPending && worker?.isCompleted != false && !installing.get()) ||
+            !parked() || !networkOkay || !memoryOkay(now)) return false
+        val current = consent
+        val ready = trustedConsent() && current.readyProof != null
+        if (worker?.isCompleted != false && !ready &&
+            !updateCheckDue(current, now, System.currentTimeMillis(), bootCount)) return false
+        val tree = current.source?.let(Uri::parse) ?: return false
+        val diskFloor = if (ready) 32L * 1024 * 1024 else UPDATE_APK_MAX_BYTES + 32L * 1024 * 1024
+        return com.magicpro97.za002launcher.thermal.ThermalDemandEligibility(
+            consent = active.get() && !mutating.get() && current.usable,
+            parked = parked(), freshMemory = memoryOkay(now), network = networkOkay && currentUpdateWifi(context),
+            ownedGrant = readGrant(tree),
+            disk = try { StatFs(context.filesDir.path).availableBytes >= diskFloor } catch (_: RuntimeException) { false },
+            essentialClear = !stock.blocked(), due = updateCheckDue(current, now, System.currentTimeMillis(), bootCount),
+            activeWork = worker?.isCompleted == false || installing.get(), ready = ready,
+        ).wanted
+    }
+
+    private fun recoveryThermalEligible(now: Long): Boolean =
+        com.magicpro97.za002launcher.thermal.ThermalDemandEligibility(
+            consent = trust.configured && consent.publisherBound(trust.fingerprint) && consent.handoffPending &&
+                !mutating.get(), parked = parked(), freshMemory = memoryOkay(now),
+            network = false, ownedGrant = false, disk = false, essentialClear = !stock.blocked(),
+            due = true, localReadback = true,
+        ).wanted
 
     private fun normalFast(now: Long): Boolean =
         resources.pressure.value == ThermalTier.NORMAL && detect.thermalTier.value == ThermalTier.NORMAL &&
@@ -272,8 +313,9 @@ internal class UpdaterOwner @Inject constructor(
         active.set(false)
         readyCandidate = null
         cancelReadyExpiry()
-        recoveryWatch?.cancel()
+        recoveryDemandGate.cancelActive()
         cancelSelection()
+        watchDemandGate.cancelActive()
         watcher?.cancel()
         cancelWorker()
         _ui.value = updaterPausedUi(consent, trustedConsent(), recoverable = true)
@@ -357,40 +399,50 @@ internal class UpdaterOwner @Inject constructor(
         awaitClose { networkOkay = false; try { manager?.unregisterNetworkCallback(callback) } catch (_: RuntimeException) {} }
     }.conflate().onEach { networkOkay = currentUpdateWifi(context) }
 
+    private val watchDemandGate = RecoveryDemandGate { wanted -> setThermalWanted(watch = true, wanted = wanted) }
+
     private fun watch() {
         if (watcher?.isCompleted == false || !active.get()) return
+        val demand = watchDemandGate.claim() ?: return
         stableSince = 0
         networkOkay = false
-        watcher = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             var stableEpoch: Any? = null
-            merge(resources.memorySampleAtMs.map { Unit }, resources.pressure.map { Unit },
-                detect.thermalTier.map { Unit }, detect.optionalThermal.changes.map { it.normalEpoch }.distinctUntilChanged().map { Unit }, driving.driving.map { parked() }.distinctUntilChanged().map { Unit },
-                gear.reverseChanges.map { Unit }, camera.homeCovered.map { Unit }, networkEvents()).conflate().collect {
-                val now = SystemClock.elapsedRealtime()
-                if (!active.get() || !parked() || !normal(now) || !networkOkay) {
-                    stableSince = 0
-                    stableEpoch = null
-                    cancelWorker()
-                    cancelReadyExpiry(hide = true)
-                } else {
-                    val thermal = detect.optionalThermal.changes.value
-                    val epoch = thermal.normalEpoch ?: return@collect
-                    if (stableEpoch !== epoch) {
-                        stableEpoch = epoch; stableSince = now; cancelWorker()
+            try {
+                merge(resources.memorySampleAtMs.map { Unit }, resources.pressure.map { Unit },
+                    detect.thermalTier.map { Unit }, detect.optionalThermal.changes.map { it.normalEpoch }.distinctUntilChanged().map { Unit }, driving.driving.map { parked() }.distinctUntilChanged().map { Unit },
+                    gear.reverseChanges.map { Unit }, camera.homeCovered.map { Unit }, networkEvents()).conflate().collect {
+                    val now = SystemClock.elapsedRealtime()
+                    val wanted = watchThermalEligible(now)
+                    if (!demand.set(wanted)) return@collect
+                    if (!wanted || !normal(now)) {
+                        stableSince = 0
+                        stableEpoch = null
+                        cancelWorker()
                         cancelReadyExpiry(hide = true)
-                    }
-                    if (stableSince == 0L) stableSince = now
-                    val admission = thermal.admit(stableSince, now, 60_000L)
-                    if (admission != null && worker?.isCompleted != false && cancellationTask?.isCompleted != false && !installing.get()) {
-                        if (trustedConsent() && consent.readyProof != null) {
-                            if (readyCandidate == null) worker = scope.launch { withSharedIo { restoreReady(admission) } }
-                            else worker = scope.launch { withSharedIo { if (qualified(admission, SystemClock.elapsedRealtime())) publishReady(admission) } }
-                        } else if (updateCheckDue(consent, now, System.currentTimeMillis(), bootCount))
-                            worker = scope.launch { withSharedIo { checkOnce(now, admission) } }
+                    } else {
+                        val thermal = detect.optionalThermal.changes.value
+                        val epoch = thermal.normalEpoch ?: return@collect
+                        if (stableEpoch !== epoch) {
+                            stableEpoch = epoch; stableSince = now; cancelWorker()
+                            cancelReadyExpiry(hide = true)
+                        }
+                        if (stableSince == 0L) stableSince = now
+                        val admission = thermal.admit(stableSince, now, 60_000L)
+                        if (admission != null && worker?.isCompleted != false && cancellationTask?.isCompleted != false && !installing.get()) {
+                            if (trustedConsent() && consent.readyProof != null) {
+                                if (readyCandidate == null) worker = scope.launch { withSharedIo { restoreReady(admission) } }
+                                else worker = scope.launch { withSharedIo { if (qualified(admission, SystemClock.elapsedRealtime())) publishReady(admission) } }
+                            } else if (updateCheckDue(consent, now, System.currentTimeMillis(), bootCount))
+                                worker = scope.launch { withSharedIo { checkOnce(now, admission) } }
+                        }
                     }
                 }
-            }
+            } finally { demand.close() }
         }
+        watcher = job
+        demand.attach(job)
+        job.start()
     }
 
     /** No queued optional IO; preserve lease until the actual worker/cancellation callback returns. */
@@ -732,37 +784,55 @@ internal class UpdaterOwner @Inject constructor(
         recoverKnownHandoff()
     }
 
-    private val recovering = AtomicBoolean(false)
-    private val recoveryRequested = AtomicBoolean(false)
-    @Volatile private var recoveryWatch: Job? = null
-    @Volatile private var lastInstalledProofAttempt: InstalledUpdateIdentity? = null
-    private val proofRetryUsed = AtomicBoolean(false)
+    private val recoveryDemandGate = RecoveryDemandGate { wanted -> setThermalWanted(watch = false, wanted = wanted) }
+    private val recoveryWake = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private data class InstalledProofAttempt(val installed: InstalledUpdateIdentity, val proofGeneration: Long)
+    @Volatile private var lastInstalledProofAttempt: InstalledProofAttempt? = null
+    // One retry per exact consent proof generation; stale generations cannot spend a successor's budget.
+    private var proofRetryGeneration: Long? = null
 
-    /** Existing coarse events only; one waiter, not a periodic scan of the installed package. */
-    private fun waitForEligibleRecovery() {
-        if (!consent.handoffPending || recoveryWatch?.isActive == true) return
-        recoveryWatch = scope.launch {
-            merge(resources.memorySampleAtMs.map { Unit }, resources.pressure.map { Unit },
-                detect.thermalTier.map { Unit }, detect.optionalThermal.changes.map { it.normalEpoch }.distinctUntilChanged().map { Unit }, driving.driving.map { parked() }.distinctUntilChanged().map { Unit },
-                gear.reverseChanges.map { Unit }, camera.homeCovered.map { Unit })
-                .conflate().first { parked() && normal(SystemClock.elapsedRealtime()) && !optionalIo.busy || !consent.handoffPending }
-            recoveryWatch = null
-            if (consent.handoffPending) recoverKnownHandoff()
-        }
-    }
-
-    /** Bounded parked local readback; no OS launch and no automatic replay. */
+    /** One generation owns both waiting and local readback. No lease waiting queue
+     * or new polling: a contention/guard-loss leaves this same collector waiting
+     * for another existing event. An explicit installer callback can wake it. */
     fun recoverKnownHandoff() {
-        if (!trust.configured || !consent.publisherBound(trust.fingerprint) || !consent.handoffPending || !recovering.compareAndSet(false, true)) return
-        scope.launch {
+        val state = consent
+        val handoff = state.handoff ?: return
+        if (!trust.configured || !state.publisherBound(trust.fingerprint) || mutating.get()) return
+        val token = recoveryDemandGate.claimOrRequest(state.generation to handoff)
+        if (token == null) { recoveryWake.tryEmit(Unit); return }
+        val retry = AtomicBoolean(false)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                if (!parked() || !normal(SystemClock.elapsedRealtime())) recoveryRequested.set(true)
-                else if (!withSharedIo { inspectInstalledAfterHandoff() }) recoveryRequested.set(true)
-            } finally {
-                recovering.set(false)
-                if (recoveryRequested.getAndSet(false)) waitForEligibleRecovery()
-            }
+                merge(resources.memorySampleAtMs.map { Unit }, resources.pressure.map { Unit },
+                    detect.thermalTier.map { Unit }, detect.optionalThermal.changes.map { it.normalEpoch }.distinctUntilChanged().map { Unit },
+                    driving.driving.map { parked() }.distinctUntilChanged().map { Unit },
+                    gear.reverseChanges.map { Unit }, camera.homeCovered.map { Unit }, recoveryWake)
+                    .conflate().first {
+                        while (token.current()) {
+                            if (!consent.handoffPending || !consent.publisherBound(trust.fingerprint)) {
+                                if (!token.releaseOrContinue()) return@first true
+                                continue
+                            }
+                            val now = SystemClock.elapsedRealtime()
+                            val wanted = recoveryThermalEligible(now)
+                            if (!token.set(wanted) || !wanted || !normal(now) || optionalIo.busy) return@first false
+                            retry.set(false)
+                            val ran = withSharedIo {
+                                if (token.current()) inspectInstalledAfterHandoff(token, retry)
+                            }
+                            if (!ran || retry.get()) return@first false
+                            // A RETURNED callback may have durably changed the handoff while
+                            // the old DISPATCHING inspection was terminal. Retain this token
+                            // and immediately re-read once for that distinct durable request.
+                            // With no pending request, releasing is atomic with the decision.
+                            if (!token.releaseOrContinue()) return@first true
+                        }
+                        true
+                    }
+            } finally { token.close() }
         }
+        token.attach(job)
+        job.start()
     }
 
     fun onInstallerReturned() {
@@ -780,12 +850,13 @@ internal class UpdaterOwner @Inject constructor(
         }
     }
 
-    private suspend fun inspectInstalledAfterHandoff() {
-        if (!parked()) return
+    private suspend fun inspectInstalledAfterHandoff(token: RecoveryDemandGate.Token, retry: AtomicBoolean) {
+        if (!token.current()) return
+        if (!parked()) { retry.set(true); return }
         val proof = consent.readyProof ?: return
         val handoff = consent.handoff ?: return
         val installed = installedUpdateIdentity(context) ?: return
-        if (!parked()) return
+        if (!parked()) { retry.set(true); return }
         val manifest = try {
             // Historical trusted proof only for readback; no current clock or expiry requirement.
             verifyUpdateManifest(proof.metadata.toByteArray(Charsets.US_ASCII),
@@ -794,30 +865,58 @@ internal class UpdaterOwner @Inject constructor(
         } catch (_: RuntimeException) { null } ?: return
         if (manifest.sha256 != consent.lastAttemptedHash || proof.generation != consent.generation) return
         val outcome = classifyHandoffRecovery(handoff, manifest, installed.versionCode, installed.signerSha256)
-        if (outcome == HandoffRecovery.UNRESOLVED || !parked()) return
+        if (outcome == HandoffRecovery.UNRESOLVED) return
+        if (!parked()) { retry.set(true); return }
         val matchedMetadata = outcome == HandoffRecovery.INSTALLED_IDENTITY_MATCH
-        if (matchedMetadata) {
-            if (!normal(SystemClock.elapsedRealtime())) { recoveryRequested.set(true); return }
-            // Once per observed actual package identity. Exact mismatch is not a retry trigger.
-            if (lastInstalledProofAttempt == installed) return
-            lastInstalledProofAttempt = installed
-            val thermalAtAdmission = detect.optionalThermal.changes.value
-            fun proofGate(): Boolean {
-                val sample = resources.memorySampleAtMs.value
-                return parked() && !mutating.get() && consent.readyProof == proof && consent.handoff == handoff &&
-                    normalFast(SystemClock.elapsedRealtime()) &&
-                    detect.optionalThermal.changes.value.owner === thermalAtAdmission.owner &&
-                    detect.optionalThermal.changes.value.normalEpoch === thermalAtAdmission.normalEpoch &&
-                    sample > 0 && SystemClock.elapsedRealtime() - sample in 0..45_000L
+        fun sameProof() = recoveryProofStillCurrent(token.current(), consent, proof, handoff, mutating.get())
+        val thermalAtAdmission = if (matchedMetadata) detect.optionalThermal.changes.value else null
+        fun thermalProofGate(): Boolean {
+            val admitted = thermalAtAdmission ?: return false
+            val current = detect.optionalThermal.changes.value
+            val now = SystemClock.elapsedRealtime()
+            return current.normalAt(now) && memoryOkay(now) && detect.thermalTier.value == ThermalTier.NORMAL &&
+                sameRecoveryThermalEpoch(admitted.owner, admitted.normalEpoch, current.owner, current.normalEpoch)
+        }
+        fun proofGate(): Boolean = sameProof() && parked() && thermalProofGate()
+        // Caller holds localLock and has verified the exact token/proof/handoff.
+        fun requestGuardRetryLocked() {
+            token.ifCurrent {
+                if (sameProof() && proofRetryGeneration != proof.generation) {
+                    proofRetryGeneration = proof.generation
+                    lastInstalledProofAttempt = null
+                    retry.set(true)
+                }
             }
+        }
+        if (matchedMetadata) {
+            if (!normal(SystemClock.elapsedRealtime()) || !proofGate()) {
+                synchronized(localLock) { if (sameProof()) requestGuardRetryLocked() }
+                return
+            }
+            val attempt = InstalledProofAttempt(installed, proof.generation)
+            val admitted = synchronized(localLock) {
+                if (!sameProof() || lastInstalledProofAttempt == attempt) false
+                else if (!proofGate()) { requestGuardRetryLocked(); false } else true
+            }
+            if (!admitted) return
             val exact = verifyInstalledCandidateBytes(manifest, installed, { installedUpdateIdentity(context) },
                 { path -> openInstalledBase(path, manifest.bytes) }, ::proofGate)
-            if (!exact || !proofGate() || !normal(SystemClock.elapsedRealtime()) || installedUpdateIdentity(context) != installed) {
-                _ui.value = UpdaterUi(UpdaterStatus.INSTALLED_IDENTITY_UNVERIFIED, false, consent.enabled, recoverable = true)
-                // One follow-up eligible event only for explicit guard loss, not a hash mismatch.
-                if (!proofGate() && proofRetryUsed.compareAndSet(false, true)) {
-                    lastInstalledProofAttempt = null
-                    recoveryRequested.set(true)
+            val sameAfter = proofGate()
+            val fullAfter = sameAfter && normal(SystemClock.elapsedRealtime())
+            if (!exact || !fullAfter || installedUpdateIdentity(context) != installed) {
+                synchronized(localLock) {
+                    token.ifCurrent {
+                        if (sameProof()) {
+                            synchronized(readyUiLock) {
+                                if (sameProof()) _ui.value = UpdaterUi(UpdaterStatus.INSTALLED_IDENTITY_UNVERIFIED,
+                                    false, consent.enabled, recoverable = true)
+                            }
+                            // Only a conclusive current attempt consumes this installed identity.
+                            // A stale callback/guard loss may use the bounded per-proof retry.
+                            if (!fullAfter || !proofGate()) requestGuardRetryLocked()
+                            else if (sameProof()) lastInstalledProofAttempt = attempt
+                        }
+                    }
                 }
                 return
             }
@@ -825,17 +924,14 @@ internal class UpdaterOwner @Inject constructor(
         val stillFresh = credibleUpdateWallMs(System.currentTimeMillis()) &&
             updateManifestFresh(manifest, System.currentTimeMillis()/1000)
         synchronized(localLock) {
-            if (consent.readyProof != proof || consent.handoff != handoff || mutating.get() || !parked()) return@synchronized
-            if (matchedMetadata && (resources.pressure.value != ThermalTier.NORMAL ||
-                    !normalFast(SystemClock.elapsedRealtime()) || resources.memorySampleAtMs.value <= 0 ||
-                    SystemClock.elapsedRealtime() - resources.memorySampleAtMs.value !in 0..45_000L)) {
-                if (proofRetryUsed.compareAndSet(false, true)) {
-                    lastInstalledProofAttempt = null
-                    recoveryRequested.set(true)
-                }
+            if (!sameProof()) return@synchronized
+            if (!parked()) { requestGuardRetryLocked(); return@synchronized }
+            if (matchedMetadata && !thermalProofGate()) {
+                requestGuardRetryLocked()
                 return@synchronized
             }
             val actualInstalled = matchedMetadata
+            if (actualInstalled) lastInstalledProofAttempt = InstalledProofAttempt(installed, proof.generation)
             val keepCandidate = !actualInstalled && consent.usable && stillFresh
             val next = consent.copy(handoff = null, readyProof = if (keepCandidate) proof else null,
                 acceptedSequence = if (actualInstalled) manifest.releaseSequence else consent.acceptedSequence)
@@ -843,9 +939,15 @@ internal class UpdaterOwner @Inject constructor(
                 consent = next
                 readyCandidate = null
                 if (!keepCandidate) stage.clear()
-                active.set(next.usable)
-                _ui.value = UpdaterUi(if (next.usable) UpdaterStatus.WAITING else UpdaterStatus.PAUSED,
-                    false, next.enabled, recoverable = !next.usable)
+                token.ifCurrent {
+                    synchronized(readyUiLock) {
+                        if (!mutating.get() && consent == next) {
+                            active.set(next.usable)
+                            _ui.value = UpdaterUi(if (next.usable) UpdaterStatus.WAITING else UpdaterStatus.PAUSED,
+                                false, next.enabled, recoverable = !next.usable)
+                        }
+                    }
+                }
             }
         }
         if (active.get()) watch()

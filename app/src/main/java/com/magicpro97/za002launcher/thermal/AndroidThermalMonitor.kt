@@ -39,15 +39,22 @@ internal class AndroidThermalMonitor(
     private val tickMs: Long = 1_000L,
     private val diagnosticLog: ((DiagnosticMarker) -> Unit)? = null,
     private val optionalEvidence: ((ThermalTier?, Long, Long?) -> Unit)? = null,
-) : AutoCloseable {
+    private val qualificationTick: ((Long) -> Unit)? = null,
+) {
     private val status = MutableStateFlow(PowerManager.THERMAL_STATUS_NONE)
     private val _tier = MutableStateFlow(ThermalTier.NORMAL)
     val tierFlow: StateFlow<ThermalTier> = _tier.asStateFlow()
     private val _source = MutableStateFlow("hal")
     val sourceFlow: StateFlow<String> = _source.asStateFlow()
 
-    private val listener = PowerManager.OnThermalStatusChangedListener { status.value = it }
+    private val listenerLock = Any()
+    private var acceptListener = false
+    private val listener = PowerManager.OnThermalStatusChangedListener { observed ->
+        synchronized(listenerLock) { if (acceptListener) status.value = observed }
+    }
     private var registered = false
+    private var registrationAttempted = false
+    private var registrationUncertain = false
     private var job: Job? = null
     private var cachedZones: List<ThermalZoneDescriptor>? = null
     private var unavailableLogged = false
@@ -56,14 +63,35 @@ internal class AndroidThermalMonitor(
         status.value = halStatus
     }
 
-    fun start(scope: CoroutineScope) {
+    fun start(scope: CoroutineScope, legacyCamera: Boolean = false,
+        tierSink: (ThermalTier) -> Unit = onTier,
+    ) {
         if (job != null) return
-        registered = runCatching {
-            val power = manager ?: return@runCatching false
-            status.value = power.currentThermalStatus
-            power.addThermalStatusListener(listener)
-            true
-        }.getOrDefault(false)
+        check(legacyCamera || !registrationAttempted)
+        synchronized(listenerLock) { acceptListener = false }
+        status.value = PowerManager.THERMAL_STATUS_NONE
+        registered = false
+        if (!legacyCamera) {
+            registered = runCatching {
+                val power = manager ?: return@runCatching false
+                status.value = power.currentThermalStatus
+                registrationAttempted = true
+                synchronized(listenerLock) { acceptListener = true }
+                power.addThermalStatusListener(listener)
+                true
+            }.getOrDefault(false)
+            if (!registered && registrationAttempted) {
+                registrationUncertain = true
+                synchronized(listenerLock) { acceptListener = false }
+                log("thermal listener registration uncertain; camera legacy read-only, optional unavailable")
+            }
+        }
+        // Legacy runs only after prior worker quiescence and never registers another listener.
+        val readOnlyHal = legacyCamera || registrationUncertain
+        if (legacyCamera) status.value = runCatching { manager?.currentThermalStatus }.getOrNull()
+            ?: PowerManager.THERMAL_STATUS_NONE
+        val optionalAllowed = !legacyCamera && !registrationUncertain
+        if (readOnlyHal) log("thermal legacy camera read-only monitor; optional unavailable")
         job = scope.launch {
             val policy = ThermalAdasPolicy()
             var noneSince = clock()
@@ -72,9 +100,10 @@ internal class AndroidThermalMonitor(
             var nextRead = 0L
             var published = ThermalTier.NORMAL
             val wake = Channel<Unit>(Channel.CONFLATED)
-            val changes = launch { status.collect { wake.trySend(Unit) } }
+            val changes = if (!readOnlyHal) launch { status.collect { wake.trySend(Unit) } } else null
             val ticks = launch {
                 while (true) {
+                    if (!legacyCamera) qualificationTick?.invoke(clock())
                     wake.trySend(Unit)
                     delay(tickMs)
                 }
@@ -82,6 +111,13 @@ internal class AndroidThermalMonitor(
             try {
                 for (ignored in wake) {
                     val now = clock()
+                    if (readOnlyHal) {
+                        // Same existing tick, no new listener. Failed direct read uses legacy
+                        // NONE/sysfs fallback for camera only, never optional NORMAL proof.
+                        val observed = runCatching { manager?.currentThermalStatus }.getOrNull()
+                            ?: PowerManager.THERMAL_STATUS_NONE
+                        status.value = observed
+                    }
                     val hal = status.value
                     val useFallbackWindow = !registered || (hal == PowerManager.THERMAL_STATUS_NONE && now - noneSince >= THERMAL_HAL_NONE_FALLBACK_MS)
                     if (hal != PowerManager.THERMAL_STATUS_NONE) {
@@ -119,7 +155,7 @@ internal class AndroidThermalMonitor(
                     }
                     val nextTier = policy.update(requested, now)
                     val observedAt = clock()
-                    optionalEvidence?.invoke(nextTier.takeIf { optionalThermalKnown(registered, current, fallbackAt, observedAt) },
+                    if (optionalAllowed) optionalEvidence?.invoke(nextTier.takeIf { optionalThermalKnown(registered, current, fallbackAt, observedAt) },
                         observedAt, fallbackAt.takeUnless { registered && current in 1..6 })
                     _source.value = activeSource
                     if (published != nextTier) {
@@ -128,13 +164,13 @@ internal class AndroidThermalMonitor(
                         emitDiagnostic(DiagnosticMarker.Thermal(DiagnosticTier.valueOf(nextTier.name),
                             if (activeSource == "hal") DiagnosticThermalSource.HAL else DiagnosticThermalSource.SYSFS,
                             current, DiagnosticTier.valueOf(fallback.name), now))
-                        onTier(nextTier)
+                        tierSink(nextTier)
                     }
                 }
             } finally {
-                optionalEvidence?.invoke(null, clock(), null)
+                if (optionalAllowed) optionalEvidence?.invoke(null, clock(), null)
                 ticks.cancel()
-                changes.cancel()
+                changes?.cancel()
                 wake.close()
             }
         }
@@ -159,14 +195,32 @@ internal class AndroidThermalMonitor(
         return tier?.let { it to (readings.size == zones.size) }
     }
 
-    override fun close() {
-        job?.cancel()
+    suspend fun awaitStopped() { job?.join() }
+
+    /** Join actual worker first, then retry removal only on explicit owner lifecycle stop. */
+    suspend fun stopAndJoin(): ThermalCleanup {
+        val previous = job
+        synchronized(listenerLock) { acceptListener = false }
+        previous?.cancel()
+        // A failure before this join completes is not listener-only uncertainty.
+        try { previous?.join() } catch (_: Exception) { return ThermalCleanup.JOIN_UNKNOWN }
         job = null
-        if (registered) {
-            try { manager?.removeThermalStatusListener(listener) } catch (_: Throwable) {}
-            registered = false
-        }
+        return if (removeListener()) ThermalCleanup.JOINED_REMOVED else ThermalCleanup.JOINED_LISTENER_UNKNOWN
     }
+
+    private fun removeListener(): Boolean {
+        val removed = if (registrationAttempted) {
+            try { manager?.removeThermalStatusListener(listener); true } catch (_: Throwable) { false }
+        } else true
+        if (removed) {
+            registrationAttempted = false
+            registrationUncertain = false
+        } else registrationUncertain = true // retain exact attempted identity, never add while uncertain
+        registered = false
+        return removed
+    }
+
+
 }
 
 internal fun File.discoverThermalZones(): List<ThermalZoneDescriptor>? = try {

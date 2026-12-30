@@ -75,7 +75,8 @@ import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
 import com.magicpro97.za002launcher.domain.speed.adasSpeed
 import com.magicpro97.za002launcher.di.appEntryPoints
-import com.magicpro97.za002launcher.thermal.AndroidThermalMonitor
+import com.magicpro97.za002launcher.thermal.ThermalDemand
+import com.magicpro97.za002launcher.thermal.ThermalDemandOwner
 import com.magicpro97.za002launcher.thermal.ThermalTier
 import com.magicpro97.za002launcher.thermal.inferenceGapMs
 import kotlinx.coroutines.CoroutineScope
@@ -551,8 +552,7 @@ class ScreenCaptureService : Service() {
     /** Last `detect mask ...` line, so a steady pane logs its shape once, not 3x a second. */
     private var lastMaskLine: String? = null
 
-    private var thermalMonitor: AndroidThermalMonitor? = null
-    private var optionalThermalOwner: com.magicpro97.za002launcher.thermal.OptionalThermalEvidence.Owner? = null
+    private var cameraThermalDemand: ThermalDemandOwner.Handle? = null
     @Volatile private var thermalPolicyGen = 0L
     private var thermalSkippedInferences = 0L
     private var lastThermalSummaryMs = 0L
@@ -562,12 +562,9 @@ class ScreenCaptureService : Service() {
         detectionGeneration = detectionBus.beginSession()
         thread = HandlerThread("detect").also { it.start() }
         handler = Handler(thread!!.looper)
-        val heat = kotlinx.coroutines.flow.MutableStateFlow(ThermalTier.NORMAL)
-        val thermalOwner = detectGate.optionalThermal.begin().also { optionalThermalOwner = it }
-        thermalMonitor = AndroidThermalMonitor(getSystemService(android.os.PowerManager::class.java), {
-            heat.value = it
-        }, ::log, diagnosticLog = { marker -> Log.i(TAG, marker.probeText()); appLog.writeDiagnostic(marker) },
-            optionalEvidence = thermalOwner::publish).also { it.start(serviceScope) }
+        val processThermal = appEntryPoints().processThermalMonitor()
+        cameraThermalDemand = processThermal.open(ThermalDemand.CAMERA, initial = true)
+        val heat = processThermal.heat
         serviceScope.launch {
             kotlinx.coroutines.flow.combine(heat, resourceManager.pressure) { temperature, memory ->
                 maxOf(temperature, memory)
@@ -591,6 +588,8 @@ class ScreenCaptureService : Service() {
         serviceScope.launch {
             while (true) {
                 delay(30_000)
+                if (processThermal.cameraAwaitingWorker.value)
+                    log("thermal monitor unavailable; camera inference remains suspended")
                 if (projectionRequested && !screenOff && !gearSource.reversing &&
                     overlay?.isAttachedToWindow != true && android.provider.Settings.canDrawOverlays(this@ScreenCaptureService)
                 ) {
@@ -2213,9 +2212,8 @@ class ScreenCaptureService : Service() {
         cameraDestroying = true
         ++sourceGeneration
         cameraMode = false
-        optionalThermalOwner?.close()
-        optionalThermalOwner = null
-        thermalMonitor?.close()
+        cameraThermalDemand?.close()
+        cameraThermalDemand = null
         detectGate.thermalTier.value = ThermalTier.NORMAL
         serviceScope.cancel()
         cameraPreviewBridge.reconcileCamera = null
