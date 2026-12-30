@@ -1,5 +1,7 @@
 # Tailscale reconnect on Android 10 and later (API 29+)
 
+For API 29 the passive callback removes the default NOT_VPN, TRUSTED and NOT_RESTRICTED filters individually. It never requests a network or requires INTERNET to observe a VPN transition.
+
 Physical verification is tracked in [#43](https://github.com/magicpro97/za002-launcher/issues/43). First use defaults to On. A corrupt store recovers with auto off to avoid losing an opt-out. A failed read never authorizes a send.
 
 The resumed session owns callback registration, including teardown on pause. Each refresh or tap has a 3 s cooperative timeout. Platform calls can outlast cancellation, so recheck job, session, wake, CAN and reverse generations before writing or sending. Updates coalesce to at most two refreshes per second, with no retry timer. A failed callback registration leaves status unavailable until the next resume. The platform snapshot uses allNetworks (deprecated from API 31) alongside callbacks so a manual tap does not trust cached evidence. The observed networks are limited to those visible to the launcher.

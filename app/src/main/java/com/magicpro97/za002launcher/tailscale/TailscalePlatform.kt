@@ -73,7 +73,12 @@ internal fun ConnectivityManager.linkChanges(onFailure: (Exception) -> Unit) = c
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { trySend(Unit) }
     }
     // Include VPNs even without INTERNET and remove the builder's default NOT_VPN constraint.
-    registerNetworkCallback(NetworkRequest.Builder().clearCapabilities().build(), callback)
+    val request = NetworkRequest.Builder()
+        .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        .removeCapability(NetworkCapabilities.NET_CAPABILITY_TRUSTED)
+        .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+        .build()
+    registerNetworkCallback(request, callback)
     trySend(Unit)
     awaitClose {
         try {
