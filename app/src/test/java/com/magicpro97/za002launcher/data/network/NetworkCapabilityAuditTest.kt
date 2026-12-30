@@ -97,7 +97,7 @@ class NetworkCapabilityAuditTest {
                 wifi = { record(0); wifi },
                 mobile = { record(1); mobile },
                 airplane = { record(2); AuditState.ON },
-                log = { messages += it },
+                log = { messages += it.logLine() },
             )
             runner.start()
             runCurrent()
@@ -118,7 +118,7 @@ class NetworkCapabilityAuditTest {
             wifi = { wifiReads++; throw SecurityException("private identifier") },
             mobile = { mobileReads++; mobile },
             airplane = { airplaneReads++; AuditState.ON },
-            log = { messages += it },
+            log = { messages += it.logLine() },
         )
         repeat(5) { runner.start() }
         runCurrent()

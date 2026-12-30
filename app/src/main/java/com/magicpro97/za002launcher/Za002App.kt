@@ -5,6 +5,9 @@ import com.magicpro97.za002launcher.data.readSettingsInt
 import com.magicpro97.za002launcher.domain.gearText
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.network.AndroidNetworkCapabilityAudit
+import com.magicpro97.za002launcher.logsync.DiagnosticSyncCoordinator
+import com.magicpro97.za002launcher.logsync.toDiagnosticMarker
+import com.magicpro97.za002launcher.domain.logsync.DiagnosticMarker
 import com.magicpro97.za002launcher.data.TrimCallbacks
 import android.app.Application
 import android.content.ComponentCallbacks2
@@ -39,6 +42,7 @@ class Za002App : Application(), Configuration.Provider {
 
     @Inject lateinit var appLog: AppLog
     @Inject internal lateinit var networkCapabilityAudit: AndroidNetworkCapabilityAudit
+    @Inject internal lateinit var diagnosticSync: DiagnosticSyncCoordinator
     @Inject internal lateinit var bootHomeGuard: BootHomeGuard
     @Inject internal lateinit var resourceManager: ResourceManager
     @Inject internal lateinit var diagnosticSsh: DiagnosticSsh
@@ -61,27 +65,30 @@ class Za002App : Application(), Configuration.Provider {
         OemSteeringReceiver(this, appLog, cameraPreviewBridge.verifiedReverseSteering, gearSource).start()
         bootHomeGuard.install(this)
         resourceManager.start(this)
-        networkCapabilityAudit.start(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+        diagnosticSync.start()
+        networkCapabilityAudit.start(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) { observation, raw ->
+            appLog.writeDiagnostic(observation.toDiagnosticMarker(), raw)
+        }
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         resourceManager.trim(level)
         if (!shouldTrimExpendableCaches(level)) return
-        evictExpendableCaches("trim-$level")
+        evictExpendableCaches(level)
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
         resourceManager.trim(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
-        evictExpendableCaches("low-memory")
+        evictExpendableCaches(null)
     }
 
-    private fun evictExpendableCaches(reason: String) {
+    private fun evictExpendableCaches(trimLevel: Int?) {
         if (!launcherWindow.visible) {
             detectionBus.latest = null
         }
         trimCallbacks.runAll()
-        appLog.writeProbe("mem evict reason=$reason visible=${launcherWindow.visible}")
+        appLog.writeDiagnostic(DiagnosticMarker.MemoryEviction(trimLevel, launcherWindow.visible))
     }
 }

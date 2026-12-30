@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher.ui
 
+import com.magicpro97.za002launcher.logsync.toDiagnosticMarker
+
 import com.magicpro97.za002launcher.data.SourceLog
 import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
@@ -161,7 +163,7 @@ class HomeViewModel @Inject internal constructor(
             networkBackend.request(command) { !stock360Handover.blocked() && authorized() }
         },
         parkedNow = ::networkParkedNow,
-        onTerminal = { appLog.writeProbe(it.logLine()) },
+        onTerminal = { appLog.writeDiagnostic(it.toDiagnosticMarker(), it.logLine()) },
     )
     internal val networkControls = networkController.state
     private val _networkParked = MutableStateFlow(false)

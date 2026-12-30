@@ -84,13 +84,28 @@ internal data class MobileAudit(
     val candidate: Boolean get() = eligibility == AuditEligibility.CANDIDATE
 }
 
+/** Categorical snapshot; raw and typed sinks are selected by the composition owner. */
+internal data class NetworkCapabilityObservation(val w: WifiAudit, val m: MobileAudit, val a: AuditState) {
+    fun logLine() =
+        "networkCapability mode=readOnly writeVerified=false " +
+                    "wifiCandidate=${w.candidate} wifiEligibility=${w.eligibility} wifiHardware=${w.hardware} " +
+                    "wifiReadPermission=${w.readPermission} wifiChangePermission=${w.changePermission} " +
+                    "wifiSystemApp=${w.systemApp} wifiOwnerRole=${w.ownerRole} wifiExistingRole=${w.existingRole} " +
+                    "wifiRestrictionClear=${w.restrictionClear} wifiState=${w.state} " +
+                    "mobileCandidate=${m.candidate} mobileEligibility=${m.eligibility} mobileHardware=${m.hardware} " +
+                    "mobileActiveSubscription=${m.activeSubscription} mobileDefaultStable=${m.defaultSubscriptionStable} " +
+                    "mobileModifyPermission=${m.modifyPermission} mobileExistingAuthorization=${m.existingAuthorization} " +
+                    "mobileCarrierPrivilege=${m.carrierPrivilege} mobileState=${m.state} " +
+                    "airplaneCandidate=false airplaneEligibility=UNAVAILABLE airplaneWriter=UNKNOWN airplaneState=$a"
+}
+
 /** One process-lifetime observation, not an active network probe or a command authorization. */
 internal class NetworkCapabilityAuditRunner(
     private val scope: CoroutineScope,
     private val wifi: () -> WifiAudit,
     private val mobile: () -> MobileAudit,
     private val airplane: () -> AuditState,
-    private val log: (String) -> Unit,
+    private val log: (NetworkCapabilityObservation) -> Unit,
 ) {
     private val started = AtomicBoolean(false)
 
@@ -130,18 +145,7 @@ internal class NetworkCapabilityAuditRunner(
             ensureActive()
             // Only categorical fixed fields; do not log exception messages, package/subscription IDs,
             // SIM details, network names, IPs, or carrier identifiers.
-            log(
-                "networkCapability mode=readOnly writeVerified=false " +
-                    "wifiCandidate=${w.candidate} wifiEligibility=${w.eligibility} wifiHardware=${w.hardware} " +
-                    "wifiReadPermission=${w.readPermission} wifiChangePermission=${w.changePermission} " +
-                    "wifiSystemApp=${w.systemApp} wifiOwnerRole=${w.ownerRole} wifiExistingRole=${w.existingRole} " +
-                    "wifiRestrictionClear=${w.restrictionClear} wifiState=${w.state} " +
-                    "mobileCandidate=${m.candidate} mobileEligibility=${m.eligibility} mobileHardware=${m.hardware} " +
-                    "mobileActiveSubscription=${m.activeSubscription} mobileDefaultStable=${m.defaultSubscriptionStable} " +
-                    "mobileModifyPermission=${m.modifyPermission} mobileExistingAuthorization=${m.existingAuthorization} " +
-                    "mobileCarrierPrivilege=${m.carrierPrivilege} mobileState=${m.state} " +
-                    "airplaneCandidate=false airplaneEligibility=UNAVAILABLE airplaneWriter=UNKNOWN airplaneState=$a",
-            )
+            log(NetworkCapabilityObservation(w, m, a))
         }
     }
 }

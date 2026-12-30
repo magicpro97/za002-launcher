@@ -28,6 +28,8 @@ val fakeSpeed: Int = (project.findProperty("fakeSpeed") as String?)?.toIntOrNull
 // builds carried the same name and none of them said which commit they came from.
 val appVersionName = "0.3.0" // x-release-please-version
 val apkAbiTag: String = ((findProperty("abiFilters") as String?) ?: "arm64-v8a").replace(",", "+")
+val sourceRevision: String = providers.exec { commandLine("git", "rev-parse", "HEAD") }
+    .standardOutput.asText.get().trim()
 val gitSha: String = providers.exec { commandLine("git", "rev-parse", "--short=7", "HEAD") }
     .standardOutput.asText.get().trim().ifEmpty { "nogit" }
 // Use full main history for monotonic upgrades. Drive test builds reached versionCode 419.
@@ -50,6 +52,7 @@ android {
         buildConfigField("String", "GOONG_APIKEY", "\"$goongApiKey\"")
         buildConfigField("String", "TOMTOM_APIKEY", "\"$tomtomApiKey\"")
         buildConfigField("boolean", "FAKE_SIGNALS", "$fakeSignals")
+        buildConfigField("String", "SOURCE_REVISION", "\"$sourceRevision\"")
         buildConfigField("int", "FAKE_SPEED", "$fakeSpeed")
     }
 

@@ -193,10 +193,12 @@ internal class AndroidNetworkCapabilityAudit @Inject constructor(
     private val started = AtomicBoolean(false)
 
     // Build metadata is supplied by the application composition root, not a data-to-root import.
-    fun start(versionCode: Int, versionName: String) {
+    fun start(versionCode: Int, versionName: String,
+        emit: (NetworkCapabilityObservation, String) -> Unit = { _, raw -> log.writeProbe(raw) },
+    ) {
         if (!started.compareAndSet(false, true)) return
         NetworkCapabilityAuditRunner(scope, reader::wifi, { reader.mobile() }, reader::airplane) {
-            log.writeProbe("$it versionCode=$versionCode versionName=$versionName")
+            emit(it, "${it.logLine()} versionCode=$versionCode versionName=$versionName")
         }.start()
     }
 }

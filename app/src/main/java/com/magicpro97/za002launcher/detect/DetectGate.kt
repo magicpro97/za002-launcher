@@ -280,6 +280,7 @@ internal class DetectGate @Inject constructor() {
     val sourceFlow: StateFlow<AdasSource> = _source.asStateFlow()
 
     internal val thermalTier = MutableStateFlow(com.magicpro97.za002launcher.thermal.ThermalTier.NORMAL)
+    internal val optionalThermal = com.magicpro97.za002launcher.thermal.OptionalThermalEvidence()
 
     private val _previewActive = MutableStateFlow(false)
     val previewActiveFlow: StateFlow<Boolean> = _previewActive.asStateFlow()
