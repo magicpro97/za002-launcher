@@ -10,6 +10,7 @@ import android.os.Looper
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.domain.adas.AdasAlertKind
 import com.magicpro97.za002launcher.domain.adas.SoundOutcome
+import com.magicpro97.za002launcher.domain.engine.EngineWarningVeto
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -46,6 +47,7 @@ internal class AlertSounds @Inject constructor(
     private val audio = context.getSystemService(AudioManager::class.java)
     private val main = Handler(Looper.getMainLooper())
     private val tally = SoundTally()
+    internal val engineWarningVeto = EngineWarningVeto()
     private var tone: ToneGenerator? = null
 
     /** Music is only turned down while a tone sounds. */
@@ -53,10 +55,14 @@ internal class AlertSounds @Inject constructor(
         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
     ).build()
-    private val finish = Runnable {
+    private fun releaseTone() {
         tone?.release()
         tone = null
         audio?.abandonAudioFocusRequest(focus)
+    }
+    private val finish = Runnable {
+        releaseTone()
+        engineWarningVeto.finish()
     }
     private val flush = Runnable { if (!tally.isEmpty) appLog.writeProbe("alert sound ${tally.drain()} ${volumes()}") }
 
@@ -82,9 +88,10 @@ internal class AlertSounds @Inject constructor(
     fun silent(what: String, outcome: SoundOutcome, detail: String = "") = note(what, outcome.name, detail)
 
     private fun play(what: String, type: Int, durationMs: Int, volume: Int = 85) {
+        engineWarningVeto.begin() // in-memory only, before any warning platform operation
         val stream = audibleStream(::volume)
         val outcome = runCatching {
-            finish.run()
+            releaseTone()
             audio?.requestAudioFocus(focus)
             val generator = ToneGenerator(stream, volume).also { tone = it }
             check(generator.startTone(type, durationMs)) { "startTone" }

@@ -12,11 +12,14 @@ internal class Stock360Handover @Inject constructor() {
     private var owners = 0
     private var onIdle: (() -> Unit)? = null
 
+    private val _changes = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val changes: kotlinx.coroutines.flow.StateFlow<Long> = _changes
+
     @Synchronized fun blocked() = token != null
 
     @Synchronized fun begin(): Long? {
         if (blocked()) return null
-        return (++nextToken).also { token = it }
+        return (++nextToken).also { token = it; _changes.value++ }
     }
 
     @Synchronized fun cameraIdle() = owners == 0
@@ -55,6 +58,7 @@ internal class Stock360Handover @Inject constructor() {
     @Synchronized fun cancel(request: Long): Boolean {
         if (token != request) return false
         token = null
+        _changes.value++
         active = false
         onIdle = null
         return true
