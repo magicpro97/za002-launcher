@@ -23,6 +23,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.launch
+import com.magicpro97.za002launcher.domain.engine.EngineRect
+import com.magicpro97.za002launcher.domain.engine.engineHeaderFits
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -100,6 +105,8 @@ internal fun RightPaneHeaderStrip(
     onToggleCalendar: () -> Unit,
     modifier: Modifier = Modifier,
     updateObscured: Boolean = true,
+    engineObscured: Boolean = true,
+    engineBubble: EngineRect? = null,
 ) {
     val palette = LocalLauncherPalette.current
     val fallbackLabel = stringResource(R.string.right_header_active_fallback)
@@ -118,7 +125,22 @@ internal fun RightPaneHeaderStrip(
     val owner = remember(context) { runCatching { context.appEntryPoints().updaterOwner() }.getOrNull() }
     val fallback = remember { kotlinx.coroutines.flow.MutableStateFlow(com.magicpro97.za002launcher.update.UpdaterUi()) }
     val update by (owner?.ui ?: fallback).collectAsStateWithLifecycle()
-    val measure = !updateObscured && update.homeState != UpdateHomeState.HIDDEN
+    val updateMeasure = !updateObscured && update.homeState != UpdateHomeState.HIDDEN
+    val engineOwner = remember(context) { runCatching { context.appEntryPoints().engineControlsOwner() }.getOrNull() }
+    val emptyProof = remember { kotlinx.coroutines.flow.MutableStateFlow(com.magicpro97.za002launcher.engine.EngineActualProof()) }
+    val engineProof by (engineOwner?.proof ?: emptyProof).collectAsStateWithLifecycle()
+    // The present production proof is empty; do not start measurement or read preferences then.
+    val enginePositive = engineProof.source != null && engineProof.route != null && engineOwner != null
+    val engineAvailable = if (enginePositive && engineOwner != null) {
+        val flow = remember(engineOwner) { engineOwner.driveVisibility() }
+        val available by flow.collectAsStateWithLifecycle(initialValue = false, minActiveState = Lifecycle.State.RESUMED)
+        available
+    } else false
+    val engineCandidate = engineAvailable && !engineObscured && engineOwner?.canToggleDrive() == true
+    val emptyEnginePrefs = remember { kotlinx.coroutines.flow.MutableStateFlow<com.magicpro97.za002launcher.domain.engine.EnginePreferences?>(null) }
+    val enginePrefs by (engineOwner?.confirmedPreferences ?: emptyEnginePrefs).collectAsStateWithLifecycle()
+    LaunchedEffect(engineCandidate) { if (engineCandidate) engineOwner?.loadPreferences() }
+    val measure = updateMeasure || engineCandidate
     val density = LocalDensity.current.density
     val configuration = LocalConfiguration.current
     var headerBounds by remember(headerState, density, configuration, measure) { mutableStateOf<Rect?>(null) }
@@ -129,10 +151,19 @@ internal fun RightPaneHeaderStrip(
         else leftBounds?.let { ceil(it.right / density).toInt() }
     val rightEdge = if (headerState is RightPaneHeaderState.WidgetControls && !headerState.canMoveLeftAppToRight) 1496
         else rightBounds?.let { floor(it.left / density).toInt() }
-    val fits = measure && header != null && floor(header.left / density).toInt() == 1040 &&
+    val fits = updateMeasure && header != null && floor(header.left / density).toInt() == 1040 &&
         floor(header.top / density).toInt() == 0 && floor(header.height / density).toInt() >= 64 &&
         updateHeaderFits(floor(header.width / density).toInt(), leftEdge, rightEdge, updateObscured)
     val stillFits by rememberUpdatedState(fits)
+    val engineFits = engineCandidate && enginePrefs != null && LocalDensity.current.fontScale == 1f &&
+        engineHeaderFits(view.width, view.height, density,
+            header?.let { EngineRect(it.left / density, it.top / density, it.right / density, it.bottom / density) },
+            if (headerState is RightPaneHeaderState.ActiveRightApp) 1048f else leftBounds?.right?.div(density),
+            if (headerState is RightPaneHeaderState.WidgetControls && !headerState.canMoveLeftAppToRight) 1496f
+                else rightBounds?.left?.div(density), engineObscured, engineBubble)
+    val engineScope = rememberCoroutineScope()
+    val engineForeground = if (enginePositive) rememberEngineForeground(engineFits) else null
+    var enginePending by remember { mutableStateOf(false) }
     val install = if (owner != null && update.status != com.magicpro97.za002launcher.update.UpdaterStatus.UNAVAILABLE)
         rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { owner.onInstallerReturned() }
         else null
@@ -222,6 +253,21 @@ internal fun RightPaneHeaderStrip(
             }
         }
     }
+        if (engineFits && engineOwner != null && enginePrefs != null && engineForeground?.visible == true && !enginePending) {
+            EngineHomeIndicator(enginePrefs?.driveEnabled == true,
+                Modifier.offset(x = 178.dp).size(64.dp)) {
+                if (!enginePending) {
+                    val tap = engineOwner.captureDriveTap(engineForeground::epoch)
+                    if (tap != null) {
+                        enginePending = true
+                        engineScope.launch {
+                            try { engineOwner.toggleDrive(tap, engineForeground::epoch) }
+                            finally { enginePending = false }
+                        }
+                    }
+                }
+            }
+        }
         if (fits && owner != null && install != null) {
             val mounted = remember { AtomicBoolean(true) }
             DisposableEffect(Unit) { mounted.set(true); onDispose { mounted.set(false) } }

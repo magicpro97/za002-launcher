@@ -53,11 +53,38 @@ private val capabilityFields = listOf(
 private val versionFields = listOf(numeric("versionCode", Int.MAX_VALUE.toLong()),
     Field("versionName", { it.takeIf(version::matches)?.let { v -> "\"$v\"" } }))
 
+private fun availabilityReason(name: String) = categorical(name, "HARDWARE", "PERMISSION", "ACCESS",
+    "RESTRICTION", "SUBSCRIPTION", "STATE", "CANDIDATE", "NOT_CHECKED")
+private fun observer(name: String) = categorical(name, "NOT_ATTEMPTED", "REGISTRATION_ATTEMPTED", "REGISTERED", "UNAVAILABLE", "STALE_BINDING")
+private val observerFields = listOf(availabilityReason("wifiReason"), flag("wifiFlag"), observer("wifiObserver"),
+    availabilityReason("mobileReason"), flag("mobileFlag"), observer("mobileObserver"))
+private val headerFields = listOf(categorical("layout", "INACTIVE", "NO_CAPABILITY", "PARK_REQUIRED",
+    "GEOMETRY", "RESERVED_LOCKED", "VISIBLE"), state("wifi"), state("mobile"), bool("parked"), bool("pending"))
+
 private val commandFields = listOf(categorical("control", "WIFI", "MOBILE"),
     categorical("outcome", "CONFIRMED", "ALREADY_TARGET_NO_WRITE", "REQUEST_REJECTED_OR_UNAVAILABLE",
         "UNKNOWN", "DENIED", "TIMEOUT", "CANCELLED_PARK_LOST", "CANCELLED_FOREGROUND",
         "BINDING_CHANGED", "OBSERVATION_FAILED"),
     bool("requestAcceptanceObserved"))
+
+private val enginePreviewFields = listOf(categorical("outcome",
+    "COMPLETED_OR_REVOKED", "WARNING", "SINK_FAILED", "OBSERVATION_FAILED", "CANCELLED"))
+private val engineCapabilityFields = listOf(
+    categorical("automotive", "YES", "NO", "UNKNOWN"),
+    categorical("permissionDefined", "YES", "NO", "UNKNOWN"),
+    categorical("permissionGranted", "YES", "NO", "UNKNOWN"),
+    categorical("playback", "ACTIVE", "IDLE_OBSERVED", "UNKNOWN"),
+    categorical("pedal", "NOT_AAOS", "PERMISSION_ABSENT", "PERMISSION_NOT_GRANTED", "PROPERTY_NOT_VERIFIED", "OBSERVATION_UNKNOWN"),
+    categorical("audio", "BUSY", "ROUTE_PRIORITY_UNVERIFIED", "OBSERVATION_UNKNOWN"),
+)
+
+private fun consistentEngineCapability(values: Map<String, String>): Boolean = try {
+    fun raw(name: String) = requireNotNull(values[name]).removeSurrounding("\"")
+    val audit = DiagnosticMarker.EngineCapability(DiagnosticMarker.EngineFlag.valueOf(raw("automotive")),
+        DiagnosticMarker.EngineFlag.valueOf(raw("permissionDefined")), DiagnosticMarker.EngineFlag.valueOf(raw("permissionGranted")),
+        DiagnosticMarker.EnginePlayback.valueOf(raw("playback")))
+    audit.pedal.name == raw("pedal") && audit.audio.name == raw("audio")
+} catch (_: IllegalArgumentException) { false }
 
 private val updaterCapabilityFields = listOf(
     Field("sdk", { value -> value.takeIf(number::matches)?.toIntOrNull()?.takeIf { it in 1..1000 }?.toString() }),
@@ -92,6 +119,7 @@ internal fun sanitizeDiagnosticLine(line: String): String? {
             val encoded = field.encode(token.substring(label.length)) ?: return null
             if (field.keep) values[field.name] = encoded
         }
+        if (kind == "engineCapability" && !consistentEngineCapability(values)) return null
         if (kind == "networkCapability") {
             for (control in listOf("wifi", "mobile")) {
                 if ((values["${control}Candidate"] == "true") != (values["${control}Eligibility"] == "\"CANDIDATE\"")) return null
@@ -110,6 +138,8 @@ internal fun sanitizeDiagnosticLine(line: String): String? {
     fun fixed(kind: String) = "{\"epochMinute\":$minute,\"kind\":\"$kind\"}"
 
     return when {
+        body.startsWith("enginePreviewTerminal ") -> encode("enginePreviewTerminal", body.removePrefix("enginePreviewTerminal "), enginePreviewFields)
+        body.startsWith("engineCapability ") -> encode("engineCapability", body.removePrefix("engineCapability "), engineCapabilityFields)
         body.startsWith("resource pssKb=") -> encode("resourceSample", body.removePrefix("resource "), resourceFields)
         body.startsWith("resource responsive ") -> encode("resourceResponsive", body.removePrefix("resource responsive "), lagFields)
         body.startsWith("resource main stalled ") -> encode("resourceMainStalled", body.removePrefix("resource main stalled "), lagFields)
@@ -128,6 +158,8 @@ internal fun sanitizeDiagnosticLine(line: String): String? {
             }
             encode("networkCapability", tail, schema)
         }
+        body.startsWith("networkObserver ") -> encode("networkObserver", body.removePrefix("networkObserver "), observerFields)
+        body.startsWith("networkHeader ") -> encode("networkHeader", body.removePrefix("networkHeader "), headerFields)
         body.startsWith("networkCommand ") -> encode("networkCommand", body.removePrefix("networkCommand "), commandFields)
         body.startsWith("updaterCapability ") -> encode("updaterCapability", body.removePrefix("updaterCapability "), updaterCapabilityFields)
         else -> null
@@ -167,8 +199,12 @@ internal fun isSanitizedDiagnosticRecord(record: String, requireProvenance: Bool
         "memoryEviction" -> evictFields
         "networkCapability" -> if (parts.size == capabilityFields.size + versionFields.size + 2)
             capabilityFields + versionFields else capabilityFields
+        "networkObserver" -> observerFields
+        "networkHeader" -> headerFields
         "networkCommand" -> commandFields
         "updaterCapability" -> updaterCapabilityFields
+        "engineCapability" -> engineCapabilityFields
+        "enginePreviewTerminal" -> enginePreviewFields
         else -> return false
     }
     if (parts[1] != "\"kind\":\"$kind\"" || parts.size != schema.size + 2) return false
@@ -182,6 +218,7 @@ internal fun isSanitizedDiagnosticRecord(record: String, requireProvenance: Bool
         if (field.encode(raw) != encoded) return false
         values[field.name] = encoded
     }
+    if (kind == "engineCapability" && !consistentEngineCapability(values)) return false
     if (kind == "networkCapability") for (control in listOf("wifi", "mobile")) {
         if ((values["${control}Candidate"] == "true") != (values["${control}Eligibility"] == "\"CANDIDATE\"")) return false
     }

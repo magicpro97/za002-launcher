@@ -150,13 +150,30 @@ class HomeViewModel @Inject internal constructor(
     val events: SharedFlow<HomeEvent> = _events.asSharedFlow()
 
     private val carSignals = runtimeFactory.createCarSignals()
-    private val networkBackend = AndroidNetworkControlBackend(context, allowRealWrites = !BuildConfig.FAKE_SIGNALS)
+    private val networkObserverReporter = com.magicpro97.za002launcher.logsync.NetworkAvailabilityReporter(appLog)
+    private val networkHeaderReporter = com.magicpro97.za002launcher.logsync.NetworkAvailabilityReporter(appLog)
+    private var networkForegroundOwner: Job? = null
+    private val networkBackend = AndroidNetworkControlBackend(context, allowRealWrites = !BuildConfig.FAKE_SIGNALS,
+        onAvailability = { owner, evidence, current -> networkObserverReporter.report(owner, evidence.toDiagnosticMarker(), current) })
     private val networkController = NetworkControlSession(
         scope = viewModelScope, io = Dispatchers.IO,
-        events = { if (BuildConfig.FAKE_SIGNALS) emptyFlow() else networkBackend.events() },
-        observe = {
+        events = { emptyFlow() },
+        observe = { com.magicpro97.za002launcher.data.network.NetworkCommandState() },
+        eventsForOwner = { owner -> if (BuildConfig.FAKE_SIGNALS) emptyFlow() else networkBackend.events(owner) },
+        observeForOwner = { owner ->
             if (BuildConfig.FAKE_SIGNALS) com.magicpro97.za002launcher.data.network.NetworkCommandState()
-            else networkBackend.observe()
+            else networkBackend.observe(owner)
+        },
+        ownerChanged = { owner ->
+            networkForegroundOwner?.let {
+                networkObserverReporter.stopForeground(it)
+                networkHeaderReporter.stopForeground(it)
+            }
+            networkForegroundOwner = owner
+            if (owner != null) {
+                networkObserverReporter.newForeground(owner)
+                networkHeaderReporter.newForeground(owner)
+            }
         },
         request = { command, authorized ->
             // Synchronized OEM-handover check stays inside the IO command path.
@@ -172,6 +189,7 @@ class HomeViewModel @Inject internal constructor(
     private var networkExpiry: Job? = null
     internal val networkBindings = NetworkControlBindings(
         networkControls, networkParked, ::tapNetworkControl, ::startNetworkControls, ::stopNetworkControls,
+        ::reportNetworkHeader,
     )
 
     private fun networkParkedNow(): Boolean =
@@ -210,7 +228,17 @@ class HomeViewModel @Inject internal constructor(
         }
     }
 
+    private fun reportNetworkHeader(layout: com.magicpro97.za002launcher.data.network.HeaderAvailability,
+        state: com.magicpro97.za002launcher.data.network.NetworkCommandState, parked: Boolean) {
+        if (!BuildConfig.FAKE_SIGNALS && networkParkJob?.isActive == true)
+            networkForegroundOwner?.let { networkHeaderReporter.report(it, layout.toDiagnosticMarker(state, parked)) }
+    }
+
     internal fun stopNetworkControls() {
+        if (networkParkJob?.isActive == true) networkForegroundOwner?.let { owner ->
+            networkHeaderReporter.report(owner, com.magicpro97.za002launcher.data.network.HeaderAvailability.INACTIVE.toDiagnosticMarker(
+                com.magicpro97.za002launcher.data.network.NetworkCommandState(), false))
+        }
         networkController.stop()
         networkParkJob?.cancel()
         networkParkJob = null

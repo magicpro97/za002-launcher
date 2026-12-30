@@ -131,6 +131,11 @@ internal fun LauncherSettingsDialog(
         DrivingSettingsLockedDialog(telemetry, onDismiss)
         return
     }
+    var engineOpen by remember { mutableStateOf(false) }
+    if (engineOpen) {
+        EngineSoundDialog(onDismiss = { engineOpen = false })
+        return
+    }
     var updaterOpen by remember { mutableStateOf(false) }
     if (updaterOpen) {
         AppUpdateDialog(onDismiss = { updaterOpen = false })
@@ -908,17 +913,12 @@ internal fun LauncherSettingsDialog(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             AnrServiceSetting()
-                            // No verified pedal/load or audio-priority/thermal provider exists.
-                            // Only the approved passive unavailable state, no toggle or preview.
-                            Text(
-                                stringResource(R.string.engine_sound_title),
-                                color = palette.ink,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                stringResource(R.string.engine_sound_unavailable),
-                                color = palette.inkDim,
-                                fontSize = 15.sp,
+                            ActionPill(
+                                label = stringResource(R.string.engine_sound_title),
+                                bg = palette.panel,
+                                fg = palette.ink,
+                                onClick = { if (entries.engineControlsOwner().parked()) engineOpen = true },
+                                modifier = Modifier.fillMaxWidth(),
                             )
                             Row(
                                 Modifier.fillMaxWidth(),

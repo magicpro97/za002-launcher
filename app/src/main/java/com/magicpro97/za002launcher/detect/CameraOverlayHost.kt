@@ -161,7 +161,7 @@ internal class CameraOverlayHost(
     }
 
     private fun updateHomeCovered() {
-        cameraPreviewBridge.homeCovered.value = sideView != null || full360View?.visibility == View.VISIBLE
+        cameraPreviewBridge.setHomeCovered(sideView != null || full360View?.visibility == View.VISIBLE)
     }
 
     fun canDrawOverlays(): Boolean = runCatching {

@@ -102,6 +102,8 @@ import com.magicpro97.za002launcher.data.network.AuditState
 import com.magicpro97.za002launcher.data.network.NetworkCommandState
 import com.magicpro97.za002launcher.data.network.NetworkControlId
 import com.magicpro97.za002launcher.data.network.networkHeaderLayout
+import com.magicpro97.za002launcher.data.network.HeaderAvailability
+import com.magicpro97.za002launcher.data.network.headerAvailability
 import kotlin.math.ceil
 import com.magicpro97.za002launcher.data.BUBBLE_SIZE_DP
 import com.magicpro97.za002launcher.data.Weather
@@ -130,6 +132,7 @@ internal data class NetworkControlBindings(
     val tap: (NetworkControlId) -> Unit,
     val start: () -> Unit,
     val stop: () -> Unit,
+    val reportHeader: (HeaderAvailability, NetworkCommandState, Boolean) -> Unit,
 )
 
 @Composable
@@ -214,6 +217,7 @@ internal fun HomeScreen(
                 networkControls = network?.controls,
                 networkParked = network?.parked,
                 onNetworkControl = network?.tap ?: {},
+                reportNetworkHeader = network?.reportHeader,
                 onSelectPane = actions.onSelectPane,
                 onRequestDefaultHome = actions.onRequestDefaultHome,
                 onTile = actions.onTile,
@@ -243,6 +247,14 @@ internal fun HomeScreen(
                     onClosePane = actions.onClosePane,
                     onToggleMedia = actions.onToggleMedia,
                     onToggleCalendar = actions.onToggleCalendar,
+                    engineObscured = !parked || editingPlate || showLauncherSettings || quickPickSlot != null ||
+                        activityCenter.open || activityCenter.screenTools.isRecording ||
+                        state.fallbackSideOverlay != SideCamOverlay.NONE || state.fallbackFull360Open ||
+                        (state.showBubble && (bubbleDragging || !state.bubbleX.isFinite() || !state.bubbleY.isFinite() ||
+                            (state.bubbleX < 1290 && state.bubbleX + BUBBLE_SIZE_DP > 1210 &&
+                                state.bubbleY < 72 && state.bubbleY + BUBBLE_SIZE_DP > 0))),
+                    engineBubble = if (state.showBubble) com.magicpro97.za002launcher.domain.engine.EngineRect(
+                        state.bubbleX, state.bubbleY, state.bubbleX + BUBBLE_SIZE_DP, state.bubbleY + BUBBLE_SIZE_DP) else null,
                     updateObscured = !parked || editingPlate || showLauncherSettings || quickPickSlot != null ||
                         activityCenter.open || activityCenter.screenTools.isRecording ||
                         state.fallbackSideOverlay != SideCamOverlay.NONE || state.fallbackFull360Open ||
@@ -587,6 +599,7 @@ private fun GridPane(
     networkControls: StateFlow<NetworkCommandState>?,
     networkParked: StateFlow<Boolean>?,
     onNetworkControl: (NetworkControlId) -> Unit,
+    reportNetworkHeader: ((HeaderAvailability, NetworkCommandState, Boolean) -> Unit)?,
     onSelectPane: (PaneLaunchMode) -> Unit,
     onRequestDefaultHome: () -> Unit,
     onTile: (AppEntry, PaneLaunchMode) -> Unit,
@@ -602,6 +615,7 @@ private fun GridPane(
             networkControls = networkControls,
             networkParked = networkParked,
             onNetworkControl = onNetworkControl,
+            reportNetworkHeader = reportNetworkHeader,
             modifier = Modifier.at(0, 0, Home.GRID, Home.STATUS),
         )
         val pages = remember(tiles) { tiles.chunked(PER_PAGE) }
@@ -890,6 +904,7 @@ private fun StatusStrip(
     networkControls: StateFlow<NetworkCommandState>?,
     networkParked: StateFlow<Boolean>?,
     onNetworkControl: (NetworkControlId) -> Unit,
+    reportNetworkHeader: ((HeaderAvailability, NetworkCommandState, Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLauncherPalette.current
@@ -932,7 +947,19 @@ private fun StatusStrip(
             networkHeaderLayout(Home.GRID, envelope.first, maxOf(envelope.second, actualClock.first),
                 wifiAvailable, mobileAvailable, parked, reserved)
     } else null
-    SideEffect { reserved = layout != null }
+    val availability = headerAvailability(wifiAvailable || mobileAvailable, parked, reserved, layout != null)
+    // Only categorical committed transitions; no additional measurement, polling or visible UI.
+    val evidence = remember(availability, controls.wifi, controls.mobile, controls.pending != null, parked) {
+        Triple(availability, controls, parked)
+    }
+    val lastEvidence = remember { arrayOfNulls<Triple<HeaderAvailability, NetworkCommandState, Boolean>>(1) }
+    SideEffect {
+        if (lastEvidence[0] != evidence) {
+            lastEvidence[0] = evidence
+            reportNetworkHeader?.invoke(evidence.first, evidence.second, evidence.third)
+        }
+        reserved = layout != null
+    }
 
     val recPulseAlpha = if (isScreenRecording) {
         val pulse = rememberInfiniteTransition(label = "status-rec-pulse")
