@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher.domain.update
 
 import java.io.File
+import com.magicpro97.za002launcher.BuildConfig
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.Signature
@@ -29,6 +30,14 @@ class UpdateAttestationTest {
     private val encoded = Base64.getEncoder().encodeToString(key.public.encoded)
     private fun manifest() = requireNotNull(verifyUpdateManifest(record, signature, key.public, 401, 11, signer, 1000))
     private fun file() = File(temp.newFolder(), "ready.apk").apply { writeBytes(apk) }
+
+    @Test fun buildConfigCarriesTheOwnerApprovedPublicPin() {
+        val parsed = requireNotNull(parsePublisherPublicKey(BuildConfig.UPDATE_PUBLISHER_PUBLIC_SPKI))
+        assertEquals(91, parsed.encoded.size)
+        val actual = MessageDigest.getInstance("SHA-256").digest(parsed.encoded).joinToString("") { "%02x".format(it) }
+        assertEquals("1552fa100bc8dfbb00c28a76077de3eeda60318cccd8c7d754ae501faf742e1a", actual)
+        assertEquals(BuildConfig.UPDATE_PUBLISHER_PUBLIC_SPKI, Base64.getEncoder().encodeToString(parsed.encoded))
+    }
 
     @Test fun onlyCanonicalNamedP256PublicSpkiIsProvisioned() {
         assertArrayEquals(key.public.encoded, parsePublisherPublicKey(encoded)?.encoded)
