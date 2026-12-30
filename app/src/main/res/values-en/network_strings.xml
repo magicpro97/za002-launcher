@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="network_wifi">Wi-Fi</string>
+    <string name="network_mobile">Mobile data</string>
+    <string name="network_locked">Locked</string>
+    <string name="network_on">On</string>
+    <string name="network_off">Off</string>
+</resources>

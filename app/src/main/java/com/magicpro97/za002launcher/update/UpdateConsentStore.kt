@@ -9,12 +9,17 @@ import com.magicpro97.za002launcher.domain.update.HandoffPhase
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
-import java.io.FileOutputStream
+import java.nio.channels.Channels
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
 
 internal fun syncUpdaterDirectory(directory: File) {
-    val descriptor = Os.open(directory.path, OsConstants.O_RDONLY, 0)
+    val descriptor = Os.open(directory.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
     try {
         check(OsConstants.S_ISDIR(Os.fstat(descriptor).st_mode))
         Os.fsync(descriptor)
@@ -28,11 +33,17 @@ internal class UpdateConsentStore(
 ) {
     private val file = File(directory, "update-consent-v1.bin")
     private val temporary = File(directory, "update-consent-v1.pending")
+    private fun attributes(target: File): BasicFileAttributes? = try {
+        Files.readAttributes(target.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+    } catch (_: NoSuchFileException) { null }
+
     fun load(): UpdateConsent {
-        check(!temporary.exists())
-        if (!file.exists()) return UpdateConsent()
-        check(file.length() in 1..65536)
-        return DataInputStream(file.inputStream()).use { input ->
+        val folder = attributes(directory) ?: return UpdateConsent()
+        check(folder.isDirectory)
+        check(attributes(temporary) == null)
+        val info = attributes(file) ?: return UpdateConsent().also { check(attributes(temporary) == null) }
+        check(info.isRegularFile && info.size() in 1..65536)
+        return DataInputStream(Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS)).use { input ->
             check(input.readInt() == 4)
             val value = UpdateConsent(input.readBoolean(), input.readLong(), input.readBoolean(),
                 input.readUTF().takeIf { it.isNotEmpty() }, input.readBoolean(),
@@ -47,6 +58,7 @@ internal class UpdateConsentStore(
                 (value.handoff == null || value.readyProof != null) &&
                 (value.lastAttemptedHash == null || Regex("[a-f0-9]{64}").matches(value.lastAttemptedHash)) &&
                 (!value.enabled || value.source != null) && (value.source?.length ?: 0) <= 4096)
+            check(attributes(temporary) == null)
             value
         }
     }
@@ -55,9 +67,21 @@ internal class UpdateConsentStore(
         require(value.generation >= 0 && value.acceptedSequence >= 0 && value.attemptedSequence >= 0 && value.attemptedVersion >= 0 &&
                 (value.readyProof == null || value.readyProof.generation == value.generation) &&
                 (value.handoff == null || value.readyProof != null) && (value.source?.length ?: 0) <= 4096)
-        if (!directory.isDirectory) { check(directory.mkdirs()); directory.parentFile?.let(syncDirectory) }
-        FileOutputStream(temporary).use { raw ->
-            val data = DataOutputStream(raw)
+        val parent = requireNotNull(directory.parentFile)
+        check(attributes(parent)?.isDirectory == true)
+        if (attributes(directory) == null) {
+            Files.createDirectory(directory.toPath())
+            syncDirectory(parent)
+        }
+        check(attributes(directory)?.isDirectory == true)
+        val old = attributes(file)
+        check(old == null || old.isRegularFile)
+        check(attributes(temporary) == null)
+        // Exclusive creation: an interrupted transaction or an unexpected link is
+        // evidence of uncertainty, never an invitation to truncate the target.
+        FileChannel.open(temporary.toPath(), StandardOpenOption.CREATE_NEW,
+            StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
+            val data = DataOutputStream(Channels.newOutputStream(channel))
             data.writeInt(4); data.writeBoolean(value.enabled); data.writeLong(value.generation)
             data.writeBoolean(value.guard); data.writeUTF(value.source ?: ""); data.writeBoolean(value.ownedRead)
             data.writeLong(value.lastCheckMs ?: -1); data.writeLong(value.acceptedSequence)
@@ -74,10 +98,15 @@ internal class UpdateConsentStore(
                 data.writeUTF(h.priorSigner); data.writeUTF(h.candidateHash)
             }
             data.writeBoolean(value.ledgerUnknown)
-            data.flush(); raw.fd.sync()
+            data.flush(); channel.force(true)
         }
-        check(temporary.length() <= 65536)
+        val pending = requireNotNull(attributes(temporary))
+        check(pending.isRegularFile && pending.size() in 1..65536)
+        check(attributes(directory)?.isDirectory == true)
         syncDirectory(directory)
+        val current = attributes(file)
+        check((old == null && current == null) ||
+            (old != null && current?.isRegularFile == true && old.fileKey() == current.fileKey()))
         Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         syncDirectory(directory)
         load() == value

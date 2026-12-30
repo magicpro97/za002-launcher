@@ -42,4 +42,74 @@ class UpdateConsentStoreTest {
         assertFalse(guarded.usable)
     }
 
+    @Test fun absenceIsDistinctFromPendingSymlinkAndNonregularLedger() {
+        val dir = temp.newFolder()
+        val store = UpdateConsentStore(dir) {}
+        assertEquals(UpdateConsent(), store.load())
+        val pending = java.io.File(dir, "update-consent-v1.pending")
+        assertTrue(pending.mkdir())
+        assertTrue(runCatching { store.load() }.isFailure)
+        assertTrue(pending.delete())
+        val file = java.io.File(dir, "update-consent-v1.bin")
+        java.nio.file.Files.createSymbolicLink(file.toPath(), java.io.File(dir, "missing").toPath())
+        assertTrue(runCatching { store.load() }.isFailure)
+        assertTrue(file.delete())
+        assertTrue(file.mkdir())
+        assertTrue(runCatching { store.load() }.isFailure)
+    }
+    @Test fun actualUpdaterLedgerClaimsFailClosed() {
+        val dir = temp.newFolder()
+        val store = UpdateConsentStore(dir) {}
+        val claim = { com.magicpro97.za002launcher.resource.updaterClaim(dir) }
+        val c = com.magicpro97.za002launcher.resource.PersistedGrantClaim.Absent
+        assertEquals(c, claim())
+        val uri = "content://fixture/tree"
+        val on = UpdateConsent(true, 1, false, uri, true)
+        assertTrue(store.save(on))
+        assertEquals(com.magicpro97.za002launcher.resource.PersistedGrantClaim.Reserved(uri), claim())
+        assertTrue(store.save(UpdateConsent(ledgerUnknown = true)))
+        assertEquals(com.magicpro97.za002launcher.resource.PersistedGrantClaim.Unknown, claim())
+        java.io.File(dir, "update-consent-v1.pending").writeText("interrupted")
+        assertEquals(com.magicpro97.za002launcher.resource.PersistedGrantClaim.Unknown, claim())
+    }
+
+    @Test fun corruptOffNeverOverwritesUnexpectedPendingOrLinkedPaths() {
+        val dir = temp.newFolder()
+        val outside = temp.newFile().apply { writeText("unrelated") }
+        val store = UpdateConsentStore(dir) {}
+        val unknownOff = UpdateConsent(ledgerUnknown = true)
+        val pending = java.io.File(dir, "update-consent-v1.pending")
+        val ledger = java.io.File(dir, "update-consent-v1.bin")
+        java.nio.file.Files.createSymbolicLink(pending.toPath(), outside.toPath())
+        assertFalse(store.save(unknownOff))
+        assertEquals("unrelated", outside.readText())
+        assertTrue(java.nio.file.Files.isSymbolicLink(pending.toPath()))
+        assertTrue(pending.delete())
+        pending.writeText("unfinished")
+        assertFalse(store.save(unknownOff))
+        assertEquals("unfinished", pending.readText())
+        assertTrue(pending.delete())
+        java.nio.file.Files.createSymbolicLink(ledger.toPath(), outside.toPath())
+        assertFalse(store.save(unknownOff))
+        assertEquals("unrelated", outside.readText())
+        assertTrue(java.nio.file.Files.isSymbolicLink(ledger.toPath()))
+        assertTrue(ledger.delete())
+        assertTrue(ledger.mkdir())
+        assertFalse(store.save(unknownOff))
+        assertTrue(ledger.isDirectory)
+        val linkDirectory = java.io.File(temp.root, "linked-updater")
+        java.nio.file.Files.createSymbolicLink(linkDirectory.toPath(), dir.toPath())
+        assertFalse(UpdateConsentStore(linkDirectory) {}.save(unknownOff))
+        assertTrue(ledger.isDirectory)
+    }
+    @Test fun corruptRegularLedgerCanOnlyBecomeDurableUnknownOff() {
+        val dir = temp.newFolder()
+        java.io.File(dir, "update-consent-v1.bin").writeText("invalid ledger")
+        val store = UpdateConsentStore(dir) {}
+        assertTrue(runCatching { store.load() }.isFailure)
+        assertTrue(store.save(UpdateConsent(ledgerUnknown = true)))
+        assertTrue(store.load().ledgerUnknown)
+        assertFalse(store.load().usable)
+    }
+
 }

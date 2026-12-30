@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="log_sync_title">Nhật ký chẩn đoán</string>
+    <string name="log_sync_heading">Cài đặt Launcher / Nhật ký chẩn đoán</string>
+    <string name="log_sync_section">TỰ ĐỘNG GỬI LOG</string>
+    <string name="log_sync_park_only">Chỉ cài đặt khi đỗ xe</string>
+    <string name="log_sync_background">Đồng bộ nền</string>
+    <string name="log_sync_paused">TẠM DỪNG • Log lưu trên máy</string>
+    <string name="log_sync_on">BẬT • Tự động</string>
+    <string name="log_sync_off">TẮT • Log vẫn lưu trên máy</string>
+    <string name="log_sync_paused_help">Thiếu quyền hoặc trình cung cấp không hỗ trợ chọn thư mục.</string>
+    <string name="log_sync_on_help">Mạng không tính phí\nChờ đỗ + tài nguyên ổn định</string>
+    <string name="log_sync_off_help">Chọn thư mục Drive riêng một lần. App tự gửi khi đủ điều kiện.</string>
+    <string name="log_sync_enable">Bật &amp; chọn thư mục</string>
+    <string name="log_sync_disable">Tắt &amp; thu hồi quyền</string>
+    <string name="log_sync_reselect">Chọn lại khi đỗ xe</string>
+    <string name="log_sync_no_auto_permission">Không tự xin thêm quyền.</string>
+    <string name="log_sync_no_driving_popup">Không mở hộp thoại khi lái xe.</string>
+    <string name="log_sync_unmetered">Mặc định: mạng không tính phí</string>
+    <string name="log_sync_destination">Đích &amp; trạng thái</string>
+    <string name="log_sync_no_valid_destination">Chưa có đích ghi hợp lệ</string>
+    <string name="log_sync_granted">Thư mục đã cấp quyền</string>
+    <string name="log_sync_unselected">Chưa chọn thư mục</string>
+    <string name="log_sync_queue">Hàng đợi: %1$d gói</string>
+    <string name="log_sync_local_only">Giữ log trên máy</string>
+    <string name="log_sync_provider_accepted">Đã lưu vào trình cung cấp</string>
+    <string name="log_sync_not_sent">Chưa có xác nhận gửi dữ liệu.</string>
+    <string name="log_sync_oauth_unconfigured">Kết nối Drive API chỉ khả dụng khi cấu hình OAuth hợp lệ.</string>
+    <string name="log_sync_cloud_unconfirmed">Drive chưa xác nhận độc lập</string>
+    <string name="log_sync_drive_capability">Drive chỉ hiện nếu trình cung cấp hỗ trợ và bạn cấp quyền.</string>
+    <string name="log_sync_no_last">Chưa có lần gửi nào được xác nhận</string>
+    <string name="log_sync_last">Lần lưu vào trình cung cấp: %1$s</string>
+    <string name="log_sync_gap">Khoảng trống log cục bộ: %1$d</string>
+    <string name="log_sync_revoke_incomplete">Đã dừng gửi; thu hồi quyền chưa hoàn tất.</string>
+    <string name="log_sync_privacy">Quyền riêng tư</string>
+    <string name="log_sync_privacy_data">Chỉ gửi các trường chẩn đoán cho phép; không gửi vị trí, địa chỉ hay mã truy cập.</string>
+    <string name="log_sync_privacy_files">Không đổi chia sẻ Drive. Tắt khi đỗ xe; file đã gửi vẫn thuộc bạn.</string>
+    <string name="log_sync_mutation_unconfirmed">Thay đổi quyền chưa được xác nhận; đã dừng gửi trên phiên này.</string>
+    <string name="log_sync_ambiguous_help">Lần gửi trước chưa xác nhận; không tự gửi lại.</string>
+    <string name="log_sync_selected_unconfirmed">Đích đã chọn; lần gửi chưa xác nhận</string>
+    <string name="log_sync_resume">Tiếp tục khi đỗ xe</string>
+    <string name="log_sync_interrupted">Thay đổi quyền chưa hoàn tất</string>
+    <string name="log_sync_previous_grant">Quyền thư mục trước vẫn hợp lệ</string>
+    <string name="log_sync_resume_exit">Đóng cài đặt để hoàn tất tiếp tục; chưa gửi log.</string>
+    <string name="log_sync_resume_no_chooser">Tiếp tục không mở trình chọn thư mục hoặc xin thêm quyền.</string>
+    <string name="log_sync_destination_paused">Đích đã chọn; quyền ghi chưa xác minh hoặc đang tạm dừng</string>
+</resources>

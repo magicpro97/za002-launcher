@@ -128,6 +128,11 @@ internal fun LauncherSettingsDialog(
         AppUpdateDialog(onDismiss = { updaterOpen = false })
         return
     }
+    var diagnosticSyncOpen by remember { mutableStateOf(false) }
+    if (diagnosticSyncOpen) {
+        DiagnosticLogSyncDialog(onDismiss = { diagnosticSyncOpen = false })
+        return
+    }
     var pickingSlot by remember { mutableStateOf<QuickLaunchSlot?>(null) }
     var calibratingTurnCamera by remember { mutableStateOf(false) }
     val tilesByPkg = remember(state.tiles) { state.tiles.associateBy { it.packageName } }
@@ -880,6 +885,13 @@ internal fun LauncherSettingsDialog(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             ActionPill(
+                                label = stringResource(R.string.log_sync_title),
+                                bg = palette.panel,
+                                fg = palette.ink,
+                                onClick = { diagnosticSyncOpen = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            ActionPill(
                                 label = stringResource(R.string.update_title),
                                 bg = palette.panel,
                                 fg = palette.ink,
@@ -887,6 +899,18 @@ internal fun LauncherSettingsDialog(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             AnrServiceSetting()
+                            // No verified pedal/load or audio-priority/thermal provider exists.
+                            // Only the approved passive unavailable state, no toggle or preview.
+                            Text(
+                                stringResource(R.string.engine_sound_title),
+                                color = palette.ink,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                stringResource(R.string.engine_sound_unavailable),
+                                color = palette.inkDim,
+                                fontSize = 15.sp,
+                            )
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),

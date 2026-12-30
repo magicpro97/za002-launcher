@@ -286,3 +286,62 @@ capability first, user selects own private source only if visible, then the exis
 daily admitted lane reports listing and inert marker read status. No automatic installation or user testing
 while driving. Actual provider/Drive visibility, transport routing, physical
 resources/UX and trusted feed provisioning remain unverified/HOLD.
+
+## Coexistence with diagnostic export (local integration candidate)
+
+The updater borrows the same existing ScreenCaptureService thermal evidence
+as log synchronization; no new probe, thermal owner or polling. The ADAS tier
+itself is unchanged. UNKNOWN (owner absent/stopped, stale event or fallback),
+direct HAL contradiction, pressure, real-park loss and network conflict deny
+optional work. For a new automatic check or ready restoration, capture the
+unchanged owner and NORMAL epoch after sixty seconds of stability at admission;
+recheck this token, fresh memory, verified network and current HAL before
+provider admission and at its boundaries. Thermal tick age is at most 3 s and
+fallback measurement age at most 15 s, absolute. A contradiction resets
+stability; contention does not spend the daily check ledger.
+
+The process-wide OptionalIoLease is nonqueued and held through worker and
+cancellation callback quiescence; restore, explicit install verification and
+recovery also use it. PersistedGrantTransactions serializes both owners'
+explicit acquire/release through durable ledger mutation and OS readback.
+A pending, inaccessible, malformed, symlink or unknown ledger is never
+absence; prior valid version-419 updater reservations remain protected.
+No automatic grant acquisition or cleanup, no cross-owner revoke.
+Typed updater capability markers use only fixed enum/numeric fields after
+diagnostic consent and exact build provenance, never raw logs or private URI.
+Trust and full verifier remain unconfigured; therefore no READY/install path
+can run and the only authorized optional source action is the inert private
+provider probe. No new settings or HOME layout beyond previously approved
+mock.
+
+Evidence: local regression fixtures for strict ledger absence/pending/fault,
+shared access token and qualified thermal epoch (inherited log-sync tests),
+typed marker privacy and post-consent fake transfer. JVM execution NOT RUN
+(Gradle 9.9.3 wrapper unavailable offline). Physical Performance, Driver UX,
+Soak DEFERRED for merge only under current main policy: stationary identical
+baseline/candidate resource and provider contention tests, day/night settings
+and stale/reverse/park restriction controlled replay, 10h mixed demand and
+thermal/pressure/cleanup measurement; file defects as GitHub issues. Release
+or production trust activation remains HOLD.
+
+Ledger writes also require a checked non-link directory and regular old
+ledger (or definite absence); pending-file creation is exclusive CREATE_NEW
+and NOFOLLOW, fsynced through the actual open channel, then atomic replacement
+and directory sync/readback. An interrupted or unexpected pending path is
+left untouched. A corrupt regular ledger may become an explicit durable
+UNKNOWN/OFF tombstone; an inaccessible or linked ledger cannot be rewritten,
+and the process stays locally disabled with no external grant cleanup or
+false OFF acknowledgement. Regression fixtures cover pending content,
+pending/ledger symlinks, linked directory and nonregular files.
+
+### Exact-main reconciliation
+
+Candidate synchronized from the existing updater draft to merged #17 main
+`997a879f039e57c374df72824b02d3fee6e19cd8` (locally reconstructed base tree
+`c6ba9c84a68151b8f47d1c10f6768063587d0775`; shared log ledger, owner, typed
+network bridge, version metadata and main CI kept). Only updater-specific
+runtime, typed updater marker, shared updater-claim binding, approved Settings
+v1 and HOME v2, tests and this document differ. The test-only integrated
+branch is not a merge parent. No change to the main signing/publishing
+workflow or prior log/network/engine behavior. Exact current-head CI and
+independent review remain required.

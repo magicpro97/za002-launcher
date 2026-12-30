@@ -1,0 +1,77 @@
+package com.magicpro97.za002launcher.domain.logsync
+
+import java.time.Instant
+
+internal enum class DiagnosticTier { NORMAL, REDUCED, SUSPENDED }
+internal enum class DiagnosticThermalSource { HAL, SYSFS }
+
+/** Trusted producer input only; arbitrary AppLog text/crash continuations cannot create these. */
+internal sealed interface DiagnosticMarker {
+    fun probeText(): String
+
+    data class ResourceSample(val pssKb: Long, val availMb: Long, val low: Boolean, val tier: DiagnosticTier) : DiagnosticMarker {
+        override fun probeText() = "resource pssKb=$pssKb availMb=$availMb low=$low tier=$tier"
+    }
+    data class ResourceLag(val stalled: Boolean, val lagMs: Long) : DiagnosticMarker {
+        override fun probeText() = "resource ${if (stalled) "main stalled" else "responsive"} lagMs=$lagMs"
+    }
+    data object ResourceSampleFailed : DiagnosticMarker {
+        override fun probeText() = "resource sample failed=Unavailable"
+    }
+    data class Thermal(val tier: DiagnosticTier, val source: DiagnosticThermalSource,
+        val hal: Int, val fallback: DiagnosticTier, val atMs: Long) : DiagnosticMarker {
+        override fun probeText() = "thermal tier=$tier source=${if (source == DiagnosticThermalSource.HAL) "hal" else "sysfs"} hal=$hal fallback=$fallback atMs=$atMs"
+    }
+    data object ThermalFallbackUnavailable : DiagnosticMarker {
+        override fun probeText() = "thermal fallback unavailable"
+    }
+    data class MemoryEviction(val trimLevel: Int?, val visible: Boolean) : DiagnosticMarker {
+        override fun probeText() = "mem evict reason=${trimLevel?.let { "trim-$it" } ?: "low-memory"} visible=$visible"
+    }
+    enum class Flag { YES, NO, UNKNOWN, DENIED }
+    enum class State { ON, OFF, UNKNOWN, DENIED }
+    enum class Eligibility { CANDIDATE, UNAVAILABLE, UNKNOWN }
+    data class WifiObservation(val eligibility: Eligibility, val hardware: Flag, val readPermission: Flag,
+        val changePermission: Flag, val systemApp: Flag, val ownerRole: Flag, val existingRole: Flag,
+        val restrictionClear: Flag, val state: State)
+    data class MobileObservation(val eligibility: Eligibility, val hardware: Flag, val activeSubscription: Flag,
+        val defaultStable: Flag, val modifyPermission: Flag, val existingAuthorization: Flag,
+        val carrierPrivilege: Flag, val state: State)
+    /** Prepared typed shape for the separately reviewed network implementation once integrated. */
+    data class NetworkCapability(val wifi: WifiObservation, val mobile: MobileObservation, val airplane: State) : DiagnosticMarker {
+        override fun probeText() = "networkCapability mode=readOnly writeVerified=false " +
+            "wifiCandidate=${wifi.eligibility == Eligibility.CANDIDATE} wifiEligibility=${wifi.eligibility} wifiHardware=${wifi.hardware} " +
+            "wifiReadPermission=${wifi.readPermission} wifiChangePermission=${wifi.changePermission} wifiSystemApp=${wifi.systemApp} " +
+            "wifiOwnerRole=${wifi.ownerRole} wifiExistingRole=${wifi.existingRole} wifiRestrictionClear=${wifi.restrictionClear} wifiState=${wifi.state} " +
+            "mobileCandidate=${mobile.eligibility == Eligibility.CANDIDATE} mobileEligibility=${mobile.eligibility} mobileHardware=${mobile.hardware} " +
+            "mobileActiveSubscription=${mobile.activeSubscription} mobileDefaultStable=${mobile.defaultStable} mobileModifyPermission=${mobile.modifyPermission} " +
+            "mobileExistingAuthorization=${mobile.existingAuthorization} mobileCarrierPrivilege=${mobile.carrierPrivilege} mobileState=${mobile.state} " +
+            "airplaneCandidate=false airplaneEligibility=UNAVAILABLE airplaneWriter=UNKNOWN airplaneState=$airplane"
+    }
+    enum class Control { WIFI, MOBILE }
+    enum class Outcome { CONFIRMED, ALREADY_TARGET_NO_WRITE, REQUEST_REJECTED_OR_UNAVAILABLE, UNKNOWN,
+        DENIED, TIMEOUT, CANCELLED_PARK_LOST, CANCELLED_FOREGROUND, BINDING_CHANGED, OBSERVATION_FAILED }
+    data class NetworkTerminal(val control: Control, val outcome: Outcome, val accepted: Boolean) : DiagnosticMarker {
+        override fun probeText() = "networkCommand control=$control outcome=$outcome requestAcceptanceObserved=$accepted"
+    }
+    enum class UpdaterSource { NOT_CHECKED, LISTING_AVAILABLE, CONTENT_READ_CONFIRMED, CONTENT_UNVERIFIED, INCOMPLETE, UNAVAILABLE }
+    data class UpdaterCapability(val sdk: Int, val picker: Boolean, val installerPermission: Boolean,
+        val installerComponent: Boolean, val network: Boolean, val source: UpdaterSource) : DiagnosticMarker {
+        private fun label(value: Boolean) = if (value) "AVAILABLE" else "UNAVAILABLE"
+        override fun probeText() = "updaterCapability sdk=$sdk picker=${label(picker)}" +
+            " installerPermission=${label(installerPermission)} installerComponent=${label(installerComponent)}" +
+            " network=${label(network)} source=$source"
+    }
+
+}
+
+internal data class DiagnosticProvenance(val versionCode: Int, val versionName: String, val revision: String)
+
+internal fun encodeTrustedDiagnostic(marker: DiagnosticMarker, at: Instant, producer: DiagnosticProvenance): String? {
+    if (producer.versionCode < 1 || !Regex("[0-9]{1,5}(?:\\.[0-9]{1,5}){1,3}").matches(producer.versionName) ||
+        !Regex("[a-f0-9]{40}").matches(producer.revision)) return null
+    val record = sanitizeDiagnosticLine("$at tag=carprobe ${marker.probeText()}") ?: return null
+    return (record.dropLast(1) + ",\"producerVersionCode\":${producer.versionCode}," +
+        "\"producerVersionName\":\"${producer.versionName}\",\"producerRevision\":\"${producer.revision}\"}")
+        .takeIf { it.length <= LOG_SYNC_MAX_LINE_BYTES }
+}

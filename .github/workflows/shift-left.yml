@@ -1,4 +1,5 @@
 name: Shift-left quality gates
+# PR checks never restore the shared debug signer; main-signed-build.yml is a separate push-only job.
 
 on:
   pull_request:

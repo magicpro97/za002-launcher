@@ -1,5 +1,8 @@
 package com.magicpro97.za002launcher
 
+import com.magicpro97.za002launcher.domain.logsync.DiagnosticMarker
+import com.magicpro97.za002launcher.domain.logsync.DiagnosticTier
+
 import com.magicpro97.za002launcher.data.AppLog
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -55,8 +58,9 @@ internal class ResourceManager @Inject constructor(
     private val policy = ThermalAdasPolicy()
     private var sampled = ThermalTier.NORMAL
     val pressure = kotlinx.coroutines.flow.MutableStateFlow(ThermalTier.NORMAL)
-    /** Existing successful 30s sample only; optional work must not invent resource freshness. */
-    val memorySampleAtMs = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    private val _memorySampleAtMs = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val memorySampleAtMs: kotlinx.coroutines.flow.StateFlow<Long> = _memorySampleAtMs
+    val lastMemorySampleAtMs: Long get() = _memorySampleAtMs.value
     var resumed = WeakReference<MainActivity>(null)
 
     fun trim(level: Int) {
@@ -87,12 +91,12 @@ internal class ResourceManager @Inject constructor(
                     main.post {
                         pending.set(false)
                         val lag = SystemClock.uptimeMillis() - now
-                        if (lag >= 6_000) log.writeProbe("resource responsive lagMs=$lag")
+                        if (lag >= 6_000) log.writeDiagnostic(DiagnosticMarker.ResourceLag(stalled = false, lagMs = lag))
                         resumed.get()?.checkHomeHealth(lag >= 6_000)
                     }
                 } else if (!reported && now - posted >= 6_000) {
                     reported = true
-                    log.writeProbe("resource main stalled lagMs=${now - posted}")
+                    log.writeDiagnostic(DiagnosticMarker.ResourceLag(stalled = true, lagMs = now - posted))
                 }
                 if (now >= nextSample) {
                     nextSample = now + 30_000
@@ -100,10 +104,10 @@ internal class ResourceManager @Inject constructor(
                         val info = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
                         val pss = Debug.getPss()
                         update(sample = memoryPressure(pss, info.availMem, info.threshold, info.lowMemory))
-                        memorySampleAtMs.value = SystemClock.elapsedRealtime()
-                        log.writeProbe("resource pssKb=$pss availMb=${info.availMem shr 20} low=${info.lowMemory} tier=${pressure.value}")
+                        _memorySampleAtMs.value = SystemClock.elapsedRealtime()
+                        log.writeDiagnostic(DiagnosticMarker.ResourceSample(pss, info.availMem shr 20, info.lowMemory, DiagnosticTier.valueOf(pressure.value.name)))
                     } catch (failure: RuntimeException) {
-                        log.writeProbe("resource sample failed=${failure.javaClass.simpleName}")
+                        log.writeDiagnostic(DiagnosticMarker.ResourceSampleFailed, "resource sample failed=${failure.javaClass.simpleName}")
                     }
                 }
                 delay(3_000)
