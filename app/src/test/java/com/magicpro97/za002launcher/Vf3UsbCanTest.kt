@@ -300,6 +300,30 @@ class Vf3UsbCanTest {
     }
 
     @Test
+    fun pendingParkedActionsCannotSurviveTransientInterruptions() {
+        val bus = TestBus()
+        val park = checkNotNull(parseVf3CanFrame(frame(0 to 0, 2 to 0, 6 to 0)))
+        bus.lock.updateDriving(park, park, 100)
+        val first = bus.lock.parkGeneration
+        bus.lock.updateDriving(park, park, 200)
+        assertEquals(first, bus.lock.parkGeneration)
+        bus.lock.updateDriving(park, null, 250)
+        bus.lock.updateDriving(park, park, 300)
+        assertTrue(bus.lock.parkGeneration > first)
+        val second = bus.lock.parkGeneration
+        bus.lock.updateDriving(park, park, 5300)
+        assertTrue(bus.lock.parkGeneration > second)
+        val third = bus.lock.parkGeneration
+        bus.lock.clear()
+        bus.lock.updateDriving(park, park, 5400)
+        assertTrue(bus.lock.parkGeneration > third)
+        val reverse = bus.gears.reverseGeneration
+        bus.setMcuReverse(true)
+        bus.setMcuReverse(false)
+        assertTrue(bus.gears.reverseGeneration > reverse)
+    }
+
+    @Test
     fun conservativeDrivingLockTriggersOnFirstCandidateAndUnlocksOnlyAfterConfirmedPark() {
         val liveCanBus = TestBus()
         liveCanBus.clear()

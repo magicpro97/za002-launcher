@@ -34,6 +34,7 @@ import dagger.hilt.components.SingletonComponent
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 internal interface AppEntryPoints {
+    fun tailscale(): com.magicpro97.za002launcher.tailscale.TailscaleOwner
     fun bootHomeGuard(): BootHomeGuard
     fun resourceManager(): ResourceManager
     fun processThermalMonitor(): ProcessThermalMonitor

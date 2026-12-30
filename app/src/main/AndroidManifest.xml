@@ -2,6 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <queries>
+        <package android:name="com.tailscale.ipn" />
+        <intent>
+            <action android:name="com.tailscale.ipn.CONNECT_VPN" />
+        </intent>
+    </queries>
+
     <!-- Internal USB-Serial CAN adapter (FTDI/Prolific 19200 8N1) on TMAS ZA002; optional on emulators. -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <!-- Front AHD/Camera2 feed for direct launcher-UI ADAS; optional on emulators without camera. -->

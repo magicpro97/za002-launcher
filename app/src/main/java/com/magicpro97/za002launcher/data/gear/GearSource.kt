@@ -27,6 +27,8 @@ internal class GearSource(private val probe: (String) -> Unit) {
     private val log = SourceLog(probe)
     private val reverseInputs = MutableStateFlow(ReverseInputs())
     val reversing: Boolean get() = reverseInputs.value.active
+    private val reverseCount = java.util.concurrent.atomic.AtomicLong()
+    val reverseGeneration get() = reverseCount.get()
     val mcuReversing: Boolean get() = reverseInputs.value.mcuReverse
     val reverseChanges = reverseInputs.map { it.active }.distinctUntilChanged()
     val gearChanges = reverseInputs.map { it.usbGear }.distinctUntilChanged()
@@ -63,6 +65,7 @@ internal class GearSource(private val probe: (String) -> Unit) {
     /** Reverse is logged as a value of its own, so entering R shows up even when the source of the gear stays the same. */
     private fun update(change: (ReverseInputs) -> ReverseInputs) {
         val now = reverseInputs.updateAndGet(change)
+        if (now.active) reverseCount.incrementAndGet()
         log.update("gear", now.reading, "$now")
         log.update("reverse", Reading(now.active, now.reading.source.takeIf { now.active }), "$now")
     }

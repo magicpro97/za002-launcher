@@ -119,6 +119,7 @@ class MainActivity : AppCompatActivity() {
     @Inject internal lateinit var detectGate: DetectGate
     @Inject internal lateinit var gearSource: GearSource
     @Inject internal lateinit var drivingLock: DrivingLock
+    @Inject internal lateinit var tailscale: com.magicpro97.za002launcher.tailscale.TailscaleOwner
     @Inject internal lateinit var turnSignals: TurnSignals
     @Inject internal lateinit var bugSnapshot: BugSnapshot
 
@@ -419,7 +420,6 @@ class MainActivity : AppCompatActivity() {
             ),
         )
         lifecycleScope.launch(Dispatchers.IO) { logPipCapability(applicationContext) }
-
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.events.collect { event ->
@@ -435,6 +435,7 @@ class MainActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                launch { tailscale.observeResumed() }
                 launch { viewModel.pendingPaneRestore.collect { schedulePaneRestore() } }
                 bootHomeGuard.observing.collect { observing ->
                     val target = viewModel.pendingPaneRestore.value?.first ?: viewModel.activePaneComponent
@@ -445,10 +446,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        // Cold-start / post-reboot ADAS auto-resume once DataStore emits persisted `adasEnabled=true`.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                viewModel.adasEnabled.collect { applyCameraOverlayVisibility() }
+                viewModel.adasEnabled.collect { applyCameraOverlayVisibility() } // Restore persisted ADAS on resume.
             }
         }
         cameras.observe(lifecycleScope)

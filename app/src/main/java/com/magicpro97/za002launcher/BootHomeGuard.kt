@@ -51,6 +51,7 @@ internal class BootHomeGuard @Inject constructor(
     private val launcherWindow: LauncherWindow,
     private val detectGate: DetectGate,
     private val gearSource: GearSource,
+    private val tailscale: com.magicpro97.za002launcher.tailscale.TailscaleOwner,
 ) {
 
     private val lock = Any()
@@ -164,6 +165,7 @@ internal class BootHomeGuard @Inject constructor(
             when (intent?.action) {
                 ACTION_MCU_ACC -> {
                     val accOn = intent.getBooleanExtra(EXTRA_ACC_STATUS, true)
+                    if (accOn && intent.hasExtra(EXTRA_ACC_STATUS)) tailscale.onWake()
                     log("boot-guard rx action=$ACTION_MCU_ACC accOn=$accOn")
                     val action = synchronized(lock) {
                         controller.onAccBroadcast(
@@ -187,6 +189,7 @@ internal class BootHomeGuard @Inject constructor(
                         )
                     }
                     log("boot-guard screen-on decision=$action")
+                    if (action is BootGuardAction.Arm) tailscale.onWake()
                     dispatch(action)
                 }
             }
@@ -222,6 +225,7 @@ internal class BootHomeGuard @Inject constructor(
 
     /** Called by [BootRestoreReceiver] on `BOOT_COMPLETED` / `LOCKED_BOOT_COMPLETED`. */
     fun onBootBroadcast(context: Context, actionName: String) {
+        tailscale.onWake()
         install(context)
         val ctx = context.applicationContext
         ioScope.launch {
