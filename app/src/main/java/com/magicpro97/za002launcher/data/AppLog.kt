@@ -108,6 +108,8 @@ class AppLog private constructor(
     private val typedPending = AtomicBoolean(false)
     internal val currentDiagnosticFileName: String? get() = if (capture == null) null else journal.currentFileName
     internal fun setDiagnosticCapture(value: DiagnosticCapture?) { capture = value }
+    /** Opaque generation identity for optional producer deduplication only; never log it. */
+    internal fun diagnosticCaptureIdentity(): Any? = capture
 
     /** Preserve raw local log and attach at most ONE typed record to the existing IO queue. */
     internal fun writeDiagnostic(marker: DiagnosticMarker, rawText: String = marker.probeText()) {
@@ -130,6 +132,34 @@ class AppLog private constructor(
         } catch (failure: RuntimeException) {
             typedPending.set(false)
             throw failure
+        }
+    }
+
+    /** Optional availability evidence: share the existing single slot even without capture.
+     * No fallback queue on contention, no retry; reject a capture boundary change. */
+    internal fun tryWriteOptionalDiagnostic(marker: DiagnosticMarker, expectedCapture: Any?, ownerCurrent: () -> Boolean = { true }): Boolean {
+        val active = capture
+        if (active !== expectedCapture || !ownerCurrent() || !typedPending.compareAndSet(false, true)) return false
+        if (capture !== active || !ownerCurrent()) {
+            typedPending.set(false)
+            return false
+        }
+        // Admission was current. It is now a historical observation, not a current state claim.
+        val now = Instant.now()
+        val body = "tag=carprobe ${marker.probeText()}"
+        val task = Runnable {
+            try {
+                append(now, body)
+                if (active != null && capture === active) runCatching { journal.append(active, marker, now) }
+            } finally { typedPending.set(false) }
+        }
+        return try {
+            val exec = executor
+            if (exec != null) exec.execute(task) else task.run()
+            true
+        } catch (_: RuntimeException) {
+            typedPending.set(false)
+            false
         }
     }
 

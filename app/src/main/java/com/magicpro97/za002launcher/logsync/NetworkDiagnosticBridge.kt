@@ -26,3 +26,15 @@ internal fun NetworkCommandDiagnostic.toDiagnosticMarker() = DiagnosticMarker.Ne
     DiagnosticMarker.Control.valueOf(control.name), DiagnosticMarker.Outcome.valueOf(outcome.name),
     requestAcceptanceObserved,
 )
+
+
+internal fun com.magicpro97.za002launcher.data.network.NetworkObserverEvidence.toDiagnosticMarker() =
+    DiagnosticMarker.NetworkObserver(DiagnosticMarker.AvailabilityReason.valueOf(wifi.name), wifiFlag.typed(),
+        DiagnosticMarker.ObserverEvidence.valueOf(wifiObserver.name),
+        DiagnosticMarker.AvailabilityReason.valueOf(mobile.name), mobileFlag.typed(),
+        DiagnosticMarker.ObserverEvidence.valueOf(mobileObserver.name))
+
+internal fun com.magicpro97.za002launcher.data.network.HeaderAvailability.toDiagnosticMarker(
+    state: com.magicpro97.za002launcher.data.network.NetworkCommandState, parked: Boolean,
+) = DiagnosticMarker.NetworkHeader(DiagnosticMarker.HeaderAvailability.valueOf(name),
+    state.wifi.typed(), state.mobile.typed(), parked, state.pending != null)

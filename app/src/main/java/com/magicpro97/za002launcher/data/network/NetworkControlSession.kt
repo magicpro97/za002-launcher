@@ -40,6 +40,9 @@ internal class NetworkControlSession(
     private val request: (PendingNetworkCommand, () -> Boolean) -> Boolean,
     private val parkedNow: () -> Boolean,
     private val onTerminal: (NetworkCommandDiagnostic) -> Unit = {},
+    private val eventsForOwner: (Job) -> Flow<Unit> = { events() },
+    private val observeForOwner: (Job) -> NetworkCommandState = { observe() },
+    private val ownerChanged: (Job?) -> Unit = {},
 ) {
     private val mutex = Mutex() // across successive foreground sessions, even if Binder is slow
     private val _state = MutableStateFlow(NetworkCommandState())
@@ -54,13 +57,14 @@ internal class NetworkControlSession(
         if (owner?.isActive == true) return
         val token = Job(scope.coroutineContext[Job])
         owner = token
+        ownerChanged(token)
         failed.clear()
         acceptedCommand = null
         val session = CoroutineScope(scope.coroutineContext + token)
         session.launch {
             try {
                 refresh(token)
-                events().collect { refresh(token) }
+                eventsForOwner(token).collect { refresh(token) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: RuntimeException) {
@@ -82,6 +86,7 @@ internal class NetworkControlSession(
         commandJob?.cancel()
         owner?.cancel()
         owner = null
+        ownerChanged(null)
         _state.value = NetworkCommandState()
     }
 
@@ -118,7 +123,7 @@ internal class NetworkControlSession(
                 val accepted = try {
                     withContext(io) {
                         ensureActive()
-                        val current = observe()
+                        val current = observeForOwner(token)
                         val currentState = current.state(command.id)
                         if (current.identity(command.id) !== command.identity ||
                             (currentState != AuditState.ON && currentState != AuditState.OFF) ||
@@ -153,7 +158,7 @@ internal class NetworkControlSession(
                 acceptedCommand = command
                 // Confirmation only from a current read, then platform events; never from setter.
                 try {
-                    applyObservation(withContext(io) { observe() })
+                    applyObservation(withContext(io) { observeForOwner(token) })
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: RuntimeException) {
@@ -168,7 +173,7 @@ internal class NetworkControlSession(
     }
 
     private suspend fun refresh(token: Job) = mutex.withLock {
-        val result = withContext(io) { observe() }
+        val result = withContext(io) { observeForOwner(token) }
         if (owner === token && token.isActive) applyObservation(result)
     }
 

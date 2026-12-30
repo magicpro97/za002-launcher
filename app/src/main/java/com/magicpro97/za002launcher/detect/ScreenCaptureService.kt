@@ -778,7 +778,7 @@ class ScreenCaptureService : Service() {
             log("cam yield reason=$reason atNs=${SystemClock.elapsedRealtimeNanos()}")
             cameraHandler.removeCallbacks(cameraRetryRunnable)
             reopenOnClose = false
-            detectGate.cameraBusy.value = false
+            detectGate.setCameraBusy(false)
             closeCameraPipeline()
         }
         handler.post { resetSurroundState(); detectionBus.publish(detectionGeneration, null) }
@@ -931,7 +931,7 @@ class ScreenCaptureService : Service() {
                             return
                         }
                         reopenOnClose = false
-                        detectGate.cameraBusy.value = false
+                        detectGate.setCameraBusy(false)
                         cameraRetryMs = CAMERA_RETRY_MIN_MS
                         tryCameraSessionPlan(device, initialPlan, attemptIdx = 0, fps = fps)
                     }
@@ -961,7 +961,7 @@ class ScreenCaptureService : Service() {
                         closeCameraPipeline()
                         if (!cameraWanted()) return
                         log("cam failure id=$targetId reason=$reason nextState=$state")
-                        detectGate.cameraBusy.value = state == AdasSource.CAMERA_YIELDED
+                        detectGate.setCameraBusy(state == AdasSource.CAMERA_YIELDED)
                         if (state == AdasSource.CAMERA_YIELDED) detectGate.source = state
                         else detectGate.reportCameraError(reason)
                         scheduleCameraRetry()
@@ -975,7 +975,7 @@ class ScreenCaptureService : Service() {
             val (nextState, reason) = classifyCameraAccessError(e.reason)
             log("cam open CameraAccessException errorCode=${e.reason} reason=$reason nextState=$nextState msg=${e.message}")
             closeCameraPipeline()
-            detectGate.cameraBusy.value = nextState == AdasSource.CAMERA_YIELDED
+            detectGate.setCameraBusy(nextState == AdasSource.CAMERA_YIELDED)
             if (nextState == AdasSource.CAMERA_YIELDED) {
                 detectGate.source = AdasSource.CAMERA_YIELDED
             } else {
@@ -987,7 +987,7 @@ class ScreenCaptureService : Service() {
             releaseCameraLease()
             log("cam open exception ${e.javaClass.simpleName}: ${e.message} nextState=CAMERA_ERROR")
             closeCameraPipeline()
-            detectGate.cameraBusy.value = false
+            detectGate.setCameraBusy(false)
             detectGate.reportCameraError(e.javaClass.simpleName)
             scheduleCameraRetry()
         }
@@ -2225,7 +2225,7 @@ class ScreenCaptureService : Service() {
         getSystemService(CameraManager::class.java)?.unregisterAvailabilityCallback(cameraAvailability)
         cameraHandler.post {
             cameraHandler.removeCallbacks(cameraRetryRunnable)
-            detectGate.cameraBusy.value = false
+            detectGate.setCameraBusy(false)
             closeCameraPipeline()
             if (!cameraLease) cameraThread.quitSafely()
         }

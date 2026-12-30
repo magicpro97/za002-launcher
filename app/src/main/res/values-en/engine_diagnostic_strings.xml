@@ -1,0 +1,24 @@
+<resources>
+    <string name="engine_diagnostic_title">Audio check</string>
+    <string name="engine_diagnostic_quiet">One attempt · low volume · max 3 seconds</string>
+    <string name="engine_diagnostic_focus_disclosure">May briefly interrupt other audio</string>
+    <string name="engine_diagnostic_running">Checking...</string>
+    <string name="engine_diagnostic_auto_stop">Stops within 3 seconds.</string>
+    <string name="engine_diagnostic_stop">Stop check</string>
+    <string name="engine_diagnostic_stopping">Stopping...</string>
+    <string name="engine_diagnostic_confirm">Sound stopped. Did you hear it?</string>
+    <string name="engine_diagnostic_self_report">Records your confirmation only.</string>
+    <string name="engine_diagnostic_heard">Heard it</string>
+    <string name="engine_diagnostic_unheard">Not heard</string>
+    <string name="engine_diagnostic_heard_recorded">Recorded: Heard it</string>
+    <string name="engine_diagnostic_unheard_recorded">Recorded: Not heard</string>
+    <string name="engine_diagnostic_thermal">Checking thermal and memory state.</string>
+    <string name="engine_diagnostic_park_ready">Park and READY not confirmed.</string>
+    <string name="engine_diagnostic_busy">Other audio is active.</string>
+    <string name="engine_diagnostic_route">Audio output route not verified.</string>
+    <string name="engine_diagnostic_focus">Audio focus not granted.</string>
+    <string name="engine_diagnostic_cleanup">Audio cleanup not confirmed.</string>
+    <string name="engine_diagnostic_observation">Audio observation unavailable.</string>
+    <string name="engine_diagnostic_unavailable">Test conditions absent or lost.</string>
+    <string name="engine_diagnostic_footer">Alerts, calls, navigation, music first · System volume unchanged</string>
+</resources>
