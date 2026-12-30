@@ -1,21 +1,39 @@
 package com.magicpro97.za002launcher.tailscale
 
+import android.content.ContextWrapper
+import android.content.Intent
 import android.net.LinkProperties
 import android.net.Network
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.magicpro97.za002launcher.ResourceManager
+import com.magicpro97.za002launcher.data.AppLog
+import com.magicpro97.za002launcher.data.CarPrefsRepository
 import com.magicpro97.za002launcher.data.driving.DrivingLock
+import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.data.readTailscaleAutoConnect
 import com.magicpro97.za002launcher.data.writeTailscaleAutoConnect
+import com.magicpro97.za002launcher.detect.LauncherWindow
+import com.magicpro97.za002launcher.detect.Stock360Handover
 import com.magicpro97.za002launcher.domain.DrivingSample
 import com.magicpro97.za002launcher.domain.accStatus
 import com.magicpro97.za002launcher.domain.parseVf3CanFrame
+import com.magicpro97.za002launcher.thermal.ThermalTier
 import java.io.File
+import java.lang.reflect.Proxy
 import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -364,5 +382,368 @@ class ReconnectTest {
                 reader.cancelAndJoin()
             }
         }
+    }
+
+    private inner class OwnerFixture(
+        onSetAuto: ((Boolean, () -> Boolean) -> Boolean)? = null,
+    ) {
+        val broadcasts = AtomicInteger()
+        val driving = DrivingLock()
+        val log = AppLog(folder.newFolder())
+        val gear = GearSource(log::writeProbe)
+        val window = LauncherWindow().apply { visible = true }
+        val stock = Stock360Handover()
+        val resourceJob = Job()
+        val resources = ResourceManager(CoroutineScope(resourceJob), log)
+        val context = object : ContextWrapper(null) {
+            override fun sendBroadcast(intent: Intent?) { broadcasts.incrementAndGet() }
+        }
+        val prefs = Proxy.newProxyInstance(
+            CarPrefsRepository::class.java.classLoader,
+            arrayOf(CarPrefsRepository::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "setTailscaleAutoConnect" -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val authorized = args[1] as () -> Boolean
+                    onSetAuto?.invoke(args[0] as Boolean, authorized) ?: authorized()
+                }
+                "tailscaleAutoConnect" -> true
+                else -> throw UnsupportedOperationException(method.name)
+            }
+        } as CarPrefsRepository
+        val owner = TailscaleOwner(
+            context, Dispatchers.IO, prefs, driving, gear, window, stock, resources, log,
+        )
+        private val sessionClass = TailscaleOwner::class.java.declaredClasses.first { it.simpleName == "Session" }
+        private val sessionCtor = sessionClass.getDeclaredConstructor(Job::class.java).apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        private val sessionField = TailscaleOwner::class.java.getDeclaredField("session")
+            .apply { isAccessible = true }.get(owner) as AtomicReference<Any?>
+        private val authMethod = TailscaleOwner::class.java
+            .getDeclaredMethod("authorization", DrivingSample::class.java).apply { isAccessible = true }
+        private val requestMethod = TailscaleOwner::class.java.getDeclaredMethod(
+            "request",
+            Boolean::class.javaPrimitiveType,
+            Link::class.java,
+            Boolean::class.javaPrimitiveType,
+            Function0::class.java,
+            Continuation::class.java,
+        ).apply { isAccessible = true }
+        private val sessionJobs = mutableListOf<Job>()
+
+        init {
+            val park = parkedFrame()
+            driving.updateDriving(park, park, 0L)
+            installSession()
+        }
+
+        fun installSession(): Job = Job().also {
+            sessionJobs += it
+            sessionField.set(sessionCtor.newInstance(it))
+        }
+
+        fun authorization(): ReconnectTrigger =
+            authMethod.invoke(owner, driving.driving.value) as ReconnectTrigger
+
+        suspend fun invokeRequest(manual: Boolean, safe: () -> Boolean) {
+            suspendCoroutineUninterceptedOrReturn<Unit> { cont ->
+                requestMethod.invoke(owner, true, ready, manual, safe, cont)
+            }
+        }
+
+        fun waitBlockedInStock(worker: Thread) {
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (System.nanoTime() < deadline) {
+                if (worker.state == Thread.State.BLOCKED &&
+                    worker.stackTrace.any { it.className == Stock360Handover::class.java.name && it.methodName == "blocked" }
+                ) return
+                Thread.yield()
+            }
+            fail("worker did not block in Stock360Handover.blocked(): state=${worker.state}")
+        }
+
+        fun runWorker(ignoreCancel: Boolean = false, block: () -> Unit): Pair<Thread, AtomicReference<Throwable?>> {
+            val error = AtomicReference<Throwable?>()
+            val worker = thread(start = false, isDaemon = true) {
+                try {
+                    block()
+                } catch (cancel: CancellationException) {
+                    if (!ignoreCancel) error.set(cancel)
+                } catch (t: Throwable) {
+                    error.set(t)
+                }
+            }
+            return worker to error
+        }
+
+        fun joinWorker(pair: Pair<Thread, AtomicReference<Throwable?>>) {
+            pair.first.join(5_000)
+            assertFalse("worker thread hung", pair.first.isAlive)
+            pair.second.get()?.let { throw AssertionError("worker threw unexpectedly", it) }
+        }
+
+        fun close() {
+            sessionJobs.forEach { it.cancel() }
+            resourceJob.cancel()
+        }
+    }
+
+    @Test fun mcuReverseDuringStockHandoverBlockInvalidatesAutoManualToggleAndWakeReset() = runBlocking {
+        for (manual in listOf(false, true)) {
+            val fx = OwnerFixture()
+            try {
+                val trigger = fx.authorization()
+                assertTrue(trigger.allowedAtArrival)
+                val worker = fx.runWorker { runBlocking { fx.invokeRequest(manual, trigger.safe) } }
+                synchronized(fx.stock) {
+                    worker.first.start()
+                    fx.waitBlockedInStock(worker.first)
+                    fx.gear.setMcuReverse(true)
+                    fx.gear.setMcuReverse(false)
+                }
+                fx.joinWorker(worker)
+                assertEquals("manual=$manual must not send after MCU reverse during stock handover", 0, fx.broadcasts.get())
+                assertFalse(trigger.safe())
+            } finally {
+                fx.close()
+            }
+        }
+        // Verify preference write and wake reset also stay blocked across the same stock handover schedule.
+        val fx = OwnerFixture()
+        val storeJob = Job()
+        try {
+            val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + storeJob)) {
+                File(folder.root, "stock-rev.preferences_pb")
+            }
+            val editTrigger = fx.authorization()
+            val wakeTrigger = fx.authorization()
+            repeat(3) { request(it * 60_000L) }
+            var wrote = true
+            var resetRan = true
+            val editWorker = fx.runWorker {
+                wrote = runBlocking { store.writeTailscaleAutoConnect(false, editTrigger.safe) }
+            }
+            val wakeWorker = fx.runWorker {
+                resetRan = wakeTrigger.safe()
+                if (resetRan) cycle.reset()
+            }
+            synchronized(fx.stock) {
+                editWorker.first.start()
+                wakeWorker.first.start()
+                fx.waitBlockedInStock(editWorker.first)
+                fx.waitBlockedInStock(wakeWorker.first)
+                fx.gear.setMcuReverse(true)
+                fx.gear.setMcuReverse(false)
+            }
+            fx.joinWorker(editWorker)
+            fx.joinWorker(wakeWorker)
+            assertFalse(wrote)
+            assertTrue(store.readTailscaleAutoConnect())
+            assertFalse(resetRan)
+            request(180_000)
+            assertEquals(3, sends)
+            // Control: a fresh trigger after reverse clears succeeds.
+            fx.invokeRequest(manual = false, safe = fx.authorization().safe)
+            assertEquals(1, fx.broadcasts.get())
+        } finally {
+            storeJob.cancelAndJoin()
+            fx.close()
+        }
+    }
+
+    @Test fun wakeDuringStockHandoverBlockInvalidatesAutoManualToggleAndWakeReset() = runBlocking {
+        for (manual in listOf(false, true)) {
+            val fx = OwnerFixture()
+            try {
+                val trigger = fx.authorization()
+                assertTrue(trigger.allowedAtArrival)
+                val worker = fx.runWorker { runBlocking { fx.invokeRequest(manual, trigger.safe) } }
+                synchronized(fx.stock) {
+                    worker.first.start()
+                    fx.waitBlockedInStock(worker.first)
+                    fx.owner.onWake()
+                }
+                fx.joinWorker(worker)
+                assertEquals("manual=$manual must not send after onWake during stock handover", 0, fx.broadcasts.get())
+                assertFalse(trigger.safe())
+            } finally {
+                fx.close()
+            }
+        }
+        val fx = OwnerFixture()
+        val storeJob = Job()
+        try {
+            val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + storeJob)) {
+                File(folder.root, "stock-wake.preferences_pb")
+            }
+            val editTrigger = fx.authorization()
+            val wakeTrigger = fx.authorization()
+            repeat(3) { request(it * 60_000L) }
+            var wrote = true
+            var resetRan = true
+            val editWorker = fx.runWorker {
+                wrote = runBlocking { store.writeTailscaleAutoConnect(false, editTrigger.safe) }
+            }
+            val wakeWorker = fx.runWorker {
+                resetRan = wakeTrigger.safe()
+                if (resetRan) cycle.reset()
+            }
+            synchronized(fx.stock) {
+                editWorker.first.start()
+                wakeWorker.first.start()
+                fx.waitBlockedInStock(editWorker.first)
+                fx.waitBlockedInStock(wakeWorker.first)
+                fx.owner.onWake()
+            }
+            fx.joinWorker(editWorker)
+            fx.joinWorker(wakeWorker)
+            assertFalse(wrote)
+            assertTrue(store.readTailscaleAutoConnect())
+            assertFalse(resetRan)
+            request(180_000)
+            assertEquals(3, sends)
+            fx.invokeRequest(manual = true, safe = fx.authorization().safe)
+            assertEquals(1, fx.broadcasts.get())
+        } finally {
+            storeJob.cancelAndJoin()
+            fx.close()
+        }
+    }
+
+    @Test fun canSessionPressureAndJobCancelDuringStockHandoverBlockPreventDispatchAndToggle() = runBlocking {
+        val park = parkedFrame()
+        // 1. CAN conflict and recovery during stock handover block.
+        for (manual in listOf(false, true)) {
+            val fx = OwnerFixture()
+            try {
+                val trigger = fx.authorization()
+                val worker = fx.runWorker { runBlocking { fx.invokeRequest(manual, trigger.safe) } }
+                synchronized(fx.stock) {
+                    worker.first.start()
+                    fx.waitBlockedInStock(worker.first)
+                    fx.driving.updateDriving(park, null, 0L)
+                    fx.driving.updateDriving(park, park, 0L)
+                }
+                fx.joinWorker(worker)
+                assertEquals(0, fx.broadcasts.get())
+                assertFalse(trigger.safe())
+            } finally {
+                fx.close()
+            }
+        }
+        // 2. Session replacement (pause + resume) during stock handover block.
+        for (manual in listOf(false, true)) {
+            val fx = OwnerFixture()
+            try {
+                val trigger = fx.authorization()
+                val worker = fx.runWorker { runBlocking { fx.invokeRequest(manual, trigger.safe) } }
+                synchronized(fx.stock) {
+                    worker.first.start()
+                    fx.waitBlockedInStock(worker.first)
+                    fx.installSession()
+                }
+                fx.joinWorker(worker)
+                assertEquals(0, fx.broadcasts.get())
+                assertFalse(trigger.safe())
+            } finally {
+                fx.close()
+            }
+        }
+        // 3. Pressure escalation (REDUCED blocks auto; SUSPENDED blocks manual) during stock handover block.
+        for (pair in listOf(false to ThermalTier.REDUCED, true to ThermalTier.SUSPENDED)) {
+            val (manual, tier) = pair
+            val fx = OwnerFixture()
+            try {
+                val trigger = fx.authorization()
+                val worker = fx.runWorker { runBlocking { fx.invokeRequest(manual, trigger.safe) } }
+                synchronized(fx.stock) {
+                    worker.first.start()
+                    fx.waitBlockedInStock(worker.first)
+                    fx.resources.pressure.value = tier
+                }
+                fx.joinWorker(worker)
+                assertEquals("manual=$manual tier=$tier must not send", 0, fx.broadcasts.get())
+            } finally {
+                fx.close()
+            }
+        }
+        // 4. Coroutine job cancellation during stock handover block prevents request and toggle edit.
+        for (manual in listOf(false, true)) {
+            val fx = OwnerFixture()
+            try {
+                val trigger = fx.authorization()
+                val job = Job()
+                val worker = fx.runWorker(ignoreCancel = true) {
+                    runBlocking(job) { fx.invokeRequest(manual, trigger.safe) }
+                }
+                synchronized(fx.stock) {
+                    worker.first.start()
+                    fx.waitBlockedInStock(worker.first)
+                    job.cancel()
+                }
+                fx.joinWorker(worker)
+                assertEquals("cancelled job manual=$manual must not send", 0, fx.broadcasts.get())
+            } finally {
+                fx.close()
+            }
+        }
+        // 5. Real TailscaleOwner.tap(false) toggle rejects write if job cancels while blocked in stock handover.
+        val enteredEdit = CountDownLatch(1)
+        val allowEditCheck = CountDownLatch(1)
+        var editAuthorized = true
+        val fx = OwnerFixture { _, authorized ->
+            enteredEdit.countDown()
+            assertTrue(allowEditCheck.await(5, TimeUnit.SECONDS))
+            editAuthorized = authorized()
+            editAuthorized
+        }
+        val tapJob = Job()
+        try {
+            val scope = CoroutineScope(Dispatchers.IO + tapJob)
+            val launched = scope.launch { fx.owner.tap(false) }
+            assertTrue(enteredEdit.await(5, TimeUnit.SECONDS))
+            val checkThread = AtomicReference<Thread>()
+            val driver = fx.runWorker(ignoreCancel = true) {
+                allowEditCheck.countDown()
+                runBlocking { launched.join() }
+            }
+            synchronized(fx.stock) {
+                driver.first.start()
+                val deadline = System.nanoTime() + 5_000_000_000L
+                while (System.nanoTime() < deadline) {
+                    val blocked = Thread.getAllStackTraces().entries.firstOrNull { (t, st) ->
+                        t.state == Thread.State.BLOCKED &&
+                            st.any { it.className == Stock360Handover::class.java.name && it.methodName == "blocked" }
+                    }?.key
+                    if (blocked != null) {
+                        checkThread.set(blocked)
+                        break
+                    }
+                    Thread.yield()
+                }
+                assertNotNull("tap toggle edit did not block in Stock360Handover.blocked()", checkThread.get())
+                tapJob.cancel()
+            }
+            fx.joinWorker(driver)
+            assertFalse("cancelled tap toggle must not authorize preference write", editAuthorized)
+            assertNull(fx.owner.state.value.auto)
+        } finally {
+            tapJob.cancel()
+            fx.close()
+        }
+    }
+
+    @Test fun gearReverseExitAdvancesGenerationAtomically() {
+        val gear = GearSource {}
+        val initial = gear.reverseGeneration
+        gear.setMcuReverse(true)
+        val during = gear.reverseGeneration
+        assertTrue(during > initial)
+        gear.setMcuReverse(false)
+        val after = gear.reverseGeneration
+        assertTrue("exiting reverse must advance generation so a mid-reverse capture cannot match", after > during)
+        gear.gear = "P"
+        assertEquals("non-reverse gear updates must not spuriously advance generation", after, gear.reverseGeneration)
     }
 }

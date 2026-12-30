@@ -24,16 +24,18 @@ internal const val ACTION_MCU_REVSTATUS = "android.mcu.device.action.REVSTATUS"
 internal class GearSource(private val probe: (String) -> Unit) {
     @Inject constructor(appLog: AppLog) : this(appLog::writeProbe)
 
+    private data class ReverseState(val inputs: ReverseInputs = ReverseInputs(), val generation: Long = 0L)
+
     private val log = SourceLog(probe)
-    private val reverseInputs = MutableStateFlow(ReverseInputs())
-    val reversing: Boolean get() = reverseInputs.value.active
-    private val reverseCount = java.util.concurrent.atomic.AtomicLong()
-    val reverseGeneration get() = reverseCount.get()
-    val mcuReversing: Boolean get() = reverseInputs.value.mcuReverse
-    val reverseChanges = reverseInputs.map { it.active }.distinctUntilChanged()
-    val gearChanges = reverseInputs.map { it.usbGear }.distinctUntilChanged()
+    private val reverseState = MutableStateFlow(ReverseState())
+    private val nextReverse = java.util.concurrent.atomic.AtomicLong()
+    val reversing: Boolean get() = reverseState.value.inputs.active
+    val reverseGeneration get() = reverseState.value.generation
+    val mcuReversing: Boolean get() = reverseState.value.inputs.mcuReverse
+    val reverseChanges = reverseState.map { it.inputs.active }.distinctUntilChanged()
+    val gearChanges = reverseState.map { it.inputs.usbGear }.distinctUntilChanged()
     var gear: String?
-        get() = reverseInputs.value.usbGear
+        get() = reverseState.value.inputs.usbGear
         set(value) = update { if (it.usbGear == value) it else it.copy(usbGear = value) }
 
     /**
@@ -64,8 +66,11 @@ internal class GearSource(private val probe: (String) -> Unit) {
 
     /** Reverse is logged as a value of its own, so entering R shows up even when the source of the gear stays the same. */
     private fun update(change: (ReverseInputs) -> ReverseInputs) {
-        val now = reverseInputs.updateAndGet(change)
-        if (now.active) reverseCount.incrementAndGet()
+        val now = reverseState.updateAndGet { prev ->
+            val next = change(prev.inputs)
+            val generation = if (next.active || prev.inputs.active) nextReverse.incrementAndGet() else prev.generation
+            ReverseState(next, generation)
+        }.inputs
         log.update("gear", now.reading, "$now")
         log.update("reverse", Reading(now.active, now.reading.source.takeIf { now.active }), "$now")
     }

@@ -32,7 +32,7 @@ internal class ReconnectEvents(private val resume: ReconnectTrigger) {
             return Event(true, wake.safe)
         }
         // Registration also reports existing networks. They cannot re-authorize resume.
-        return Event(false) { (!initial || resume.safe()) && network.safe() }
+        return Event(false) { (!initial || resume === network || resume.safe()) && network.safe() }
     }
 }
 

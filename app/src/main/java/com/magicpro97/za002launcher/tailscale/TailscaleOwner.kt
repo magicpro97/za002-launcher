@@ -95,9 +95,11 @@ internal class TailscaleOwner @Inject constructor(
         val reverse = gear.reverseGeneration
         val generation = wakeGeneration.get()
         return driving.parkTrigger(::parked, arrival) {
-            owner === session.get() &&
+            // Revalidate all non-blocking generations and live state after the synchronized handover check.
+            !stock.blocked() &&
+                owner != null && owner === session.get() && owner.job.isActive &&
                 reverse == gear.reverseGeneration && generation == wakeGeneration.get() &&
-                resources.pressure.value != ThermalTier.SUSPENDED && !stock.blocked()
+                resources.pressure.value != ThermalTier.SUSPENDED
         }
     }
 
@@ -120,6 +122,7 @@ internal class TailscaleOwner @Inject constructor(
                     val event = events.consume(network, wake, initial = last == null)
                     lock.withLock {
                         guarded {
+                            val job = currentCoroutineContext().job
                             if (resources.pressure.value == ThermalTier.SUSPENDED) {
                                 status.value = TailscaleState()
                                 record("skip=pressure")
@@ -130,7 +133,7 @@ internal class TailscaleOwner @Inject constructor(
                             val link = context.tailscaleLink(manager)
                             status.value = TailscaleState(auto, link)
                             cycle.observe(link)
-                            val woke = event.wake && event.safe()
+                            val woke = event.wake && event.safe() && job.isActive
                             if (woke) cycle.reset()
                             if (woke || link != last) {
                                 request(auto, link, manual = false, event.safe)
@@ -161,9 +164,9 @@ internal class TailscaleOwner @Inject constructor(
             withContext(io) {
                 guarded {
                     val job = currentCoroutineContext().job
-                    if (!safe()) return@guarded record("skip=unsafe-tap")
+                    if (!safe() || !job.isActive) return@guarded record("skip=unsafe-tap")
                     if (toggleTo != null) {
-                        if (prefs.setTailscaleAutoConnect(toggleTo) { job.isActive && safe() }) {
+                        if (prefs.setTailscaleAutoConnect(toggleTo) { safe() && job.isActive }) {
                             cycle.settingChanged(toggleTo)
                             status.update { it.copy(auto = toggleTo) }
                             record("auto=$toggleTo")
@@ -185,7 +188,7 @@ internal class TailscaleOwner @Inject constructor(
     private suspend fun request(auto: Boolean, link: Link, manual: Boolean, safe: () -> Boolean) {
         val job = currentCoroutineContext().job
         val result = cycle.request(SystemClock.elapsedRealtime(), link, auto, manual, {
-            job.isActive && (manual || resources.pressure.value == ThermalTier.NORMAL) && safe()
+            safe() && job.isActive && (manual || resources.pressure.value == ThermalTier.NORMAL)
         }) { context.sendTailscaleConnect() }
         record("manual=$manual $result")
     }
