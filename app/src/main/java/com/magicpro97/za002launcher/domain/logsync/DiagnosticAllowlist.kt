@@ -1,6 +1,9 @@
 package com.magicpro97.za002launcher.domain.logsync
 
 import java.time.Instant
+import com.magicpro97.za002launcher.domain.engine.AuditFlag
+import com.magicpro97.za002launcher.domain.engine.AudioObservation
+import com.magicpro97.za002launcher.domain.engine.EnginePlatformAudit
 
 internal const val LOG_SYNC_MAX_LINE_BYTES = 2_048
 
@@ -59,6 +62,25 @@ private val commandFields = listOf(categorical("control", "WIFI", "MOBILE"),
         "BINDING_CHANGED", "OBSERVATION_FAILED"),
     bool("requestAcceptanceObserved"))
 
+private val enginePreviewFields = listOf(categorical("outcome",
+    "COMPLETED_OR_REVOKED", "WARNING", "SINK_FAILED", "OBSERVATION_FAILED", "CANCELLED"))
+private val engineCapabilityFields = listOf(
+    categorical("automotive", "YES", "NO", "UNKNOWN"),
+    categorical("permissionDefined", "YES", "NO", "UNKNOWN"),
+    categorical("permissionGranted", "YES", "NO", "UNKNOWN"),
+    categorical("playback", "ACTIVE", "IDLE_OBSERVED", "UNKNOWN"),
+    categorical("pedal", "NOT_AAOS", "PERMISSION_ABSENT", "PERMISSION_NOT_GRANTED", "PROPERTY_NOT_VERIFIED", "OBSERVATION_UNKNOWN"),
+    categorical("audio", "BUSY", "ROUTE_PRIORITY_UNVERIFIED", "OBSERVATION_UNKNOWN"),
+)
+
+private fun consistentEngineCapability(values: Map<String, String>): Boolean = try {
+    fun raw(name: String) = requireNotNull(values[name]).removeSurrounding("\"")
+    val audit = EnginePlatformAudit(AuditFlag.valueOf(raw("automotive")),
+        AuditFlag.valueOf(raw("permissionDefined")), AuditFlag.valueOf(raw("permissionGranted")),
+        AudioObservation.valueOf(raw("playback")))
+    audit.pedal.name == raw("pedal") && audit.audio.name == raw("audio")
+} catch (_: IllegalArgumentException) { false }
+
 private val updaterCapabilityFields = listOf(
     Field("sdk", { value -> value.takeIf(number::matches)?.toIntOrNull()?.takeIf { it in 1..1000 }?.toString() }),
     categorical("picker", "AVAILABLE", "UNAVAILABLE"),
@@ -92,6 +114,7 @@ internal fun sanitizeDiagnosticLine(line: String): String? {
             val encoded = field.encode(token.substring(label.length)) ?: return null
             if (field.keep) values[field.name] = encoded
         }
+        if (kind == "engineCapability" && !consistentEngineCapability(values)) return null
         if (kind == "networkCapability") {
             for (control in listOf("wifi", "mobile")) {
                 if ((values["${control}Candidate"] == "true") != (values["${control}Eligibility"] == "\"CANDIDATE\"")) return null
@@ -110,6 +133,8 @@ internal fun sanitizeDiagnosticLine(line: String): String? {
     fun fixed(kind: String) = "{\"epochMinute\":$minute,\"kind\":\"$kind\"}"
 
     return when {
+        body.startsWith("enginePreviewTerminal ") -> encode("enginePreviewTerminal", body.removePrefix("enginePreviewTerminal "), enginePreviewFields)
+        body.startsWith("engineCapability ") -> encode("engineCapability", body.removePrefix("engineCapability "), engineCapabilityFields)
         body.startsWith("resource pssKb=") -> encode("resourceSample", body.removePrefix("resource "), resourceFields)
         body.startsWith("resource responsive ") -> encode("resourceResponsive", body.removePrefix("resource responsive "), lagFields)
         body.startsWith("resource main stalled ") -> encode("resourceMainStalled", body.removePrefix("resource main stalled "), lagFields)
@@ -169,6 +194,8 @@ internal fun isSanitizedDiagnosticRecord(record: String, requireProvenance: Bool
             capabilityFields + versionFields else capabilityFields
         "networkCommand" -> commandFields
         "updaterCapability" -> updaterCapabilityFields
+        "engineCapability" -> engineCapabilityFields
+        "enginePreviewTerminal" -> enginePreviewFields
         else -> return false
     }
     if (parts[1] != "\"kind\":\"$kind\"" || parts.size != schema.size + 2) return false
@@ -182,6 +209,7 @@ internal fun isSanitizedDiagnosticRecord(record: String, requireProvenance: Bool
         if (field.encode(raw) != encoded) return false
         values[field.name] = encoded
     }
+    if (kind == "engineCapability" && !consistentEngineCapability(values)) return false
     if (kind == "networkCapability") for (control in listOf("wifi", "mobile")) {
         if ((values["${control}Candidate"] == "true") != (values["${control}Eligibility"] == "\"CANDIDATE\"")) return false
     }
