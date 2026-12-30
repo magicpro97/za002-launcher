@@ -112,4 +112,24 @@ class UpdateConsentStoreTest {
         assertFalse(store.load().usable)
     }
 
+    @Test fun publisherBindingSurvivesRebootAndLegacyProbeCannotAuthorizeDownload() {
+        val dir = temp.newFolder()
+        val store = UpdateConsentStore(dir) {}
+        val on = UpdateConsent(true, 1, false, "content://fixture/tree", true)
+        val publisher = "a".repeat(64)
+        assertTrue(store.save(on.copy(authorizedPublisher = publisher)))
+        assertTrue(store.load().publisherAuthorized(publisher))
+        assertFalse(store.load().publisherAuthorized("b".repeat(64)))
+        assertFalse(store.load().publisherAuthorized(null))
+        assertTrue(store.save(on))
+        val ledger = java.io.File(dir, "update-consent-v1.bin")
+        val v4 = ledger.readBytes().dropLast(2).toByteArray() // v5 appends empty UTF publisher
+        java.nio.ByteBuffer.wrap(v4).putInt(4)
+        ledger.writeBytes(v4)
+        assertTrue(store.load().usable)
+        assertFalse(store.load().publisherAuthorized(publisher))
+        assertTrue(store.save(on.copy(authorizedPublisher = publisher, guard = true)))
+        assertFalse(store.load().publisherAuthorized(publisher))
+    }
+
 }

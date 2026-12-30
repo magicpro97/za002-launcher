@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.util.concurrent.TimeUnit
 
 plugins {
     alias(libs.plugins.android.application)
@@ -17,6 +18,26 @@ val localProps: Properties = Properties().apply {
 val vietmapApiKey: String = localProps.getProperty("vietmap.apikey", "").trim()
 val goongApiKey: String = localProps.getProperty("goong.apikey", "").trim()
 val tomtomApiKey: String = localProps.getProperty("tomtom.apikey", "").trim()
+// Public SPKI only, explicit opt-in build property. Check strict canonical named
+// P-256 DER and public point before embedding ANY bytes. No child process for
+// default empty/invalid-syntax config, no property in command args or logs.
+fun validatedPublisherKey(raw: String?): String {
+    if (raw == null || !Regex("[A-Za-z0-9+/]{122}==").matches(raw)) return ""
+    var process: Process? = null
+    return try {
+        val executable = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "java.exe" else "java"
+        val java = File(File(System.getProperty("java.home"), "bin"), executable)
+        val child = ProcessBuilder(java.absolutePath,
+            rootProject.file("scripts/ValidateUpdatePublisherKey.java").absolutePath)
+            .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        process = child
+        child.outputStream.use { it.write(raw.toByteArray(Charsets.US_ASCII)) }
+        if (child.waitFor(10, TimeUnit.SECONDS) && child.exitValue() == 0 &&
+            child.inputStream.use { it.readNBytes(8).toString(Charsets.US_ASCII) } == "VALID\n") raw else ""
+    } catch (_: Exception) { "" }
+    finally { process?.takeIf { it.isAlive }?.destroyForcibly() }
+}
+val updatePublisherPublicSpki = validatedPublisherKey(findProperty("updatePublisherPublicSpki") as? String)
 // Screenshot-only stand-in for the CAN bus on an emulator: -PfakeSignals=true, off by default.
 val fakeSignals: Boolean = (project.findProperty("fakeSignals") as String?)?.toBoolean() ?: false
 // Speed the fake signals report, so two screenshots can show the streaks at two speeds.
@@ -52,6 +73,7 @@ android {
         buildConfigField("String", "GOONG_APIKEY", "\"$goongApiKey\"")
         buildConfigField("String", "TOMTOM_APIKEY", "\"$tomtomApiKey\"")
         buildConfigField("boolean", "FAKE_SIGNALS", "$fakeSignals")
+        buildConfigField("String", "UPDATE_PUBLISHER_PUBLIC_SPKI", "\"$updatePublisherPublicSpki\"")
         buildConfigField("String", "SOURCE_REVISION", "\"$sourceRevision\"")
         buildConfigField("int", "FAKE_SPEED", "$fakeSpeed")
     }

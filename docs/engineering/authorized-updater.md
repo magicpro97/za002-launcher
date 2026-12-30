@@ -4,8 +4,7 @@ Base main ed6cfe638a7fec1d6d4493a429c2309d5ff7891f has the owner-approved
 [Settings v1](../mockups/auto-update-v1/README.md) and
 [HOME v2](../mockups/auto-update-home-v2/README.md) records. They remain immutable.
 This draft adds independently testable policy, a private read-only SAF adapter, durable
-consent/attempt ledger and a conditional process IO owner. **No authorized stable feed
-public trust root or independently reviewed whole-APK verifier is configured.** The
+consent/attempt ledger and a conditional process IO owner. **No authorized stable feed or production publisher key is configured.** The
 automatic update remains unavailable and OFF by default; no provider query, update
 check, transfer, or installer launch without the separate gates below. A capability-only
 bootstrap is available independently of update trust.
@@ -69,7 +68,7 @@ read-only tree grant; never require or borrow a grant automatically.
 The typed download/stage pipeline checks exact length and SHA-256 incrementally and
 requires both archive metadata corroboration and the FullUpdatePackageVerifier boundary
 before any successful stage result. Android PackageManager archive metadata alone is
-**not full cryptographic signature verification**. Default verifier explicitly rejects,
+**not full cryptographic signature verification**. Default verifier explicitly rejects when no valid public publisher key is configured,
 and no production key or installer capability is fabricated. A future approved publisher
 can attest that actual apksigner verification of the exact artifact for min SDK29 passed,
 with verified signer digest, tested revision/tree/run and exact SHA/size bound by its
@@ -345,3 +344,142 @@ v1 and HOME v2, tests and this document differ. The test-only integrated
 branch is not a merge parent. No change to the main signing/publishing
 workflow or prior log/network/engine behavior. Exact current-head CI and
 independent review remain required.
+
+## Portable publisher-attestation capability
+
+This candidate implements the previously approved alternative rather than
+requiring a one-ROM or one-vehicle qualification. Supply only the separately
+authorized public key at build time using explicit Gradle property
+`updatePublisherPublicSpki`: canonical Base64 of a named prime256v1/P-256
+uncompressed public SPKI (91 DER bytes). No committed key, private material,
+token, default trust, dynamic provider key or silent fallback. Missing,
+malformed, alternate curve/algorithm/encoding, unsupported API/ABI or fake
+signals leave the feature unavailable for real update transfer. Key import
+requires canonical DER and valid point, and both manifest checks independently
+authenticate the exact ASCII record using ECDSA/SHA-256. Manifest syntax,
+scope, expiry, positive monotonic version/release and actual installed signer
+remain separate gates.
+
+A successfully authenticated signed record is an authorized publisher's
+assertion of actual apksigner verification for minimum API 29, exact immutable
+artifact SHA-256/size, package, version, min/target SDK, arm64 ABI, signer,
+revision, source tree, CI run and maximum 30-day expiry. The app separately
+asks PackageManager for archive package/version/name/minSdk/targetSdk,
+single actual signer and standalone metadata; this is corroboration, not
+APK signature verification. It re-reads the staged bytes with a 16 KiB buffer,
+exact count/EOF and SHA-256, validates the same signed manifest again,
+checks file identity/size/times before/after and denies symlink/nonregular
+paths. Stage transfer hashes the input and then reads actual local staged
+bytes once; restore and explicit install use one hash pass each, not two.
+The app-private sole owner assumption remains; an adversary executing inside
+the same UID is outside the artifact trust boundary. Stock Android installer
+performs its ordinary final validation and user confirmation. The publisher
+must actually perform independent CI artifact verification before signing,
+and independently approve stable promotion; manifest signatures do not
+query GitHub or attest actual device compatibility. No production feed or
+private signing setup is enabled by this change.
+
+Schema-5 consent stores the exact SHA-256 fingerprint of the public key
+bound by the user's completed, explicit parked source selection and durable
+generation. Prior schema-4 probe-only consent is parsed and remains capable
+of inert probe only; a newly provisioned or rotated key never silently
+upgrades it to download authority. Explicit ordinary OFF/reselect with the
+same approved Settings owns the new binding, no popup. Valid existing
+key-bound consent continues normal reboot, and stale/guarded/unknown
+consent remains blocked; interrupted external-install recovery retains
+the historical handoff and does not silently replay it. Absent/revoked
+provider, unsupported ROM, invalid source contract or denied installer
+remain unavailable; no HTTPS fallback without separately authorized
+authenticated source and UI scope.
+
+Stage directory/parent and fixed paths are checked NOFOLLOW; exclusive
+CREATE_NEW private partial, fd force, checked regular identity, atomic rename,
+directory fsync and checked ready file. Unknown or symlink/nonregular paths
+are never followed/deleted. No cleanup of unresolved handoff or user/provider
+content. No new producer/monitor/service/timer, dependency or permission.
+Per-chunk eligibility is cheap snapshot, immutable thermal owner/epoch,
+fresh memory/park, network flag and cancellation only; direct HAL/Binder and
+resource checks are at source-open, bounded progress buckets and final
+boundaries (direct contradiction resets 60 s stability). Exact installed
+readback likewise uses a captured fresh thermal epoch and full before/after
+corroboration, rather than binder per chunk.
+
+Primary platform references consulted 2026-12-30:
+[apksigner verify](https://developer.android.com/tools/apksigner),
+[PackageManager archive metadata](https://developer.android.com/reference/android/content/pm/PackageManager),
+[Android Storage Access Framework](https://developer.android.com/training/data-storage/shared/documents-files).
+The public SDK defines capabilities; no evidence of actual installed ROM
+support, actual authorized publisher/feed, network routing or OEM acceptance
+is implied.
+
+Synthetic regression fixtures cover absent/invalid/alternate-curve/private
+key, canonical signed manifest, replay/expiry/mismatched signer (existing
+tests), byte tamper, forged field/signature, denied/mismatched platform
+metadata, linked path, mutation, cancellation, schema-4 probe versus v5
+publisher-bound restart/rotation/guard, and checked stage paths. Large
+synthetic buffer fixture asserts many cheap boundary callbacks with a single
+archive corroboration, not a measured physical Binder/CPU benchmark.
+Local Android/JVM test execution NOT RUN: Gradle wrapper uncached/offline.
+Current exact-head independent review and Android CI required. Performance,
+Driver UX, Soak DEFERRED only under the current owner's policy: stationary
+matched base/candidate PSS/CPU/HAL Binder counts/frame timings under shared
+provider work; verify approved UI unavailable/hidden vs configured, key-bound
+consent, park/reverse/stale transitions; 10+ hour stationary mixed demand,
+network/USB/thermal pressure/cleanup and memory/stall trends; file defects
+in GitHub issues. No actual installation, private key, stable feed publication
+or device contact performed.
+
+Independent review correction: before embedding any opt-in public property,
+the Gradle build uses the checked-in JDK validator over bounded stdin only,
+no command-line key argument or echo, constant VALID/INVALID status, 10 s
+process limit. It verifies canonical named P-256 DER and valid public point,
+then the app independently repeats the check. Default keyless and invalid
+syntax builds do not launch a process. The host fixture exercises the actual
+Java validator with generated synthetic public/private, alternate curve,
+invalid same-length and invalid-point inputs, and constant output; the local
+cloud has JRE only (no javac), so this fixture is explicitly skipped locally
+and required in CI with JDK. No actual key material provisioned.
+
+The existing READY expiry job now captures the admitted thermal owner/epoch,
+proof and consent generation. Its wait is the minimum current thermal tick
+and fallback absolute expiry, memory expiry, park freshness and manifest
+deadline. Silence without a flow event hides READY and marks PAUSED; no
+durable proof or consent mutation and no automatic retry. An obsolete expiry
+job is fenced by a projection token, and initial publication rechecks cheap
+evidence after full checks. The pre-existing park/thermal loss watcher
+immediately cancels and hides the former projection. Tests cover silent
+thermal stall, exact fallback/memory/park/wall deadlines, owner/epoch change,
+and different proof/generation with unchanged durable consent.
+
+### Exact publisher-main reconciliation
+
+This runtime candidate is synchronized to actual main
+`3fcd21565ef56a41a5cd162030dbba9d544e2bba` with all four merged #37
+host/docs paths preserved byte-for-byte (locally reconstructed base tree
+`cb0da66ce47ca02a3238a762b203c3a8d343e1f9`). The [offline stable
+publisher](stable-update-publisher.md) emits exactly the unchanged schema-1
+18-field canonical ASCII record, detached ECDSA SHA-256 signature and
+hash-derived immutable APK object consumed by the runtime. Its authorized
+SPKI is the same exact 91-byte named P-256 form accepted at build time and by
+the app. No runtime key from a provider, no fixture key in any build,
+no production signing material or live feed authorization. The offline tool
+does not itself authenticate a GitHub receipt or allocate globally monotonic
+versions; protected promotion, actual owner approval/evidence, verified
+artifact and actual provider authorization remain prerequisites.
+
+Performance, Driver UX and Soak remain DEFERRED for merge only with the
+above concrete stationary baseline/candidate, approved-layout/drive-state
+controlled replay and 10+ hour resource/failure-check plans, followed by
+GitHub issue reporting. No actual physical result, JVM success, key provision
+or release is inferred. Reviewed exact current head and applicable Android
+unit/lint/build/instrumentation compilation CI are still required. No new
+UI or permission scope.
+
+Architecture correction after actual PR #38 Android CI: the existing
+`DomainImportsTest.domainImportsNoOtherProjectLayer` rejected the domain
+READY deadline helper's dependency on the platform thermal layer. The updater
+owner now evaluates the exact captured thermal snapshot/admission and passes
+only the qualified boolean plus bounded remaining duration to pure domain
+expiry calculation. No architecture gate exception, duplicate thermal owner,
+changed deadline, or altered consent/proof semantics. The same silent-stall
+and epoch-change fixtures evaluate the same admission and remaining duration.

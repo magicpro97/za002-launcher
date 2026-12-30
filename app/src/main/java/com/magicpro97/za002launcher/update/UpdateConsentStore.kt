@@ -44,7 +44,8 @@ internal class UpdateConsentStore(
         val info = attributes(file) ?: return UpdateConsent().also { check(attributes(temporary) == null) }
         check(info.isRegularFile && info.size() in 1..65536)
         return DataInputStream(Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS)).use { input ->
-            check(input.readInt() == 4)
+            val schema = input.readInt()
+            check(schema == 4 || schema == 5)
             val value = UpdateConsent(input.readBoolean(), input.readLong(), input.readBoolean(),
                 input.readUTF().takeIf { it.isNotEmpty() }, input.readBoolean(),
                 input.readLong().takeIf { it >= 0 }, input.readLong(), input.readUTF().takeIf { it.isNotEmpty() },
@@ -52,12 +53,14 @@ internal class UpdateConsentStore(
                 input.readInt().takeIf { it >= 0 }, if (input.readBoolean())
                     ReadyUpdateProof(input.readLong(), input.readUTF(), input.readUTF()) else null,
                 if (input.readBoolean()) UpdateHandoff(HandoffPhase.valueOf(input.readUTF()), input.readLong(),
-                    input.readLong(), input.readUTF(), input.readUTF()) else null, input.readBoolean())
+                    input.readLong(), input.readUTF(), input.readUTF()) else null, input.readBoolean(),
+                if (schema == 5) input.readUTF().takeIf { it.isNotEmpty() } else null)
             check(input.read() == -1 && value.generation >= 0 && value.acceptedSequence >= 0 && value.attemptedSequence >= 0 && value.attemptedVersion >= 0 &&
                 (value.readyProof == null || value.readyProof.generation == value.generation) &&
                 (value.handoff == null || value.readyProof != null) &&
                 (value.lastAttemptedHash == null || Regex("[a-f0-9]{64}").matches(value.lastAttemptedHash)) &&
-                (!value.enabled || value.source != null) && (value.source?.length ?: 0) <= 4096)
+                (!value.enabled || value.source != null) && (value.source?.length ?: 0) <= 4096 &&
+                (value.authorizedPublisher == null || Regex("[a-f0-9]{64}").matches(value.authorizedPublisher)))
             check(attributes(temporary) == null)
             value
         }
@@ -66,7 +69,8 @@ internal class UpdateConsentStore(
     fun save(value: UpdateConsent): Boolean = try {
         require(value.generation >= 0 && value.acceptedSequence >= 0 && value.attemptedSequence >= 0 && value.attemptedVersion >= 0 &&
                 (value.readyProof == null || value.readyProof.generation == value.generation) &&
-                (value.handoff == null || value.readyProof != null) && (value.source?.length ?: 0) <= 4096)
+                (value.handoff == null || value.readyProof != null) && (value.source?.length ?: 0) <= 4096 &&
+                (value.authorizedPublisher == null || Regex("[a-f0-9]{64}").matches(value.authorizedPublisher)))
         val parent = requireNotNull(directory.parentFile)
         check(attributes(parent)?.isDirectory == true)
         if (attributes(directory) == null) {
@@ -82,7 +86,7 @@ internal class UpdateConsentStore(
         FileChannel.open(temporary.toPath(), StandardOpenOption.CREATE_NEW,
             StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
             val data = DataOutputStream(Channels.newOutputStream(channel))
-            data.writeInt(4); data.writeBoolean(value.enabled); data.writeLong(value.generation)
+            data.writeInt(5); data.writeBoolean(value.enabled); data.writeLong(value.generation)
             data.writeBoolean(value.guard); data.writeUTF(value.source ?: ""); data.writeBoolean(value.ownedRead)
             data.writeLong(value.lastCheckMs ?: -1); data.writeLong(value.acceptedSequence)
             data.writeUTF(value.lastAttemptedHash ?: "")
@@ -98,6 +102,7 @@ internal class UpdateConsentStore(
                 data.writeUTF(h.priorSigner); data.writeUTF(h.candidateHash)
             }
             data.writeBoolean(value.ledgerUnknown)
+            data.writeUTF(value.authorizedPublisher ?: "")
             data.flush(); channel.force(true)
         }
         val pending = requireNotNull(attributes(temporary))

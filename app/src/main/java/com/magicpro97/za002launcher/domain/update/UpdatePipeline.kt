@@ -4,6 +4,10 @@ import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
+import java.nio.channels.FileChannel
+import java.nio.channels.Channels
 import java.security.PublicKey
 
 internal const val UPDATE_MANIFEST_NAME = "za002-stable-manifest-v1.txt"
@@ -13,22 +17,33 @@ internal fun interface UpdateSource { fun open(name: String): InputStream? }
 
 /** Independent whole-APK evidence boundary. Archive metadata alone does not satisfy it. */
 internal fun interface FullUpdatePackageVerifier {
-    fun verify(file: File, manifest: VerifiedUpdateManifest): Boolean
+    fun verify(file: File, manifest: VerifiedUpdateManifest, allowed: () -> Boolean): Boolean
 }
-internal val unavailableUpdateVerifier = FullUpdatePackageVerifier { _, _ -> false }
+internal val unavailableUpdateVerifier = FullUpdatePackageVerifier { _, _, _ -> false }
 
 /** One updater-owned staging directory; never touches installed APK, user files or remote source. */
 internal class UpdateStage(private val directory: File, private val syncDirectory: (File) -> Unit) {
     private val partial = File(directory, "partial.apk")
     private val ready = File(directory, "ready.apk")
 
-    fun clear(): Boolean {
-        partial.delete()
-        ready.delete()
-        return !partial.exists() && !ready.exists()
+    private fun validDirectory(): Boolean = knownUpdateDirectory(directory.parentFile) && knownUpdateDirectory(directory)
+
+    private fun removeRegular(file: File): Boolean {
+        if (!validDirectory()) return false
+        val info = updatePathAttributes(file) ?: return true
+        return info.isRegularFile && Files.deleteIfExists(file.toPath())
     }
 
-    fun readyFile(): File? = ready.takeIf { it.isFile && !Files.isSymbolicLink(it.toPath()) }
+    fun clear(): Boolean = try {
+        if (!knownUpdateDirectory(directory.parentFile)) false
+        else if (updatePathAttributes(directory) == null) true
+        else if (!validDirectory() || listOf(partial, ready).any { updatePathAttributes(it)?.isRegularFile == false }) false
+        else removeRegular(partial) && removeRegular(ready)
+    } catch (_: Exception) { false }
+
+    fun readyFile(): File? = try {
+        ready.takeIf { validDirectory() && updatePathAttributes(it)?.isRegularFile == true }
+    } catch (_: Exception) { null }
 
     fun stage(
         source: UpdateSource, manifest: VerifiedUpdateManifest, allowed: () -> Boolean,
@@ -36,30 +51,40 @@ internal class UpdateStage(private val directory: File, private val syncDirector
         nowSeconds: () -> Long,
     ): UpdateTransferResult {
         if (!allowed()) return UpdateTransferResult.TRANSIENT
-        if (!directory.isDirectory) {
-            if (!directory.mkdirs()) return UpdateTransferResult.TRANSIENT
-            try { directory.parentFile?.let(syncDirectory) } catch (_: Exception) { return UpdateTransferResult.TRANSIENT }
-        }
-        if (!clear()) return UpdateTransferResult.TRANSIENT
+        try {
+            if (!knownUpdateDirectory(directory.parentFile)) return UpdateTransferResult.TRANSIENT
+            if (updatePathAttributes(directory) == null) {
+                Files.createDirectory(directory.toPath())
+                directory.parentFile?.let(syncDirectory)
+            }
+            if (!validDirectory() || !clear()) return UpdateTransferResult.TRANSIENT
+        } catch (_: Exception) { return UpdateTransferResult.TRANSIENT }
         var verified = false
         try {
             val stream = source.open(manifest.objectName) ?: return UpdateTransferResult.TRANSIENT
             val result = stream.use { input ->
-                partial.outputStream().use { output ->
+                FileChannel.open(partial.toPath(), StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
+                    val output = Channels.newOutputStream(channel)
                     val outcome = copyUpdateResult(input, output, manifest.bytes, manifest.sha256, allowed, progress)
-                    if (outcome == UpdateTransferResult.VERIFIED) { output.flush(); output.fd.sync() }
+                    if (outcome == UpdateTransferResult.VERIFIED) { output.flush(); channel.force(true) }
                     outcome
                 }
             }
             if (result != UpdateTransferResult.VERIFIED) return result
             if (!updateManifestFresh(manifest, nowSeconds())) return UpdateTransferResult.REJECTED
             if (!allowed()) return UpdateTransferResult.TRANSIENT
-            if (!verify.verify(partial, manifest)) return UpdateTransferResult.REJECTED
+            val before = updatePathAttributes(partial) ?: return UpdateTransferResult.REJECTED
+            if (!before.isRegularFile || before.size() != manifest.bytes || !validDirectory()) return UpdateTransferResult.REJECTED
+            if (!verify.verify(partial, manifest, allowed))
+                return if (allowed()) UpdateTransferResult.REJECTED else UpdateTransferResult.TRANSIENT
+            if (!sameUpdateFile(before, updatePathAttributes(partial)) || !validDirectory() ||
+                updatePathAttributes(ready) != null) return UpdateTransferResult.REJECTED
             if (!updateManifestFresh(manifest, nowSeconds())) return UpdateTransferResult.REJECTED
             if (!allowed()) return UpdateTransferResult.TRANSIENT
             Files.move(partial.toPath(), ready.toPath(), StandardCopyOption.ATOMIC_MOVE)
             syncDirectory(directory)
-            if (!updateManifestFresh(manifest, nowSeconds()) || ready.length() != manifest.bytes) return UpdateTransferResult.REJECTED
+            if (!updateManifestFresh(manifest, nowSeconds()) || !sameUpdateFile(before, updatePathAttributes(ready), afterRename = true) || !validDirectory()) return UpdateTransferResult.REJECTED
             if (!allowed()) return UpdateTransferResult.TRANSIENT
             verified = true
             return UpdateTransferResult.VERIFIED
@@ -68,8 +93,8 @@ internal class UpdateStage(private val directory: File, private val syncDirector
         } catch (_: Exception) {
             return if (!allowed()) UpdateTransferResult.TRANSIENT else UpdateTransferResult.REJECTED
         } finally {
-            partial.delete()
-            if (!verified) ready.delete()
+            runCatching { removeRegular(partial) }
+            if (!verified) runCatching { removeRegular(ready) }
         }
     }
 
@@ -121,15 +146,4 @@ private fun readUpdateObject(source: UpdateSource, name: String, limit: Int, all
         @Suppress("UNREACHABLE_CODE")
         null
     }
-}
-
-/** Re-read exact staged bytes with bounded buffer before any install admission. */
-internal fun verifyReadyUpdateBytes(file: File, manifest: VerifiedUpdateManifest, allowed: () -> Boolean): Boolean {
-    if (!allowed() || !file.isFile || file.length() != manifest.bytes || Files.isSymbolicLink(file.toPath())) return false
-    return try {
-        file.inputStream().use { input ->
-            copyVerifiedUpdate(input, object : java.io.OutputStream() { override fun write(b: Int) {}
-                override fun write(b: ByteArray, off: Int, len: Int) {} }, manifest.bytes, manifest.sha256, allowed, {})
-        }
-    } catch (_: Exception) { false }
 }
