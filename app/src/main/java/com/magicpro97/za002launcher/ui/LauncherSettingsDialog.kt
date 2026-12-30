@@ -113,7 +113,15 @@ internal fun LauncherSettingsDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalLauncherPalette.current
-    val alertSounds = LocalContext.current.appEntryPoints().alertSounds()
+    val entries = LocalContext.current.appEntryPoints()
+    val gear = entries.gearSource()
+    val reversing by gear.reverseChanges.collectAsStateWithLifecycle(initialValue = gear.reversing)
+    if (reversing) {
+        // Remove the whole dialog, including its locked fallback, before the OEM handoff.
+        LaunchedEffect(Unit) { onDismiss() }
+        return
+    }
+    val alertSounds = entries.alertSounds()
     val telemetry by telemetryFlow.collectAsStateWithLifecycle()
     val surfaceBg = palette.background
     val cardBg = palette.panel.copy(alpha = 0.72f)
@@ -884,6 +892,7 @@ internal fun LauncherSettingsDialog(
                                 onClick = actions.onReconnectUsbCan,
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            TailscaleRow()
                             ActionPill(
                                 label = stringResource(R.string.log_sync_title),
                                 bg = palette.panel,

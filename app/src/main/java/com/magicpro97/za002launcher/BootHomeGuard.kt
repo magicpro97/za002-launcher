@@ -6,6 +6,7 @@ import com.magicpro97.za002launcher.domain.ACTION_MCU_ACC
 import com.magicpro97.za002launcher.domain.BootGuardAction
 import com.magicpro97.za002launcher.domain.BootHomeGuardController
 import com.magicpro97.za002launcher.domain.EXTRA_ACC_STATUS
+import com.magicpro97.za002launcher.domain.accStatus
 import com.magicpro97.za002launcher.domain.bootDecisionDelayMs
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -51,6 +52,7 @@ internal class BootHomeGuard @Inject constructor(
     private val launcherWindow: LauncherWindow,
     private val detectGate: DetectGate,
     private val gearSource: GearSource,
+    private val tailscale: com.magicpro97.za002launcher.tailscale.TailscaleOwner,
 ) {
 
     private val lock = Any()
@@ -163,7 +165,12 @@ internal class BootHomeGuard @Inject constructor(
             val now = SystemClock.elapsedRealtime()
             when (intent?.action) {
                 ACTION_MCU_ACC -> {
-                    val accOn = intent.getBooleanExtra(EXTRA_ACC_STATUS, true)
+                    val accOn = try {
+                        accStatus(intent.extras?.get(EXTRA_ACC_STATUS))
+                    } catch (_: RuntimeException) {
+                        null // Malformed parcel. Neither arm nor disarm the guard.
+                    } ?: return
+                    if (accOn) tailscale.onWake()
                     log("boot-guard rx action=$ACTION_MCU_ACC accOn=$accOn")
                     val action = synchronized(lock) {
                         controller.onAccBroadcast(
@@ -187,6 +194,7 @@ internal class BootHomeGuard @Inject constructor(
                         )
                     }
                     log("boot-guard screen-on decision=$action")
+                    if (action is BootGuardAction.Arm) tailscale.onWake()
                     dispatch(action)
                 }
             }
@@ -222,6 +230,7 @@ internal class BootHomeGuard @Inject constructor(
 
     /** Called by [BootRestoreReceiver] on `BOOT_COMPLETED` / `LOCKED_BOOT_COMPLETED`. */
     fun onBootBroadcast(context: Context, actionName: String) {
+        tailscale.onWake()
         install(context)
         val ctx = context.applicationContext
         ioScope.launch {

@@ -159,6 +159,8 @@ internal fun shouldAttemptPaneRestore(
 
 interface CarPrefsRepository {
     val preferences: Flow<CarPreferences>
+    suspend fun tailscaleAutoConnect(): Boolean
+    suspend fun setTailscaleAutoConnect(enabled: Boolean, authorized: () -> Boolean): Boolean
 
     suspend fun setNightMode(mode: NightMode)
 
@@ -250,6 +252,25 @@ internal suspend fun Context.writePersistedAdasEnabled(enabled: Boolean) = withC
     Unit
 }
 
+internal val tailscaleKey = booleanPreferencesKey("tailscale_auto_connect")
+
+internal suspend fun DataStore<Preferences>.readTailscaleAutoConnect(): Boolean =
+    data.first()[tailscaleKey] ?: true
+
+internal suspend fun DataStore<Preferences>.writeTailscaleAutoConnect(
+    enabled: Boolean,
+    authorized: () -> Boolean,
+): Boolean {
+    var accepted = false
+    val saved = edit {
+        if (authorized()) {
+            it[tailscaleKey] = enabled
+            accepted = true
+        }
+    }
+    return accepted && saved[tailscaleKey] == enabled
+}
+
 internal class DefaultCarPrefsRepository(
     context: Context,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -257,6 +278,12 @@ internal class DefaultCarPrefsRepository(
 
     private val appContext = context.applicationContext
     private val dataStore = appContext.launcherDataStore
+
+    // Keep the connect gate independent of the broad UI flow's IOException defaults.
+    override suspend fun tailscaleAutoConnect() = dataStore.readTailscaleAutoConnect()
+
+    override suspend fun setTailscaleAutoConnect(enabled: Boolean, authorized: () -> Boolean) =
+        dataStore.writeTailscaleAutoConnect(enabled, authorized)
     private val modelFiles = ModelFiles(appContext, ioDispatcher)
 
     override val preferences: Flow<CarPreferences> = dataStore.data

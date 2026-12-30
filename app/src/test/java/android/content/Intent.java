@@ -16,6 +16,7 @@ public class Intent {
 
     public String getAction() { return action; }
     public Intent setComponent(ComponentName component) { return this; }
+    public Intent setClassName(String packageName, String className) { return this; }
     public Bundle getExtras() { return extras; }
     public boolean hasExtra(String key) { return extras != null && extras.containsKey(key); }
     public boolean getBooleanExtra(String key, boolean fallback) {

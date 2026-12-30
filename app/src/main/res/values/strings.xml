@@ -226,6 +226,15 @@
     <string name="settings_sound_eq">Mở Âm thanh / EQ</string>
     <string name="settings_can_gps_only">Đang dùng GPS dự phòng (chưa có USB CAN)</string>
     <string name="settings_can_reconnect">Xin quyền USB / Kết nối lại CAN</string>
+    <string name="tailscale_auto">Tự động bật Tailscale</string>
+    <string name="tailscale_connect">Kết nối ngay</string>
+    <string name="tailscale_on">Bật</string>
+    <string name="tailscale_off">Tắt</string>
+    <string name="tailscale_missing">Chưa cài</string>
+    <string name="tailscale_vpn">Đã kết nối VPN</string>
+    <string name="tailscale_down">Đang ngắt</string>
+    <string name="tailscale_offline">Không có Internet</string>
+    <string name="tailscale_unknown">Không xác định</string>
     <string name="settings_can_diag_live">USB %1$s · khung: %2$d · %3$ds trước</string>
     <string name="settings_can_diag_no_perm">Thấy USB %1$s · Chưa cấp quyền USB</string>
     <string name="settings_can_diag_waiting">USB %1$s · Đã cấp quyền · Chờ khung CAN</string>
