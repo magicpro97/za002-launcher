@@ -577,6 +577,7 @@ class MainActivity : AppCompatActivity() {
                     activityCenterFlow = viewModel.activityCenter,
                     actions = actions,
                     activityActions = activityActions, network = viewModel.networkBindings,
+                    editState = viewModel.homeEditState, currentEdit = viewModel::homeEditEpochNow,
                 )
             }
         }

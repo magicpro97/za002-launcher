@@ -33,6 +33,8 @@ internal class GearSource(private val probe: (String) -> Unit) {
     val reverseGeneration get() = reverseState.value.generation
     val mcuReversing: Boolean get() = reverseState.value.inputs.mcuReverse
     val reverseChanges = reverseState.map { it.inputs.active }.distinctUntilChanged()
+    /** Includes a complete reverse ON/OFF interruption even when the final boolean is unchanged. */
+    val reverseEpochChanges = reverseState.map { it.generation }.distinctUntilChanged()
     val gearChanges = reverseState.map { it.inputs.usbGear }.distinctUntilChanged()
     var gear: String?
         get() = reverseState.value.inputs.usbGear
