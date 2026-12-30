@@ -1,6 +1,8 @@
 package com.magicpro97.za002launcher.domain.logsync
 
 import java.time.Instant
+import com.magicpro97.za002launcher.domain.engine.EnginePlatformAudit
+import com.magicpro97.za002launcher.domain.engine.PreviewTerminal
 
 internal enum class DiagnosticTier { NORMAL, REDUCED, SUSPENDED }
 internal enum class DiagnosticThermalSource { HAL, SYSFS }
@@ -53,6 +55,13 @@ internal sealed interface DiagnosticMarker {
         DENIED, TIMEOUT, CANCELLED_PARK_LOST, CANCELLED_FOREGROUND, BINDING_CHANGED, OBSERVATION_FAILED }
     data class NetworkTerminal(val control: Control, val outcome: Outcome, val accepted: Boolean) : DiagnosticMarker {
         override fun probeText() = "networkCommand control=$control outcome=$outcome requestAcceptanceObserved=$accepted"
+    }
+    data class EngineCapability(val audit: EnginePlatformAudit) : DiagnosticMarker {
+        override fun probeText() = "engineCapability automotive=${audit.automotive} permissionDefined=${audit.permissionDefined}" +
+            " permissionGranted=${audit.permissionGranted} playback=${audit.playback} pedal=${audit.pedal} audio=${audit.audio}"
+    }
+    data class EnginePreviewTerminal(val outcome: PreviewTerminal) : DiagnosticMarker {
+        override fun probeText() = "enginePreviewTerminal outcome=$outcome"
     }
     enum class UpdaterSource { NOT_CHECKED, LISTING_AVAILABLE, CONTENT_READ_CONFIRMED, CONTENT_UNVERIFIED, INCOMPLETE, UNAVAILABLE }
     data class UpdaterCapability(val sdk: Int, val picker: Boolean, val installerPermission: Boolean,
