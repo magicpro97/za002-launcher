@@ -18,9 +18,13 @@ internal data class UpdateConsent(
     val readyProof: ReadyUpdateProof? = null,
     val handoff: UpdateHandoff? = null,
     val ledgerUnknown: Boolean = false,
+    val authorizedPublisher: String? = null,
 ) {
     val usable: Boolean get() = enabled && !guard && !ledgerUnknown && source != null && generation > 0
     val handoffPending: Boolean get() = handoff != null
+    fun publisherBound(fingerprint: String?): Boolean = !ledgerUnknown && fingerprint != null &&
+        fingerprint == authorizedPublisher && fingerprint.length == 64 && fingerprint.all { it in '0'..'9' || it in 'a'..'f' }
+    fun publisherAuthorized(fingerprint: String?): Boolean = usable && publisherBound(fingerprint)
 }
 
 /** A settings mutation must reach durable storage before any external grant change. */

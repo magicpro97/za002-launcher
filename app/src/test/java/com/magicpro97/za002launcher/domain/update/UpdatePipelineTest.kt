@@ -25,8 +25,8 @@ class UpdatePipelineTest {
         var reads = 0
         val source = UpdateSource { reads++; ByteArrayInputStream(record) }
         val stage = UpdateStage(temp.newFolder(), {})
-        assertNull(runUpdateCheck(source, stage, null, 401, 11, signer, 1000, {true}, {true}, {true}, {_,_->true}, {}))
-        assertNull(runUpdateCheck(source, stage, key.public, 401, 11, signer, 1000, {true}, {false}, {true}, {_,_->true}, {}))
+        assertNull(runUpdateCheck(source, stage, null, 401, 11, signer, 1000, {true}, {true}, {true}, {_,_,_->true}, {}))
+        assertNull(runUpdateCheck(source, stage, key.public, 401, 11, signer, 1000, {true}, {false}, {true}, {_,_,_->true}, {}))
         assertEquals(0, reads)
     }
 
@@ -44,7 +44,7 @@ class UpdatePipelineTest {
             { manifest ->
                 val next = admitUpdateCandidate(durable, manifest) { true }
                 if (next == null) false else { durable = next; true }
-            }, {_,_->false}, {})
+            }, {_,_,_->false}, {})
         assertNull(check())
         assertEquals(hash, durable.lastAttemptedHash)
         assertNull(check())
@@ -67,7 +67,7 @@ class UpdatePipelineTest {
         var now = 1000L
         val dir = temp.newFolder()
         val result = UpdateStage(dir, {}).stage(UpdateSource { ByteArrayInputStream(apk) },
-            manifest, {true}, {_,_->true}, { now = 2001 }, { now })
+            manifest, {true}, {_,_,_->true}, { now = 2001 }, { now })
         assertEquals(UpdateTransferResult.REJECTED, result)
         assertFalse(File(dir, "ready.apk").exists())
     }
@@ -81,10 +81,10 @@ class UpdatePipelineTest {
         }) }
         val dir = temp.newFolder()
         val stage = UpdateStage(dir, {})
-        assertNull(runUpdateCheck(source, stage, key.public, 401, 11, signer, 1000, {true}, {true}, {true}, {_,_->false}, {}))
+        assertNull(runUpdateCheck(source, stage, key.public, 401, 11, signer, 1000, {true}, {true}, {true}, {_,_,_->false}, {}))
         assertFalse(File(dir, "ready.apk").exists())
         val result = runUpdateCheck(source, stage, key.public, 401, 11, signer, 1000, {true}, {true}, {true},
-            { file, manifest -> file.readBytes().contentEquals(apk) && manifest.signerSha256 == signer }, {})
+            { file, manifest, _ -> file.readBytes().contentEquals(apk) && manifest.signerSha256 == signer }, {})
         assertNotNull(result)
         assertArrayEquals(apk, File(dir, "ready.apk").readBytes())
     }
@@ -329,7 +329,7 @@ class UpdatePipelineTest {
             }) }, {true})
             val directory = temp.newFolder()
             val result = runUpdateCheck(source, UpdateStage(directory, {}), key.public, 401, 11, signer, 1000,
-                {true}, { dailyAdmissions++; true }, { candidateAdmissions++; true }, {_,_->true}, {},
+                {true}, { dailyAdmissions++; true }, { candidateAdmissions++; true }, {_,_,_->true}, {},
                 onAttemptFinished = { _, value -> outcome = value })
             assertEquals(1, scans)
             assertEquals(1, dailyAdmissions)

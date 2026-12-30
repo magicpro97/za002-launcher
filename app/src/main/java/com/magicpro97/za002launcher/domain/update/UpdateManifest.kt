@@ -20,7 +20,17 @@ internal fun verifyUpdateManifest(
     installedVersion: Long, acceptedReleaseSequence: Long, installedSignerSha256: String?,
     nowEpochSeconds: Long,
 ): VerifiedUpdateManifest? {
-    if (trustedKey == null || installedVersion < 1 || acceptedReleaseSequence < 0 || nowEpochSeconds < 1 ||
+    if (installedVersion < 1 || acceptedReleaseSequence < 0 || installedSignerSha256 == null) return null
+    return authenticateUpdateManifest(bytes, signature, trustedKey, nowEpochSeconds)?.takeIf {
+        it.versionCode > installedVersion && it.releaseSequence > acceptedReleaseSequence &&
+            it.signerSha256 == installedSignerSha256
+    }
+}
+
+/** Publisher signature and canonical manifest only; installed identity and replay are a separate gate. */
+internal fun authenticateUpdateManifest(bytes: ByteArray, signature: ByteArray, trustedKey: PublicKey?,
+    nowEpochSeconds: Long): VerifiedUpdateManifest? {
+    if (trustedKey == null || parsePublisherPublicKey(java.util.Base64.getEncoder().encodeToString(trustedKey.encoded ?: return null)) == null || nowEpochSeconds < 1 ||
         bytes.size !in 1..UPDATE_METADATA_MAX_BYTES || signature.size !in 1..256 ||
         bytes.any { it.toInt() !in 32..126 && it != 10.toByte() }) return null
     val validSignature = try {
@@ -47,12 +57,12 @@ internal fun verifyUpdateManifest(
         field("package") != "com.magicpro97.za002launcher" || field("minSdk") != "29" ||
         field("targetSdk") != "31" || field("abi") != "arm64-v8a" ||
         field("apkVerification") != "apksigner-api29") return null
-    val version = number("versionCode")?.takeIf { it > installedVersion && it <= Int.MAX_VALUE } ?: return null
-    val sequence = number("releaseSequence")?.takeIf { it > acceptedReleaseSequence } ?: return null
+    val version = number("versionCode")?.takeIf { it <= Int.MAX_VALUE } ?: return null
+    val sequence = number("releaseSequence") ?: return null
     val name = field("versionName").takeIf { Regex("[0-9]{1,5}(?:\\.[0-9]{1,5}){1,3}").matches(it) } ?: return null
     val size = number("size")?.takeIf { it <= UPDATE_APK_MAX_BYTES } ?: return null
     val hash = hex("sha256", 64) ?: return null
-    val signer = hex("signerSha256", 64)?.takeIf { it == installedSignerSha256 } ?: return null
+    val signer = hex("signerSha256", 64) ?: return null
     val revision = hex("revision", 40) ?: return null
     val tree = hex("sourceTree", 40) ?: return null
     val run = number("ciRun") ?: return null

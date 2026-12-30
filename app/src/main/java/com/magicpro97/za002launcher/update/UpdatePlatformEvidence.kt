@@ -30,10 +30,12 @@ catch (_: PackageManager.NameNotFoundException) { null }
 
 /** Metadata corroborates, never substitutes for a full package verifier. */
 internal fun archiveMatchesUpdateMetadata(context: Context, file: File, packageName: String,
-    versionCode: Long, signerSha256: String): Boolean = try {
+    versionCode: Long, signerSha256: String, versionName: String): Boolean = try {
     val info = context.packageManager.getPackageArchiveInfo(file.path, PackageManager.GET_SIGNING_CERTIFICATES)
     val signer = info?.signingInfo?.apkContentsSigners?.singleOrNull()
     info != null && info.packageName == packageName && info.longVersionCode == versionCode &&
+        info.versionName == versionName && info.applicationInfo?.minSdkVersion == 29 &&
+        info.applicationInfo?.targetSdkVersion == 31 && info.splitNames.isNullOrEmpty() &&
         signer != null && MessageDigest.getInstance("SHA-256").digest(signer.toByteArray())
             .joinToString("") { "%02x".format(it) } == signerSha256
 } catch (_: RuntimeException) { false }
