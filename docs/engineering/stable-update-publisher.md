@@ -65,24 +65,60 @@ No new GitHub environment, approval, secret, service account, permission or
 public link is created by this change. Keep all protected inputs outside the
 repo and any distributable directory.
 
-The previous high-water ledger has exactly the following JSON fields:
+The owner approved **promoting the exact APK already tested** on 2026-12-30
+at 14:27 ICT ("Duyệt nguyên APK đã test", approval reference
+`Sentinel_d3539eec27e88191960540a4bbf9d8e8`). This is the policy decision,
+not approval of any particular production artifact or a physical PASS.
 
-`schema` (1), `channel` (stable), `versionCode` (positive last stable version
-or explicit initial floor), `maxDeliveredVersion` (highest versionCode
-delivered through any channel), `releaseSequence` (last allocated sequence,
-0 only at initial provisioning). The floor must at least cover 419 from the
-previous probe build; the actual current floor must be verified anew, not
-assumed to be 419. The candidate versionCode must exceed both previous version
-and all delivered versions, and sequence must exceed the previous allocation.
-Git commit count is not a stable release sequence.
+Protected receipt and ledger schemas are now **2**; the signed Android
+wire manifest stays schema 1, unchanged. The previous high-water ledger has
+exactly the following JSON fields:
 
-Before staging, take a protected publisher lock, independently load/read back
-the authoritative high-water state, reserve unique higher version and sequence
-for this exact artifact, preserve a **private previous-state snapshot** for
-this tool, and durably record the reservation in the protected system. Hold
-the lock through publish/readback/final disposition; a failed or interrupted
-promotion does not permit reusing a lower/equal reservation or resetting the
-ledger. Since this local tool is side-effect-free toward the allocation ledger,
+- `schema=2`, `channel=stable`, `versionCode` (positive last stable version
+  or explicit initial floor), and `releaseSequence` (last allocated sequence,
+  0 only at initial provisioning).
+- `maxDeliveredVersion` and `maxInstalledVersion`: independently verified
+  highest versionCode delivered through any channel and highest actually
+  observed installed version, respectively. Only authoritative evidence of no
+  observed installation permits installation floor 0, never an unknown floor.
+- `maxDeliveredArtifact` and `maxInstalledArtifact`: each null only when no
+  exact prior identity can be independently established, otherwise a verified
+  identity object at its corresponding floor. Each object has exactly
+  `package`, `versionCode`, `versionName`, `minSdk`, `targetSdk`, `abi`,
+  `size`, `sha256`, `signerSha256`, `revision`, `sourceTree`, `ciRun`,
+  `ciAttempt`, `apkVerification` and a nonsecret `evidenceReference`.
+  The protected authority authenticates each observation; its string reference
+  and JSON shape are not independent proof.
+
+The candidate must exceed the last stable version and have a strictly newer
+releaseSequence. A version above **both** independently verified delivery and
+installation floors is permitted only when no prior delivery/installation of
+that candidate has actually been observed. A version equal to the maximum
+floor is permitted **only for the identical previously tested APK**: every
+floor equal to the candidate must have exact matching prior identity (including
+CI run attempt, SHA, size, signer, revision and tree); missing, conflicting,
+different or ambiguous identity rejects. Any candidate below either floor,
+at/below stable version, or replaying sequence rejects. Do not rebuild/relabel
+the tested APK. Git commit count is not a stable release sequence.
+
+Schema 1 lacked an independently verified installation floor and CI attempt;
+the helper deliberately rejects it rather than inferring a migration. The
+protected operator must verify the actual current stable allocation, all
+delivery/install high-water marks, and authentic exact artifact observations,
+then explicitly migrate to schema 2 without lowering any known value. The
+delivery floor must at least cover 419 from the earlier probe build, but
+the current floor must be independently established anew. Never omit a known
+physical installation or delivery to force the greater-than path. An unknown
+floor or unresolvable conflicting evidence is HOLD.
+
+Before staging, take the protected publisher lock, independently load/read
+back the authoritative high-water state, reserve a strictly newer stable
+version/sequence for this exact artifact under the rules above, preserve a
+**private previous-state snapshot** for this tool, and durably record the
+reservation with the exact tested artifact identity in the protected system.
+Hold the lock through publish/readback/final disposition; a failed or
+interrupted promotion does not permit reusing a stable reservation or lowering
+or resetting the ledger. Since this local tool is side-effect-free toward the allocation ledger,
 the external authority must implement the durable locking/reservation. Do not
 run parallel promotions or treat a passed local validation as an allocation.
 Any ambiguity about a committed reservation or publication is HOLD and must be
@@ -93,11 +129,11 @@ unknown/duplicate fields rejected:
 
 | Category | Fields and required meaning |
 | --- | --- |
-| Identity | `schema=1`, `repository=magicpro97/za002-launcher`, `ref=refs/heads/main`, `event=push` |
+| Identity | `schema=2`, `repository=magicpro97/za002-launcher`, `ref=refs/heads/main`, `event=push` |
 | Source | `revision`, `sourceTree` exact actual reviewed and built main commit/tree, lowercase 40-hex |
 | Independent review | `reviewedRevision`, `reviewedSourceTree` exactly the source identity, `crossReview=PASS`, actual `reviewReference` |
-| CI | `ciRevision`, `ciSourceTree` exactly the source identity, actual positive `ciRun`, `ciConclusion=success` |
-| Release | `physicalRelease=PASS` with actual `physicalReference` and explicit owner `ownerApproval`; refs are short nonsecret identifiers/permalinks, no tokens |
+| CI | `ciRevision`, `ciSourceTree` exactly the source identity, actual positive `ciRun` and `ciAttempt`, `ciConclusion=success` |
+| Release | `physicalRelease=PASS`, actual `physicalReference`, explicit owner `ownerApproval`, `physicalArtifact` (exact same complete typed artifact identity object defined above, its evidenceReference equals physicalReference), and Boolean `physicalInstallationObserved` (true when installation was observed during physical test). Receipt must independently bind that result to exact APK; if true the ledger installation floor cannot be below the candidate. Refs are short nonsecret identifiers/permalinks, no tokens. |
 | Actual APK | `package`, integer `versionCode`, `versionName`, integer `minSdk=29`, integer `targetSdk=31`, `abi=arm64-v8a`, integer `size`, lowercase 64-hex `sha256` and `signerSha256`, `apkVerification=apksigner-api29` |
 
 All entries must be collected from the **actual** authorized main run, actual
@@ -193,3 +229,15 @@ These do not establish an actual APK signature, actual CI run, production trust
 root, private provider compatibility, cloud receipt or physical release. The
 future workflow is **not configured**, and neither this script nor its tests
 use a real key, upload anything or contact a device.
+
+
+## Exact-tested artifact policy regression
+
+Synthetic host fixtures cover equal verified delivery, equal verified
+installation, both equal with matching identity, missing/different identity at
+either floor, different CI attempt, higher observed delivery/installation,
+stable/sequence replay, mismatched physical artifact and a physical test
+installation omitted from the ledger. The signed schema/field order is
+unchanged; equality without a protected receipt is rejected. Actual
+artifact authentication, authoritative high-water migration, protected
+allocation and publication remain outside this offline implementation.

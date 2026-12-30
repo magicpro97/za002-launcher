@@ -39,12 +39,17 @@ KEYS = (
 )
 RECEIPT_KEYS = {
     "schema", "repository", "ref", "event", "revision", "sourceTree", "reviewedRevision",
-    "reviewedSourceTree", "ciRevision", "ciSourceTree", "ciRun", "ciConclusion",
-    "crossReview", "reviewReference", "physicalRelease", "physicalReference", "ownerApproval",
+    "reviewedSourceTree", "ciRevision", "ciSourceTree", "ciRun", "ciAttempt", "ciConclusion",
+    "crossReview", "reviewReference", "physicalRelease", "physicalReference", "physicalArtifact",
+    "physicalInstallationObserved", "ownerApproval",
     "package", "versionCode", "versionName", "minSdk", "targetSdk", "abi", "size",
     "sha256", "signerSha256", "apkVerification",
 }
-LEDGER_KEYS = {"schema", "channel", "versionCode", "maxDeliveredVersion", "releaseSequence"}
+LEDGER_KEYS = {"schema", "channel", "versionCode", "maxDeliveredVersion", "maxInstalledVersion",
+               "releaseSequence", "maxDeliveredArtifact", "maxInstalledArtifact"}
+ARTIFACT_KEYS = {"package", "versionCode", "versionName", "minSdk", "targetSdk", "abi", "size",
+                 "sha256", "signerSha256", "revision", "sourceTree", "ciRun", "ciAttempt", "apkVerification"}
+
 SPKI_PREFIX = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d03010703420004")
 P256_ORDER = int("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
 ORIGINS = {
@@ -139,24 +144,63 @@ def load_json(path):
     return value
 
 
+def validate_artifact(artifact):
+    require(type(artifact) is dict and set(artifact) == ARTIFACT_KEYS | {"evidenceReference"},
+            "Unexpected prior artifact identity fields")
+    require(artifact["package"] == PACKAGE and integer(artifact["versionCode"], 1, MAX_VERSION) and
+            version_name(artifact["versionName"]) and integer(artifact["minSdk"], 29, 29) and
+            integer(artifact["targetSdk"], 31, 31) and artifact["abi"] == "arm64-v8a" and
+            integer(artifact["size"], 1, MAX_APK) and lowercase_hex(artifact["sha256"], 64) and
+            artifact["signerSha256"] == APK_SIGNER and artifact["apkVerification"] == "apksigner-api29" and
+            lowercase_hex(artifact["revision"], 40) and lowercase_hex(artifact["sourceTree"], 40) and
+            integer(artifact["ciRun"]) and integer(artifact["ciAttempt"]) and
+            evidence_reference(artifact["evidenceReference"]), "Invalid verified artifact identity")
+
+
+def matches_artifact(artifact, receipt):
+    return artifact is not None and all(artifact[key] == receipt[key] for key in ARTIFACT_KEYS)
+
+
 def validate_ledger(ledger):
     require(type(ledger) is dict and set(ledger) == LEDGER_KEYS, "Unexpected ledger fields")
-    require(integer(ledger["schema"], 1, 1) and ledger["channel"] == "stable", "Invalid release ledger schema")
+    require(integer(ledger["schema"], 2, 2) and ledger["channel"] == "stable", "Invalid release ledger schema")
     require(integer(ledger["versionCode"], 1, MAX_VERSION) and
             integer(ledger["maxDeliveredVersion"], MIN_DELIVERED_FLOOR, MAX_VERSION) and
+            integer(ledger["maxInstalledVersion"], 0, MAX_VERSION) and
             ledger["maxDeliveredVersion"] >= ledger["versionCode"] and
             integer(ledger["releaseSequence"], 0), "Invalid protected release high-water marks")
+    for floor in ("maxDelivered", "maxInstalled"):
+        artifact = ledger[floor + "Artifact"]
+        if artifact is not None:
+            validate_artifact(artifact)
+            require(artifact["versionCode"] == ledger[floor + "Version"],
+                    "Prior artifact does not match its high-water mark")
+
+
+def admit_version(version, ledger, receipt):
+    delivered, installed = ledger["maxDeliveredVersion"], ledger["maxInstalledVersion"]
+    require(ledger["versionCode"] < version <= MAX_VERSION and version >= max(delivered, installed),
+            "Version below observed or stable high-water")
+    if receipt is not None:
+        require(not receipt["physicalInstallationObserved"] or installed >= version,
+                "Ledger omits observed physical installation")
+    # The caller must independently authenticate both observations; the tool
+    # validates complete typed identity but cannot prove their authenticity.
+    for floor in ("maxDelivered", "maxInstalled"):
+        if ledger[floor + "Version"] == version:
+            require(receipt is not None and matches_artifact(ledger[floor + "Artifact"], receipt),
+                    "Equal-version promotion requires exact verified prior artifact identity")
 
 
 def validate_receipt(receipt):
     require(type(receipt) is dict and set(receipt) == RECEIPT_KEYS, "Unexpected receipt fields")
     r = receipt
-    require(integer(r["schema"], 1, 1) and r["repository"] == REPOSITORY and
+    require(integer(r["schema"], 2, 2) and r["repository"] == REPOSITORY and
             r["ref"] == "refs/heads/main" and r["event"] == "push", "Not a canonical main-push receipt")
     require(lowercase_hex(r["revision"], 40) and lowercase_hex(r["sourceTree"], 40) and
             r["reviewedRevision"] == r["ciRevision"] == r["revision"] and
             r["reviewedSourceTree"] == r["ciSourceTree"] == r["sourceTree"] and
-            integer(r["ciRun"]) and r["ciConclusion"] == "success" and r["crossReview"] == "PASS" and
+            integer(r["ciRun"]) and integer(r["ciAttempt"]) and r["ciConclusion"] == "success" and r["crossReview"] == "PASS" and
             r["physicalRelease"] == "PASS" and all(evidence_reference(r[x]) for x in
                 ("reviewReference", "physicalReference", "ownerApproval")), "Review/CI/release receipts do not match")
     require(r["package"] == PACKAGE and integer(r["versionCode"], 1, MAX_VERSION) and
@@ -165,6 +209,11 @@ def validate_receipt(receipt):
             integer(r["size"], 1, MAX_APK) and lowercase_hex(r["sha256"], 64) and
             r["signerSha256"] == APK_SIGNER and r["apkVerification"] == "apksigner-api29",
             "Invalid APK attestation fields")
+    validate_artifact(r["physicalArtifact"])
+    require(type(r["physicalInstallationObserved"]) is bool and
+            matches_artifact(r["physicalArtifact"], r) and
+            r["physicalArtifact"]["evidenceReference"] == r["physicalReference"],
+            "Physical release evidence does not bind exact candidate artifact")
 
 
 def tool(args, timeout=120):
@@ -266,8 +315,10 @@ def verify_apk(apk, receipt, build_tools, copied_size, copied_hash):
             "APK package/version/API/ABI mismatch")
 
 
-def parse_manifest(data, ledger, now):
+def parse_manifest(data, ledger, now, receipt=None):
     validate_ledger(ledger)
+    if receipt is not None:
+        validate_receipt(receipt)
     require(integer(now) and 1 <= len(data) <= MAX_METADATA and
             all(x == 10 or 32 <= x <= 126 for x in data), "Invalid canonical manifest bytes")
     lines = data.decode("ascii").split("\n")
@@ -288,13 +339,16 @@ def parse_manifest(data, ledger, now):
             "Manifest fixed fields mismatch")
     version, seq, size, expiry = [number(k) for k in ("versionCode", "releaseSequence", "size", "expiresAt")]
     number("ciRun")
-    require(max(ledger["versionCode"], ledger["maxDeliveredVersion"]) < version <= MAX_VERSION and
-            seq > ledger["releaseSequence"] and size <= MAX_APK and 0 < expiry-now <= EXPIRY_LIMIT,
+    require(seq > ledger["releaseSequence"] and size <= MAX_APK and 0 < expiry-now <= EXPIRY_LIMIT,
             "Manifest version, sequence, size or expiry rejected")
     require(version_name(fields["versionName"]) and lowercase_hex(fields["sha256"], 64) and
             fields["signerSha256"] == APK_SIGNER and lowercase_hex(fields["revision"], 40) and
             lowercase_hex(fields["sourceTree"], 40) and fields["object"] == f"za002-update-{fields['sha256']}.apk",
             "Manifest identity or immutable object mismatch")
+    if receipt is not None:
+        require(all(fields[key] == str(receipt[key]) for key in ARTIFACT_KEYS if key != "ciAttempt"),
+                "Manifest does not match verified artifact receipt")
+    admit_version(version, ledger, receipt)
     return fields
 
 
@@ -306,7 +360,7 @@ def build_manifest(receipt, ledger, release_sequence, expires_at, now):
         "expiresAt": expires_at, "object": f"za002-update-{receipt['sha256']}.apk",
     }
     data = "".join(f"{k}={values[k]}\n" for k in KEYS).encode("ascii")
-    return data, parse_manifest(data, ledger, now)
+    return data, parse_manifest(data, ledger, now, receipt=receipt)
 
 
 def strict_p256_signature(data):
@@ -394,7 +448,7 @@ def validate_bundle(*, bundle, receipt, ledger, source_checkout, build_tools, pu
     private_directory(bundle)
     manifest = read_regular(bundle / MANIFEST_NAME, MAX_METADATA)
     signature = read_regular(bundle / SIGNATURE_NAME, 256)
-    fields = parse_manifest(manifest, ledger, now)
+    fields = parse_manifest(manifest, ledger, now, receipt=receipt)
     expected, _ = build_manifest(receipt, ledger, int(fields["releaseSequence"]), int(fields["expiresAt"]), now)
     require(manifest == expected, "Manifest does not match independently verified receipt")
     expected_names(bundle, fields["object"])
