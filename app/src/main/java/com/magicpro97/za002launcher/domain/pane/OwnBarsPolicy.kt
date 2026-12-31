@@ -16,8 +16,8 @@ internal data class OwnBarsObservation(
 ) {
     val eligible: Boolean
         get() = resumed && focused && launcherVisible && !cameraPriority && imeVisible == false
-    val hidden: Boolean
-        get() = statusVisible == false && (paneActive || navigationVisible == false)
+    val hiddenMask: Int
+        get() = (if (statusVisible == false) 1 else 0) or (if (navigationVisible == false) 2 else 0)
     val mask: Int
         get() = (if (statusVisible == true && statusControl) 1 else 0) or
             (if (!paneActive && navigationVisible == true && navigationControl) 2 else 0)
@@ -31,19 +31,19 @@ internal enum class OwnBarsRequest(val status: Boolean, val navigation: Boolean)
 internal class OwnBarsTicket(val deadline: Long, internal val mask: Int)
 
 /**
- * Main-thread, Activity-owned reveal episode. One attempt, never retry until a definitely hidden
- * observation or a real authorization epoch change. A duplicate reveal preserves the earliest deadline.
+ * Main-thread, Activity-owned reveal episodes. One attempt per type, never retry that type until
+ * definitely hidden or a real authorization epoch change. Both share one earliest deadline.
  */
 internal class OwnBarsPolicy {
     private var paneActive: Boolean? = null
     private var reverseGeneration = -1L
-    private var attempted = false
+    private var attemptedMask = 0
     var pending: OwnBarsTicket? = null
         private set
 
     fun cancel() {
         pending = null
-        attempted = false
+        attemptedMask = 0
         paneActive = null
         reverseGeneration = -1L
     }
@@ -61,13 +61,11 @@ internal class OwnBarsPolicy {
             paneActive = state.paneActive
             reverseGeneration = state.reverseGeneration
         }
-        if (state.hidden) {
-            pending = null
-            attempted = false
-            return null
-        }
-        val mask = state.mask
-        if (attempted || mask == 0) {
+        // Each type can clear its own consumed reveal independently, even if another bar is
+        // visible, unobservable or uncontrollable. Unknown never clears a consumed type.
+        attemptedMask = attemptedMask and state.hiddenMask.inv()
+        val mask = state.mask and attemptedMask.inv()
+        if (mask == 0) {
             pending = null
             return null
         }
@@ -84,9 +82,11 @@ internal class OwnBarsPolicy {
             cancel()
             return null
         }
-        attempted = !state.hidden
+        attemptedMask = attemptedMask and state.hiddenMask.inv()
         // No new scope becomes eligible just because an old delayed callback finally fired.
-        return when (ticket.mask and state.mask) {
+        val written = ticket.mask and state.mask and attemptedMask.inv()
+        attemptedMask = attemptedMask or written
+        return when (written) {
             1 -> OwnBarsRequest.STATUS
             2 -> OwnBarsRequest.NAVIGATION
             3 -> OwnBarsRequest.BOTH
@@ -97,12 +97,12 @@ internal class OwnBarsPolicy {
 
 internal enum class BoundedDispatch { SENT, CANCELED, UNCERTAIN }
 
-/** A bounded notification can launch a pane without populating Home's tracked pane state. */
+/** A bounded notification can launch a pane without populating Home's tracked pane state.
+ * Only positive foreign absence could clear it; no such observation exists in this phase. */
 internal class PaneBarScopeFence {
     var unknownPane: Boolean = false
         private set
     fun recordBoundedDispatch(outcome: BoundedDispatch) {
         if (outcome != BoundedDispatch.CANCELED) unknownPane = true
     }
-    fun clearAfterKnownTransition() { unknownPane = false }
 }

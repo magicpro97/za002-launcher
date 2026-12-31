@@ -61,7 +61,6 @@ internal class PaneController(
     private val appGrid: AppGridRepository,
     private val mainHandler: Handler,
 ) {
-    private val barScope = PaneBarScopeFence()
     val unknownBoundedPane: Boolean get() = barScope.unknownPane
 
     fun startOpen(component: ComponentName, from: String, options: Bundle?, pane: Boolean, stockCommit: Boolean = false): String {
@@ -123,7 +122,6 @@ internal class PaneController(
         val outcome = startOpen(component, from, options = null, pane = false, stockCommit = stockCommit)
         // A failed fullscreen start must not discard a usable floating pane.
         if (outcome != "ok") return outcome
-        barScope.clearAfterKnownTransition()
         pipActive = false
         viewModel.paneRect = null
         launcherWindow.appPane = null
@@ -206,7 +204,6 @@ internal class PaneController(
             openFullScreen(component, from, "bounds start failed: $outcome", clearPersistedPane = false)
             return
         }
-        barScope.clearAfterKnownTransition()
         pipActive = false
         viewModel.paneRect = Rect(bounds)
         launcherWindow.appPane = Rect(bounds)
@@ -225,8 +222,7 @@ internal class PaneController(
         viewModel.onActivePaneChanged(null, null, persist = true)
         if (wasPaneUp) {
             val moved = isDefaultHome(activity) && runCatching { activity.moveTaskToBack(false) }.getOrDefault(false)
-            if (moved) barScope.clearAfterKnownTransition()
-            else barScope.recordBoundedDispatch(BoundedDispatch.UNCERTAIN)
+            if (!moved) barScope.recordBoundedDispatch(BoundedDispatch.UNCERTAIN)
         }
     }
 
@@ -456,4 +452,10 @@ internal class PaneController(
             activity.toast("Không mở được ${item.appName}")
         }
     }
+    private companion object {
+        // Process-only latch, no Activity retained. Local launch/move success is not foreign
+        // absence proof; do not clear on Activity replacement or a logical pane transition.
+        val barScope = PaneBarScopeFence()
+    }
+
 }

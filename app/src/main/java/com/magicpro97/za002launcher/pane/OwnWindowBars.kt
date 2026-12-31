@@ -34,10 +34,8 @@ internal class OwnWindowBars(
     private var closed = false
     private var controlMask = 0
     private var posted: Pair<OwnBarsTicket, Runnable>? = null
-    private val controllable = WindowInsetsControllerCompat.OnControllableInsetsChangedListener { _, types ->
-        controlMask = types
-        request()
-    }
+    private var controlGeneration = 0L
+    private var controlListener: WindowInsetsControllerCompat.OnControllableInsetsChangedListener? = null
 
     fun install() {
         ViewCompat.setOnApplyWindowInsetsListener(decor) { view, insets ->
@@ -47,24 +45,51 @@ internal class OwnWindowBars(
         if (legacy) {
             @Suppress("DEPRECATION")
             decor.setOnSystemUiVisibilityChangeListener { request() }
-        } else {
-            controller.addOnControllableInsetsChangedListener(controllable)
         }
+    }
+
+    private fun startControlObservation() {
+        if (legacy || closed || !resumed || !decor.hasWindowFocus() || controlListener != null) return
+        controlMask = 0 // a new focus/resume epoch needs fresh public observation
+        val generation = ++controlGeneration
+        val listener = WindowInsetsControllerCompat.OnControllableInsetsChangedListener { _, types ->
+            if (generation == controlGeneration && !closed && resumed && decor.hasWindowFocus()) {
+                controlMask = types
+                request()
+            }
+        }
+        controlListener = listener
+        controller.addOnControllableInsetsChangedListener(listener)
+    }
+
+    private fun stopControlObservation() {
+        controlMask = 0
+        controlGeneration++
+        controlListener?.let(controller::removeOnControllableInsetsChangedListener)
+        controlListener = null
     }
 
     fun resume() {
         if (closed) return
         resumed = true
+        startControlObservation()
         request(0L)
     }
 
     fun pause() {
         resumed = false
+        stopControlObservation()
         cancel()
     }
 
     fun focusChanged(focused: Boolean) {
-        if (focused) request(0L) else cancel()
+        if (focused) {
+            startControlObservation()
+            request(0L)
+        } else {
+            stopControlObservation()
+            cancel()
+        }
     }
 
     fun request(delay: Long = 1200L) {
@@ -85,8 +110,6 @@ internal class OwnWindowBars(
         if (legacy) {
             @Suppress("DEPRECATION")
             decor.setOnSystemUiVisibilityChangeListener(null)
-        } else {
-            controller.removeOnControllableInsetsChangedListener(controllable)
         }
     }
 
