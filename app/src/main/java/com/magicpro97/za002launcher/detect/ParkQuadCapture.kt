@@ -33,7 +33,7 @@ internal class ParkQuadCapture(
         val gate = QuadAdmission()
     }
 
-    fun offer(image: Image) {
+    fun offer(image: Image, nowNs: Long, realtime: Boolean, sessionStartNs: Long) {
         val parked = sample() ?: return
         if (!parked.quadReady(SystemClock.elapsedRealtime()) || gate.done(parked)) return
         val quad = config()
@@ -42,10 +42,10 @@ internal class ParkQuadCapture(
         val height = image.height
         if (width !in 4..1280 || height !in 4..720 || width % 2 != 0 || height % 2 != 0) return
         val generation = epoch()
-        val at = System.currentTimeMillis()
         val timestamp = image.timestamp
-        if (!gate.claim(parked)) return
+        if (!gate.claim(parked, timestamp, nowNs, realtime, sessionStartNs)) return
         try {
+            val at = System.currentTimeMillis() - (SystemClock.elapsedRealtimeNanos() - timestamp) / 1_000_000L
             // Never hand an Image or a borrowed buffer to the IO job.
             val planes = image.planes.map { plane ->
                 val source = plane.buffer.duplicate()
@@ -69,12 +69,15 @@ internal class ParkQuadCapture(
                             .put("rotationDeg", slot.rotationDeg).put("flipX", slot.flipX).put("flipY", slot.flipY))
                     }
                     val metadata = JSONObject().put("capturedUnixMs", at).put("imageTimestampNs", timestamp)
+                        .put("timestampSource", "REALTIME").put("parkSinceElapsedMs", parked.quadSinceMs)
                         .put("width", width).put("height", height).put("format", "I420")
                         .put("feed", quad.feedMode.name).put("activeSlots", slots)
                         .put("settings", exportLauncherConfig(settings)).toString()
                     val pixels = packI420(width, height, planes)
-                    if (allowed() && QuadStore(context.noBackupFilesDir).save(at, metadata, pixels, ::allowed))
+                    if (allowed() && QuadStore(context.noBackupFilesDir).save(at, metadata, pixels, ::allowed)) {
+                        gate.saved(parked)
                         log("quad snapshot saved")
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
@@ -92,15 +95,26 @@ internal class QuadAdmission {
     private val busy = AtomicBoolean()
     @Volatile private var last = 0L
     fun done(sample: DrivingSample) = sample.parkGeneration <= last
-    fun claim(sample: DrivingSample): Boolean {
+    private var attempted = 0L
+    private var retryAtNs = 0L
+
+    fun claim(sample: DrivingSample, exposureNs: Long, nowNs: Long, realtime: Boolean, sessionStartNs: Long): Boolean {
+        // USB timestamps are elapsedRealtime milliseconds. quadSinceMs resets on every
+        // non-parked observation and every >=500 ms gap, even if drain sees a newer sample.
+        if (!realtime || sessionStartNs <= 0 || exposureNs < sessionStartNs || exposureNs > nowNs ||
+            nowNs - exposureNs >= 500_000_000L || !sample.quadReady(nowNs / 1_000_000L) ||
+            exposureNs / 1_000_000L - sample.quadSinceMs < 1000L) return false
         if (!busy.compareAndSet(false, true)) return false
-        if (done(sample)) {
+        if (done(sample) || sample.parkGeneration < attempted ||
+            (sample.parkGeneration == attempted && nowNs < retryAtNs)) {
             release()
             return false
         }
-        last = sample.parkGeneration
+        retryAtNs = if (attempted == sample.parkGeneration) Long.MAX_VALUE else nowNs + 1_000_000_000L
+        attempted = sample.parkGeneration
         return true
     }
+    fun saved(sample: DrivingSample) { last = sample.parkGeneration }
     fun release() = busy.set(false)
     fun matches(start: DrivingSample, current: DrivingSample, now: Long) =
         current.parkGeneration == start.parkGeneration && current.quadSinceMs == start.quadSinceMs &&

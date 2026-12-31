@@ -38,20 +38,61 @@ class ParkQuadTest {
         for (t in 0L..800L step 200L) assertFalse(sample(t).quadReady(t))
         val start = sample(1000)
         assertTrue(start.quadReady(1000))
-        assertTrue(gate.claim(start))
-        assertFalse(gate.claim(start))
+        fun claim(s: DrivingSample, exposure: Long, drain: Long, realtime: Boolean = true, session: Long = 1) =
+            gate.claim(s, exposure * 1000000, drain * 1000000, realtime, session * 1000000)
+        assertFalse(claim(start, 980, 1010))
+        assertFalse(claim(start, 1005, 1010, realtime = false))
+        assertFalse(claim(start, 1011, 1010))
+        assertFalse(claim(start, 1005, 1010, session = 1006))
+        assertFalse(claim(start, 0, 1010))
+        assertTrue(claim(start, 1005, 1010))
+        assertFalse(claim(start, 1005, 1010))
         assertTrue(gate.matches(start, sample(1100), 1110))
         assertFalse(gate.matches(start, sample(1600), 1600))
         for (t in 1800L..2600L step 200L) sample(t)
         assertFalse(gate.matches(start, sample(2700), 2700))
         gate.release()
-        assertFalse(gate.claim(sample(2800)))
+        val resumed = sample(2800)
+        assertFalse(claim(resumed, 2550, 2810))
+        assertTrue(claim(resumed, 2800, 2810))
+        gate.saved(resumed)
+        gate.release()
+        assertFalse(claim(resumed, 2800, 2810))
         assertFalse(sample(2900, frame.copy(speedKmh = 1)).quadReady(2900))
         for (t in 3000L..4000L step 200L) sample(t)
         val next = sample(4100)
         assertTrue(next.quadReady(4100))
-        assertTrue(gate.claim(next))
+        assertFalse(claim(next, 2800, 4110))
+        assertTrue(claim(next, 4100, 4110))
         assertFalse(gate.matches(start, next, 4100))
+    }
+
+    @Test fun interruptedPublicationCanRetryOnce() {
+        val gate = QuadAdmission()
+        val store = QuadStore(temp.root) { 1800000000000L }
+        fun attempt(s: DrivingSample) = gate.claim(s, s.atMs * 1000000, s.atMs * 1000000, true, 1)
+        assertTrue(attempt(park))
+        assertFalse(store.save(1800000000000L, "{}", ByteArray(24)) {
+            gate.matches(park, park.copy(gear = "R"), 2010)
+        })
+        gate.release()
+        assertTrue(store.files().isEmpty())
+        assertFalse(attempt(park.copy(atMs = 2500)))
+        assertTrue(attempt(park.copy(atMs = 3000)))
+        gate.release()
+        assertFalse(attempt(park.copy(atMs = 4000)))
+    }
+
+    @Test fun reserveTemporaryZipBeforeWriting() {
+        val floor = 32L * 1024 * 1024
+        var free = floor + 4096
+        val store = QuadStore(temp.root, space = { free }) { 1800000000000L }
+        fun save() = store.save(1800000000000L, "{}", ByteArray(1382400)) { true }
+        assertFalse(save())
+        assertTrue(temp.root.resolve("park-quad").listFiles()!!.isEmpty())
+        free = floor + 2L * 1024 * 1024
+        assertTrue(save())
+        assertEquals(1, store.files().size)
     }
 
     @Test fun preserveChannelsAndRemovePadding() {

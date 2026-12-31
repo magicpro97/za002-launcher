@@ -308,6 +308,9 @@ class ScreenCaptureService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var cameraReader: ImageReader? = null
+    // Owned by cameraHandler, including session callbacks and drainCamera.
+    private var quadRealtime = false
+    private var quadSessionStartNs = 0L
     private lateinit var cameraThread: HandlerThread
     private lateinit var cameraHandler: Handler
     private var closingCamera: CameraDevice? = null
@@ -886,6 +889,10 @@ class ScreenCaptureService : Service() {
             return
         }
         val characteristics = runCatching { manager.getCameraCharacteristics(targetId) }.getOrNull()
+        quadRealtime = runCatching {
+            characteristics?.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
+                CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+        }.getOrDefault(false)
         val fps = characteristics?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ?.filter { it.upper == 30 }?.maxByOrNull { it.lower }
         val yuvSizes = runCatching {
@@ -1033,6 +1040,7 @@ class ScreenCaptureService : Service() {
     ) {
         val attempt = plan[attemptIdx]
         val gen = ++sessionGen
+        quadSessionStartNs = 0L
         val oldSession = cameraSession
         cameraSession = null
         detectGate.previewActive = false
@@ -1071,6 +1079,7 @@ class ScreenCaptureService : Service() {
                             return
                         }
                         cameraSession = session
+                        quadSessionStartNs = SystemClock.elapsedRealtimeNanos()
                         try {
                             session.setRepeatingRequest(
                                 reqBuilder.build(),
@@ -1287,7 +1296,7 @@ class ScreenCaptureService : Service() {
         val image = runCatching { reader.acquireLatestImage() }.getOrNull() ?: return
         val now = SystemClock.elapsedRealtimeNanos()
         try {
-            parkQuad.offer(image)
+            parkQuad.offer(image, now, quadRealtime, quadSessionStartNs)
         } catch (_: RuntimeException) {
             // Optional calibration must not interrupt camera drain or normal image ownership.
         }
