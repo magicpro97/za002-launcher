@@ -136,14 +136,22 @@ import kotlin.math.roundToInt
 private const val PER_PAGE = 12
 private const val GRID_CELL_H = 148
 
-/** Stable ViewModel-owned optional header state and foreground lifetime. */
+/** Stable ViewModel-owned optional network header state. */
 internal data class NetworkControlBindings(
     val controls: StateFlow<NetworkCommandState>,
     val parked: StateFlow<Boolean>,
     val tap: (NetworkControlId) -> Unit,
+    val reportHeader: (HeaderAvailability, NetworkCommandState, Boolean) -> Unit,
+)
+
+/** One lifecycle boundary for the ViewModel's shared network/HOME park observer.
+ * MainActivity mounts this binding only; the two consumers keep separate admission state. */
+internal data class HomeForegroundBindings(
+    val network: NetworkControlBindings,
+    val editState: StateFlow<HomeEditEpoch?>,
+    val currentEdit: () -> HomeEditEpoch?,
     val start: () -> Unit,
     val stop: () -> Unit,
-    val reportHeader: (HeaderAvailability, NetworkCommandState, Boolean) -> Unit,
 )
 
 @Composable
@@ -154,19 +162,19 @@ internal fun HomeScreen(
     activityCenterFlow: StateFlow<ActivityCenterUiState>,
     actions: HomeActions,
     activityActions: ActivityCenterActions,
-    network: NetworkControlBindings? = null,
-    editState: StateFlow<HomeEditEpoch?>? = null,
-    currentEdit: () -> HomeEditEpoch? = { null },
+    bindings: HomeForegroundBindings? = null,
 ) {
-    if (network != null) LifecycleResumeEffect(network) {
-        network.start()
-        onPauseOrDispose { network.stop() }
+    if (bindings != null) LifecycleResumeEffect(bindings) {
+        bindings.start()
+        onPauseOrDispose { bindings.stop() }
     }
+    val network = bindings?.network
+    val currentEdit: () -> HomeEditEpoch? = bindings?.currentEdit ?: { null }
     val palette = LocalLauncherPalette.current
     val parked = state.drivingState == com.magicpro97.za002launcher.domain.DrivingState.PARKED
     var editingPlate by rememberSaveable(parked) { mutableStateOf(false) }
     var showLauncherSettings by rememberSaveable { mutableStateOf(false) }
-    val editEpoch = editState?.collectAsStateWithLifecycle()?.value
+    val editEpoch = bindings?.editState?.collectAsStateWithLifecycle()?.value
     val homeWindow = rememberEngineForeground(true)
     val focusTicket = if (homeWindow.visible) homeWindow.epoch() else null
     val gestureEpoch = editEpoch.takeIf { focusTicket != null }

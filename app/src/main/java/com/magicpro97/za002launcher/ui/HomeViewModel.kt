@@ -216,9 +216,10 @@ class HomeViewModel @Inject internal constructor(
         }
     }
 
-    internal val networkBindings = NetworkControlBindings(
-        networkControls, networkParked, ::tapNetworkControl, ::startNetworkControls, ::stopNetworkControls,
-        ::reportNetworkHeader,
+    internal val homeBindings = HomeForegroundBindings(
+        network = NetworkControlBindings(networkControls, networkParked, ::tapNetworkControl, ::reportNetworkHeader),
+        editState = homeEditState, currentEdit = ::homeEditEpochNow,
+        start = ::startNetworkControls, stop = ::stopNetworkControls,
     )
 
     private fun networkParkedNow(): Boolean =

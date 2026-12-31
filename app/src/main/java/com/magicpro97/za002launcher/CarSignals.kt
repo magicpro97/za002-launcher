@@ -1,7 +1,8 @@
 package com.magicpro97.za002launcher
 
 import com.magicpro97.za002launcher.data.CAR_LOG
-import com.magicpro97.za002launcher.data.battery.BatterySource
+import com.magicpro97.za002launcher.data.MIRROR_GEAR_KEY
+import com.magicpro97.za002launcher.data.VehicleMirror
 import com.magicpro97.za002launcher.data.binderCallLine
 import com.magicpro97.za002launcher.data.climate.ACTION_AIR_INFO
 import com.magicpro97.za002launcher.data.climate.ClimateSource
@@ -10,7 +11,6 @@ import com.magicpro97.za002launcher.data.driving.DrivingLock
 import com.magicpro97.za002launcher.data.gear.GearSource
 import com.magicpro97.za002launcher.data.parking.ACTION_MCU_PARKING
 import com.magicpro97.za002launcher.data.parking.ParkingSource
-import com.magicpro97.za002launcher.data.speed.readMirroredSpeed
 import com.magicpro97.za002launcher.domain.Reading
 import com.magicpro97.za002launcher.domain.Vf3CanFrame
 import android.content.Context
@@ -18,17 +18,12 @@ import android.content.Intent
 import android.os.Handler
 import android.os.HandlerThread
 import com.magicpro97.za002launcher.data.listenBroadcasts
-import com.magicpro97.za002launcher.data.readSettingsInt
 import com.magicpro97.za002launcher.domain.climate.ClimateState
 import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.domain.drivingState
-import com.magicpro97.za002launcher.domain.gearText
-import com.magicpro97.za002launcher.domain.mirrorPollMs
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
-internal const val GEAR_KEY = "key_can_gear"
+internal const val GEAR_KEY = MIRROR_GEAR_KEY
 /**
  * Read-only vehicle signals: climate over AutoCan's exported AIDL service, the values AutoCan
  * mirrors into Settings.System (speed, gear, battery), and GPS as the speed fallback.
@@ -52,14 +47,6 @@ class CarSignals internal constructor(
     private val probe: (String) -> Unit = {},
 ) {
 
-    /** Speed AutoCan mirrors from the CAN bus, null when the key is absent (the pane falls back to GPS). */
-    private val _canSpeed = MutableStateFlow<Int?>(null)
-    val canSpeed: StateFlow<Int?> = _canSpeed.asStateFlow()
-
-    /** Gear as the vendor's own Util.setGear prints it, null for its "invaluable" (-1). */
-    private val _gear = MutableStateFlow<String?>(null)
-    val gear: StateFlow<String?> = _gear.asStateFlow()
-
     private val parkingSource = ParkingSource(probe)
     val parking: StateFlow<Reading<Boolean>> = parkingSource.reading
 
@@ -80,14 +67,16 @@ class CarSignals internal constructor(
     private val lifecycle = Any() // protects only state publication; never hold across IPC or I/O
     @Volatile private var active = false
     private var closed = false
-    private val poll = Runnable { readMirrors() }
 
     internal val climateSource = ClimateSource(appContext, climateOwner.handler, probe)
     val climate: StateFlow<Reading<ClimateState>> = climateSource.reading
 
-    private val batterySource = BatterySource(appContext)
-    private val _battery = MutableStateFlow(Reading<Int>(null, null))
-    val battery: StateFlow<Reading<Int>> = _battery.asStateFlow()
+    private val mirror = VehicleMirror(appContext, handler, lifecycle, this, gearSource,
+        isActive = { active }, usbLive = { usbFrame.value != null },
+        fillFallbackClimate = { a11y.climate.value?.let(climateSource::fillFrom) })
+    val canSpeed: StateFlow<Int?> = mirror.canSpeed
+    val gear: StateFlow<String?> = mirror.gear
+    val battery: StateFlow<Reading<Int>> = mirror.battery
 
     private fun onVendorBroadcast(intent: Intent) {
         when (intent.action) {
@@ -102,7 +91,7 @@ class CarSignals internal constructor(
 
     private val startTask = Runnable {
         if (!active) return@Runnable
-        readMirrors()
+        mirror.refresh()
         if (unregisterBroadcast == null) {
             unregisterBroadcast = runCatching {
                 appContext.listenBroadcasts(ACTION_AIR_INFO, ACTION_MCU_PARKING) { if (active) onVendorBroadcast(it) }
@@ -119,7 +108,7 @@ class CarSignals internal constructor(
                 return
             }
             active = true
-            gearSource.claimMirror(this)
+            mirror.claim()
             climateSource.activate()
         }
         usbCan.start(this)
@@ -132,16 +121,14 @@ class CarSignals internal constructor(
             if (closed) return
             closed = true
             active = false
-            gearSource.releaseMirror(this)
+            mirror.release()
             parkingSource.clear()
-            _canSpeed.value = null
-            _gear.value = null
-            _battery.value = Reading(null, null)
+            mirror.clear()
         }
         climateOwner.stop(climateSource)
         usbCan.stop(this)
         handler.removeCallbacks(startTask)
-        handler.removeCallbacks(poll)
+        mirror.cancelPoll()
         handler.post {
             unregisterBroadcast?.invoke()
             unregisterBroadcast = null
@@ -150,36 +137,6 @@ class CarSignals internal constructor(
     }
 
     internal fun drivingState(now: Long): DrivingState =
-        drivingLock.driving.value.drivingState(now, gearSource.reversing, _canSpeed.value)
+        drivingLock.driving.value.drivingState(now, gearSource.reversing, canSpeed.value)
 
-    /**
-     * Settings.System is where AutoCan puts speed, gear and battery (`Settings$System.putInt` in its
-     * CanService and decoders), so a plain read needs no permission and no AIDL. Polled because the
-     * mirror has no change notification. No undocumented MCU traction battery call is admitted.
-     */
-    private fun readMirrors() {
-        if (!active) return
-        val sysGear = appContext.readSettingsInt(GEAR_KEY)?.let(::gearText)
-        synchronized(lifecycle) {
-            if (!active) return
-            gearSource.publishMirror(this, sysGear)
-            _gear.value = sysGear
-        }
-        val usbLive = usbFrame.value != null
-        if (!usbLive) {
-            val speed = appContext.readMirroredSpeed()
-            val battery = batterySource.read()
-            synchronized(lifecycle) {
-                if (!active) return
-                _canSpeed.value = speed
-                _battery.value = battery
-            }
-            a11y.climate.value?.let(climateSource::fillFrom)
-        }
-        synchronized(lifecycle) {
-            if (!active) return
-            handler.removeCallbacks(poll)
-            handler.postDelayed(poll, mirrorPollMs(usbLive = usbLive))
-        }
-    }
 }

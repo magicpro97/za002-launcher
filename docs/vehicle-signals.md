@@ -82,6 +82,9 @@ car_total_mileage` is `null`. Add a source here if one is ever found.
   writes cannot overwrite later writes, queued frames are discarded on revocation. State commit
   locks contain no Binder or disk operations. A stopped mirror cannot publish an in-flight
   read, and only the current owner can publish/clear the process-wide reverse fallback.
+  `data/VehicleMirror.kt` owns Settings sampling, the one mirror poll and its published
+  flows; CarSignals keeps lifecycle ownership and USB/climate coordination. The same lifecycle
+  lock, claim/release/clear order, USB cadence and fallback rules are preserved.
   Binder may still block optional climate; stationary slow-ROM workload and soak remain required.
 - Runtime and optional scan observations are direct callbacks, not buffered flows. Diagnostic
   last payloads and counters are bounded by fixed channel set; raw log admission is separate.
