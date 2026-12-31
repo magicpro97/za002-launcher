@@ -32,11 +32,10 @@ account/folder identifier, OAuth token or private key in source. The later owner
 
 Read-only SAF selected tree, exact three names, bounded ≤128 child entries per open,
 duplicate/unknown rejection, public persisted read grant and CancellationSignal descriptor
-open. Provider internal routing cannot be guaranteed. Require direct validated unmetered Wi-Fi,
-NOT_VPN and no competing known public transport (including Android U extension satellite
-availability), fresh real non-fake parked state, OEM/camera priority, fresh NORMAL sampled
+open. Provider internal routing cannot be guaranteed. Require the current Android default network to have both INTERNET and
+VALIDATED (including mobile and metered connections), fresh real non-fake parked state, OEM/camera priority, fresh NORMAL sampled
 memory/thermal, disk runway and opt-in. Only existing successful ResourceManager 30-second
-sample and coarse lifecycle/state/network events drive one daily check; no new scheduled
+sample and coarse lifecycle/state/network events drive a daily check with one bounded network recovery. No new scheduled
 timer/service, wake lock or polling. One nonqueued worker, existing sample event exposes
 freshness, at most one optional candidate, 128MiB stage cap, 16KiB streaming buffer and at
 most 101 distinct integer progress buckets. No per-chunk full UI recomposition or expensive
@@ -55,7 +54,7 @@ only newly acquired read mode and retain uncertain guard after interrupted acqui
 OFF immediate local veto and durable guard/disabled before quiescence wait; incomplete
 permission cleanup remains paused. One durable check stamp before read; one candidate
 digest/version/sequence high-water before APK open, reject A/B/A or older object. Exact
-same candidate may be retried once a later daily admission is permitted only if an
+same candidate may be retried at a later daily or recovery admission only if an
 explicit transient read/guard failure was recorded durably; integrity rejection, unknown
 crash or ambiguous outcome remains nonretryable. Same boot checks monotonic plus wall
 interval; known newer boot counter uses plausible persisted wall interval rather than
@@ -65,6 +64,45 @@ Temporary or malformed records never enter current installed app. No APK staging
 content download or install authority change when trust/verifier is unavailable. A
 separately explicit parked selection may acquire the approved exclusive persisted
 read-only tree grant; never require or borrow a grant automatically.
+
+## Validated Internet and upgrade from versionCode 464
+
+The [approved settings disclosure](../mockups/auto-update-internet/approval.json)
+applies to existing ON vehicles and new opt-ins. Mobile data and metered hotspots
+may incur charges. OFF stays OFF. Captive portals without validation, missing
+capabilities and lost connectivity block the updater. Discovery, SAF opens,
+transfer, READY and installer checks use the same network policy. The separate
+diagnostic log upload policy is unchanged. Actual provider access, data saver,
+carrier restrictions and an authorized, signed stable feed remain external
+dependencies. An installed 464 APK retains the old Wi-Fi requirement until an
+eligible upgrade via its old path or a separately authorized newer same-signer
+installation. No remote change to a running 464 binary is possible here.
+
+The app has no updater WorkManager job. Its process owner reads schema 5 and
+drops the old daily timestamp only for usable, owned, publisher-bound consent
+without a READY proof or unresolved handoff. The first successful transaction
+writes schema 6. Preserve the grant, generation, publisher binding and candidate
+and accepted high-water marks. Schema 4 stays probe-only. A guarded, corrupt
+or interrupted ledger never authorizes a new read.
+
+A default network loss, replacement or validation loss resets the 60-second
+stable interval and cancels optional work. A trusted check interrupted before
+or during source reads can persist one pending recovery per daily window.
+The original daily stamp remains in force. The same transaction records any
+retryable candidate. Only after fresh validated connectivity, continuous stable
+resources and all other gates pass on an existing event does the owner spend
+the pending recovery durably **before** another listing. A failed save, OFF,
+stale generation or busy lease cannot start a transfer. Flapping cannot add
+more attempts. A new daily admission renews the budget. A provider error alone,
+disk write or sync failure, timeout or integrity rejection grants no early
+recovery. Transient local failures retain the existing next-day policy.
+
+A partial SAF transfer restarts from byte zero. At most two admitted transfers
+per daily window can each stage up to 128 MiB, with one 16 KiB copy buffer
+and a cooperative 120-second deadline per check. A verified READY stage is
+restored locally. No extra timer, network monitor or installation retry.
+The JVM fixtures cover the schedule and stream boundaries. Physical carrier
+behavior, actual upgrade, display and soak evidence remain outstanding.
 
 ## Verification and current configuration boundary
 
@@ -112,7 +150,7 @@ No provider mutation or claim of revocation in that state. No silent restart or 
 
 Settings v1 uses the approved current-version/automatic-state left card, source/status
 right card, parked footer, and explicit OFF/recovery even for guarded disabled state.
-Temporary Wi-Fi/park/resource loss waits rather than prompting for a new source.
+Temporary Internet/park/resource loss waits rather than prompting for a new source.
 HOME v2 mounts the fixed 64dp slot at x1290..1354 only if the existing right-header
 bounds and left/right controls measure a safe fit in the current locale/font metrics;
 the original row stays unchanged, x1282/x1362 edges enforced. No slot/focus/popup when
@@ -241,7 +279,7 @@ with the existing guarded one-time exclusive read-only grant flow. No new UI con
 visual layout; selection alone is not a verified source. Without a configured public
 trust key/full verifier, the optional lane can only perform one bounded metadata
 listing of that exact selected tree, after the same durable 24h admission, real park,
-validated direct unmetered Wi-Fi, 60s stable NORMAL resources, free disk and essential
+validated Internet, 60s stable NORMAL resources, free disk and essential
 work veto. Grant loss, missing capability, loading/duplicates and malformed flags fail
 closed. Only the optional, uniquely named inert fixture `za002-read-probe-v1.txt` may
 be opened in this mode, through the same grant, cancellation and resource rechecks.
@@ -260,7 +298,7 @@ inert fixture and never requires it; keep probe folder separate from stable feed
 required for any verified update processing, actionable HOME icon, and installation.
 The existing paused/source-unverified status is shown immediately after selection and
 on restart while trust is absent, including before any eligible probe; not automatic
-update ON or "waiting for Wi-Fi" to download. Internally selected read-only listing
+update ON or "waiting for Internet" to download. Internally selected read-only listing
 consent is retained so the bounded capability probe can run; explicit OFF stops both.
 No green readiness or false "latest" status is inferred from capability. A later
 trust-root/verifier provisioning is a separate authorized release-channel decision,
@@ -278,8 +316,8 @@ installerComponent=AVAILABLE/UNAVAILABLE network=AVAILABLE/UNAVAILABLE
 source=NOT_CHECKED/LISTING_AVAILABLE/CONTENT_READ_CONFIRMED/CONTENT_UNVERIFIED/INCOMPLETE/UNAVAILABLE`.
 Installer per-app permission and matching enabled/exported stock system component are
 read separately, even if permission is denied; neither is launch authority. Network
-means fresh read of current default validated direct unmetered Wi-Fi capability,
-with unchanged active network and no known competing transport, at observation time.
+means fresh read of current default validated Internet capability,
+with unchanged active network regardless of transport or billing, at observation time.
 No active connectivity test, APN or remote socket probe; VALIDATED is OS connectivity
 evidence, not proof this app's traffic works (historical EPERM remains unresolved).
 No source name, URI, package identifiers, document identifiers, account, token, path,

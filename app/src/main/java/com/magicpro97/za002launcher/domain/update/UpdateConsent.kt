@@ -1,5 +1,8 @@
 package com.magicpro97.za002launcher.domain.update
 
+/** Persisted as one byte in schema 6. Keep ordinal values stable. */
+internal enum class UpdateRecovery { AVAILABLE, PENDING, SPENT }
+
 /** Local policy snapshot, no URI or other capability is inferred from consent alone. */
 internal data class UpdateConsent(
     val enabled: Boolean = false,
@@ -19,6 +22,7 @@ internal data class UpdateConsent(
     val handoff: UpdateHandoff? = null,
     val ledgerUnknown: Boolean = false,
     val authorizedPublisher: String? = null,
+    val recovery: UpdateRecovery = UpdateRecovery.AVAILABLE,
 ) {
     val usable: Boolean get() = enabled && !guard && !ledgerUnknown && source != null && generation > 0
     val handoffPending: Boolean get() = handoff != null
@@ -31,7 +35,7 @@ internal data class UpdateConsent(
 internal fun guardedUpdateMutation(previous: UpdateConsent, persist: (UpdateConsent) -> Boolean): UpdateConsent? {
     if (previous.generation == Long.MAX_VALUE) return null
     val generation = previous.generation + 1
-    val guarded = previous.copy(generation = generation, guard = true,
+    val guarded = previous.copy(generation = generation, guard = true, recovery = UpdateRecovery.SPENT,
         readyProof = if (previous.handoffPending) previous.readyProof?.copy(generation = generation) else null)
     return guarded.takeIf(persist)
 }
@@ -60,8 +64,23 @@ internal data class ReadyUpdateProof(val generation: Long, val metadata: String,
 
 internal fun credibleUpdateWallMs(value: Long) = value in 1_577_836_800_000L..4_102_444_800_000L
 
+/** Only an interrupted source read with observed network loss can reopen this window. */
+internal fun UpdateConsent.afterUpdateRead(networkInterrupted: Boolean, transientHash: String? = null): UpdateConsent {
+    if (!usable || handoffPending || readyProof != null || lastCheckMs == null || authorizedPublisher == null ||
+        (transientHash != null && transientHash != lastAttemptedHash)) return this
+    // Non-network transient failures remain eligible only on the next regular daily check.
+    return copy(attemptRetryable = attemptRetryable || transientHash != null,
+        recovery = if (networkInterrupted && recovery == UpdateRecovery.AVAILABLE) UpdateRecovery.PENDING else recovery)
+}
+
+internal fun updateCheckDue(state: UpdateConsent, elapsedMs: Long, wallMs: Long, bootCount: Int?): Boolean =
+    dailyUpdateDue(state, elapsedMs, wallMs, bootCount) ||
+        (state.recovery == UpdateRecovery.PENDING && state.usable && !state.handoffPending &&
+            state.readyProof == null && elapsedMs >= 0 && credibleUpdateWallMs(wallMs) &&
+            state.lastCheckWallMs?.let { credibleUpdateWallMs(it) && wallMs >= it } == true)
+
 /** Same boot: monotonic. Confirmed different boot: credible wall elapsed, no catch-up. */
-internal fun updateCheckDue(state: UpdateConsent, elapsedMs: Long, wallMs: Long, bootCount: Int?): Boolean {
+private fun dailyUpdateDue(state: UpdateConsent, elapsedMs: Long, wallMs: Long, bootCount: Int?): Boolean {
     if (elapsedMs < 0 || !credibleUpdateWallMs(wallMs)) return false
     val previous = state.lastCheckMs ?: return true
     val previousWall = state.lastCheckWallMs ?: return updateCheckDue(elapsedMs, previous)
@@ -74,8 +93,14 @@ internal fun updateCheckDue(state: UpdateConsent, elapsedMs: Long, wallMs: Long,
 
 internal fun updateCheckAdmission(state: UpdateConsent, elapsedMs: Long, wallMs: Long, bootCount: Int?,
     persist: (UpdateConsent) -> Boolean): UpdateConsent? {
-    if (!state.usable || !updateCheckDue(state, elapsedMs, wallMs, bootCount)) return null
-    return state.copy(lastCheckMs = elapsedMs, lastCheckWallMs = wallMs, lastBootCount = bootCount).takeIf(persist)
+    if (!state.usable || state.readyProof != null || state.handoffPending ||
+        !updateCheckDue(state, elapsedMs, wallMs, bootCount)) return null
+    // Spending a reconnect never slides the daily anchor or grants a second reconnect.
+    val next = if (dailyUpdateDue(state, elapsedMs, wallMs, bootCount))
+        state.copy(lastCheckMs = elapsedMs, lastCheckWallMs = wallMs, lastBootCount = bootCount,
+            recovery = UpdateRecovery.AVAILABLE)
+    else state.copy(recovery = UpdateRecovery.SPENT)
+    return next.takeIf(persist)
 }
 
 

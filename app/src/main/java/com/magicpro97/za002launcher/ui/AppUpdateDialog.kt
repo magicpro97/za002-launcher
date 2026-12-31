@@ -70,7 +70,7 @@ internal fun AppUpdateDialog(onDismiss: () -> Unit) {
                                 state.enabled -> R.string.update_on
                                 else -> R.string.update_off
                             }), color = palette.ink, fontSize = 20.sp)
-                            Text(stringResource(if (state.enabled) R.string.update_waiting else R.string.update_no_work), color = palette.inkDim, fontSize = 18.sp)
+                            Text(stringResource(if (state.enabled) R.string.update_data_charges else R.string.update_no_work), color = palette.inkDim, fontSize = 18.sp)
                             if (state.enabled || state.recoverable) Button(onClick = { owner.disable() }, enabled = allowed,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 70.dp)) {
                                 Text(stringResource(R.string.update_disable), fontSize = 18.sp)

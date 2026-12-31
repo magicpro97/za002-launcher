@@ -157,7 +157,7 @@ internal class UpdaterOwner @Inject constructor(
         val diskFloor = if (ready) 32L * 1024 * 1024 else UPDATE_APK_MAX_BYTES + 32L * 1024 * 1024
         return com.magicpro97.za002launcher.thermal.ThermalDemandEligibility(
             consent = active.get() && !mutating.get() && current.usable,
-            parked = parked(), freshMemory = memoryOkay(now), network = networkOkay && currentUpdateWifi(context),
+            parked = parked(), freshMemory = memoryOkay(now), network = networkOkay && currentUpdateInternet(context),
             ownedGrant = readGrant(tree),
             disk = try { StatFs(context.filesDir.path).availableBytes >= diskFloor } catch (_: RuntimeException) { false },
             essentialClear = !stock.blocked(), due = updateCheckDue(current, now, System.currentTimeMillis(), bootCount),
@@ -222,7 +222,7 @@ internal class UpdaterOwner @Inject constructor(
 
     private fun recordCapability(source: UpdateSourceCapability): UpdateCapabilityObservation {
         val evidence = UpdateCapabilityObservation(Build.VERSION.SDK_INT, canChooseProvider(),
-            installer.permissionAvailable(), installer.componentAvailable(), currentUpdateWifi(context), source)
+            installer.permissionAvailable(), installer.componentAvailable(), currentUpdateInternet(context), source)
         appLog.writeDiagnostic(evidence.toDiagnosticMarker(), evidence.marker())
         return evidence
     }
@@ -381,13 +381,22 @@ internal class UpdaterOwner @Inject constructor(
         }
     }
 
+    @Volatile private var networkEpoch = Any()
+
+    private fun invalidateNetwork() {
+        networkEpoch = Any()
+        networkOkay = false
+        stableSince = 0
+        cancelWorker()
+    }
+
     private fun networkEvents(): Flow<Unit> = callbackFlow {
         val manager = context.getSystemService(ConnectivityManager::class.java)
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) { networkOkay = false; stableSince = 0; cancelWorker(); trySend(Unit) }
-            override fun onLost(network: Network) { networkOkay = false; stableSince = 0; cancelWorker(); trySend(Unit) }
+            override fun onAvailable(network: Network) { invalidateNetwork(); trySend(Unit) }
+            override fun onLost(network: Network) { invalidateNetwork(); trySend(Unit) }
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                if (!updateWifiEligible(caps)) { networkOkay = false; stableSince = 0; cancelWorker() }
+                if (!updateInternetEligible(caps::hasCapability)) { invalidateNetwork() }
                 trySend(Unit)
             }
         }
@@ -397,7 +406,7 @@ internal class UpdaterOwner @Inject constructor(
         if (!registered) { active.set(false); networkOkay = false; _ui.value = updaterPausedUi(consent, trustedConsent()); close(); return@callbackFlow }
         trySend(Unit)
         awaitClose { networkOkay = false; try { manager?.unregisterNetworkCallback(callback) } catch (_: RuntimeException) {} }
-    }.conflate().onEach { networkOkay = currentUpdateWifi(context) }
+    }.conflate().onEach { networkOkay = currentUpdateInternet(context) }
 
     private val watchDemandGate = RecoveryDemandGate { wanted -> setThermalWanted(watch = true, wanted = wanted) }
 
@@ -428,7 +437,7 @@ internal class UpdaterOwner @Inject constructor(
                             cancelReadyExpiry(hide = true)
                         }
                         if (stableSince == 0L) stableSince = now
-                        val admission = thermal.admit(stableSince, now, 60_000L)
+                        val admission = thermal.admit(stableSince, now, UPDATE_STABLE_MS)
                         if (admission != null && worker?.isCompleted != false && cancellationTask?.isCompleted != false && !installing.get()) {
                             if (trustedConsent() && consent.readyProof != null) {
                                 if (readyCandidate == null) worker = scope.launch { withSharedIo { restoreReady(admission) } }
@@ -458,6 +467,16 @@ internal class UpdaterOwner @Inject constructor(
         val uri = consent.source?.let(Uri::parse) ?: return
         val generation = consent.generation
         val probeOnly = !trustedConsent()
+        val initialNetwork = networkEpoch
+        var transientHash: String? = null
+        var interrupted = false
+        fun readInterrupted() {
+            // A provider error alone is not evidence of network loss. A read can fail
+            // before Android delivers its callback, so corroborate on this IO lane.
+            if (probeOnly) return
+            if (initialNetwork === networkEpoch && !currentUpdateInternet(context)) invalidateNetwork()
+            interrupted = initialNetwork !== networkEpoch
+        }
         val job = currentCoroutineContext()[Job] ?: return
         val cancel = CancellationSignal()
         if (!signal.compareAndSet(null, cancel)) return
@@ -484,8 +503,13 @@ internal class UpdaterOwner @Inject constructor(
             if (!allowed()) return false
             val disk = try { StatFs(context.filesDir.path).availableBytes >= UPDATE_APK_MAX_BYTES + 32L*1024*1024 }
                 catch (_: RuntimeException) { false }
+            val internet = currentUpdateInternet(context)
+            if (!internet) {
+                invalidateNetwork()
+                return false
+            }
             val eligibility = UpdateEligibility(true, true, trustedConsent(), parked(),
-                currentUpdateWifi(context), normal(SystemClock.elapsedRealtime()), disk,
+                internet, normal(SystemClock.elapsedRealtime()), disk,
                 !stock.blocked(), !mutating.get())
             return (if (probeOnly) eligibility.probePermitted else eligibility.permitted) && allowed()
         }
@@ -498,7 +522,11 @@ internal class UpdaterOwner @Inject constructor(
                 consent = next
                 true
             }
-            if (!admitted || !resourceAdmission()) return
+            if (!admitted) return
+            if (!resourceAdmission()) {
+                if (initialNetwork !== networkEpoch) readInterrupted()
+                return
+            }
             val source = SafReadOnlyUpdateSource(context.contentResolver, uri, cancel, ::allowed, ::fullAdmission, probeOnly)
             if (probeOnly) {
                 // Consent/durable daily admission above authorizes metadata and the fixed inert marker only, never update bytes.
@@ -513,10 +541,12 @@ internal class UpdaterOwner @Inject constructor(
                 }
                 return
             }
-            if (!fullAdmission()) return
+            if (!fullAdmission()) {
+                if (initialNetwork !== networkEpoch) readInterrupted()
+                return
+            }
             val installed = installedUpdateIdentity(context) ?: return
             _ui.value = UpdaterUi(UpdaterStatus.CHECKING, false, true)
-            var transientAttempt = false
             var candidate: VerifiedUpdateManifest? = null
             val verified = runUpdateCheck(source, stage, trust.publicKey, installed.versionCode,
                 consent.acceptedSequence, installed.signerSha256, System.currentTimeMillis()/1000,
@@ -531,7 +561,7 @@ internal class UpdaterOwner @Inject constructor(
                 }, FullUpdatePackageVerifier { file, manifest, fastAllowed ->
                     fullAdmission() && trust.fullVerifier.verify(file, manifest, fastAllowed) && fullAdmission()
                 }, progress = { percent ->
-                    if (!fullAdmission()) { networkOkay = false; cancelWorker() }
+                    if (!fullAdmission()) cancelWorker()
                     else if (allowed()) {
                         val available = installer.available()
                         _ui.value = UpdaterUi(if (percent == 100) UpdaterStatus.VERIFYING else UpdaterStatus.CHECKING,
@@ -539,15 +569,8 @@ internal class UpdaterOwner @Inject constructor(
                             homeState = updateHomeState(true, parked(), true, percent, false, false, available),
                             candidateVersion = candidate?.versionName, candidateCode = candidate?.versionCode, candidateBytes = candidate?.bytes)
                     }
-                }, now = { System.currentTimeMillis() / 1000 }, onAttemptFinished = { manifest, outcome ->
-                    if (outcome == UpdateTransferResult.TRANSIENT) transientAttempt = true
-                    if (outcome == UpdateTransferResult.TRANSIENT) synchronized(localLock) {
-                        if (active.get() && !mutating.get() && consent.generation == generation &&
-                            consent.lastAttemptedHash == manifest.sha256 && !consent.guard) {
-                            val next = consent.copy(attemptRetryable = true)
-                            if (store.save(next)) consent = next
-                        }
-                    }
+                }, now = { System.currentTimeMillis() / 1000 }, onReadInterrupted = ::readInterrupted, onAttemptFinished = { manifest, outcome ->
+                    if (outcome == UpdateTransferResult.TRANSIENT) transientHash = manifest.sha256
                 })
             val committed = verified != null && fullAdmission() &&
                 updateManifestFresh(verified, System.currentTimeMillis()/1000) &&
@@ -559,6 +582,7 @@ internal class UpdaterOwner @Inject constructor(
                 }
             if (!committed) {
                 stage.clear()
+                val transientAttempt = transientHash != null || interrupted
                 _ui.value = UpdaterUi(if (transientAttempt || !allowed()) UpdaterStatus.WAITING else UpdaterStatus.PAUSED,
                     false, consent.enabled, recoverable = !transientAttempt && allowed())
             } else {
@@ -566,6 +590,13 @@ internal class UpdaterOwner @Inject constructor(
                 publishReady(admission)
             }
         } finally {
+            // One atomic ledger replacement for both the candidate and the reconnect budget.
+            if (transientHash != null || interrupted) synchronized(localLock) {
+                if (active.get() && !mutating.get() && consent.generation == generation && trustedConsent()) {
+                    val next = consent.afterUpdateRead(interrupted, transientHash)
+                    if (next != consent && store.save(next)) consent = next
+                }
+            }
             deadline.cancel()
             freshness.cancel()
             synchronized(cancellationLock) { signal.compareAndSet(cancel, null) }
@@ -581,7 +612,7 @@ internal class UpdaterOwner @Inject constructor(
         val uri = consent.source?.let(Uri::parse) ?: return false
         val disk = try { StatFs(context.filesDir.path).availableBytes >= 32L * 1024 * 1024 }
             catch (_: RuntimeException) { false }
-        return disk && readGrant(uri) && normal(SystemClock.elapsedRealtime()) && currentUpdateWifi(context) && readyFast(allowHandoff)
+        return disk && readGrant(uri) && normal(SystemClock.elapsedRealtime()) && currentUpdateInternet(context) && readyFast(allowHandoff)
     }
 
     private fun publishReady(admission: OptionalThermalEvidence.Admission) {
@@ -680,7 +711,7 @@ internal class UpdaterOwner @Inject constructor(
     fun requestInstall(foreground: () -> Boolean, launch: (Intent) -> Boolean) {
         if (!trustedConsent()) return
         val now = SystemClock.elapsedRealtime()
-        val admission = detect.optionalThermal.changes.value.admit(stableSince, now, 60_000L) ?: return
+        val admission = detect.optionalThermal.changes.value.admit(stableSince, now, UPDATE_STABLE_MS) ?: return
         val observed = readyCandidate ?: return
         val proof = consent.readyProof ?: return
         if (_ui.value.homeState != UpdateHomeState.READY || !parked() || worker?.isCompleted == false ||

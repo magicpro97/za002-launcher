@@ -4,12 +4,12 @@ internal const val UPDATE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
 
 internal data class UpdateEligibility(
     val consented: Boolean, val durableGuardClear: Boolean, val trustedSource: Boolean,
-    val parked: Boolean, val wifi: Boolean, val stableResources: Boolean,
+    val parked: Boolean, val internet: Boolean, val stableResources: Boolean,
     val diskRunway: Boolean, val essentialWorkClear: Boolean, val laneIdle: Boolean,
 ) {
     /** Listing probe still needs every non-trust gate, plus independently checked exact read grant. */
     val probePermitted: Boolean get() = consented && durableGuardClear && parked &&
-        wifi && stableResources && diskRunway && essentialWorkClear && laneIdle
+        internet && stableResources && diskRunway && essentialWorkClear && laneIdle
     val permitted: Boolean get() = probePermitted && trustedSource
 }
 

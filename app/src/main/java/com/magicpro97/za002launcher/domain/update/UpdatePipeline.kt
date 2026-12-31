@@ -49,8 +49,12 @@ internal class UpdateStage(private val directory: File, private val syncDirector
         source: UpdateSource, manifest: VerifiedUpdateManifest, allowed: () -> Boolean,
         verify: FullUpdatePackageVerifier, progress: (Int) -> Unit,
         nowSeconds: () -> Long,
+        onReadInterrupted: () -> Unit = {},
     ): UpdateTransferResult {
-        if (!allowed()) return UpdateTransferResult.TRANSIENT
+        if (!allowed()) {
+            onReadInterrupted()
+            return UpdateTransferResult.TRANSIENT
+        }
         try {
             if (!knownUpdateDirectory(directory.parentFile)) return UpdateTransferResult.TRANSIENT
             if (updatePathAttributes(directory) == null) {
@@ -61,12 +65,15 @@ internal class UpdateStage(private val directory: File, private val syncDirector
         } catch (_: Exception) { return UpdateTransferResult.TRANSIENT }
         var verified = false
         try {
-            val stream = source.open(manifest.objectName) ?: return UpdateTransferResult.TRANSIENT
+            val stream = source.open(manifest.objectName) ?: run {
+                onReadInterrupted()
+                return UpdateTransferResult.TRANSIENT
+            }
             val result = stream.use { input ->
                 FileChannel.open(partial.toPath(), StandardOpenOption.CREATE_NEW,
                     StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
                     val output = Channels.newOutputStream(channel)
-                    val outcome = copyUpdateResult(input, output, manifest.bytes, manifest.sha256, allowed, progress)
+                    val outcome = copyUpdateResult(input, output, manifest.bytes, manifest.sha256, allowed, progress, onReadInterrupted)
                     if (outcome == UpdateTransferResult.VERIFIED) { output.flush(); channel.force(true) }
                     outcome
                 }
@@ -108,17 +115,30 @@ internal fun runUpdateCheck(
     verifier: FullUpdatePackageVerifier, progress: (Int) -> Unit,
     now: () -> Long = { nowSeconds },
     onAttemptFinished: (VerifiedUpdateManifest, UpdateTransferResult) -> Unit = { _, _ -> },
+    onReadInterrupted: () -> Unit = {},
 ): VerifiedUpdateManifest? {
-    if (trust == null || installedSigner == null || !allowed() || !persistCheckAdmission() || !allowed()) return null
+    if (trust == null || installedSigner == null) return null
+    if (!allowed()) {
+        onReadInterrupted()
+        return null
+    }
+    if (!persistCheckAdmission()) return null
+    fun metadataObject(name: String, limit: Int): ByteArray? {
+        val bytes = try { readUpdateObject(source, name, limit, allowed) } catch (_: Exception) { null }
+        if (bytes == null) onReadInterrupted()
+        return bytes
+    }
     var completed = false
     try {
-        val metadata = readUpdateObject(source, UPDATE_MANIFEST_NAME, UPDATE_METADATA_MAX_BYTES, allowed) ?: return null
-        val signature = readUpdateObject(source, UPDATE_SIGNATURE_NAME, 256, allowed) ?: return null
+        val metadata = metadataObject(UPDATE_MANIFEST_NAME, UPDATE_METADATA_MAX_BYTES) ?: return null
+        val signature = metadataObject(UPDATE_SIGNATURE_NAME, 256) ?: return null
         val manifest = verifyUpdateManifest(metadata, signature, trust, installedVersion, lastReleaseSequence,
             installedSigner, nowSeconds) ?: return null
-        if (!allowed() || !admitCandidate(manifest)) return null
-        val outcome = if (!allowed()) UpdateTransferResult.TRANSIENT
-            else stage.stage(source, manifest, allowed, verifier, progress, now)
+        if (!allowed() || !admitCandidate(manifest)) {
+            if (!allowed()) onReadInterrupted()
+            return null
+        }
+        val outcome = stage.stage(source, manifest, allowed, verifier, progress, now, onReadInterrupted)
         onAttemptFinished(manifest, outcome)
         if (outcome != UpdateTransferResult.VERIFIED || !allowed() || !updateManifestFresh(manifest, now())) return null
         completed = true

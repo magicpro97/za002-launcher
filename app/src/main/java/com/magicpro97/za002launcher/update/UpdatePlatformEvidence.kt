@@ -11,8 +11,6 @@ import java.nio.file.Files
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.os.Build
-import android.os.ext.SdkExtensions
 import java.io.File
 import java.security.MessageDigest
 
@@ -40,31 +38,18 @@ internal fun archiveMatchesUpdateMetadata(context: Context, file: File, packageN
             .joinToString("") { "%02x".format(it) } == signerSha256
 } catch (_: RuntimeException) { false }
 
-internal fun updateWifiEligible(caps: NetworkCapabilities): Boolean = try {
-    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-        !caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
-        !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-        !caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) &&
-        !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) &&
-        !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI_AWARE) &&
-        !caps.hasTransport(NetworkCapabilities.TRANSPORT_LOWPAN) &&
-        !(Build.VERSION.SDK_INT >= 31 && caps.hasTransport(NetworkCapabilities.TRANSPORT_USB)) &&
-        !(Build.VERSION.SDK_INT >= 34 && caps.hasTransport(NetworkCapabilities.TRANSPORT_THREAD)) &&
-        !(Build.VERSION.SDK_INT >= 35 && caps.hasTransport(NetworkCapabilities.TRANSPORT_SATELLITE)) &&
-        !(Build.VERSION.SDK_INT >= 34 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.UPSIDE_DOWN_CAKE) >= 12 &&
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_SATELLITE))
-} catch (_: RuntimeException) { false }
-catch (_: LinkageError) { false }
+internal const val UPDATE_STABLE_MS = 60_000L
 
-internal fun currentUpdateWifi(context: Context): Boolean = try {
+internal inline fun updateInternetEligible(hasCapability: (Int) -> Boolean): Boolean = try {
+    hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+} catch (_: RuntimeException) { false }
+
+internal fun currentUpdateInternet(context: Context): Boolean = try {
     val manager = context.getSystemService(ConnectivityManager::class.java)
     val network = manager?.activeNetwork
-    val caps = network?.let { manager?.getNetworkCapabilities(it) }
-    caps != null && updateWifiEligible(caps) && manager?.activeNetwork == network
+    val caps = network?.let { manager.getNetworkCapabilities(it) }
+    caps != null && updateInternetEligible(caps::hasCapability) && manager.activeNetwork == network
 } catch (_: RuntimeException) { false }
 
 /** Public boot counter; unknown is conservative. */

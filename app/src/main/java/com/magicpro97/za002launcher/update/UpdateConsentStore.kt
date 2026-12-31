@@ -3,6 +3,7 @@ package com.magicpro97.za002launcher.update
 import android.system.Os
 import android.system.OsConstants
 import com.magicpro97.za002launcher.domain.update.UpdateConsent
+import com.magicpro97.za002launcher.domain.update.UpdateRecovery
 import com.magicpro97.za002launcher.domain.update.ReadyUpdateProof
 import com.magicpro97.za002launcher.domain.update.UpdateHandoff
 import com.magicpro97.za002launcher.domain.update.HandoffPhase
@@ -45,7 +46,7 @@ internal class UpdateConsentStore(
         check(info.isRegularFile && info.size() in 1..65536)
         return DataInputStream(Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS)).use { input ->
             val schema = input.readInt()
-            check(schema == 4 || schema == 5)
+            check(schema in 4..6)
             val value = UpdateConsent(input.readBoolean(), input.readLong(), input.readBoolean(),
                 input.readUTF().takeIf { it.isNotEmpty() }, input.readBoolean(),
                 input.readLong().takeIf { it >= 0 }, input.readLong(), input.readUTF().takeIf { it.isNotEmpty() },
@@ -54,7 +55,8 @@ internal class UpdateConsentStore(
                     ReadyUpdateProof(input.readLong(), input.readUTF(), input.readUTF()) else null,
                 if (input.readBoolean()) UpdateHandoff(HandoffPhase.valueOf(input.readUTF()), input.readLong(),
                     input.readLong(), input.readUTF(), input.readUTF()) else null, input.readBoolean(),
-                if (schema == 5) input.readUTF().takeIf { it.isNotEmpty() } else null)
+                if (schema >= 5) input.readUTF().takeIf { it.isNotEmpty() } else null,
+                if (schema >= 6) UpdateRecovery.entries[input.readUnsignedByte()] else UpdateRecovery.AVAILABLE)
             check(input.read() == -1 && value.generation >= 0 && value.acceptedSequence >= 0 && value.attemptedSequence >= 0 && value.attemptedVersion >= 0 &&
                 (value.readyProof == null || value.readyProof.generation == value.generation) &&
                 (value.handoff == null || value.readyProof != null) &&
@@ -62,7 +64,11 @@ internal class UpdateConsentStore(
                 (!value.enabled || value.source != null) && (value.source?.length ?: 0) <= 4096 &&
                 (value.authorizedPublisher == null || Regex("[a-f0-9]{64}").matches(value.authorizedPublisher)))
             check(attributes(temporary) == null)
-            value
+            // 464 used the Wi-Fi-only schedule. First durable admission writes v6 before any read.
+            if (schema == 5 && value.usable && value.ownedRead && value.authorizedPublisher != null &&
+                value.readyProof == null && !value.handoffPending)
+                value.copy(lastCheckMs = null, lastCheckWallMs = null, lastBootCount = null)
+            else value
         }
     }
 
@@ -86,7 +92,7 @@ internal class UpdateConsentStore(
         FileChannel.open(temporary.toPath(), StandardOpenOption.CREATE_NEW,
             StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
             val data = DataOutputStream(Channels.newOutputStream(channel))
-            data.writeInt(5); data.writeBoolean(value.enabled); data.writeLong(value.generation)
+            data.writeInt(6); data.writeBoolean(value.enabled); data.writeLong(value.generation)
             data.writeBoolean(value.guard); data.writeUTF(value.source ?: ""); data.writeBoolean(value.ownedRead)
             data.writeLong(value.lastCheckMs ?: -1); data.writeLong(value.acceptedSequence)
             data.writeUTF(value.lastAttemptedHash ?: "")
@@ -103,6 +109,7 @@ internal class UpdateConsentStore(
             }
             data.writeBoolean(value.ledgerUnknown)
             data.writeUTF(value.authorizedPublisher ?: "")
+            data.writeByte(value.recovery.ordinal)
             data.flush(); channel.force(true)
         }
         val pending = requireNotNull(attributes(temporary))
