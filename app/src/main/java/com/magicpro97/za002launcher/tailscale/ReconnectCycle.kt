@@ -54,25 +54,15 @@ internal data class Link(
     val canConnect get() = installed == true && receiver && internet == true && vpn == false
 }
 
-/** Serialized by the owner. A send, including a denied one, consumes an attempt until VPN evidence arrives. */
+/** Serialized by the owner. A real sleep/wake boundary is the only new auto opportunity. */
 internal class ReconnectCycle {
+    private var submittedEpoch: Long? = null
     private var lastAuto: Long? = null
     private var lastSend: Long? = null
-    private var attempts = 0
-    private var online: Boolean? = null
-    private var enabled: Boolean? = null
+    private var denied = false
 
-    fun reset() { attempts = 0 }
-
-    fun settingChanged(value: Boolean) {
-        if (enabled != value) reset()
-        enabled = value
-    }
-
-    fun observe(link: Link) {
-        if (link.vpn == true || (online == false && link.internet == true)) reset()
-        link.internet?.let { online = it }
-    }
+    // Package visibility cannot disprove a prior framework denial. Fail closed for this owner.
+    fun available(link: Link): Link = if (denied) link.copy(receiver = false) else link
 
     fun request(
         now: Long,
@@ -80,30 +70,30 @@ internal class ReconnectCycle {
         auto: Boolean,
         manual: Boolean,
         safe: () -> Boolean,
+        epoch: Long = 0,
         broadcast: () -> Unit,
     ): String {
-        observe(link)
-        settingChanged(auto)
         when {
+            denied -> return "skip=access-denied"
             !manual && !auto -> return "skip=disabled"
             link.installed != true -> return "skip=package"
             !link.receiver -> return "skip=receiver"
             link.internet != true -> return "skip=internet"
-            link.vpn != false -> return "skip=vpn-active-or-unknown"
+            link.vpn == true -> return "skip=vpn-transport"
+            link.vpn == null -> return "skip=vpn-unknown"
+            !manual && submittedEpoch == epoch -> return "skip=already-requested"
             lastSend?.let { now - it < 1_000 } == true -> return "skip=duplicate"
-            !manual && attempts >= 3 -> return "skip=limit"
             !manual && lastAuto?.let { now - it < 60_000 } == true -> return "skip=cooldown"
             !safe() -> return "skip=interrupted"
         }
-        if (manual) reset() else {
-            lastAuto = now
-            attempts++
-        }
+        submittedEpoch = epoch
+        if (!manual) lastAuto = now
         lastSend = now
         return try {
             broadcast()
-            "sent=IPNReceiver attempts=$attempts"
+            "sent=IPNReceiver delivery=unconfirmed"
         } catch (error: RuntimeException) {
+            if (error is SecurityException) denied = true
             "failed=IPNReceiver cause=${error.javaClass.simpleName}"
         }
     }

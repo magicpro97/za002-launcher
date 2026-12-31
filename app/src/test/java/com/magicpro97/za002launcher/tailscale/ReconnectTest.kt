@@ -46,11 +46,12 @@ class ReconnectTest {
     private val parked = DrivingSample("P", 0, true, 100)
     private val cycle = ReconnectCycle()
     private var sends = 0
+    private var epoch = 0L
 
     private fun request(
         now: Long = 0, link: Link = ready, auto: Boolean = true, manual: Boolean = false,
         safe: () -> Boolean = { true },
-    ) = cycle.request(now, link, auto, manual, safe) { sends++ }
+    ) = cycle.request(now, link, auto, manual, safe, epoch) { sends++ }
 
     private fun parkedFrame() = ByteArray(20).let { raw ->
         byteArrayOf(0x2e, 3, 0x10).copyInto(raw)
@@ -115,14 +116,14 @@ class ReconnectTest {
             }
             assertFalse(store.writeTailscaleAutoConnect(false, old.safe))
             assertTrue(store.readTailscaleAutoConnect())
-            if (old.safe()) cycle.reset()
+            if (old.safe()) epoch++
             request(180_000)
-            assertEquals(3, sends)
+            assertEquals(1, sends)
             val fresh = capture()
             assertTrue(store.writeTailscaleAutoConnect(false, fresh.safe))
-            if (fresh.safe()) cycle.reset()
+            if (fresh.safe()) epoch++
             request(180_000, safe = fresh.safe)
-            assertEquals(4, sends)
+            assertEquals(2, sends)
         } finally {
             job.cancelAndJoin()
         }
@@ -220,21 +221,21 @@ class ReconnectTest {
         assertFalse(next.wake)
         assertFalse(next.safe())
         repeat(3) { request(it * 60_000L) }
-        if (pending.wake && pending.safe()) cycle.reset()
+        if (pending.wake && pending.safe()) epoch++
         request(180_000)
-        assertEquals(3, sends)
+        assertEquals(1, sends)
         val fresh = events.consume(staleNetwork, trigger(), initial = false)
-        if (fresh.wake && fresh.safe()) cycle.reset()
+        if (fresh.wake && fresh.safe()) epoch++
         request(180_000, safe = fresh.safe)
-        assertEquals(4, sends)
+        assertEquals(2, sends)
     }
 
     @Test fun malformedAccCannotResetOrSend() {
         repeat(3) { request(it * 60_000L) }
         for (extra in listOf(null, false, 0, 1, "true", "false", 1L)) {
-            if (accStatus(extra) == true) cycle.reset()
+            if (accStatus(extra) == true) epoch++
             request(180_000)
-            assertEquals(3, sends)
+            assertEquals(1, sends)
         }
         assertEquals(false, accStatus(false))
         assertEquals(true, accStatus(true))
@@ -262,9 +263,9 @@ class ReconnectTest {
         val cellular = ready.copy(vpn = vpnEvidence(false, hint))
         assertTrue(cellular.canConnect)
         repeat(3) { request(it * 60_000L, cellular) }
-        cycle.observe(cellular)
+        request(150_000, cellular)
         request(180_000)
-        assertEquals(3, sends)
+        assertEquals(1, sends)
     }
 
     @Test fun unmappedSharedAddressIsUnknownAndCannotResetLimit() {
@@ -272,9 +273,9 @@ class ReconnectTest {
         val unknown = ready.copy(vpn = vpnEvidence(false, true))
         assertNull(unknown.vpn)
         assertFalse(unknown.canConnect)
-        cycle.observe(unknown)
+        request(150_000, unknown)
         request(180_000)
-        assertEquals(3, sends)
+        assertEquals(1, sends)
     }
 
     @Test fun parkedOnlyIncludingAtExecution() {
@@ -315,45 +316,39 @@ class ReconnectTest {
         assertEquals(1, sends)
     }
 
-    @Test fun elapsedCooldownAndThreeUnconfirmedAttempts() {
-        listOf(0L, 59999, 60000, 120000, 180000).forEach { request(it) }
-        assertEquals(3, sends)
-        request(180001, manual = true)
-        request(240001)
-        assertEquals(5, sends)
+    @Test fun genuineWakePreservesSpacingAndDoesNotQueueCooldownWork() {
+        request()
+        epoch++
+        assertEquals("skip=cooldown", request(59_999))
+        assertEquals(1, sends)
+        request(60_000, ready.copy(internet = false))
+        request(61_000)
+        assertEquals(2, sends)
+        request(121_000)
+        assertEquals(2, sends)
     }
 
-    @Test fun resetsPreserveAutomaticSpacing() {
-        val resets = listOf<() -> Unit>(
-            { cycle.observe(ready.copy(vpn = true)) },
-            { cycle.observe(ready.copy(internet = false)) },
-            { cycle.reset() }, // ACC
-            { cycle.settingChanged(false); cycle.settingChanged(true) },
-        )
-        resets.forEachIndexed { index, reset ->
-            val base = index * 180000L
-            request(base)
-            request(base + 60000)
-            request(base + 120000)
-            reset()
-            request(base + 179999)
-            assertEquals(3 * (index + 1), sends)
-        }
-        request(720000)
-        assertEquals(13, sends)
+    @Test fun linkChurnToggleAndManualNeverRearmAutomaticSend() {
+        request()
+        request(1_000, manual = true)
+        request(1_999, manual = true)
+        assertEquals(2, sends)
+        request(60_000, auto = false)
+        request(61_000, ready.copy(vpn = true))
+        request(62_000, ready.copy(internet = false))
+        request(63_000)
+        assertEquals(2, sends)
+        assertEquals("skip=vpn-unknown", request(180_000, ready.copy(vpn = null)))
+        assertEquals("skip=vpn-transport", request(240_000, ready.copy(vpn = true)))
     }
 
-    @Test fun receiverFailureIsBoundedAndManualBypassesCooldown() {
-        repeat(4) {
-            cycle.request(it * 60000L, ready, true, false, { true }) {
-                sends++
-                throw SecurityException()
-            }
+    @Test fun otherReceiverFailureAlsoConsumesTheOpportunity() {
+        cycle.request(0, ready, true, false, { true }) {
+            sends++
+            throw IllegalStateException()
         }
-        assertEquals(3, sends)
-        request(121000, manual = true)
-        request(180000)
-        assertEquals(5, sends)
+        request(60_000)
+        assertEquals(1, sends)
     }
 
     @Test fun dataStoreSurvivesReopenAndRejectedEdit() = runBlocking {
@@ -388,6 +383,7 @@ class ReconnectTest {
         onSetAuto: ((Boolean, () -> Boolean) -> Boolean)? = null,
     ) {
         val broadcasts = AtomicInteger()
+        var refuseBroadcast = false
         val driving = DrivingLock()
         val log = AppLog(folder.newFolder())
         val gear = GearSource(log::writeProbe)
@@ -396,7 +392,10 @@ class ReconnectTest {
         val resourceJob = Job()
         val resources = ResourceManager(CoroutineScope(resourceJob), log)
         val context = object : ContextWrapper(null) {
-            override fun sendBroadcast(intent: Intent?) { broadcasts.incrementAndGet() }
+            override fun sendBroadcast(intent: Intent?) {
+                broadcasts.incrementAndGet()
+                if (refuseBroadcast) throw SecurityException()
+            }
         }
         val prefs = Proxy.newProxyInstance(
             CarPrefsRepository::class.java.classLoader,
@@ -446,9 +445,9 @@ class ReconnectTest {
         fun authorization(): ReconnectTrigger =
             authMethod.invoke(owner, driving.driving.value) as ReconnectTrigger
 
-        suspend fun invokeRequest(manual: Boolean, safe: () -> Boolean) {
+        suspend fun invokeRequest(manual: Boolean, safe: () -> Boolean, link: Link = ready) {
             suspendCoroutineUninterceptedOrReturn<Unit> { cont ->
-                requestMethod.invoke(owner, true, ready, manual, safe, cont)
+                requestMethod.invoke(owner, true, link, manual, safe, cont)
             }
         }
 
@@ -526,7 +525,7 @@ class ReconnectTest {
             }
             val wakeWorker = fx.runWorker {
                 resetRan = wakeTrigger.safe()
-                if (resetRan) cycle.reset()
+                if (resetRan) epoch++
             }
             synchronized(fx.stock) {
                 editWorker.first.start()
@@ -542,12 +541,115 @@ class ReconnectTest {
             assertTrue(store.readTailscaleAutoConnect())
             assertFalse(resetRan)
             request(180_000)
-            assertEquals(3, sends)
+            assertEquals(1, sends)
             // Control: a fresh trigger after reverse clears succeeds.
             fx.invokeRequest(manual = false, safe = fx.authorization().safe)
             assertEquals(1, fx.broadcasts.get())
         } finally {
             storeJob.cancelAndJoin()
+            fx.close()
+        }
+    }
+
+    @Test fun accOffBlocksLateValidationAndResumedHomeUntilWake() = runBlocking {
+        val fx = OwnerFixture()
+        try {
+            fx.owner.onSleep()
+            val offline = ready.copy(internet = false)
+            fx.invokeRequest(false, fx.authorization().safe, offline)
+            fx.invokeRequest(false, fx.authorization().safe)
+            fx.installSession()
+            fx.invokeRequest(false, fx.authorization().safe)
+            fx.invokeRequest(true, fx.authorization().safe)
+            assertEquals(0, fx.broadcasts.get())
+            fx.driving.clear()
+            fx.owner.onWake()
+            val unsafe = fx.authorization()
+            val frame = parkedFrame()
+            fx.driving.updateDriving(frame, frame, 0L)
+            fx.invokeRequest(false, unsafe.safe)
+            fx.invokeRequest(false, fx.authorization().safe, offline)
+            assertEquals(0, fx.broadcasts.get())
+            fx.invokeRequest(false, fx.authorization().safe)
+            assertEquals(1, fx.broadcasts.get())
+        } finally {
+            fx.close()
+        }
+    }
+
+    @Test fun validationCanSendOnceButCannotRetryOnAnotherLinkOrResume() {
+        request(0, ready.copy(internet = false))
+        assertEquals(0, sends)
+        request(10_000)
+        assertEquals(1, sends)
+        request(80_000, ready.copy(internet = false))
+        request(90_000)
+        request(180_000)
+        assertEquals(1, sends)
+    }
+
+    @Test fun deniedReceiverStopsAllFurtherWrites() {
+        cycle.request(0, ready, true, false, { true }) {
+            sends++
+            throw SecurityException()
+        }
+        assertFalse(cycle.available(ready).canConnect)
+        epoch++
+        request(90_000)
+        request(120_000, manual = true)
+        assertEquals(1, sends)
+    }
+
+    @Test fun ownerDisablesDeniedRouteAcrossNewSessionsAndPowerCycles() = runBlocking {
+        val fx = OwnerFixture()
+        try {
+            fx.refuseBroadcast = true
+            fx.invokeRequest(false, fx.authorization().safe)
+            assertEquals(1, fx.broadcasts.get())
+            assertFalse(fx.owner.state.value.link.receiver)
+            fx.owner.onSleep()
+            fx.installSession()
+            fx.owner.onWake()
+            fx.invokeRequest(true, fx.authorization().safe)
+            assertEquals(1, fx.broadcasts.get())
+            assertFalse(fx.owner.state.value.link.canConnect)
+        } finally {
+            fx.close()
+        }
+    }
+
+    @Test fun screenAndAccSleepMustBothClearAndBootCannotOverrideEither() = runBlocking {
+        val fx = OwnerFixture()
+        try {
+            fx.owner.onSleep()
+            fx.owner.onScreenOff()
+            fx.owner.onBoot()
+            fx.owner.onScreenOn()
+            assertFalse(fx.authorization().allowedAtArrival)
+            fx.owner.onScreenOff()
+            fx.owner.onWake()
+            assertFalse(fx.authorization().safe())
+            fx.owner.onScreenOn()
+            assertTrue(fx.authorization().safe())
+            fx.invokeRequest(false, fx.authorization().safe)
+            assertEquals(1, fx.broadcasts.get())
+        } finally {
+            fx.close()
+        }
+    }
+
+    @Test fun sleepInvalidatesTriggerEvenWhenParkedAcrossWake() = runBlocking {
+        val fx = OwnerFixture()
+        try {
+            val trigger = fx.authorization()
+            assertTrue(trigger.safe())
+            fx.owner.onSleep()
+            assertFalse(trigger.safe())
+            fx.owner.onWake()
+            fx.invokeRequest(false, trigger.safe)
+            assertEquals(0, fx.broadcasts.get())
+            assertTrue(fx.authorization().safe())
+        } finally {
             fx.close()
         }
     }
@@ -587,7 +689,7 @@ class ReconnectTest {
             }
             val wakeWorker = fx.runWorker {
                 resetRan = wakeTrigger.safe()
-                if (resetRan) cycle.reset()
+                if (resetRan) epoch++
             }
             synchronized(fx.stock) {
                 editWorker.first.start()
@@ -602,7 +704,7 @@ class ReconnectTest {
             assertTrue(store.readTailscaleAutoConnect())
             assertFalse(resetRan)
             request(180_000)
-            assertEquals(3, sends)
+            assertEquals(1, sends)
             fx.invokeRequest(manual = true, safe = fx.authorization().safe)
             assertEquals(1, fx.broadcasts.get())
         } finally {
