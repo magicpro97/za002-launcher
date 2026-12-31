@@ -93,10 +93,55 @@ class OwnBarsPolicyTest {
         val p = OwnBarsPolicy()
         val t = p.observe(ready.copy(navigationVisible = false), 0L, 300L)!!
         assertNull(p.take(t, ready.copy(statusVisible = false), 300L))
-        assertNull(p.observe(ready.copy(statusVisible = false), 301L, 300L))
+        val freshNav = p.observe(ready.copy(statusVisible = false), 301L, 300L)!!
+        assertEquals(OwnBarsRequest.NAVIGATION, p.take(freshNav, ready.copy(statusVisible = false), 601L))
     }
 
-    @Test fun untrackedBoundedNotificationReservesNavigationUntilKnownTransition() {
+    @Test fun eachBarCanRecoverOnItsOwnFreshRevealEvenWhenOtherBarCannotBeControlled() {
+        val statusOnly = ready.copy(navigationControl = false)
+        val p = OwnBarsPolicy()
+        assertEquals(OwnBarsRequest.STATUS, p.take(p.observe(statusOnly, 0L, 300L)!!, statusOnly, 300L))
+        assertNull(p.observe(statusOnly, 301L, 300L))
+        assertNull(p.observe(statusOnly.copy(statusVisible = false), 302L, 300L))
+        assertEquals(OwnBarsRequest.STATUS, p.take(p.observe(statusOnly, 303L, 300L)!!, statusOnly, 603L))
+
+        val navOnly = ready.copy(statusControl = false)
+        val q = OwnBarsPolicy()
+        assertEquals(OwnBarsRequest.NAVIGATION, q.take(q.observe(navOnly, 0L, 300L)!!, navOnly, 300L))
+        assertNull(q.observe(navOnly, 301L, 300L))
+        assertNull(q.observe(navOnly.copy(navigationVisible = false), 302L, 300L))
+        assertEquals(OwnBarsRequest.NAVIGATION, q.take(q.observe(navOnly, 303L, 300L)!!, navOnly, 603L))
+    }
+
+    @Test fun independentRevealsAndControlLossNeverConsumeAnUnwrittenType() {
+        val p = OwnBarsPolicy()
+        val t = p.observe(ready, 0L, 300L)!!
+        assertEquals(OwnBarsRequest.STATUS, p.take(t, ready.copy(navigationControl = false), 300L))
+        val onlyNewNav = p.observe(ready, 301L, 300L)!!
+        assertEquals(OwnBarsRequest.NAVIGATION, p.take(onlyNewNav, ready, 601L))
+        assertNull(p.observe(ready, 602L, 300L))
+        assertNull(p.observe(ready.copy(statusVisible = false, navigationVisible = null), 603L, 300L))
+        val freshStatus = p.observe(ready, 604L, 300L)!!
+        assertEquals(OwnBarsRequest.STATUS, p.take(freshStatus, ready, 904L))
+
+        val q = OwnBarsPolicy()
+        val old = q.observe(ready, 0L, 300L)!!
+        assertNull(q.take(old, ready.copy(statusControl = false, navigationControl = false), 300L))
+        // Reacquired, freshly observed control can schedule; no hide was attempted previously.
+        val fresh = q.observe(ready, 301L, 300L)!!
+        assertEquals(OwnBarsRequest.BOTH, q.take(fresh, ready, 601L))
+    }
+
+    @Test fun simultaneousIndependentRevealsStillShareOneEarliestDeadline() {
+        val p = OwnBarsPolicy()
+        val old = p.observe(ready.copy(navigationVisible = false), 0L, 1200L)!!
+        val both = p.observe(ready, 900L, 1200L)!!
+        assertEquals(old.deadline, both.deadline)
+        assertNull(p.take(old, ready, 1200L))
+        assertEquals(OwnBarsRequest.BOTH, p.take(both, ready, 1200L))
+    }
+
+    @Test fun untrackedBoundedNotificationKeepsNavigationUnknownWithoutPositiveEvidence() {
         val fence = PaneBarScopeFence()
         assertTrue(!fence.unknownPane)
         fence.recordBoundedDispatch(BoundedDispatch.CANCELED)
@@ -105,12 +150,11 @@ class OwnBarsPolicyTest {
         assertTrue(fence.unknownPane)
         fence.recordBoundedDispatch(BoundedDispatch.CANCELED)
         assertTrue(fence.unknownPane)
-        fence.clearAfterKnownTransition()
-        assertTrue(!fence.unknownPane)
-        fence.recordBoundedDispatch(BoundedDispatch.UNCERTAIN)
-        assertTrue(fence.unknownPane)
-        fence.clearAfterKnownTransition()
-        assertTrue(!fence.unknownPane)
+        val another = PaneBarScopeFence()
+        another.recordBoundedDispatch(BoundedDispatch.UNCERTAIN)
+        assertTrue(another.unknownPane)
+        another.recordBoundedDispatch(BoundedDispatch.SENT)
+        assertTrue(another.unknownPane)
     }
 
     @Test fun runtimeCallersCannotRestoreGlobalWriterOrRawRehideRunnable() {
@@ -128,5 +172,7 @@ class OwnBarsPolicyTest {
         }
         assertEquals(1, occurrences)
         assertTrue(!File(root, "MainActivity.kt").readText().contains("WindowInsetsControllerCompat"))
+        // Local route success/moveTaskToBack cannot positively prove all foreign pane absence.
+        assertTrue(!File(root, "pane/PaneController.kt").readText().contains("barScope.clear"))
     }
 }
