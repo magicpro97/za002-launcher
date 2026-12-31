@@ -17,6 +17,7 @@ import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
 import com.magicpro97.za002launcher.home.HomeRole
 import com.magicpro97.za002launcher.home.SystemScreens
 import com.magicpro97.za002launcher.pane.PaneController
+import com.magicpro97.za002launcher.pane.OwnWindowBars
 import com.magicpro97.za002launcher.ui.Za002Theme
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
 import android.Manifest
@@ -33,16 +34,13 @@ import android.content.res.Configuration
 import android.graphics.Rect
 import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
-import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.activity.addCallback
@@ -59,9 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -89,7 +85,6 @@ import com.magicpro97.za002launcher.ui.HomeViewModel
 import com.magicpro97.za002launcher.ui.Rail
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -132,9 +127,7 @@ class MainActivity : AppCompatActivity() {
 
     private val isLive get() = live.get() === this
 
-    private var policyJob: Job? = null
-    /** Remember once if non-system install is denied writing global policy_control. */
-    private var policyControlDenied = false
+    private var ownBars: OwnWindowBars? = null
 
     /**
      * Set in [onPause] (e.g. when turn-signal Camera 360 pops full-screen over Home).
@@ -156,7 +149,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
     internal val homeRole by lazy { HomeRole(this, viewModel, appLog, gearSource, stock360) }
-    internal val screenTools by lazy { ScreenToolsLauncher(this, viewModel, appLog, mainHandler) }
+    internal val screenTools by lazy { ScreenToolsLauncher(this, viewModel, appLog) }
     internal val systemScreens by lazy { SystemScreens(this, appLog) }
     internal val panes by lazy {
         PaneController(this, viewModel, appLog, gearSource, stock360, launcherWindow, bootHomeGuard, appGrid, mainHandler)
@@ -176,24 +169,10 @@ class MainActivity : AppCompatActivity() {
     private fun applyCameraOverlayVisibility() = cameras.applyCameraOverlayVisibility()
     private fun evaluateTurnSignalOverlay(leftSignal: Boolean, rightSignal: Boolean, hazard: Boolean) = cameras.evaluateTurnSignalOverlay(leftSignal, rightSignal, hazard)
 
-    internal val rehideSystemBarsRunnable = Runnable {
-        val imeVisible = isImeVisible()
-        if (shouldRehideSystemBars(
-                launcherVisible = launcherWindow.visible,
-                hasWindowFocus = hasWindowFocus(),
-                imeVisible = imeVisible,
-                paneActive = viewModel.paneUp,
-            )
-        ) {
-            applyStatusBar(statusBarOnly = false)
-        } else if (shouldHideStatusBarOnly(
-                launcherVisible = launcherWindow.visible,
-                hasWindowFocus = hasWindowFocus(),
-                imeVisible = imeVisible,
-            )
-        ) {
-            applyStatusBar(statusBarOnly = true)
-        }
+    internal fun requestOwnBarsRehide(delay: Long = 300L) { ownBars?.request(delay) }
+    internal fun cancelOwnBarsRehide() { ownBars?.cancel() }
+    internal fun ownBarsPriorityChanged(blocked: Boolean) {
+        if (blocked) cancelOwnBarsRehide() else requestOwnBarsRehide(1200L)
     }
 
     internal val homeRoleRequest = registerForActivityResult(
@@ -313,50 +292,14 @@ class MainActivity : AppCompatActivity() {
         logHomeLifecycle("onCreate")
         isNight = isNightConfig(resources.configuration)
         enableEdgeToEdge()
-        applyStatusBar(statusBarOnly = false)
-        // Auto-rehide status bar cleanly without ever interfering with IME insets on ZA002 Android 10.
-        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
-            val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
-            val statusVisible = insets.isVisible(WindowInsetsCompat.Type.statusBars())
-            val navVisible = insets.isVisible(WindowInsetsCompat.Type.navigationBars())
-            if (imeVisible) {
-                mainHandler.removeCallbacks(rehideSystemBarsRunnable)
-            } else if (
-                shouldScheduleStatusBarRehide(
-                    launcherVisible = launcherWindow.visible,
-                    hasWindowFocus = hasWindowFocus(),
-                    imeVisible = false,
-                    statusBarVisible = statusVisible,
-                ) || (
-                    navVisible && shouldRehideSystemBars(
-                        launcherVisible = launcherWindow.visible,
-                        hasWindowFocus = hasWindowFocus(),
-                        imeVisible = false,
-                        paneActive = viewModel.paneUp,
-                    )
-                    )
-            ) {
-                mainHandler.removeCallbacks(rehideSystemBarsRunnable)
-                mainHandler.postDelayed(rehideSystemBarsRunnable, 1_200L)
-            }
-            ViewCompat.onApplyWindowInsets(view, insets)
-        }
-        // Android 10 (API 29) DisplayPolicy clears SYSTEM_UI_FLAG_FULLSCREEN on transient swipes or
-        // floating-pane transitions without always re-firing WindowInsets; listen directly too.
-        @Suppress("DEPRECATION")
-        window.decorView.setOnSystemUiVisibilityChangeListener { visibility ->
-            val statusVisible = (visibility and View.SYSTEM_UI_FLAG_FULLSCREEN) == 0
-            if (shouldScheduleStatusBarRehide(
-                    launcherVisible = launcherWindow.visible,
-                    hasWindowFocus = hasWindowFocus(),
-                    imeVisible = isImeVisible(),
-                    statusBarVisible = statusVisible,
-                )
-            ) {
-                mainHandler.removeCallbacks(rehideSystemBarsRunnable)
-                mainHandler.postDelayed(rehideSystemBarsRunnable, 1_200L)
-            }
-        }
+        ownBars = OwnWindowBars(
+            window, mainHandler,
+            launcherVisible = { isLive && !isFinishing && !isDestroyed && launcherWindow.visible },
+            paneActive = { viewModel.paneUp || panes.unknownBoundedPane },
+            cameraPriority = { gearSource.reversing || cameras.ownBarsPriorityBlocked },
+            reverseGeneration = { gearSource.reverseGeneration },
+            night = { isNight },
+        ).also { it.install() }
 
         cameraOverlayHost = CameraOverlayHost(
             appLog = appLog,
@@ -606,9 +549,6 @@ class MainActivity : AppCompatActivity() {
         }
         resourceManager.resumed = WeakReference(this)
         fullscreenHome.dismiss("home-resume")
-        if (!isImeVisible()) {
-            applyStatusBar(statusBarOnly = viewModel.paneUp)
-        }
         cameraOverlayHost?.let { viewModel.onOverlayPermissionChanged(it.canDrawOverlays()) }
         viewModel.onStartupNavigatorChanged(readStartupNavigatorEnabled(this))
         syncLocationPermissions()
@@ -637,6 +577,7 @@ class MainActivity : AppCompatActivity() {
         schedulePaneRestore()
 
         applyCameraOverlayVisibility()
+        ownBars?.resume()
 
         if (detectGate.enabled && !hasCameraPermission() && detectGate.consent != null && !detectGate.live) {
             startCapture("resume")
@@ -670,7 +611,7 @@ class MainActivity : AppCompatActivity() {
         if (resourceManager.resumed.get() === this) resourceManager.resumed.clear()
         pausedByExternalApp = true
         mainHandler.removeCallbacks(panes.restorePaneRunnable)
-        mainHandler.removeCallbacks(rehideSystemBarsRunnable)
+        ownBars?.pause()
         launcherWindow.setForeground(false)
         glEngine.get().setLauncherVisible(false)
         if (!cameras.stockLaunched) clearStockHandover()
@@ -732,9 +673,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun release() {
         fullscreenHome.dismiss("destroy")
-        ViewCompat.setOnApplyWindowInsetsListener(window.decorView, null)
-        @Suppress("DEPRECATION")
-        window.decorView.setOnSystemUiVisibilityChangeListener(null)
+        ownBars?.close()
+        ownBars = null
         mainHandler.removeCallbacksAndMessages(null)
         cameraPreviewBridge.requestedSideOverlay = SideCamOverlay.NONE
         cameraPreviewBridge.setTurnCameraTrial(null)
@@ -757,9 +697,7 @@ class MainActivity : AppCompatActivity() {
         super.onConfigurationChanged(newConfig)
         isNight = isNightConfig(newConfig)
         cameraOverlayHost?.setNightMode(isNight)
-        if (!isImeVisible()) {
-            applyStatusBar(statusBarOnly = viewModel.paneUp)
-        }
+        requestOwnBarsRehide(0L)
     }
 
     private fun isNightConfig(config: Configuration): Boolean =
@@ -790,27 +728,9 @@ class MainActivity : AppCompatActivity() {
             appLog.writeProbe(
                 launcherWindowLine(if (active != null) "focus-home-with-pane" else "focus-home", launcherWindow.appPane),
             )
-            val imeVisible = isImeVisible()
-            if (shouldRehideSystemBars(
-                    launcherVisible = launcherWindow.visible,
-                    hasWindowFocus = true,
-                    imeVisible = imeVisible,
-                    paneActive = viewModel.paneUp,
-                )
-            ) {
-                applyStatusBar(statusBarOnly = false)
-            } else if (shouldHideStatusBarOnly(
-                    launcherVisible = launcherWindow.visible,
-                    hasWindowFocus = true,
-                    imeVisible = imeVisible,
-                )
-            ) {
-                applyStatusBar(statusBarOnly = true)
-            }
+            ownBars?.focusChanged(true)
         } else {
-            // Immediately cancel any pending system-bar rehide so a focused floating pane app or
-            // IME session is never disturbed by a delayed WindowManager relayout from Home.
-            mainHandler.removeCallbacks(rehideSystemBarsRunnable)
+            ownBars?.focusChanged(false)
             if (viewModel.paneUp) {
                 viewModel.paneRect?.let {
                     launcherWindow.appPane = Rect(it)
@@ -852,48 +772,6 @@ class MainActivity : AppCompatActivity() {
             coarse = hasCoarseLocation(),
             fine = hasFineLocation(),
         )
-    }
-
-    private fun applyStatusBar(statusBarOnly: Boolean = false) {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        @Suppress("DEPRECATION")
-        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = !isNight
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (statusBarOnly) {
-                hide(WindowInsetsCompat.Type.statusBars())
-            } else {
-                hide(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = if (statusBarOnly) {
-                LEGACY_STATUS_ONLY_IMMERSIVE_FLAGS
-            } else {
-                LEGACY_FULL_IMMERSIVE_FLAGS
-            }
-        }
-        if (!policyControlDenied && policyJob?.isActive != true) {
-            policyJob = lifecycleScope.launch {
-                val policy = resolveStatusBarPolicyControl(packageName)
-                policyControlDenied = withContext(Dispatchers.IO) {
-                    try {
-                        if (Settings.Global.getString(contentResolver, POLICY_CONTROL) != policy) {
-                            Settings.Global.putString(contentResolver, POLICY_CONTROL, policy)
-                        }
-                        false
-                    } catch (_: RuntimeException) {
-                        // Non-system installs may lack permission. Avoid retrying on every focus.
-                        true
-                    }
-                }
-            }
-        }
-        @Suppress("DEPRECATION")
-        window.isStatusBarContrastEnforced = false
     }
 
     private fun rail(item: Rail) {
@@ -1035,7 +913,7 @@ class MainActivity : AppCompatActivity() {
         if (gearSource.reversing) return
         applyCameraOverlayVisibility()
         appLog.writeProbe("cam demand trigger=$trigger")
-        mainHandler.postDelayed(rehideSystemBarsRunnable, 300L)
+        requestOwnBarsRehide()
     }
 
     private fun requestMediaProjectionConsent() {
@@ -1073,7 +951,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (started) {
             appLog.writeProbe("cap start request trigger=$trigger")
-            mainHandler.postDelayed(rehideSystemBarsRunnable, 300L)
+            requestOwnBarsRehide()
         }
     }
 
@@ -1081,7 +959,6 @@ class MainActivity : AppCompatActivity() {
         /** The one activity that owns the view model, the overlays and the shared camera state. */
         var live = WeakReference<MainActivity>(null)
 
-        const val POLICY_CONTROL = "policy_control"
         val LOCATION_PERMISSIONS = arrayOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,

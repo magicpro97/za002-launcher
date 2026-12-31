@@ -20,6 +20,8 @@ import com.magicpro97.za002launcher.detect.launcherWindowLine
 import com.magicpro97.za002launcher.domain.pane.ALWAYS_FULLSCREEN_CAMERA_360_PACKAGES
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
+import com.magicpro97.za002launcher.domain.pane.BoundedDispatch
+import com.magicpro97.za002launcher.domain.pane.PaneBarScopeFence
 import com.magicpro97.za002launcher.domain.pane.isAlwaysFullscreenPackage
 import com.magicpro97.za002launcher.domain.pane.isAutoRestoreBlockedPackage
 import com.magicpro97.za002launcher.domain.pane.opposite
@@ -59,8 +61,10 @@ internal class PaneController(
     private val appGrid: AppGridRepository,
     private val mainHandler: Handler,
 ) {
+    val unknownBoundedPane: Boolean get() = barScope.unknownPane
 
     fun startOpen(component: ComponentName, from: String, options: Bundle?, pane: Boolean, stockCommit: Boolean = false): String {
+        activity.cancelOwnBarsRehide()
         activity.fullscreenHome.dismiss("another-launch")
         if (!stockCommit && component.packageName == DefaultAppGridRepository.CAM360_PACKAGE) {
             activity.launchStock360AppFullScreen(component)
@@ -114,7 +118,6 @@ internal class PaneController(
         }
         bootHomeGuard.onUserOpenedApp()
         mainHandler.removeCallbacks(restorePaneRunnable)
-        mainHandler.removeCallbacks(activity.rehideSystemBarsRunnable)
         appLog.writeProbe(paneFallbackLine("$from $why"))
         val outcome = startOpen(component, from, options = null, pane = false, stockCommit = stockCommit)
         // A failed fullscreen start must not discard a usable floating pane.
@@ -184,7 +187,6 @@ internal class PaneController(
             return
         }
         mainHandler.removeCallbacks(restorePaneRunnable)
-        mainHandler.removeCallbacks(activity.rehideSystemBarsRunnable)
         appLog.writeProbe(paneTapLine(component.packageName, component.className, from))
         val defaultHome = isDefaultHome(activity)
         viewModel.onDefaultHomeChanged(defaultHome)
@@ -210,6 +212,7 @@ internal class PaneController(
     }
 
     fun closeActivePane() {
+        activity.cancelOwnBarsRehide()
         mainHandler.removeCallbacks(restorePaneRunnable)
         val wasPaneUp = viewModel.paneUp
         pipActive = false
@@ -217,11 +220,9 @@ internal class PaneController(
         launcherWindow.appPane = null
         viewModel.onColumnTakenChanged(false)
         viewModel.onActivePaneChanged(null, null, persist = true)
-        if (wasPaneUp && isDefaultHome(activity)) {
-            try {
-                activity.moveTaskToBack(false)
-            } catch (_: Throwable) {
-            }
+        if (wasPaneUp) {
+            val moved = isDefaultHome(activity) && runCatching { activity.moveTaskToBack(false) }.getOrDefault(false)
+            if (!moved) barScope.recordBoundedDispatch(BoundedDispatch.UNCERTAIN)
         }
     }
 
@@ -304,6 +305,7 @@ internal class PaneController(
     }
 
     private fun launchVoiceAssistantFallbackIntents() {
+        activity.cancelOwnBarsRehide()
         val fallbackIntents = listOf(
             Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             Intent(Intent.ACTION_ASSIST).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -391,6 +393,7 @@ internal class PaneController(
     }
 
     fun openNotification(item: ActivityNotification) {
+        activity.cancelOwnBarsRehide()
         viewModel.dismissActivityCenter()
         val launchMode = resolveNotificationLaunchMode(
             packageName = item.packageName,
@@ -401,7 +404,8 @@ internal class PaneController(
         val slot = launchMode.toPaneSlotOrNull()
         val pi = viewModel.notificationPendingIntent(item.key)
         if (pi != null) {
-            val boundsOptions = if (slot != null && isDefaultHome(activity)) {
+            val bounded = slot != null && isDefaultHome(activity)
+            val boundsOptions = if (bounded && slot != null) {
                 paneLaunchOptions(activity, activity.paneSlotBounds(slot))
             } else {
                 null
@@ -412,10 +416,15 @@ internal class PaneController(
                 } else {
                     pi.send()
                 }
+                if (bounded) barScope.recordBoundedDispatch(
+                    if (boundsOptions != null) BoundedDispatch.SENT else BoundedDispatch.UNCERTAIN,
+                )
                 true
             } catch (_: PendingIntent.CanceledException) {
+                if (bounded) barScope.recordBoundedDispatch(BoundedDispatch.CANCELED)
                 false
             } catch (_: Throwable) {
+                if (bounded) barScope.recordBoundedDispatch(BoundedDispatch.UNCERTAIN)
                 try {
                     pi.send()
                     true
@@ -443,4 +452,10 @@ internal class PaneController(
             activity.toast("Không mở được ${item.appName}")
         }
     }
+    private companion object {
+        // Process-only latch, no Activity retained. Local launch/move success is not foreign
+        // absence proof; do not clear on Activity replacement or a logical pane transition.
+        val barScope = PaneBarScopeFence()
+    }
+
 }

@@ -22,6 +22,9 @@ import com.magicpro97.za002launcher.domain.HomeEditPermit
 import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
+import com.magicpro97.za002launcher.domain.pane.OwnBarsObservation
+import com.magicpro97.za002launcher.domain.pane.OwnBarsPolicy
+import com.magicpro97.za002launcher.domain.pane.OwnBarsRequest
 import com.magicpro97.za002launcher.domain.pane.isAlwaysFullscreenPackage
 import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
 import kotlinx.coroutines.flow.Flow
@@ -36,24 +39,16 @@ import org.junit.Test
 class QuickAppsAndStatusBarTest {
 
     @Test
-    fun statusBarPolicyHidesStatusBarAcrossFloatingAppsWithoutDisturbingIme() {
-        val policy = resolveStatusBarPolicyControl("com.magicpro97.za002launcher")
-        assertEquals(
-            "immersive.status=apps:immersive.navigation=com.magicpro97.za002launcher",
-            policy,
-        )
-        assertFalse("must never force global immersive.full=*", policy.contains("immersive.full=*"))
-
-        // Hiding ONLY the top status bar stays allowed when Home has focus & IME is closed
-        // (even while a floating pane app is active), while strictly blocked when IME is visible.
-        assertTrue(shouldHideStatusBarOnly(launcherVisible = true, hasWindowFocus = true, imeVisible = false))
-        assertFalse(shouldHideStatusBarOnly(launcherVisible = true, hasWindowFocus = true, imeVisible = true))
-        assertFalse(shouldHideStatusBarOnly(launcherVisible = true, hasWindowFocus = false, imeVisible = false))
-        assertFalse(shouldHideStatusBarOnly(launcherVisible = false, hasWindowFocus = true, imeVisible = false))
-
-        assertTrue(shouldScheduleStatusBarRehide(launcherVisible = true, hasWindowFocus = true, imeVisible = false, statusBarVisible = true))
-        assertFalse(shouldScheduleStatusBarRehide(launcherVisible = true, hasWindowFocus = true, imeVisible = true, statusBarVisible = true))
-        assertFalse(shouldScheduleStatusBarRehide(launcherVisible = true, hasWindowFocus = true, imeVisible = false, statusBarVisible = false))
+    fun statusBarPolicyRequestsOnlyOwnStatusWithPaneAndKnownHiddenIme() {
+        val ready = OwnBarsObservation(true, true, true, false, 1L, true, false, true, true, true, true)
+        val policy = OwnBarsPolicy()
+        val ticket = policy.observe(ready, 0L, 1200L)!!
+        assertEquals(OwnBarsRequest.STATUS, policy.take(ticket, ready, 1200L))
+        for (blocked in listOf(ready.copy(imeVisible = true), ready.copy(imeVisible = null),
+            ready.copy(focused = false), ready.copy(launcherVisible = false),
+            ready.copy(statusVisible = false))) {
+            assertNull(OwnBarsPolicy().observe(blocked, 0L, 1200L))
+        }
     }
 
     @Test
