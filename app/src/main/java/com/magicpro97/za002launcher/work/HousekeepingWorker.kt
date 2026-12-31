@@ -105,6 +105,7 @@ class HousekeepingWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val logsDir = File(applicationContext.filesDir, "logs")
         val cacheDir = File(applicationContext.filesDir, "address-cache")
+        runCatching { com.magicpro97.za002launcher.domain.QuadStore(applicationContext.noBackupFilesDir).prune() }
         val logs = StorageQuota.LOGS.pruneFiles(logsDir)
         runCatching { com.magicpro97.za002launcher.data.pruneDiagnosticJournal(java.io.File(applicationContext.filesDir, "diagnostic-sync-records")) }
         runCatching { LogMirror(applicationContext).pruneExpired() }

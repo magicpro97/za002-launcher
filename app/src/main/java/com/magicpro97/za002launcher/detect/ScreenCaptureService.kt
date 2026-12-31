@@ -339,7 +339,7 @@ class ScreenCaptureService : Service() {
     @Volatile private var cameraDevice: CameraDevice? = null
     @Volatile private var cameraOpenGeneration = 0L
     @Volatile private var cameraSession: CameraCaptureSession? = null
-    private var sessionGen: Long = 0L
+    @Volatile private var sessionGen: Long = 0L
     private var cameraRetryMs = CAMERA_RETRY_MIN_MS
     @Volatile private var cameraDestroying = false
     private var detectionGeneration = 0L
@@ -1274,10 +1274,23 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    private val parkQuad by lazy {
+        val driving = appEntryPoints().drivingLock().driving
+        ParkQuadCapture(applicationContext, serviceScope, { driving.value },
+            { cameraPreviewBridge.quadConfig }, { sessionGen },
+            { cameraWanted() && !gearSource.reversing &&
+                detectGate.thermalTier.value == ThermalTier.NORMAL }, ::log)
+    }
+
     private fun drainCamera(reader: ImageReader) {
         if (reader !== cameraReader) return
         val image = runCatching { reader.acquireLatestImage() }.getOrNull() ?: return
         val now = SystemClock.elapsedRealtimeNanos()
+        try {
+            parkQuad.offer(image)
+        } catch (_: RuntimeException) {
+            // Optional calibration must not interrupt camera drain or normal image ownership.
+        }
         val previous = cameraLastDrainNs
         cameraLastDrainNs = now
         if (previous != 0L) cameraMaxGapNs = maxOf(cameraMaxGapNs, now - previous)
