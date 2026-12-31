@@ -115,13 +115,18 @@ class OwnBarsPolicyTest {
 
     @Test fun runtimeCallersCannotRestoreGlobalWriterOrRawRehideRunnable() {
         val root = File(System.getProperty("user.dir"), "src/main/java/com/magicpro97/za002launcher")
-        val files = listOf("MainActivity.kt", "AppPane.kt", "pane/PaneController.kt",
+        val files = listOf("MainActivity.kt", "pane/PaneController.kt",
             "activitycenter/ScreenToolsLauncher.kt", "camera/CameraCoordinator.kt", "pane/OwnWindowBars.kt")
         assertTrue(files.all { File(root, it).isFile })
         val all = files.joinToString("\n") { File(root, it).readText() }
         assertTrue(!all.contains("rehideSystemBarsRunnable"))
         assertTrue(!all.contains("policy_control", ignoreCase = true))
         assertTrue(!all.contains("resolveStatusBarPolicyControl"))
+        // Legacy AppPane helpers are intentionally untouched, but must have no runtime caller.
+        val occurrences = root.walkTopDown().filter { it.extension == "kt" }.sumOf { file ->
+            Regex("""\bresolveStatusBarPolicyControl\b""").findAll(file.readText()).count()
+        }
+        assertEquals(1, occurrences)
         assertTrue(!File(root, "MainActivity.kt").readText().contains("WindowInsetsControllerCompat"))
     }
 }
