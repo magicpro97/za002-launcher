@@ -308,6 +308,9 @@ class ScreenCaptureService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var cameraReader: ImageReader? = null
+    // Owned by cameraHandler, including session callbacks and drainCamera.
+    private var quadRealtime = false
+    private var quadSessionStartNs = 0L
     private lateinit var cameraThread: HandlerThread
     private lateinit var cameraHandler: Handler
     private var closingCamera: CameraDevice? = null
@@ -339,7 +342,7 @@ class ScreenCaptureService : Service() {
     @Volatile private var cameraDevice: CameraDevice? = null
     @Volatile private var cameraOpenGeneration = 0L
     @Volatile private var cameraSession: CameraCaptureSession? = null
-    private var sessionGen: Long = 0L
+    @Volatile private var sessionGen: Long = 0L
     private var cameraRetryMs = CAMERA_RETRY_MIN_MS
     @Volatile private var cameraDestroying = false
     private var detectionGeneration = 0L
@@ -886,6 +889,10 @@ class ScreenCaptureService : Service() {
             return
         }
         val characteristics = runCatching { manager.getCameraCharacteristics(targetId) }.getOrNull()
+        quadRealtime = runCatching {
+            characteristics?.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
+                CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+        }.getOrDefault(false)
         val fps = characteristics?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ?.filter { it.upper == 30 }?.maxByOrNull { it.lower }
         val yuvSizes = runCatching {
@@ -1033,6 +1040,7 @@ class ScreenCaptureService : Service() {
     ) {
         val attempt = plan[attemptIdx]
         val gen = ++sessionGen
+        quadSessionStartNs = 0L
         val oldSession = cameraSession
         cameraSession = null
         detectGate.previewActive = false
@@ -1071,6 +1079,7 @@ class ScreenCaptureService : Service() {
                             return
                         }
                         cameraSession = session
+                        quadSessionStartNs = SystemClock.elapsedRealtimeNanos()
                         try {
                             session.setRepeatingRequest(
                                 reqBuilder.build(),
@@ -1274,10 +1283,23 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    private val parkQuad by lazy {
+        val driving = appEntryPoints().drivingLock().driving
+        ParkQuadCapture(applicationContext, serviceScope, { driving.value },
+            { cameraPreviewBridge.quadConfig }, { sessionGen },
+            { cameraWanted() && !gearSource.reversing &&
+                detectGate.thermalTier.value == ThermalTier.NORMAL }, ::log)
+    }
+
     private fun drainCamera(reader: ImageReader) {
         if (reader !== cameraReader) return
         val image = runCatching { reader.acquireLatestImage() }.getOrNull() ?: return
         val now = SystemClock.elapsedRealtimeNanos()
+        try {
+            parkQuad.offer(image, now, quadRealtime, quadSessionStartNs)
+        } catch (_: RuntimeException) {
+            // Optional calibration must not interrupt camera drain or normal image ownership.
+        }
         val previous = cameraLastDrainNs
         cameraLastDrainNs = now
         if (previous != 0L) cameraMaxGapNs = maxOf(cameraMaxGapNs, now - previous)
