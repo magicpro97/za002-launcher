@@ -97,6 +97,19 @@ more attempts. A new daily admission renews the budget. A provider error alone,
 disk write or sync failure, timeout or integrity rejection grants no early
 recovery. Transient local failures retain the existing next-day policy.
 
+A worker captures the default network generation before checking admission.
+If A is replaced by validated B during an Android capability query, the
+late A result may stop A but cannot invalidate B or restart B's stability
+window. Callback samples also publish only to their original generation.
+If the worker detects a loss before any callback and no callback follows,
+only a pending recovery can revalidate an offline cache on existing eligible
+resource events. A failed sample leaves the gate closed.
+The same owner keeps one current generation and no history, timer or extra
+network listener. Capability reads remain on its IO lane outside locks.
+The regression interleaves B's validation inside A's sample, then delivers
+only resource events. It checks no read at 59,999 ms and one durably admitted
+recovery at 60,000 ms, with no second read on the next event.
+
 A partial SAF transfer restarts from byte zero. At most two admitted transfers
 per daily window can each stage up to 128 MiB, with one 16 KiB copy buffer
 and a cooperative 120-second deadline per check. A verified READY stage is

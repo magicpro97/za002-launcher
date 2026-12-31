@@ -13,6 +13,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicReference
 
 internal fun installedUpdateIdentity(context: Context): InstalledUpdateIdentity? = try {
     val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
@@ -37,6 +38,48 @@ internal fun archiveMatchesUpdateMetadata(context: Context, file: File, packageN
         signer != null && MessageDigest.getInstance("SHA-256").digest(signer.toByteArray())
             .joinToString("") { "%02x".format(it) } == signerSha256
 } catch (_: RuntimeException) { false }
+
+/** Callback samples publish to their captured generation only. No lock spans an Android query. */
+internal class UpdateNetworkEvidence(private val onInvalidated: () -> Unit) {
+    internal class Generation {
+        @Volatile var validated = false
+    }
+
+    private val current = AtomicReference(Generation())
+    val generation: Generation get() = current.get()
+    val validated: Boolean get() = generation.validated
+
+    fun clear() { current.set(Generation()) }
+
+    fun invalidate() {
+        clear()
+        onInvalidated()
+    }
+
+    fun refresh(sample: () -> Boolean) {
+        val observed = generation
+        observed.validated = sample()
+    }
+
+    /** A worker may observe loss without a following callback. Reuse the owner's existing events. */
+    fun eligibleOnEvent(pending: Boolean, sample: () -> Boolean): Boolean {
+        val observed = generation
+        if (!observed.validated) {
+            if (!pending) return false
+            observed.validated = sample()
+            return observed === generation && observed.validated
+        }
+        return sample() && observed === generation && observed.validated
+    }
+
+    /** A late negative from A must not clear B, cancel its work or reset its stable interval. */
+    fun recheck(expected: Generation, sample: () -> Boolean): Boolean {
+        if (generation !== expected) return false
+        if (sample()) return generation === expected && expected.validated
+        if (current.compareAndSet(expected, Generation())) onInvalidated()
+        return false
+    }
+}
 
 internal const val UPDATE_STABLE_MS = 60_000L
 
