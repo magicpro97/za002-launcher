@@ -170,7 +170,7 @@ internal class BootHomeGuard @Inject constructor(
                     } catch (_: RuntimeException) {
                         null // Malformed parcel. Neither arm nor disarm the guard.
                     } ?: return
-                    if (accOn) tailscale.onWake()
+                    if (accOn) tailscale.onWake() else tailscale.onSleep()
                     log("boot-guard rx action=$ACTION_MCU_ACC accOn=$accOn")
                     val action = synchronized(lock) {
                         controller.onAccBroadcast(
@@ -183,6 +183,7 @@ internal class BootHomeGuard @Inject constructor(
                     dispatch(action)
                 }
                 Intent.ACTION_SCREEN_OFF -> {
+                    tailscale.onSleep()
                     dispatch(controller.onScreenOff(now))
                 }
                 Intent.ACTION_SCREEN_ON -> {

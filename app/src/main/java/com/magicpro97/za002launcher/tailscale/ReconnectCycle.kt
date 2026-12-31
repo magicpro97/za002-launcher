@@ -5,6 +5,7 @@ import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.domain.drivingState
 import java.net.Inet4Address
 import java.net.InetAddress
+import kotlinx.coroutines.delay
 
 internal fun DrivingSample?.permitsConnect(now: Long, reverse: Boolean, resumed: Boolean) =
     resumed && this?.speedKmh == 0 && drivingState(now, reverse) == DrivingState.PARKED
@@ -56,13 +57,18 @@ internal data class Link(
 
 /** Serialized by the owner. A send, including a denied one, consumes an attempt until VPN evidence arrives. */
 internal class ReconnectCycle {
+    var retryAt: Long? = null
+        private set
     private var lastAuto: Long? = null
     private var lastSend: Long? = null
     private var attempts = 0
     private var online: Boolean? = null
     private var enabled: Boolean? = null
 
-    fun reset() { attempts = 0 }
+    fun reset() {
+        attempts = 0
+        retryAt = null
+    }
 
     fun settingChanged(value: Boolean) {
         if (enabled != value) reset()
@@ -82,6 +88,7 @@ internal class ReconnectCycle {
         safe: () -> Boolean,
         broadcast: () -> Unit,
     ): String {
+        retryAt = null
         observe(link)
         settingChanged(auto)
         when {
@@ -89,22 +96,37 @@ internal class ReconnectCycle {
             link.installed != true -> return "skip=package"
             !link.receiver -> return "skip=receiver"
             link.internet != true -> return "skip=internet"
-            link.vpn != false -> return "skip=vpn-active-or-unknown"
-            lastSend?.let { now - it < 1_000 } == true -> return "skip=duplicate"
+            link.vpn == true -> return "skip=vpn-transport"
+            link.vpn == null -> return "skip=vpn-unknown"
             !manual && attempts >= 3 -> return "skip=limit"
-            !manual && lastAuto?.let { now - it < 60_000 } == true -> return "skip=cooldown"
             !safe() -> return "skip=interrupted"
+        }
+        val duplicateUntil = (lastSend ?: -1_000L) + 1_000
+        val cooldownUntil = (lastAuto ?: -60_000L) + 60_000
+        if (now < duplicateUntil || (!manual && now < cooldownUntil)) {
+            if (!manual) retryAt = maxOf(duplicateUntil, cooldownUntil)
+            return if (now < duplicateUntil) "skip=duplicate" else "skip=cooldown"
         }
         if (manual) reset() else {
             lastAuto = now
             attempts++
+            if (attempts < 3) retryAt = now + 60_000
         }
         lastSend = now
         return try {
             broadcast()
-            "sent=IPNReceiver attempts=$attempts"
+            "sent=IPNReceiver attempts=$attempts delivery=unconfirmed"
         } catch (error: RuntimeException) {
             "failed=IPNReceiver cause=${error.javaClass.simpleName}"
         }
+    }
+}
+
+/** One child of the resumed session. Each fresh snapshot must explicitly arm the next deadline. */
+internal suspend fun retryUnconfirmed(first: Long, now: () -> Long, refresh: suspend () -> Long?) {
+    var deadline = first
+    while (true) {
+        delay((deadline - now()).coerceAtLeast(0))
+        deadline = refresh() ?: return
     }
 }

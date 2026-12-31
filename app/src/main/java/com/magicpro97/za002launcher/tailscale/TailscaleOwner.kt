@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -64,6 +65,8 @@ internal class TailscaleOwner @Inject constructor(
 ) {
     private class Session(val job: Job) {
         val wake = MutableStateFlow<ReconnectTrigger?>(null)
+        var last: Link? = null
+        var retry: Job? = null // accessed under lock
     }
 
     private val session = AtomicReference<Session?>()
@@ -74,6 +77,10 @@ internal class TailscaleOwner @Inject constructor(
     val state = status.asStateFlow()
 
     private fun record(reason: String) = log.writeProbe("tailscale $reason")
+
+    fun onSleep() {
+        wakeGeneration.incrementAndGet()
+    }
 
     fun onWake() {
         val arrival = driving.driving.value
@@ -112,33 +119,19 @@ internal class TailscaleOwner @Inject constructor(
             delay(1_500)
             withContext(io) {
                 val manager = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
-                var last: Link? = null
                 val events = ReconnectEvents(resume)
                 val links = manager.linkChanges(resume, { authorization() }) {
                     record("unregister=${it.javaClass.simpleName}")
                 }
                 val changes = combine(links, active.wake) { network, wake -> network to wake }
                 changes.conflate().collect { (network, wake) ->
-                    val event = events.consume(network, wake, initial = last == null)
                     lock.withLock {
-                        guarded {
-                            val job = currentCoroutineContext().job
-                            if (resources.pressure.value == ThermalTier.SUSPENDED) {
-                                status.value = TailscaleState()
-                                record("skip=pressure")
-                                return@guarded
+                        val event = events.consume(network, wake, initial = active.last == null)
+                        val first = active.refresh(manager, event, retrying = false) ?: return@withLock
+                        active.retry = launch {
+                            retryUnconfirmed(first, SystemClock::elapsedRealtime) {
+                                lock.withLock { active.refresh(manager, event, retrying = true) }
                             }
-                            val auto = prefs.tailscaleAutoConnect()
-                            if (status.value.auto != auto) status.update { it.copy(auto = auto) }
-                            val link = context.tailscaleLink(manager)
-                            status.value = TailscaleState(auto, link)
-                            cycle.observe(link)
-                            val woke = event.wake && event.safe() && job.isActive
-                            if (woke) cycle.reset()
-                            if (woke || link != last) {
-                                request(auto, link, manual = false, event.safe)
-                            }
-                            last = link
                         }
                     }
                     delay(500) // coalesce capability churn without periodic work
@@ -154,6 +147,50 @@ internal class TailscaleOwner @Inject constructor(
         }
     }
 
+    /** Serialized under lock. Reuse the original authorization, never replay a wake reset. */
+    private suspend fun Session.refresh(
+        manager: ConnectivityManager,
+        event: ReconnectEvents.Event,
+        retrying: Boolean,
+    ): Long? {
+        if (retrying) {
+            if (cycle.retryAt == null || !event.safe() || resources.pressure.value != ThermalTier.NORMAL) {
+                record("skip=retry-interrupted")
+                return null
+            }
+        }
+        var next: Long? = null
+        guarded {
+            val job = currentCoroutineContext().job
+            if (resources.pressure.value == ThermalTier.SUSPENDED) {
+                status.value = TailscaleState()
+                record("skip=pressure")
+                return@guarded
+            }
+            val auto = prefs.tailscaleAutoConnect()
+            if (status.value.auto != auto) status.update { it.copy(auto = auto) }
+            val link = context.tailscaleLink(manager)
+            status.value = TailscaleState(auto, link)
+            cycle.observe(link)
+            val woke = !retrying && event.wake && event.safe() && job.isActive
+            if (woke) cycle.reset()
+            if (retrying || woke || link != last) {
+                if (!retrying) retry?.cancel()
+                val source = when {
+                    retrying -> "retry"
+                    event.wake -> "wake"
+                    last == null -> "resume"
+                    else -> "network"
+                }
+                record("source=$source parkedNow=${parked(driving.driving.value)} pressure=${resources.pressure.value}")
+                request(auto, link, manual = false, event.safe)
+                next = cycle.retryAt
+            }
+            last = link
+        }
+        return next
+    }
+
     /** Called undispatched by the row's composition scope. No user event waits behind another. */
     suspend fun tap(toggleTo: Boolean? = null) {
         val tap = authorization()
@@ -167,6 +204,7 @@ internal class TailscaleOwner @Inject constructor(
                     if (!safe() || !job.isActive) return@guarded record("skip=unsafe-tap")
                     if (toggleTo != null) {
                         if (prefs.setTailscaleAutoConnect(toggleTo) { safe() && job.isActive }) {
+                            session.get()?.retry?.cancel()
                             cycle.settingChanged(toggleTo)
                             status.update { it.copy(auto = toggleTo) }
                             record("auto=$toggleTo")
@@ -190,7 +228,7 @@ internal class TailscaleOwner @Inject constructor(
         val result = cycle.request(SystemClock.elapsedRealtime(), link, auto, manual, {
             safe() && job.isActive && (manual || resources.pressure.value == ThermalTier.NORMAL)
         }) { context.sendTailscaleConnect() }
-        record("manual=$manual $result")
+        record("manual=$manual $result auto=$auto receiver=${link.receiver} internet=${link.internet} vpnTransport=${link.vpn}")
     }
 
     private suspend fun guarded(block: suspend () -> Unit) {

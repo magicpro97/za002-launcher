@@ -35,6 +35,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -315,6 +316,64 @@ class ReconnectTest {
         assertEquals(1, sends)
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun stableLinkWithNoFurtherCallbacksRetriesTwiceThenStops() = runTest {
+        val times = mutableListOf<Long>()
+        fun attempt(): Long? {
+            cycle.request(testScheduler.currentTime, ready, true, false, { true }) {
+                times += testScheduler.currentTime
+            }
+            return cycle.retryAt
+        }
+        retryUnconfirmed(checkNotNull(attempt()), { testScheduler.currentTime }, ::attempt)
+        assertEquals(listOf(0L, 60_000L, 120_000L), times)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun wakeAndLateValidationKeepSpacingAndStopOnObservedVpn() = runTest {
+        request()
+        cycle.reset()
+        request(5_000, ready.copy(internet = false))
+        assertNull(cycle.retryAt)
+        testScheduler.advanceTimeBy(20_000)
+        assertEquals("skip=cooldown", request(testScheduler.currentTime))
+        retryUnconfirmed(checkNotNull(cycle.retryAt), { testScheduler.currentTime }) {
+            request(testScheduler.currentTime, ready.copy(vpn = sends == 2))
+            cycle.retryAt
+        }
+        assertEquals(2, sends)
+        assertEquals(120_000L, testScheduler.currentTime)
+        assertNull(cycle.retryAt)
+    }
+
+    @Test fun deniedOrManualWorkNeverArmsRetry() {
+        request()
+        request(1_000, safe = { false })
+        assertNull(cycle.retryAt)
+        request(60_000, manual = true)
+        assertNull(cycle.retryAt)
+        request(120_000, auto = false)
+        assertNull(cycle.retryAt)
+        assertEquals("skip=vpn-unknown", request(180_000, ready.copy(vpn = null)))
+        assertNull(cycle.retryAt)
+        assertEquals("skip=vpn-transport", request(240_000, ready.copy(vpn = true)))
+        assertNull(cycle.retryAt)
+        assertEquals(2, sends)
+    }
+
+    @Test fun pauseCancelsPendingDeadline() = runTest {
+        request()
+        val retry = launch {
+            retryUnconfirmed(checkNotNull(cycle.retryAt), { 0L }) {
+                request(60_000)
+                null
+            }
+        }
+        kotlinx.coroutines.yield()
+        retry.cancelAndJoin()
+        assertEquals(1, sends)
+    }
+
     @Test fun elapsedCooldownAndThreeUnconfirmedAttempts() {
         listOf(0L, 59999, 60000, 120000, 180000).forEach { request(it) }
         assertEquals(3, sends)
@@ -548,6 +607,22 @@ class ReconnectTest {
             assertEquals(1, fx.broadcasts.get())
         } finally {
             storeJob.cancelAndJoin()
+            fx.close()
+        }
+    }
+
+    @Test fun sleepInvalidatesRetryEvenWhenParkedAcrossWake() = runBlocking {
+        val fx = OwnerFixture()
+        try {
+            val trigger = fx.authorization()
+            assertTrue(trigger.safe())
+            fx.owner.onSleep()
+            assertFalse(trigger.safe())
+            fx.owner.onWake()
+            fx.invokeRequest(false, trigger.safe)
+            assertEquals(0, fx.broadcasts.get())
+            assertTrue(fx.authorization().safe())
+        } finally {
             fx.close()
         }
     }
