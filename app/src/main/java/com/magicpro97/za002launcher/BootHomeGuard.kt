@@ -183,7 +183,7 @@ internal class BootHomeGuard @Inject constructor(
                     dispatch(action)
                 }
                 Intent.ACTION_SCREEN_OFF -> {
-                    tailscale.onSleep()
+                    tailscale.onScreenOff()
                     dispatch(controller.onScreenOff(now))
                 }
                 Intent.ACTION_SCREEN_ON -> {
@@ -195,7 +195,7 @@ internal class BootHomeGuard @Inject constructor(
                         )
                     }
                     log("boot-guard screen-on decision=$action")
-                    if (action is BootGuardAction.Arm) tailscale.onWake()
+                    tailscale.onScreenOn()
                     dispatch(action)
                 }
             }
@@ -231,7 +231,7 @@ internal class BootHomeGuard @Inject constructor(
 
     /** Called by [BootRestoreReceiver] on `BOOT_COMPLETED` / `LOCKED_BOOT_COMPLETED`. */
     fun onBootBroadcast(context: Context, actionName: String) {
-        tailscale.onWake()
+        tailscale.onBoot()
         install(context)
         val ctx = context.applicationContext
         ioScope.launch {
