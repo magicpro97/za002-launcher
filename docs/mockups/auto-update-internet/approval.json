@@ -1,0 +1,12 @@
+{
+  "mock_path": "docs/mockups/auto-update-internet/settings.svg",
+  "mock_sha256": "aa250a2ac6cb7a17c17daf08305c356d5d26de514793533fc3a757cb57fc3b66",
+  "design_readme_path": "docs/mockups/auto-update-internet/README.md",
+  "design_readme_sha256": "58d63da17b0037ed5ae290cc3c877b6410badfe5ae953afa690c99983e867b98",
+  "approved_revision": "e05110f7fee4c85371c60952b24edc3844f57143",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-31",
+  "approval_reference": "e2452 mục 69 — Duyệt mẫu, áp dụng cả xe đã bật.",
+  "independent_design_review_reference": "Design PASS reported by Hermes in Orca dispatch ctx_087b166a433a for PR #59 at e05110f7fee4c85371c60952b24edc3844f57143",
+  "scope": "Settings day/night mobile data disclosure and waiting copy in Vietnamese and English. Allow validated Internet including cellular and metered hotspots for private APK updates, including existing enabled vehicles. Preserve OFF, trust, resource and parking gates, bounded recovery after network loss and explicit Android installation confirmation. This record supersedes the proposal's pending status. No deployment, vehicle installation or release authorization."
+}
