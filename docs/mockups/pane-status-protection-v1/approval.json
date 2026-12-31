@@ -1,0 +1,12 @@
+{
+  "mock_path": "docs/mockups/pane-status-protection-v1/za002-pane-status-protection-v1.png",
+  "mock_sha256": "92c5002eff55185a29ea7df4a4418b403b2138f7757248bd4ae2dcef6564b4ad",
+  "design_readme_path": "docs/mockups/pane-status-protection-v1/README.md",
+  "design_readme_sha256": "e6b480533eb7037483f83c8988351071444dd60803b128bddc28b813354076d8",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-31T22:22:59+07:00",
+  "approval_reference": "ChatGPT owner selection: Duyệt v1: A + fallback B — Sentinel_ab3ce503b5c4819185d017a4a2f0f234",
+  "question_reference": "Sentinel_09f32e8a6b4c81919214103327147896",
+  "image_reference": "Sentinel_b9a7c57795b08191b86a85788cb2d277",
+  "scope": "Exact v1 A native-hide capability only when genuinely qualified for the applicable route, plus B stable measured top reserve selected while fresh confirmed P + zero speed with no active pane, reverse, IME or higher-priority obstruction and all relevant geometry validated. Preserve system/OEM priority, own-window bounded recovery only, no foreign hide, masking, global status writer or permission acquisition. REC/thermal and center telemetry geometry is supplemented by the separately approved v1.1 record. Original README heading is proposal-era wording; this record supplies subsequent owner approval. No physical or runtime PASS, device operation, installation, deployment or release authorization."
+}
