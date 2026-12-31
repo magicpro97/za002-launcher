@@ -17,6 +17,10 @@ import com.magicpro97.za002launcher.domain.carModel
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import com.magicpro97.za002launcher.domain.HomeEditEpoch
+import com.magicpro97.za002launcher.domain.HomeEditPermit
+import com.magicpro97.za002launcher.domain.HomeEditFocus
+import com.magicpro97.za002launcher.domain.homeEditEpoch
 import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.domain.USB_CAN_STALE_TIMEOUT_MS
 import com.magicpro97.za002launcher.data.network.AndroidNetworkControlBackend
@@ -187,9 +191,35 @@ class HomeViewModel @Inject internal constructor(
     internal val networkParked = _networkParked.asStateFlow()
     private var networkParkJob: Job? = null
     private var networkExpiry: Job? = null
-    internal val networkBindings = NetworkControlBindings(
-        networkControls, networkParked, ::tapNetworkControl, ::startNetworkControls, ::stopNetworkControls,
-        ::reportNetworkHeader,
+    private val _homeEditEpoch = MutableStateFlow<HomeEditEpoch?>(null)
+    internal val homeEditState = _homeEditEpoch.asStateFlow()
+    private var nextEditForeground = 0L
+    private var homeEditWrite: Job? = null
+    @Volatile private var editForeground = 0L
+
+    internal fun homeEditEpochNow(): HomeEditEpoch? {
+        val sample = drivingLock.driving.value
+        val overlay = cameraPreviewBridge.overlayChanges.value
+        val stock = stock360Handover.changes.value
+        val reverse = gearSource.reverseGeneration
+        val owner = editForeground
+        // changes increments at begin and cancel, starting at zero (blocked iff odd).
+        // Read immutable snapshots, no vendor IPC or synchronized camera operation on a UI thread.
+        val epoch = homeEditEpoch(sample, SystemClock.elapsedRealtime(), gearSource.reversing,
+            BuildConfig.FAKE_SIGNALS, owner, overlay.blocked, stock % 2L != 0L,
+            reverse, overlay.generation, stock, launcherWindow.visible)
+        return epoch?.takeIf {
+            editForeground == owner && gearSource.reverseGeneration == reverse && !gearSource.reversing &&
+                stock360Handover.changes.value == stock &&
+                cameraPreviewBridge.overlayChanges.value.generation == overlay.generation &&
+                drivingLock.driving.value?.parkGeneration == it.park && launcherWindow.visible
+        }
+    }
+
+    internal val homeBindings = HomeForegroundBindings(
+        network = NetworkControlBindings(networkControls, networkParked, ::tapNetworkControl, ::reportNetworkHeader),
+        editState = homeEditState, currentEdit = ::homeEditEpochNow,
+        start = ::startNetworkControls, stop = ::stopNetworkControls,
     )
 
     private fun networkParkedNow(): Boolean =
@@ -201,31 +231,36 @@ class HomeViewModel @Inject internal constructor(
 
     internal fun startNetworkControls() {
         if (networkParkJob?.isActive == true || BuildConfig.FAKE_SIGNALS) return
+        editForeground = ++nextEditForeground
         networkController.start()
         networkParkJob = viewModelScope.launch {
-            combine(drivingLock.driving, carSignals.canSpeed, gearSource.reverseChanges,
-                cameraPreviewBridge.homeCovered) { _, _, _, _ -> Unit }.collect {
-                _networkParked.value = networkParkedNow()
-                if (!_networkParked.value) {
-                    networkController.onParkLost()
+            combine(drivingLock.driving, carSignals.canSpeed, gearSource.reverseEpochChanges,
+                cameraPreviewBridge.overlayChanges, cameraPreviewBridge.homeCovered,
+                stock360Handover.changes, launcherWindow.foreground) { Unit }.collect {
+                if (!refreshHomeParkAdmission()) {
                     networkExpiry?.cancel()
                     networkExpiry = null
                 } else if (networkExpiry?.isActive != true) {
                     networkExpiry = viewModelScope.launch {
-                        // One scheduled freshness deadline. A newer frame may extend the deadline;
-                        // no per-frame timer allocation and no network reads.
-                        while (networkParkedNow()) {
+                        // One shared freshness deadline. A renewed frame extends it without
+                        // creating another timer per frame or polling a device.
+                        while (refreshHomeParkAdmission()) {
                             val at = drivingLock.driving.value?.atMs ?: break
                             val remaining = USB_CAN_STALE_TIMEOUT_MS - (SystemClock.elapsedRealtime() - at)
-                            if (remaining <= 0) break
-                            delay(remaining)
+                            if (remaining > 0) delay(remaining)
+                            else kotlinx.coroutines.yield() // Reevaluate a concurrently expired/replaced sample.
                         }
-                        _networkParked.value = false
-                        networkController.onParkLost()
                     }
                 }
             }
         }
+    }
+
+    private fun refreshHomeParkAdmission(): Boolean {
+        _homeEditEpoch.value = homeEditEpochNow()
+        _networkParked.value = networkParkedNow()
+        if (!_networkParked.value) networkController.onParkLost()
+        return _networkParked.value || _homeEditEpoch.value != null
     }
 
     private fun reportNetworkHeader(layout: com.magicpro97.za002launcher.data.network.HeaderAvailability,
@@ -235,6 +270,9 @@ class HomeViewModel @Inject internal constructor(
     }
 
     internal fun stopNetworkControls() {
+        editForeground = 0L
+        _homeEditEpoch.value = null
+        homeEditWrite?.cancel()
         if (networkParkJob?.isActive == true) networkForegroundOwner?.let { owner ->
             networkHeaderReporter.report(owner, com.magicpro97.za002launcher.data.network.HeaderAvailability.INACTIVE.toDiagnosticMarker(
                 com.magicpro97.za002launcher.data.network.NetworkCommandState(), false))
@@ -973,19 +1011,48 @@ class HomeViewModel @Inject internal constructor(
         }
     }
 
-    fun setQuickSlotPackage(slot: QuickLaunchSlot, packageName: String?) {
-        viewModelScope.launch { carPrefs.setQuickSlotPackage(slot, packageName) }
+    private fun submitHomeEdit(permit: HomeEditPermit, focus: HomeEditFocus,
+                               finished: () -> Unit = {}, write: suspend (() -> Boolean) -> Unit) {
+        if (!permit.submit(homeEditEpochNow(), focus)) return
+        // Do not build a backlog of parked edits behind slow storage. A canceled,
+        // still-running transaction also retains the slot until it has finished.
+        if (homeEditWrite?.isCompleted == false) {
+            permit.cancel()
+            finished()
+            return
+        }
+        homeEditWrite = viewModelScope.launch {
+            val authorized = { permit.admitWrite(homeEditEpochNow()) }
+            try {
+                if (authorized()) write(authorized)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: java.io.IOException) {
+                // No optimistic success on an unavailable preferences store.
+            } finally {
+                permit.cancel()
+                finished()
+            }
+        }
     }
 
-    fun toggleQuickSlotFullscreen(slot: QuickLaunchSlot) {
+    internal fun setQuickSlotPackage(permit: HomeEditPermit, focus: HomeEditFocus, slot: QuickLaunchSlot,
+                                     packageName: String?, finished: () -> Unit) {
+        // Keep the actual picker window alive until this transaction returns; its own
+        // focus epoch must still match when DataStore admits the edit.
+        submitHomeEdit(permit, focus, finished) { authorized -> carPrefs.setQuickSlotPackage(slot, packageName, authorized) }
+    }
+
+    internal fun toggleQuickSlotFullscreen(permit: HomeEditPermit, focus: HomeEditFocus, slot: QuickLaunchSlot) {
         val next = !prefsFlow.value.quickApps.isFullscreen(slot)
-        viewModelScope.launch { carPrefs.setQuickSlotFullscreen(slot, next) }
+        submitHomeEdit(permit, focus) { authorized -> carPrefs.setQuickSlotFullscreen(slot, next, authorized) }
     }
 
-    fun resetQuickApps() {
-        viewModelScope.launch {
-            carPrefs.resetQuickApps()
-            _events.emit(HomeEvent.Toast("Đã khôi phục phím tắt mặc định"))
+    internal fun resetQuickApps(permit: HomeEditPermit, focus: HomeEditFocus) {
+        submitHomeEdit(permit, focus) { authorized ->
+            if (carPrefs.resetQuickApps(authorized) && authorized()) {
+                _events.emit(HomeEvent.Toast("Đã khôi phục phím tắt mặc định"))
+            }
         }
     }
 
@@ -1018,8 +1085,8 @@ class HomeViewModel @Inject internal constructor(
         }
     }
 
-    fun moveBubble(x: Float, y: Float) {
-        viewModelScope.launch { carPrefs.setBubblePosition(x, y) }
+    internal fun moveBubble(permit: HomeEditPermit, focus: HomeEditFocus, x: Float, y: Float) {
+        submitHomeEdit(permit, focus) { authorized -> carPrefs.setBubblePosition(x, y, authorized) }
     }
 
     fun importModel(uri: Uri) {

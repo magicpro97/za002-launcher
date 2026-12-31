@@ -27,5 +27,7 @@ class AirScanRoundsTest {
         rounds.reset(3)
         assertEquals(1, rounds.current)
         assertFalse(rounds.advance())
+        rounds.reset(Int.MAX_VALUE)
+        assertEquals(15, rounds.limit)
     }
 }

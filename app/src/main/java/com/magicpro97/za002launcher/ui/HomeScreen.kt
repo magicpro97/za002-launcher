@@ -11,6 +11,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import com.magicpro97.za002launcher.domain.Home
+import com.magicpro97.za002launcher.domain.HomeEditEpoch
+import com.magicpro97.za002launcher.domain.HomeEditPermit
+import com.magicpro97.za002launcher.domain.HomeEditFocus
 import android.media.AudioManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -21,8 +24,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +49,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -66,11 +72,16 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onClick as semanticClick
+import androidx.compose.ui.semantics.onLongClick as semanticLongClick
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
@@ -125,14 +136,22 @@ import kotlin.math.roundToInt
 private const val PER_PAGE = 12
 private const val GRID_CELL_H = 148
 
-/** Stable ViewModel-owned optional header state and foreground lifetime. */
+/** Stable ViewModel-owned optional network header state. */
 internal data class NetworkControlBindings(
     val controls: StateFlow<NetworkCommandState>,
     val parked: StateFlow<Boolean>,
     val tap: (NetworkControlId) -> Unit,
+    val reportHeader: (HeaderAvailability, NetworkCommandState, Boolean) -> Unit,
+)
+
+/** One lifecycle boundary for the ViewModel's shared network/HOME park observer.
+ * MainActivity mounts this binding only; the two consumers keep separate admission state. */
+internal data class HomeForegroundBindings(
+    val network: NetworkControlBindings,
+    val editState: StateFlow<HomeEditEpoch?>,
+    val currentEdit: () -> HomeEditEpoch?,
     val start: () -> Unit,
     val stop: () -> Unit,
-    val reportHeader: (HeaderAvailability, NetworkCommandState, Boolean) -> Unit,
 )
 
 @Composable
@@ -143,17 +162,36 @@ internal fun HomeScreen(
     activityCenterFlow: StateFlow<ActivityCenterUiState>,
     actions: HomeActions,
     activityActions: ActivityCenterActions,
-    network: NetworkControlBindings? = null,
+    bindings: HomeForegroundBindings? = null,
 ) {
-    if (network != null) LifecycleResumeEffect(network) {
-        network.start()
-        onPauseOrDispose { network.stop() }
+    if (bindings != null) LifecycleResumeEffect(bindings) {
+        bindings.start()
+        onPauseOrDispose { bindings.stop() }
     }
+    val network = bindings?.network
+    val currentEdit: () -> HomeEditEpoch? = bindings?.currentEdit ?: { null }
     val palette = LocalLauncherPalette.current
     val parked = state.drivingState == com.magicpro97.za002launcher.domain.DrivingState.PARKED
     var editingPlate by rememberSaveable(parked) { mutableStateOf(false) }
     var showLauncherSettings by rememberSaveable { mutableStateOf(false) }
-    var quickPickSlot by remember { mutableStateOf<QuickLaunchSlot?>(null) }
+    val editEpoch = bindings?.editState?.collectAsStateWithLifecycle()?.value
+    val homeWindow = rememberEngineForeground(true)
+    val focusTicket = if (homeWindow.visible) homeWindow.epoch() else null
+    val gestureEpoch = editEpoch.takeIf { focusTicket != null }
+    var quickPick by remember { mutableStateOf<Pair<QuickLaunchSlot, HomeEditPermit>?>(null) }
+    val observedPick = quickPick
+    val activePick = observedPick?.takeIf { it.second.visible(editEpoch) }
+    LaunchedEffect(editEpoch, observedPick) {
+        if (observedPick != null && activePick == null && quickPick === observedPick) {
+            observedPick.second.cancel()
+            quickPick = null
+        }
+    }
+    fun openQuickPick(slot: QuickLaunchSlot) {
+        val epoch = gestureEpoch ?: return
+        if (focusTicket == null || homeWindow.epoch() != focusTicket || currentEdit() != epoch || activePick != null) return
+        quickPick = slot to HomeEditPermit(epoch)
+    }
     var bubbleDragging by remember { mutableStateOf(false) }
     val activityCenter by activityCenterFlow.collectAsStateWithLifecycle()
     val tilesByPackage = remember(state.tiles) { state.tiles.associateBy { it.packageName } }
@@ -202,7 +240,8 @@ internal fun HomeScreen(
                         actions.onRail(item)
                     }
                 },
-                onLongPressSlot = { slot -> quickPickSlot = slot },
+                onLongPressSlot = ::openQuickPick,
+                editEpoch = gestureEpoch, focusEpoch = focusTicket ?: 0L,
                 modifier = Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-left"),
             )
             GridPane(
@@ -247,7 +286,7 @@ internal fun HomeScreen(
                     onClosePane = actions.onClosePane,
                     onToggleMedia = actions.onToggleMedia,
                     onToggleCalendar = actions.onToggleCalendar,
-                    engineObscured = !parked || editingPlate || showLauncherSettings || quickPickSlot != null ||
+                    engineObscured = !parked || editingPlate || showLauncherSettings || activePick != null ||
                         activityCenter.open || activityCenter.screenTools.isRecording ||
                         state.fallbackSideOverlay != SideCamOverlay.NONE || state.fallbackFull360Open ||
                         (state.showBubble && (bubbleDragging || !state.bubbleX.isFinite() || !state.bubbleY.isFinite() ||
@@ -255,7 +294,7 @@ internal fun HomeScreen(
                                 state.bubbleY < 72 && state.bubbleY + BUBBLE_SIZE_DP > 0))),
                     engineBubble = if (state.showBubble) com.magicpro97.za002launcher.domain.engine.EngineRect(
                         state.bubbleX, state.bubbleY, state.bubbleX + BUBBLE_SIZE_DP, state.bubbleY + BUBBLE_SIZE_DP) else null,
-                    updateObscured = !parked || editingPlate || showLauncherSettings || quickPickSlot != null ||
+                    updateObscured = !parked || editingPlate || showLauncherSettings || activePick != null ||
                         activityCenter.open || activityCenter.screenTools.isRecording ||
                         state.fallbackSideOverlay != SideCamOverlay.NONE || state.fallbackFull360Open ||
                         (state.showBubble && (bubbleDragging || !state.bubbleX.isFinite() || !state.bubbleY.isFinite() ||
@@ -285,7 +324,8 @@ internal fun HomeScreen(
                 quickApps = state.quickApps,
                 tilesByPackage = tilesByPackage,
                 onRail = actions.onRail,
-                onLongPressRadio = { quickPickSlot = QuickLaunchSlot.RADIO },
+                onLongPressRadio = { openQuickPick(QuickLaunchSlot.RADIO) },
+                editEpoch = gestureEpoch, focusEpoch = focusTicket ?: 0L,
                 onVolume = actions.onVolume,
                 modifier = Modifier.width(Home.RAIL.dp).fillMaxHeight().pane("rail-right"),
             )
@@ -295,6 +335,9 @@ internal fun HomeScreen(
             Car360Bubble(
                 x = state.bubbleX,
                 y = state.bubbleY,
+                editEpoch = gestureEpoch, focusEpoch = focusTicket ?: 0L,
+                captureFocus = { focusTicket?.let { HomeEditFocus(it, homeWindow::epoch) } },
+                currentEdit = { currentEdit().takeIf { focusTicket != null && homeWindow.epoch() == focusTicket } },
                 onMove = actions.onBubbleMove,
                 onTap = actions.onOpen360,
                 onDragState = { bubbleDragging = it },
@@ -323,6 +366,7 @@ internal fun HomeScreen(
                 actions = actions,
                 onEditPlate = { if (parked) editingPlate = true },
                 onDismiss = { showLauncherSettings = false },
+                editEpoch = editEpoch, currentEdit = currentEdit,
             )
         }
         if (parked && editingPlate) {
@@ -332,17 +376,22 @@ internal fun HomeScreen(
                 onConfirm = { text -> actions.onPlate(text); editingPlate = false },
             )
         }
-        val activeQuickPick = quickPickSlot
-        if (activeQuickPick != null) {
+        if (activePick != null) {
+            val (slot, permit) = activePick
+            DisposableEffect(permit) { onDispose { permit.cancel() } }
             QuickAppPickerDialog(
-                slot = activeQuickPick,
-                currentCustomPkg = state.quickApps.customPackageFor(activeQuickPick),
+                slot = slot,
+                currentCustomPkg = state.quickApps.customPackageFor(slot),
                 tiles = state.tiles,
-                onSelectPackage = { pkg ->
-                    actions.onSetQuickSlotPackage(activeQuickPick, pkg)
-                    quickPickSlot = null
+                authorized = { permit.active(currentEdit()) },
+                onSelectPackage = { pkg, focus ->
+                    if (quickPick?.second === permit && permit.active(currentEdit())) {
+                        actions.onSetQuickSlotPackage(permit, focus, slot, pkg) {
+                            if (quickPick?.second === permit) quickPick = null
+                        }
+                    }
                 },
-                onDismiss = { quickPickSlot = null },
+                onDismiss = { permit.cancel(); if (quickPick?.second === permit) quickPick = null },
             )
         }
         // In-activity Compose fallbacks when SYSTEM_ALERT_WINDOW overlay permission is not granted.
@@ -387,6 +436,8 @@ private fun LeftRail(
     settingsOpen: Boolean,
     onRail: (Rail) -> Unit,
     onLongPressSlot: (QuickLaunchSlot) -> Unit,
+    editEpoch: HomeEditEpoch?,
+    focusEpoch: Long,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLauncherPalette.current
@@ -413,6 +464,7 @@ private fun LeftRail(
                 modifier = Modifier.at(14, Home.LEFT_RAIL_Y[index] - 32, 68, 64),
                 onClick = { onRail(item) },
                 onLongClick = slot?.let { s -> { onLongPressSlot(s) } },
+                editEpoch = editEpoch, focusEpoch = focusEpoch,
             )
         }
     }
@@ -426,6 +478,8 @@ private fun RightRail(
     tilesByPackage: Map<String, AppEntry>,
     onRail: (Rail) -> Unit,
     onLongPressRadio: () -> Unit,
+    editEpoch: HomeEditEpoch?,
+    focusEpoch: Long,
     onVolume: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -491,6 +545,7 @@ private fun RightRail(
             modifier = Modifier.at(14, Home.RIGHT_RAIL_Y[4] - btnHalf, 68, btnH),
             onClick = { onRail(Rail.RADIO) },
             onLongClick = onLongPressRadio,
+            editEpoch = editEpoch, focusEpoch = focusEpoch,
         )
         // Contiguous full-half Volume rocker (66×99 dp per half, y = 414..614 dp, clear above 360 bubble).
         Column(
@@ -527,7 +582,7 @@ private fun RightRail(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RailButton(
+internal fun RailButton(
     item: Rail,
     active: Boolean,
     modifier: Modifier,
@@ -537,6 +592,8 @@ private fun RailButton(
     highlightBg: Color = Color.Transparent,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    editEpoch: HomeEditEpoch? = null,
+    focusEpoch: Long = 0L,
 ) {
     val palette = LocalLauncherPalette.current
     val tint = if (active) {
@@ -558,30 +615,38 @@ private fun RailButton(
             enabled = enabled,
             role = Role.Button,
             onClick = onClick,
-            onLongClick = onLongClick,
+            onLongClick = { if (editEpoch != null) onLongClick() },
         )
     } else {
         Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     }
-    Box(
-        modifier
-            .alpha(if (enabled) 1f else 0.28f)
-            .clip(shape)
-            .background(highlightBg, shape)
-            .then(interactionModifier)
-            .semantics { contentDescription = desc },
-        contentAlignment = Alignment.Center,
-    ) {
-        if (customIcon != null) {
-            Image(
-                bitmap = customIcon,
-                contentDescription = null,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp)),
-            )
-        } else {
-            Box(Modifier.size(36.dp).drawBehind { glyph(item, tint, cutout, accent) })
+    key(if (onLongClick != null) editEpoch else null, if (onLongClick != null) focusEpoch else 0L) {
+        Box(
+            modifier
+                .alpha(if (enabled) 1f else 0.28f)
+                .clip(shape)
+                .background(highlightBg, shape)
+                .then(if (onLongClick != null) Modifier.clearAndSetSemantics {
+                    contentDescription = desc
+                    role = Role.Button
+                    semanticClick { onClick(); true }
+                    if (editEpoch != null) semanticLongClick { onLongClick(); true }
+                } else Modifier)
+                .then(interactionModifier)
+                .then(if (onLongClick == null) Modifier.semantics { contentDescription = desc } else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (customIcon != null) {
+                Image(
+                    bitmap = customIcon,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp)),
+                )
+            } else {
+                Box(Modifier.size(36.dp).drawBehind { glyph(item, tint, cutout, accent) })
+            }
         }
     }
 }
@@ -1124,12 +1189,22 @@ private fun NetworkControlIcon(
 }
 
 @Composable
-private fun Car360Bubble(x: Float, y: Float, onMove: (Float, Float) -> Unit, onTap: () -> Unit, onDragState: (Boolean) -> Unit = {}) {
+internal fun Car360Bubble(
+    x: Float, y: Float, editEpoch: HomeEditEpoch?, focusEpoch: Long, captureFocus: () -> HomeEditFocus?,
+    currentEdit: () -> HomeEditEpoch?,
+    onMove: (HomeEditPermit, HomeEditFocus, Float, Float) -> Unit, onTap: () -> Unit,
+    onDragState: (Boolean) -> Unit = {},
+) {
     val palette = LocalLauncherPalette.current
     val size = BUBBLE_SIZE_DP.toFloat()
     val density = LocalDensity.current.density
     var pos by remember(x, y) { mutableStateOf(Offset(x, y)) }
     var dragging by remember { mutableStateOf(false) }
+    val latestMove by rememberUpdatedState(onMove)
+    val latestTap by rememberUpdatedState(onTap)
+    val latestDragState by rememberUpdatedState(onDragState)
+    val latestEdit by rememberUpdatedState(currentEdit)
+    val latestCaptureFocus by rememberUpdatedState(captureFocus)
     val label = stringResource(R.string.chip_360)
     Box(
         Modifier
@@ -1143,20 +1218,62 @@ private fun Car360Bubble(x: Float, y: Float, onMove: (Float, Float) -> Unit, onT
             .clip(CircleShape)
             .background(palette.panel.copy(alpha = 0.94f), CircleShape)
             .border(if (dragging) 2.5.dp else 2.dp, palette.accent, CircleShape)
-            .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
-            .pointerInput(density) {
-                detectDragGestures(
-                    onDragStart = { dragging = true; onDragState(true) },
-                    onDragCancel = { dragging = false; onDragState(false) },
-                    onDragEnd = {
-                        dragging = false
-                        onDragState(false)
-                        onMove(pos.x, pos.y)
-                    },
-                ) { change, drag ->
-                    change.consume()
-                    val (nx, ny) = clampBubble(pos.x + drag.x / density, pos.y + drag.y / density, size)
-                    pos = Offset(nx, ny)
+            .pointerInput(density, editEpoch, focusEpoch, x, y) {
+                // Single recognizer: movement, including a forbidden drag, never becomes a tap.
+                // Epoch changes cancel the complete pointer session; finally restores saved position.
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    fun inside(pos: Offset) = pos.x >= 0 && pos.y >= 0 && pos.x < this@pointerInput.size.width && pos.y < this@pointerInput.size.height
+                    // Match tap detector's ownership: only a down inside this target can
+                    // initiate, consume the down, and cancel a sub-slop release outside.
+                    if (!inside(down.position)) return@awaitEachGesture
+                    down.consume()
+                    val focus = latestCaptureFocus()
+                    val permit = editEpoch?.takeIf { latestEdit() == it && focus?.valid() == true }?.let(::HomeEditPermit)
+                    var moved = false
+                    var deltaTotal = Offset.Zero
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (event.changes.any { it.id != down.id && it.pressed } || change.isConsumed) break
+                            val delta = change.positionChange()
+                            deltaTotal += delta
+                            if (!moved && deltaTotal.getDistance() > viewConfiguration.touchSlop) moved = true
+                            if (!moved && !inside(change.position)) break
+                            if (moved) {
+                                change.consume()
+                                if (permit?.active(latestEdit()) == true && focus?.valid() == true) {
+                                    if (!dragging) { dragging = true; latestDragState(true) }
+                                    val (nx, ny) = clampBubble(pos.x + delta.x / density, pos.y + delta.y / density, size)
+                                    pos = Offset(nx, ny)
+                                } else {
+                                    permit?.cancel()
+                                    pos = Offset(x, y)
+                                    if (dragging) { dragging = false; latestDragState(false) }
+                                }
+                            }
+                            if (!change.pressed) {
+                                if (!moved && inside(change.position)) {
+                                    change.consume()
+                                    latestTap()
+                                } else if (dragging && permit?.active(latestEdit()) == true && focus?.valid() == true) {
+                                    latestMove(permit, focus, pos.x, pos.y)
+                                }
+                                break
+                            }
+                            if (!moved) {
+                                // A parent/peer may consume after Main. Match the original
+                                // tap cancellation on the Final pass before seeing another event.
+                                val finalEvent = awaitPointerEvent(PointerEventPass.Final)
+                                if (finalEvent.changes.any { it.isConsumed }) break
+                            }
+                        }
+                    } finally {
+                        permit?.cancelUnsubmitted()
+                        pos = Offset(x, y)
+                        if (dragging) { dragging = false; latestDragState(false) }
+                    }
                 }
             }
             .semantics { contentDescription = label },
@@ -1317,7 +1434,7 @@ private fun ScreenPreview() {
                 onToggleAdasSurround = {},
                 onReconnectUsbCan = {},
                 onRetryCamera = {},
-                onBubbleMove = { _, _ -> },
+                onBubbleMove = { _, _, _, _ -> },
                 onOpen360 = {},
                 onImportModel = {},
                 onDeleteModel = {},

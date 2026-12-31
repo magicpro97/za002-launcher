@@ -2,8 +2,7 @@ package com.magicpro97.za002launcher.data.gear
 
 import com.magicpro97.za002launcher.data.AppLog
 import com.magicpro97.za002launcher.data.SourceLog
-import com.magicpro97.za002launcher.data.OnDeliveringThread
-import com.magicpro97.za002launcher.data.broadcastFlow
+import com.magicpro97.za002launcher.data.listenBroadcasts
 import com.magicpro97.za002launcher.domain.Reading
 import com.magicpro97.za002launcher.domain.gear.ReverseInputs
 import javax.inject.Inject
@@ -12,8 +11,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.updateAndGet
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import android.content.Context
 import android.content.Intent
 
@@ -33,6 +30,8 @@ internal class GearSource(private val probe: (String) -> Unit) {
     val reverseGeneration get() = reverseState.value.generation
     val mcuReversing: Boolean get() = reverseState.value.inputs.mcuReverse
     val reverseChanges = reverseState.map { it.inputs.active }.distinctUntilChanged()
+    /** Includes a complete reverse ON/OFF interruption even when the final boolean is unchanged. */
+    val reverseEpochChanges = reverseState.map { it.generation }.distinctUntilChanged()
     val gearChanges = reverseState.map { it.inputs.usbGear }.distinctUntilChanged()
     var gear: String?
         get() = reverseState.value.inputs.usbGear
@@ -45,11 +44,7 @@ internal class GearSource(private val probe: (String) -> Unit) {
      * on without this signal would leave the reverse camera shut and say nothing.
      */
     fun listenForReverse(context: Context) {
-        var refused: Throwable? = null
-        CoroutineScope(OnDeliveringThread).launch {
-            context.broadcastFlow(ACTION_MCU_REVSTATUS) { refused = it }.collect(::onReverseBroadcast)
-        }
-        refused?.let { throw it }
+        context.listenBroadcasts(ACTION_MCU_REVSTATUS, sink = ::onReverseBroadcast)
     }
 
     private fun onReverseBroadcast(intent: Intent) {
@@ -62,6 +57,18 @@ internal class GearSource(private val probe: (String) -> Unit) {
 
     fun setMcuReverse(active: Boolean) = update { it.copy(mcuReverse = active) }
 
+    private val mirrorLock = Any()
+    private var mirrorOwner: Any? = null
+    fun claimMirror(owner: Any) = synchronized(mirrorLock) { mirrorOwner = owner }
+    fun publishMirror(owner: Any, gear: String?) = synchronized(mirrorLock) {
+        if (mirrorOwner === owner) setMirroredGear(gear)
+    }
+    fun releaseMirror(owner: Any) = synchronized(mirrorLock) {
+        if (mirrorOwner === owner) {
+            mirrorOwner = null
+            setMirroredGear(null)
+        }
+    }
     fun setMirroredGear(gear: String?) = update { it.copy(mirroredGear = gear) }
 
     /** Reverse is logged as a value of its own, so entering R shows up even when the source of the gear stays the same. */

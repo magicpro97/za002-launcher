@@ -61,6 +61,32 @@ class StorageQuotaTest {
         assertEquals(1, result.deleteErrors)
     }
 
+    @Test fun failedEntryEvictionsDoNotAdmitNewCacheFileBelowByteCap() {
+        val result = StorageQuota.ADDRESS.prune(
+            listOf(QuotaEntry("old", 1, 0), QuotaEntry("newer", 1, 1)),
+            now = 500,
+            reserve = 1,
+            protected = null,
+            maxEntries = 1,
+        ) { false }
+        assertFalse(result.allowed)
+        assertEquals(2, result.deleteErrors)
+        assertEquals(2L, result.bytes)
+    }
+
+    @Test fun successfulEntryEvictionAtCountBoundaryAdmitsReservation() {
+        val result = StorageQuota.ADDRESS.prune(
+            listOf(QuotaEntry("old", 1, 0), QuotaEntry("newer", 1, 1)),
+            now = 500,
+            reserve = 1,
+            protected = "newer",
+            maxEntries = 1,
+        ) { true }
+        assertTrue(result.allowed)
+        assertEquals(1, result.removed)
+        assertEquals(1L, result.bytes)
+    }
+
     @Test fun addressCacheSkipsIdenticalRewritesAndEnforcesQuotaInTempDir() {
         val dir = Files.createTempDirectory("address-quota").toFile()
         try {

@@ -149,7 +149,7 @@ object AppModule {
         usbCan: Vf3UsbCan,
     ): VehicleRuntimeFactory = object : VehicleRuntimeFactory {
         override fun createCarSignals(): CarSignals =
-            CarSignals(context, a11yBridge, gearSource, drivingLock, usbCan, appLog::writeProbe)
+            CarSignals(context, a11yBridge, gearSource, drivingLock, usbCan, probe = appLog::writeProbe)
         override fun createCarProbe(signals: CarSignals): CarProbe = CarProbe(context, appLog, http, signals)
         override fun createMediaWatcher(): MediaWatcher = MediaWatcher(context)
         override fun createAddressProvider(onToast: (String) -> Unit): AddressProvider =

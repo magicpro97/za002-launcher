@@ -1,9 +1,9 @@
 # App log: where it lands, what is lost and what is not
 
-Two copies of every line are written by `AppLog` (`AppLog.kt`):
+Admitted log lines are written and mirrored by `AppLog` (`AppLog.kt`):
 
 - `filesDir/logs/app-yyyyMMdd.log` - the private chunk, one file per local day, pruned after 30 days.
-- `Download/za002-launcher/logs/app-yyyyMMdd.log` - the MediaStore copy, appended line by line
+- `Download/za002-launcher/logs/app-yyyyMMdd.log` - the MediaStore copy, appended in batches
   (`LogMirror.kt`), so it is readable over ssh and by the Files app without adb.
 
 `logcat` also gets `log write failed` / `log mirror failed`, but `logcat` is blocked for the Termux
@@ -13,7 +13,8 @@ uid on this unit, so the Downloads copy is the primary.
 
 | Path | Covered by |
 | --- | --- |
-| Process killed (low memory, owner swipes it away) | Every line is mirrored as it is written; there is no 10 s window of unmirrored lines. `appendText` + mirror open/close each line, so nothing is buffered in userspace. |
+| Process killed (low memory, owner swipes it away) | Pending async entries and the unmirrored routine tail may be lost; mirror coalesces at 24 lines or 8 seconds on append. Urgent admitted lines force mirroring when written; the existing synchronous crash path appends and mirrors directly. A stalled disk can still delay either path. |
+| Logger overloaded or storage stalled | Bounded FIFO rejects new routine entries before using the urgent reserve; urgent entries can also be dropped when full. Recovery writes an aggregate overload diagnostic if storage permits. No producer performs disk work inline. |
 | App restarted the same day, chunk already mirrored | `LogMirror.open` queries `DISPLAY_NAME + RELATIVE_PATH`, reads the document's `SIZE` and resumes there (capped at the private file's length), so the day is not appended twice. |
 | Midnight roll | `logChunkName` switches to the new date; the new document is created on its first line, the old one stays in Downloads. |
 | Private file deleted by the platform | The next `appendText` recreates it (`dir.mkdirs` + append); already mirrored lines are unaffected. |
@@ -22,7 +23,62 @@ uid on this unit, so the Downloads copy is the primary.
 | MediaStore denies insert/open (`SecurityException`, `IllegalStateException`) | `mirror` returns the exception as the reason; `AppLog` writes `log mirror failed: <Class>: <message>` to logcat once per distinct reason and keeps appending to the private file. It is deliberately **not** appended to the log, which would recurse. |
 | Two `AppLog` instances in one process | `AppLog.shared(context)` returns one instance for the activity and the capture service, which is what produced the duplicated timestamps in the 2026-12-12 chunks. |
 | Service and activity in different processes | Not possible on this build: `ScreenCaptureService` has no `android:process`, so both run in the launcher process and share `AppLog.shared`. |
-| Retention | Private chunks older than 30 days are deleted when a new chunk opens. Mirrored documents are not pruned by the app: they stay in Downloads until the owner deletes them. |
+| Retention | Private chunks older than 30 days are deleted when a new chunk opens. Private and owned mirrored logs share the existing 64 MiB quota; quota admission and cleanup are unchanged by the queue fix. |
+
+## Bounded async writer resource contract
+
+Base: `35a9e06f160a2bb035bd6a1d73f4789e6e5f081c` (reviewed local equivalent tree `dd57744aee52480ae03647395540c7f8c9db9316`); reuses prior PR #7. Previously, a single-thread executor used an unbounded queue. A blocked quota scan
+or MediaStore call could retain an unlimited count of pending bodies indefinitely. This change only
+bounds internal diagnostic logging; it does not change UI, vehicle signals, camera order, warning
+behavior, disk quota, mirror cadence, or crash-handler behavior.
+
+- Owner: the process-wide Hilt `AppLog` singleton; a daemon worker starts on first admitted entry
+  and is owned until process exit. No recurring timer, polling, retries or additional workers.
+- At most 256 waiting entries + one active write; at most 4,096 UTF-16 code units of retained body
+  per entry (less than 2.01 MiB for queued/active body payload at 2 bytes per code unit, excluding
+  object overhead and temporary append/caller allocations). An oversized async body retains its
+  prefix and an explicit truncation marker. Synchronous crash traces retain existing segment-limit
+  behavior, not this async text cap.
+- Producers briefly serialize admission/accounting; they never wait for queue space, disk,
+  mirror IPC or the append lock. Queue-pressure analogue: NORMAL admits routine and urgent
+  diagnostics; REDUCED begins at 224 waiting entries, admitting only urgent allowlisted events;
+  SUSPENDED at 256 rejects all new async events. These are logging backpressure bands, not global
+  thermal policy. Admission resumes when capacity returns. The 32-slot urgent reserve is not a
+  delivery guarantee and admitted entries are FIFO.
+- The writer emits a best-effort `tag=carprobe applog overload droppedRoutine=N droppedUrgent=N`
+  summary before the first eligible admitted entry when it observes accumulated losses. It reports
+  immediately the first time and then at most once per 8 seconds by monotonic worker time. Both
+  counters reset together only when a report is attempted; suppressed counts accumulate until a
+  later eligible write. No timer, polling or shutdown flush is added. If traffic stops inside the
+  interval, the last pending counts may remain in RAM and be lost on process exit. Persist/mirror
+  can also fail; this is not a count of storage failures. The summary uses the queued entry's
+  timestamp for log-chunk grouping and follows the existing routine mirror policy. Sustained
+  overload adds at most one diagnostic append per interval, not one per admitted entry.
+  The crash append is still
+  synchronous and can contend with the writer's existing append lock if I/O stalls.
+- Typed journal events share the same bounded queue and the existing one-in-flight
+  slot, including optional evidence without capture; on rejection the slot is
+  released immediately, with no fallback write or retry. Raw-only fallback (capture
+  absent or slot occupied for ordinary diagnostics) is also subject to queue bounds.
+  The capture identity is checked again at typed append; old-consent records cannot
+  be replayed into a new generation. Optional producers still return false when
+  rejected or busy. The aggregate overload diagnostic is raw-local, not a new
+  trust-bearing export marker; it includes typed submissions rejected by queue
+  pressure but not optional requests rejected before queue admission. Typed records
+  are optional evidence and capture gaps never prove physical failure or success.
+- No UI or interaction change; mock N/A. No extra dependencies, permissions or Android APIs.
+
+Regression criteria: stall the writer via latch, fill routine capacity, reject a 1,000-entry burst
+without waiting for space, admit the reserved urgent entry, reject overflow even for urgent,
+release and verify FIFO recovery and aggregate counters. With a controlled monotonic clock, verify
+sustained losses are retained (no report before 8 seconds) and emitted together at the boundary.
+Verify oversized text truncation and
+existing synchronous crash/mirror tests. These deterministic JVM tests were authored before the
+source fix; local Android verification attempted using the offline Gradle runner but the required wrapper distribution is absent. Android build, benchmark, Perfetto/PSS and physical 10+ hour soak are NOT RUN;
+runtime gate remains HOLD until evidence. On the ZA002 stationary bench, compare baseline and
+candidate under identical release builds/workload, induced storage slowness where safe and mixed
+normal demand; record PSS/Java heap, CPU/jank/ANR, queue loss diagnostics and recovery, disk quota,
+and absence of HOME/preview regressions. No physical measurements are inferred from queue bounds.
 
 ## Did an alert reach the driver?
 

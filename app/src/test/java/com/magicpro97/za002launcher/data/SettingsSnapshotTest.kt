@@ -127,14 +127,14 @@ class SettingsSnapshotTest {
             },
         )
         repo.setNightMode(NightMode.DAY); repo.setShowMedia(true); repo.setPlate("51F"); repo.setCarColor("blue")
-        repo.setCarModel("m1"); repo.setShowBubble(true); repo.setBubblePosition(0.5f, 0.5f); repo.setTargetPane(PaneLaunchMode.LEFT)
+        repo.setCarModel("m1"); repo.setShowBubble(true); repo.setBubblePosition(0.5f, 0.5f) { true }; repo.setTargetPane(PaneLaunchMode.LEFT)
         repo.setActivePane(PaneSlot.LEFT, "g.h/.I", null); repo.recordPaneRestoreAttempt(21); repo.recordPaneRestoreSuccess(22)
         repo.setAdasEnabled(false); repo.setAdasViewMode(AdasViewMode.AR); repo.setAdasAudioAlert(true); repo.setLeadReminder(false); repo.setAdasCameraFeedMode(CameraFeedMode.QUAD_2X2)
         repo.setBodyLine(CameraViewAngle.REAR, null); repo.setQuadTileInset(CameraQuadrant.BOTTOM_LEFT, QuadTileInset.NONE)
         repo.resetQuadTileCalibrations(); repo.resetCameraMap(); repo.setAdasCameraAngle(CameraViewAngle.REAR); repo.setAdasSurroundEnabled(true)
         repo.setTurnSignalCamEnabled(true); repo.confirmTurnCameraLayout(false) { true }; repo.setReplaceStock360Enabled(true)
         repo.setAutoOpen360OnHazard(true); repo.setAutoOpen360OnReverse(true); repo.setReturnHomeAfterBootEnabled(true)
-        repo.setRearCameraTrim(RearCameraTrim.ZERO); repo.setQuickSlotPackage(QuickLaunchSlot.NAV, " q.nav "); repo.setQuickSlotFullscreen(QuickLaunchSlot.NAV, false)
+        repo.setRearCameraTrim(RearCameraTrim.ZERO); repo.setQuickSlotPackage(QuickLaunchSlot.NAV, " q.nav ") { true }; repo.setQuickSlotFullscreen(QuickLaunchSlot.NAV, false) { true }
         repo.setShowCalendar(true); repo.deleteImportedModel(ImportedModel("m1", "Xe"))
         val expected = mapOf<String, Any>(
             "night_mode" to "DAY", "show_media" to true, "show_calendar" to true, "model_id" to CAR_MODELS.first().id,
