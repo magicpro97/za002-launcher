@@ -9,6 +9,44 @@ import java.io.IOException
 
 class UpdateConsentStoreTest {
     @get:Rule val temp = TemporaryFolder()
+    @Test fun upgrade464ReschedulesBoundConsentAndPersistsOneReconnectBeforeRead() {
+        val dir = temp.newFolder()
+        val store = UpdateConsentStore(dir) {}
+        val ledger = java.io.File(dir, "update-consent-v1.bin")
+        val wall = 1_800_000_000_000L
+        val on = UpdateConsent(true, 7, false, "content://fixture/tree", true, 99,
+            acceptedSequence = 8, lastAttemptedHash = "a".repeat(64), attemptedSequence = 9,
+            attemptedVersion = 465, lastCheckWallMs = wall, lastBootCount = 4, authorizedPublisher = "b".repeat(64))
+        fun from464(value: UpdateConsent): UpdateConsent {
+            assertTrue(store.save(value))
+            val bytes = ledger.readBytes().dropLast(1).toByteArray()
+            java.nio.ByteBuffer.wrap(bytes).putInt(5)
+            ledger.writeBytes(bytes)
+            return store.load()
+        }
+        for (blocked in listOf(on.copy(enabled = false), on.copy(guard = true), on.copy(authorizedPublisher = null),
+            on.copy(readyProof = ReadyUpdateProof(7, "record", "sig")))) assertEquals(blocked, from464(blocked))
+        val migrated = from464(on)
+        assertEquals(on.copy(lastCheckMs = null, lastCheckWallMs = null, lastBootCount = null), migrated)
+        val daily = requireNotNull(updateCheckAdmission(migrated, 100, wall, 4, store::save))
+        assertFalse(updateCheckDue(store.load(), 101, wall + 1, 4))
+        assertEquals(daily, daily.afterUpdateRead(false))
+        val diskFailure = daily.afterUpdateRead(false, daily.lastAttemptedHash)
+        assertTrue(diskFailure.attemptRetryable)
+        assertFalse(updateCheckDue(diskFailure, 60_100, wall + 60_000, 4))
+        assertEquals(daily, daily.afterUpdateRead(true, "f".repeat(64)))
+        assertTrue(store.save(daily.afterUpdateRead(true)))
+        val pending = UpdateConsentStore(dir) {}.load()
+        assertTrue(updateCheckDue(pending, 60_100, wall + 60_000, 4))
+        assertNull(updateCheckAdmission(pending.copy(enabled = false), 60_100, wall + 60_000, 4) { true })
+        assertNull(updateCheckAdmission(pending, 60_100, wall + 60_000, 4) { false })
+        val retry = requireNotNull(updateCheckAdmission(pending, 60_100, wall + 60_000, 4, store::save))
+        assertEquals(retry, store.load())
+        assertEquals(retry, retry.afterUpdateRead(true))
+        assertNull(updateCheckAdmission(store.load(), 60_101, wall + 60_001, 4) { true })
+        assertTrue(updateCheckDue(retry, 100 + UPDATE_CHECK_INTERVAL_MS, wall + UPDATE_CHECK_INTERVAL_MS, 4))
+    }
+
     @Test fun durableGuardAndPendingFaultNeitherAuthorizeRestart() {
         val dir = temp.newFolder()
         val store = UpdateConsentStore(dir) {}
@@ -123,7 +161,7 @@ class UpdateConsentStoreTest {
         assertFalse(store.load().publisherAuthorized(null))
         assertTrue(store.save(on))
         val ledger = java.io.File(dir, "update-consent-v1.bin")
-        val v4 = ledger.readBytes().dropLast(2).toByteArray() // v5 appends empty UTF publisher
+        val v4 = ledger.readBytes().dropLast(3).toByteArray() // empty UTF publisher plus v6 recovery byte
         java.nio.ByteBuffer.wrap(v4).putInt(4)
         ledger.writeBytes(v4)
         assertTrue(store.load().usable)

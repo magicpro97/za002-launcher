@@ -8,7 +8,7 @@ class UpdateAdmissionTest {
     @Test fun noPluginOrInstallAdmissionWithoutEveryPositivePrerequisite() {
         assertTrue(eligible.permitted)
         for (blocked in listOf(eligible.copy(consented = false), eligible.copy(durableGuardClear = false),
-            eligible.copy(trustedSource = false), eligible.copy(parked = false), eligible.copy(wifi = false),
+            eligible.copy(trustedSource = false), eligible.copy(parked = false), eligible.copy(internet = false),
             eligible.copy(stableResources = false), eligible.copy(diskRunway = false),
             eligible.copy(essentialWorkClear = false), eligible.copy(laneIdle = false)))
             assertFalse(blocked.permitted)
@@ -18,7 +18,7 @@ class UpdateAdmissionTest {
         assertTrue(unconfigured.probePermitted)
         assertFalse(unconfigured.permitted)
         for (blocked in listOf(unconfigured.copy(consented = false), unconfigured.copy(durableGuardClear = false),
-            unconfigured.copy(parked = false), unconfigured.copy(wifi = false), unconfigured.copy(stableResources = false),
+            unconfigured.copy(parked = false), unconfigured.copy(internet = false), unconfigured.copy(stableResources = false),
             unconfigured.copy(diskRunway = false), unconfigured.copy(essentialWorkClear = false),
             unconfigured.copy(laneIdle = false))) assertFalse(blocked.probePermitted)
     }

@@ -21,6 +21,78 @@ class UpdatePipelineTest {
         "revision=${"c".repeat(40)}\nsourceTree=${"d".repeat(40)}\nciRun=12345\napkVerification=apksigner-api29\nexpiresAt=2000\nobject=za002-update-$hash.apk\n").toByteArray()
     private val sig = Signature.getInstance("SHA256withECDSA").run { initSign(key.private); update(record); sign() }
 
+    @Test fun interruptedMetadataAndApkReadsAreDistinctFromLocalDiskAndIntegrityFailures() {
+        for (fault in listOf("metadata", "apk", "disk", "integrity")) {
+            var interrupted = false
+            val source = UpdateSource { name ->
+                when (name) {
+                    UPDATE_MANIFEST_NAME -> if (fault == "metadata") null else record.inputStream()
+                    UPDATE_SIGNATURE_NAME -> sig.inputStream()
+                    else -> when (fault) {
+                        "apk" -> object : java.io.InputStream() {
+                            override fun read(): Int = throw java.io.IOException("provider disconnected")
+                        }
+                        "integrity" -> byteArrayOf(1, 2, 4).inputStream()
+                        else -> apk.inputStream()
+                    }
+                }
+            }
+            val stage = UpdateStage(temp.newFolder()) { if (fault == "disk") throw java.io.IOException("fsync") }
+            assertNull(runUpdateCheck(source, stage, key.public, 401, 11, signer, 1000,
+                { true }, { true }, { true }, { _, _, _ -> true }, {},
+                onReadInterrupted = { interrupted = true }))
+            assertEquals(fault, fault == "metadata" || fault == "apk", interrupted)
+            assertNull(stage.readyFile())
+        }
+    }
+
+    @Test fun oneInterruptedSignedCandidateRestartsOnlyAfterDurableRecoveryAdmission() {
+        val wall = 1_800_000_000_000L
+        var durable = UpdateConsent(true, 1, false, "content://fixture/tree", true, authorizedPublisher = signer)
+        var opens = 0
+        var apkOpens = 0
+        var online = true
+        var time = 10L
+        val stage = UpdateStage(temp.newFolder()) {}
+        val source = UpdateSource { name ->
+            opens++
+            assertEquals(if (opens <= 3) UpdateRecovery.AVAILABLE else UpdateRecovery.SPENT, durable.recovery)
+            when (name) {
+                UPDATE_MANIFEST_NAME -> record.inputStream()
+                UPDATE_SIGNATURE_NAME -> sig.inputStream()
+                else -> {
+                    assertEquals(hash, durable.lastAttemptedHash)
+                    assertFalse(durable.attemptRetryable)
+                    apkOpens++
+                    if (apkOpens == 1) { online = false; null } else apk.inputStream()
+                }
+            }
+        }
+        fun check(persist: Boolean) = runUpdateCheck(source, stage, key.public, 401, 11, signer, 1000,
+            { online }, {
+                updateCheckAdmission(durable, time, wall + time, 1) {
+                    if (persist) durable = it
+                    persist
+                } != null
+            }, { manifest -> admitUpdateCandidate(durable, manifest) { durable = it; true } != null },
+            { _, _, _ -> true }, {}, onAttemptFinished = { manifest, outcome ->
+                if (outcome == UpdateTransferResult.TRANSIENT)
+                    durable = durable.afterUpdateRead(!online, manifest.sha256)
+            })
+        assertNull(check(true))
+        assertEquals(UpdateRecovery.PENDING, durable.recovery)
+        assertTrue(durable.attemptRetryable)
+        time += 60_000
+        online = true
+        assertNull(check(false))
+        assertEquals(3, opens)
+        assertNotNull(check(true))
+        assertNull(check(true))
+        assertEquals(6, opens)
+        assertEquals(2, apkOpens)
+        assertArrayEquals(apk, requireNotNull(stage.readyFile()).readBytes())
+    }
+
     @Test fun falseDurableAdmissionOrMissingTrustMakesZeroCalls() {
         var reads = 0
         val source = UpdateSource { reads++; ByteArrayInputStream(record) }

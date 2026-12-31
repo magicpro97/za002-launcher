@@ -21,6 +21,14 @@ class UpdateTransferTest {
         assertFalse(copyVerifiedUpdate(ByteArrayInputStream(payload), ByteArrayOutputStream(), payload.size.toLong(), "f".repeat(64), { true }, {}))
     }
 
+    @Test fun failedDiskWriteCannotSignalSourceInterruption() {
+        val disk = object : java.io.OutputStream() {
+            override fun write(value: Int) = throw java.io.IOException("disk full")
+        }
+        assertEquals(UpdateTransferResult.TRANSIENT, copyUpdateResult(payload.inputStream(), disk,
+            payload.size.toLong(), hash, { true }, {}, { fail("disk error signalled network interruption") }))
+    }
+
     @Test fun conditionLossAfterOneChunkCannotVerify() {
         var allowed = true
         val output = ByteArrayOutputStream()
