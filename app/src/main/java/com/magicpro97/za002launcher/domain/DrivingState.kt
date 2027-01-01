@@ -24,6 +24,7 @@ internal data class DrivingSample(
     val parkReadyObserved: Boolean = false,
     val readyParkGeneration: Long = 0L,
     val quadSinceMs: Long = -1L,
+    val quietParkSinceMs: Long = -1L,
 )
 
 internal fun DrivingSample?.drivingState(now: Long, reverse: Boolean, fallbackSpeed: Int? = null): DrivingState {

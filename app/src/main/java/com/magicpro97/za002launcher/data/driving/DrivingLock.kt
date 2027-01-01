@@ -61,6 +61,13 @@ internal class DrivingLock @Inject constructor() {
                 parkGeneration = generation,
                 parkReadyObserved = ready,
                 readyParkGeneration = readyGeneration,
+                quietParkSinceMs = when {
+                    !parked || raw.turnLeft || raw.turnRight || raw.hazard ||
+                        confirmed.turnLeft || confirmed.turnRight || confirmed.hazard -> -1L
+                    previous != null && previous.parkGeneration == generation && previous.quietParkSinceMs >= 0 &&
+                        now - previous.atMs in 0 until 500L -> previous.quietParkSinceMs
+                    else -> now
+                },
                 quadSinceMs = when {
                     !parked -> -1L
                     previous != null && previous.parkGeneration == generation &&

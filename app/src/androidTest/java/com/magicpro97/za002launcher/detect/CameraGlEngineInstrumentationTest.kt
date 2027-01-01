@@ -45,6 +45,154 @@ class CameraGlEngineInstrumentationTest {
     private val overlayTelemetry = MutableStateFlow(TelemetryState())
 
     @Test
+    fun parkedTrialOes() {
+        val proof = InstrumentationRegistry.getArguments().getString("parkProof") == "true"
+        org.junit.Assume.assumeTrue("Dedicated 1600x720 mdpi emulator fixture", proof)
+        grantOverlayPermission()
+        val app = context.appEntryPoints()
+        val engine = app.cameraGlEngine()
+        val bridge = app.cameraPreviewBridge()
+        val gate = app.detectGate()
+        val gear = app.gearSource()
+        val lock = app.drivingLock()
+        val inputs = PreviewInputs(app, MutableStateFlow(false))
+        val day = checkNotNull(android.graphics.BitmapFactory.decodeFile(context.filesDir.resolve("quad.png").path))
+        val night = Bitmap.createBitmap(1280,720,Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(night).apply {
+            drawBitmap(day,0f,0f,null)
+            drawColor(0x99000000.toInt())
+        }
+        val s = checkNotNull(engine.prepareCameraInput(1280,720))
+        val frame = com.magicpro97.za002launcher.domain.Vf3CanFrame(0,"P",true,0,false,false,null,null,false,false,
+            false,null,null,null,false,false,false,false,false,false)
+        val lp = overlayParams(1600,720)
+        lateinit var overlay: FullScreen360OverlayView
+        var source = day
+        fun feed(count: Int, can: Boolean = true) {
+            repeat(count) {
+                if (can) lock.updateDriving(frame,frame,SystemClock.elapsedRealtime())
+                post(s,source)
+                SystemClock.sleep(70)
+            }
+        }
+        fun tap(x: Float,y: Float) {
+            instrumentation.runOnMainSync {
+                val now = SystemClock.uptimeMillis()
+                for (action in 0..1) {
+                    val e = android.view.MotionEvent.obtain(now,now,action,x,y,0)
+                    try { overlay.dispatchTouchEvent(e) } finally { e.recycle() }
+                }
+            }
+        }
+        fun capture(name: String, selected: Int) {
+            val origin = IntArray(2)
+            instrumentation.runOnMainSync { overlay.getLocationOnScreen(origin) }
+            val display = instrumentation.uiAutomation.takeScreenshot()
+            val shot = Bitmap.createBitmap(display,origin[0],origin[1],1600,720)
+            if (shot !== display) display.recycle()
+            try {
+                context.filesDir.resolve("sync-$name.png").outputStream().use {
+                    shot.compress(Bitmap.CompressFormat.PNG,100,it)
+                }
+                val p = shot.getPixel(170,574)
+                assertEquals(name,selected >= 0,Color.red(p)>190 && Color.green(p)>135 && Color.blue(p)<160)
+                if (selected >= 0) {
+                    val cell = shot.getPixel(133*selected+8,656)
+                    assertTrue(name,Color.red(cell)>190 && Color.green(cell)>135)
+                }
+            } finally { shot.recycle() }
+        }
+        try {
+            bridge.updateUserConfig(CameraFeedMode.QUAD_2X2,CameraViewAngle.FRONT,true,previewMap)
+            gear.gear = "P"
+            gate.source = AdasSource.CAMERA
+            gate.previewActive = true
+            engine.setCameraStreaming(true,realtime = true)
+            instrumentation.runOnMainSync {
+                overlay = FullScreen360OverlayView(context,CameraViewAngle.FRONT,false,{}, { _, _ -> },
+                    onClose = {}, onOpenStock360 = {}, telemetry = overlayTelemetry, manualPreview = inputs,
+                    resizePreview = { v,narrow ->
+                        lp.width = if (narrow) 1040 else 1600
+                        windows.updateViewLayout(v,lp)
+                        true
+                    })
+                overlay.updateCameraSource(AdasSource.CAMERA)
+                overlay.updateDrivingState(com.magicpro97.za002launcher.domain.DrivingState.PARKED)
+                windows.addView(overlay,lp)
+            }
+            feed(30)
+            check(inputs.eligible(SystemClock.elapsedRealtime())) { "source=${engine.trialFrameMs}, ${lock.driving.value}" }
+            tap(1500f,680f)
+            feed(4)
+            capture("menu",-1)
+            tap(1500f,352f)
+            feed(8)
+            capture("front",0)
+            for (i in 1..3) {
+                tap(i*133f+66f,680f)
+                feed(5)
+                capture("angle$i",i)
+            }
+            source = night
+            instrumentation.runOnMainSync { overlay.applyTheme(true) }
+            feed(5)
+            capture("night",3)
+            tap(66f,680f)
+            feed(5)
+            capture("night-360",0)
+            for (i in 1..3) {
+                tap(i*133f+66f,680f)
+                feed(5)
+                capture("night-angle$i",i)
+            }
+            feed(10,false)
+            capture("stale",-1)
+            feed(20)
+            capture("repark",-1)
+            assertEquals(1600,overlay.width)
+            tap(800f,400f)
+            feed(3)
+            tap(1500f,680f)
+            feed(3)
+            tap(1500f,352f)
+            feed(6)
+            capture("night-front",0)
+            tap(240f,596f)
+            feed(5)
+            capture("exit",-1)
+            tap(800f,400f)
+            feed(3)
+            tap(1500f,680f)
+            feed(4)
+            capture("night-menu",-1)
+            tap(1500f,352f)
+            feed(6)
+            capture("reopened",0)
+            gear.setMcuReverse(true)
+            // The real coordinator selects rear after gear publication. Check cancellation before routing.
+            feed(3)
+            capture("interrupted",-1)
+            instrumentation.runOnMainSync { overlay.setActiveAngle(CameraViewAngle.REAR) }
+            feed(4)
+            capture("reverse",-1)
+            gear.setMcuReverse(false)
+            instrumentation.runOnMainSync { overlay.setActiveAngle(CameraViewAngle.FRONT) }
+            feed(4)
+            capture("return",-1)
+            assertEquals(1600,overlay.width)
+        } finally {
+            instrumentation.runOnMainSync { if (overlay.isAttachedToWindow) windows.removeViewImmediate(overlay) }
+            engine.setCameraStreaming(false)
+            gate.source = AdasSource.NONE
+            gear.setMcuReverse(false)
+            gear.gear = null
+            lock.clear()
+            day.recycle()
+            night.recycle()
+        }
+    }
+
+    @Test
     fun leftGroundOesDayNightReverseAndRevocation() {
         grantOverlayPermission()
         val engine = CameraGlEngine()

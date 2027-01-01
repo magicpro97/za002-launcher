@@ -7,7 +7,8 @@ import javax.inject.Singleton
 @Singleton
 internal class Stock360Handover @Inject constructor() {
     private var nextToken = 0L
-    private var token: Long? = null
+    @Volatile private var token: Long? = null
+    val pendingOrActive get() = token != null
     private var active = false
     private var owners = 0
     private var onIdle: (() -> Unit)? = null
