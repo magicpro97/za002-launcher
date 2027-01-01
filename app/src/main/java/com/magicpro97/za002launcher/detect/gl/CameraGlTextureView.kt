@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import com.magicpro97.za002launcher.R
 import com.magicpro97.za002launcher.camera.CameraDrawStats
+import com.magicpro97.za002launcher.camera.StageWindow
 import com.magicpro97.za002launcher.camera.CameraFreshness
 import com.magicpro97.za002launcher.camera.CameraFreshnessWatchdog
 import kotlinx.coroutines.delay
@@ -41,6 +42,9 @@ internal class CameraTargetTextureView(
     private var spec: GlRenderSpec? = null
     private var connected: SurfaceTexture? = null
     private val drawStats = CameraDrawStats()
+    private val stages = StageWindow()
+    private var screen = id.name
+    private var measuring = false
 
     /** Every draw of this window, until its buffer is on its way to the display. */
     private val drawTimer = ViewTreeObserver.OnPreDrawListener {
@@ -59,15 +63,23 @@ internal class CameraTargetTextureView(
                 CameraViewAngle.ALL_4.name
             else -> spec.primaryAngle.name
         }
-        return "$id/$view"
+        return if (spec.trial != null) "$id/$view/trial" else "$id/$view"
     }
 
     /** AppLog writes the line on its own thread. */
     private fun logDraw(end: String) {
+        if (!measuring) return
         val line = drawStats.take(
             SystemClock.elapsedRealtimeNanos(), engine.presentedFrames(id), engine.takeMaxSwapNs(id), end,
-        ) ?: return
-        context.applicationLog().writeProbe("$line tier=${detectGate.thermalTier.value}")
+        )
+        if (line != null) {
+            val detail = stages.take(android.os.Process.getElapsedCpuTime())
+            context.applicationLog().writeProbe("$line tier=${detectGate.thermalTier.value} $detail")
+        }
+        if (end != "tick") {
+            stages.close()
+            measuring = false
+        }
     }
 
     @Composable
@@ -78,7 +90,7 @@ internal class CameraTargetTextureView(
             while (true) {
                 val now = SystemClock.elapsedRealtime()
                 val active = isShown && isAttachedToWindow
-                if (!active || engine.isOccluded(id)) logDraw("close")
+                if (!active || engine.isOccluded(id) || stages.source !== engine.cameraStages) logDraw("close")
                 else if (drawStats.due(SystemClock.elapsedRealtimeNanos())) logDraw("tick")
                 if (active && engine.isDemanded && engine.isOccluded(id)) {
                     watchdog.hold(now)
@@ -119,11 +131,19 @@ internal class CameraTargetTextureView(
     }
 
     fun setRenderSpec(value: GlRenderSpec) {
+        val old = spec
         spec = value
+        if (old == null || old.primaryAngle != value.primaryAngle || old.reverseZoom != value.reverseZoom ||
+            old.layoutMode != value.layoutMode || old.trial !== value.trial) {
+            val next = screenName()
+            if (screen != next) logDraw("switch")
+            screen = next
+        }
         surfaceTexture?.takeIf { isAvailable }?.let { connect(it, width, height) }
     }
 
     override fun onDetachedFromWindow() {
+        logDraw("close")
         viewTreeObserver.removeOnPreDrawListener(drawTimer)
         super.onDetachedFromWindow()
     }
@@ -176,12 +196,19 @@ internal class CameraTargetTextureView(
 
     /** Runs in the draw that puts a new picture on the screen. */
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
-        val screen = screenName()
-        if (screen != drawStats.screen) {
+        if (connected !== surface) return
+        val current = engine.cameraStages
+        if (screen != drawStats.screen || current !== stages.source) {
             logDraw("switch")
             drawStats.screen = screen
         }
-        drawStats.frame(SystemClock.elapsedRealtimeNanos(), engine.presentedFrames(id))
+        val now = SystemClock.elapsedRealtimeNanos()
+        if (!measuring) {
+            measuring = true
+            engine.takeMaxSwapNs(id)
+            if (current != null) stages.start(current, id.ordinal, android.os.Process.getElapsedCpuTime(), now)
+        } else if (current != null) stages.texture(now)
+        drawStats.frame(now, engine.presentedFrames(id))
     }
 }
 
