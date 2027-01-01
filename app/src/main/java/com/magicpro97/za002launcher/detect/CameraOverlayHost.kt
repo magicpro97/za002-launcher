@@ -81,6 +81,10 @@ import com.magicpro97.za002launcher.domain.CarColor
 import com.magicpro97.za002launcher.detect.gl.RearFit
 import com.magicpro97.za002launcher.detect.gl.rearFit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.first
+import android.os.SystemClock
 import com.magicpro97.za002launcher.domain.Home
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
 import com.magicpro97.za002launcher.ui.launcherChromePalette
@@ -331,6 +335,23 @@ internal class CameraOverlayHost(
         val view = FullScreen360OverlayView(
             context = context,
             initialAngle = angle,
+            manualPreview = if (openedByCar) null else PreviewInputs(context.appEntryPoints(), this.openedByCar),
+            resizePreview = { overlay, narrow ->
+                val desired = if (narrow) TURN_SCREEN_W.toInt() else WindowManager.LayoutParams.MATCH_PARENT
+                if (params.width == desired) true else runCatching {
+                    val updated = WindowManager.LayoutParams().apply { copyFrom(params) }
+                    updated.width = desired
+                    manager.updateViewLayout(overlay, updated)
+                    params.width = desired
+                }.onFailure {
+                    if (!narrow) overlay.post {
+                        if (full360View === overlay) {
+                            hideFull360()
+                            onHardwareFallback()
+                        }
+                    }
+                }.isSuccess
+            },
             isNight = isNight,
             onSelectAngle = onSelectFull360Angle,
             onClose = onDismissFull360,
@@ -956,6 +977,8 @@ internal class FullScreen360OverlayView(
     onSoftwareRendering: (() -> Unit)? = null,
     telemetry: StateFlow<TelemetryState>,
     private val onHome: () -> Unit = {},
+    private val manualPreview: PreviewInputs? = null,
+    private val resizePreview: (View, Boolean) -> Boolean = { _, _ -> false },
 ) : CameraHudLayout(context, GlTargetId.FULL360, telemetry, onSoftwareRendering) {
 
     private val density = context.resources.displayMetrics.density
@@ -990,6 +1013,19 @@ internal class FullScreen360OverlayView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         rearHudJob = CoroutineScope(Dispatchers.Main.immediate).launch {
+            manualPreview?.let { inputs ->
+                launch {
+                    inputs.driving.collect {
+                        if (trial != null || ui.menu) refreshTrial()
+                    }
+                }
+                launch { inputs.automatic.collect { refreshTrial() } }
+                launch { inputs.stock.changes.collect { refreshTrial() } }
+                launch { inputs.pressure.collect { refreshTrial() } }
+                launch { inputs.gate.thermalTier.collect { refreshTrial() } }
+                launch { inputs.gate.engineInterruption.collect { refreshTrial() } }
+                launch { inputs.gear.reverseEpochChanges.collect { refreshTrial() } }
+            }
             launch { cameraTexture.engine.fullSourceSize.collect { invalidate() } }
             launch { cameraPreviewBridge.verifiedReverseSteering.sample.collect { if (gearSource.reversing) invalidate() } }
             launch {
@@ -1115,9 +1151,118 @@ internal class FullScreen360OverlayView(
     private val pending = mutableMapOf<CameraViewAngle, QuadTileCalibration>()
     private var calibrating = false
     private var editsAllowed = false
+    private var trial: ParkTrial? = null
+    private var trialImage: TrialImage? = null
+    private var trialJob: Job? = null
+    private var trialAngle = CameraViewAngle.FRONT
+    private var trialAccent = 0xFFFFDA7D.toInt()
+    private var trialRowVisible = false
+    private var trialTouch = false
+    private val trialNames = arrayOf("360 trước", "Sau", "Trái", "Phải")
+    private val trialExpiry = Runnable { refreshTrial() }
+
+    private fun trialSide() = trialAngle == CameraViewAngle.LEFT || trialAngle == CameraViewAngle.RIGHT
+
+    private fun trialEligible(): Boolean =
+        manualPreview != null && isAttachedToWindow && isShown && density == 1f && height == 720 &&
+            (width == 1600 || (trial != null && width == 1040)) && !calibrating && editsAllowed &&
+            ui.view == Full360View.SPLIT && activeAngle == CameraViewAngle.FRONT &&
+            cameraFreshness == CameraFreshness.LIVE && cameraMap == previewMap &&
+            manualPreview.eligible(SystemClock.elapsedRealtime()) && trial?.current() != false
+
+    private fun refreshTrial() {
+        removeCallbacks(trialExpiry)
+        if (trial == null && !ui.menu) return
+        if (!trialEligible()) {
+            endTrial()
+            if (trialRowVisible) invalidate()
+            return
+        }
+        if (trial == null && !trialRowVisible) invalidate()
+        val inputs = manualPreview ?: return
+        val can = inputs.driving.value?.atMs ?: return endTrial()
+        val expiry = minOf(can, inputs.gl.trialFrameMs) + 500L
+        postDelayed(trialExpiry, (expiry - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
+    }
+
+    private fun endTrial(restore: Boolean = true) {
+        val old = trial ?: return
+        trial = null
+        old.stop()
+        trialImage = null
+        trialJob?.cancel()
+        trialJob = null
+        removeCallbacks(trialExpiry)
+        // On resize failure the host recreates the current target, never dismiss R.
+        if (restore && trialSide() && isAttachedToWindow) checkRestoreWidth()
+        trialAngle = CameraViewAngle.FRONT
+        invalidate()
+    }
+
+    private fun checkRestoreWidth() {
+        if (!resizePreview(this, false)) android.util.Log.w("CameraOverlay", "Restoring full camera surface")
+    }
+
+    private fun beginTrial() {
+        val inputs = manualPreview ?: return
+        val parent = rearHudJob ?: return
+        val start = inputs.driving.value ?: return
+        if (trial != null || !trialEligible() || !ui.menu || !trialRowVisible) return
+        val token = ParkTrial(inputs, start)
+        if (!token.current()) return
+        trial = token
+        onTouched()
+        trialRowVisible = false
+        firstTap = null
+        ui = ui.copy(menu = false, dock = false)
+        refreshTrial()
+        if (trial !== token) return
+        trialJob = CoroutineScope(parent + Dispatchers.Main.immediate).launch {
+            try {
+                val pixels = withContext(Dispatchers.Default) {
+                    previewLookup(previewMap) { isActive && token.current() }
+                } ?: return@launch
+                if (!trialEligible() || trial !== token) return@launch
+                trialImage = TrialImage(token, pixels)
+                invalidate()
+                token.stopped.first { it }
+            } finally {
+                if (trial === token) endTrial()
+            }
+        }
+    }
+
+    private fun trialLabel(c: Canvas, x: Float, y: Float, w: Float, h: Float, label: String,
+                           size: Float, ink: Int, bg: Int) {
+        fillPaint.color = bg
+        c.drawRect(x,y,x+w,y+h,fillPaint)
+        centerTextPaint.color = ink
+        centerTextPaint.textSize = size
+        c.drawText(label,x+w/2,y+(h-centerTextPaint.ascent()-centerTextPaint.descent())/2,centerTextPaint)
+    }
+
+    private fun drawTrial(c: Canvas) {
+        val dark = 0xFF101923.toInt()
+        val title = when (trialAngle) {
+            CameraViewAngle.LEFT -> "Xi nhan trái"
+            CameraViewAngle.RIGHT -> "Xi nhan phải"
+            CameraViewAngle.REAR -> "Sau"
+            else -> "360 trước"
+        }
+        trialLabel(c,0f,0f,532f,38f,"THỬ NGHIỆM  •  $title",22f,trialAccent,dark)
+        trialLabel(c,0f,38f,532f,38f,"Chưa xác minh • Không dùng đo khoảng cách",21f,Color.WHITE,dark)
+        trialLabel(c,158f,560f,216f,64f,"Thoát xem thử",22f,dark,trialAccent)
+        for ((i, angle) in CameraMap.angles.withIndex()) {
+            val selected = angle == trialAngle
+            val name = trialNames[i]
+            trialLabel(c,i*133f,640f,133f,80f,name,21f,if (selected) dark else Color.WHITE,
+                if (selected) trialAccent else dark)
+        }
+    }
 
     fun updateDrivingState(state: com.magicpro97.za002launcher.domain.DrivingState) {
         val allowed = state == com.magicpro97.za002launcher.domain.DrivingState.PARKED
+        if (!allowed) endTrial()
         drivingLocked = !allowed
         if (allowed == editsAllowed) return
         editsAllowed = allowed
@@ -1146,6 +1291,7 @@ internal class FullScreen360OverlayView(
 
     fun applyTheme(night: Boolean) {
         val p = launcherPalette(night)
+        trialAccent = if (night) 0xFFEABD6E.toInt() else 0xFFFFDA7D.toInt()
         bgArgb = if (night) 0xFF070C17.toInt() else 0xFF0F1829.toInt()
         panelArgb = if (night) 0xFF131F36.toInt() else 0xFF1B2B48.toInt()
         inkArgb = Color.WHITE
@@ -1166,7 +1312,11 @@ internal class FullScreen360OverlayView(
     }
 
     fun setActiveAngle(angle: CameraViewAngle) {
-        if (activeAngle == angle) return
+        if (activeAngle == angle) {
+            if (trial != null) refreshTrial()
+            return
+        }
+        endTrial()
         calibrating = false
         selectedTile = null
         clearGesture()
@@ -1175,6 +1325,7 @@ internal class FullScreen360OverlayView(
 
     fun updateCameraMap(map: CameraMap) {
         if (cameraMap == map) return
+        endTrial()
         cameraMap = map
         invalidate()
     }
@@ -1214,6 +1365,7 @@ internal class FullScreen360OverlayView(
     }
 
     override fun onDetachedFromWindow() {
+        endTrial(restore = false)
         removeCallbacks(hideDock)
         rearHudJob?.cancel()
         rearHudJob = null
@@ -1234,8 +1386,14 @@ internal class FullScreen360OverlayView(
         val h = height.toFloat()
         if (w <= 1f || h <= 1f) return
 
+        if (trial != null && !trialEligible()) endTrial()
+        val preview = trialImage
+        val previewSide = preview != null && trialSide()
         val railH = if (calibrating) 64f * density else 0f
-        val panes = full360Panes(ui.view, activeAngle, w, (h - railH).coerceAtLeast(1f))
+        val panes = if (previewSide) {
+            val turn = turnPanes(TURN_SCREEN_W, h)
+            Full360Panes(turn.surround, listOf(CameraPane(trialAngle, turn.camera)))
+        } else full360Panes(ui.view, if (preview != null) trialAngle else activeAngle, w, (h - railH).coerceAtLeast(1f))
         val all = activeAngle == CameraViewAngle.ALL_4
         val main = panes.cameras.firstOrNull()
         val reversing = gearSource.reversing && activeAngle == CameraViewAngle.REAR
@@ -1256,7 +1414,7 @@ internal class FullScreen360OverlayView(
             rearTrim = rearDraft ?: rearPending ?: rearTrim,
             reverseZoom = reversing && !editingRear,
             rearFill = !editingRear,
-            extraPanes = panes.cameras.drop(1),
+            extraPanes = panes.cameras.drop(1), trial = preview,
         )
         renderSpec(spec)
         val (sourceW, sourceH) = cameraTexture.engine.fullSourceSize.value
@@ -1265,14 +1423,15 @@ internal class FullScreen360OverlayView(
         // Without a picture keep the signal-loss message, but never paint old tracks.
         if (!signalMaskActive()) {
             panes.surround?.let { drawQuad(canvas, it.left, it.top, it.width, it.height) }
-            for (pane in panes.cameras) drawCamera(canvas, pane, spec, reversing)
+            if (preview == null) for (pane in panes.cameras) drawCamera(canvas, pane, spec, reversing)
             if (all) drawLabel(canvas, "4 camera", w / 2f)
         } else if (reversing && main != null) {
             drawReverseHud(canvas, main.rect, rearFit, !editingRear)
         }
 
         if (calibrating) drawCalibrationRail(canvas, 12f * density, h - railH, w, railH)
-        if (ui.dock && !calibrating) drawDock(canvas, w, h)
+        if (preview != null) drawTrial(canvas)
+        else if (ui.dock && !calibrating) drawDock(canvas, w, h)
         drawCloseButton(canvas, w, density, fillPaint, strokePaint)
     }
 
@@ -1407,7 +1566,10 @@ internal class FullScreen360OverlayView(
             centerTextPaint.textSize = 14f * density
             canvas.drawText(item.label, cell.centerX, cell.bottom - 11f * density, centerTextPaint)
         }
+        trialRowVisible = ui.menu && trial == null && trialEligible()
+        if (trialRowVisible && !handler.hasCallbacks(trialExpiry)) refreshTrial()
         if (!ui.menu) return
+        if (trialRowVisible) trialLabel(canvas, 1400f, 320f, 200f, 64f, "Thử căn 360", 22f, trialAccent, DOCK_ARGB)
         for (item in MoreItem.entries) {
             if (item == MoreItem.HOME) continue // The real button.
             val row = moreRect(item, w, h, density)
@@ -1798,6 +1960,29 @@ internal class FullScreen360OverlayView(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val x = event.x
         val y = event.y
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            trialTouch = trial != null || (ui.menu && trialRowVisible && x >= 1400f && y in 320f..<384f)
+        }
+        if (trialTouch || trial != null) {
+            if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) trialTouch = false
+            if (event.actionMasked == MotionEvent.ACTION_UP && trialTouch) {
+                if (trial == null) {
+                    if (ui.menu && x >= 1400f && y in 320f..<384f) beginTrial()
+                } else if (!trialEligible()) endTrial()
+                else if (closeTouchRect(width.toFloat(), density).containsPoint(x,y)) {
+                    endTrial()
+                    onClose()
+                } else if (x in 158f..<374f && y in 560f..<624f) endTrial()
+                else if (trialImage != null && x in 0f..<532f && y in 640f..<720f) {
+                    val side = trialSide()
+                    trialAngle = CameraMap.angles[(x / 133f).toInt()]
+                    if (side != trialSide() && !resizePreview(this, trialSide())) endTrial()
+                    onTouched()
+                    invalidate()
+                }
+            }
+            return true
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 onTouched()

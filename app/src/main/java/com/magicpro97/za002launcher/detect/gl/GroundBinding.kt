@@ -6,7 +6,7 @@ import com.magicpro97.za002launcher.domain.camera.CameraMap
 import java.nio.ByteBuffer
 
 /** Opaque verified installation and raw stream identities. Never derive from tile settings. */
-internal class GroundSession(val key: GroundKey)
+internal class GroundSession(val key: GroundKey, val verifiedAllLayouts: Boolean = false)
 internal data class GroundKey(
     val vehicle: String, val camera: String, val crop: String, val map: CameraMap,
     val width: Int, val height: Int,

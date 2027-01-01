@@ -1103,7 +1103,7 @@ class ScreenCaptureService : Service() {
                             detectGate.source = AdasSource.CAMERA
                             detectGate.previewActive = preview != null
                             glEngine.setCameraYielded(false)
-                            glEngine.setCameraStreaming(preview != null)
+                            glEngine.setCameraStreaming(preview != null, realtime = quadRealtime)
                             log(
                                 "cam started id=${device.id} step=${attemptIdx + 1}/${plan.size} " +
                                     "chosenSize=${attempt.width}x${attempt.height} surfaces=$surfaceLabel " +

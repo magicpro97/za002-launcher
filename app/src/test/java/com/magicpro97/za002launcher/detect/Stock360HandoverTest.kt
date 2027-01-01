@@ -8,7 +8,9 @@ class Stock360HandoverTest {
     fun cancelledRequestCannotActivateWhenTheOldDeviceCloses() {
         val gate = Stock360Handover()
         assertTrue(gate.acquireCamera())
+        assertFalse(gate.pendingOrActive)
         val first = checkNotNull(gate.begin())
+        assertTrue(gate.pendingOrActive)
         var acknowledgments = 0
         try {
             gate.awaitIdle(first) { acknowledgments++ }
@@ -18,6 +20,7 @@ class Stock360HandoverTest {
             gate.cancel(first)
             gate.releaseCamera()
         }
+        assertFalse(gate.pendingOrActive)
         assertEquals(0, acknowledgments)
         val second = checkNotNull(gate.begin())
         try {

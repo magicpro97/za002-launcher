@@ -64,6 +64,7 @@ internal data class GlRenderSpec(
     val rearFill: Boolean = false,
     /** Single cameras next to the primary one. */
     val extraPanes: List<CameraPane> = emptyList(),
+    val trial: TrialImage? = null,
 )
 
 // Both the GL pass and the HUD use the current tile, even while a surface is being replaced.
@@ -181,6 +182,12 @@ internal class CameraGlEngine @Inject constructor() {
     private var program2d: Program? = null
     private var groundProgram: Program? = null
     private var groundTexture = 0
+    private var trialTexture = 0
+    private var uploaded: TrialImage? = null
+    private var realtimeInput = false
+    private val trialClock = TrialFrameClock()
+    val trialFrameMs get() = trialClock.frameMs
+    val trialGeneration get() = trialClock.generation
     private var groundBinding: GroundBinding? = null
     private var groundSession: GroundSession? = null
     private var preparedSession: GroundSession? = null
@@ -388,11 +395,13 @@ internal class CameraGlEngine @Inject constructor() {
         post {
             val target = targets[id]?.takeIf { it.window === window } ?: return@post
             if (target.width != width || target.height != height || target.spec != spec) {
+                if (target.spec.trial !== spec.trial) target.spec.trial?.trial?.stop()
                 target.width = width
                 target.height = height
                 target.spec = spec
                 target.passes = null
             }
+            if (!visible) target.spec.trial?.trial?.stop()
             target.visible = visible
             recomputeOcclusion()
             requestRedraw()
@@ -424,10 +433,11 @@ internal class CameraGlEngine @Inject constructor() {
         return detach.await(timeoutMs)
     }
 
-    fun setCameraStreaming(streaming: Boolean, binding: GroundBinding? = null) = post {
+    fun setCameraStreaming(streaming: Boolean, binding: GroundBinding? = null, realtime: Boolean = false) = post {
         val session = preparedSession
         if (streaming) preparedSession = null
         clearGround()
+        realtimeInput = streaming && realtime
         if (streaming && session != null && binding != null &&
             binding.matches(session, inputWidth, inputHeight) && makeCurrent(pbuffer)) {
             hasOesFrame = false
@@ -508,8 +518,14 @@ internal class CameraGlEngine @Inject constructor() {
         guarded {
             val texture = inputTexture ?: return@guarded
             if (!makeCurrent(pbuffer)) return@guarded
-            texture.updateTexImage()
-            texture.getTransformMatrix(stMatrix)
+            val sensorNs = try {
+                texture.updateTexImage()
+                texture.getTransformMatrix(stMatrix)
+                texture.timestamp
+            } catch (failure: RuntimeException) {
+                revokeTrialFrame()
+                throw failure
+            }
             val st = stMatrixOverrideForTest ?: stMatrix
             if (!st.contentEquals(previousSt)) {
                 st.copyInto(previousSt)
@@ -521,8 +537,13 @@ internal class CameraGlEngine @Inject constructor() {
             if (!hasOesFrame) invalidatePasses()
             hasOesFrame = true
             val now = android.os.SystemClock.elapsedRealtimeNanos()
-            if (texture.timestamp > lastSensorNs) {
-                lastSensorNs = texture.timestamp
+            // The texture may have changed even when its timestamp did not advance.
+            trialClock.latch(sensorNs, lastSensorNs, now, realtimeInput && inputWidth == 1280 &&
+                inputHeight == 720 && !simulation && !yielded && !screenOff &&
+                fullGroundFrame(st) && rawToOes.contentEquals(identity))
+            if (trialFrameMs == 0L) targets[GlTargetId.FULL360]?.spec?.trial?.trial?.stop()
+            if (sensorNs > lastSensorNs) {
+                lastSensorNs = sensorNs
                 oesSerial = ++frameSerial
                 latchedFrames++
                 if (lastLatchNs != 0L) maxLatchGapNs = maxOf(maxLatchGapNs, now - lastLatchNs)
@@ -540,7 +561,13 @@ internal class CameraGlEngine @Inject constructor() {
 
     private fun invalidatePasses() = targets.values.forEach { it.passes = null }
 
+    private fun revokeTrialFrame() {
+        trialClock.revoke()
+        targets[GlTargetId.FULL360]?.spec?.trial?.trial?.stop()
+    }
+
     private fun visibilityChanged() {
+        if (screenOff || yielded || simulation) revokeTrialFrame()
         recomputeOcclusion()
         requestRedraw()
     }
@@ -570,6 +597,11 @@ internal class CameraGlEngine @Inject constructor() {
                 continue
             }
             draw(target)
+            // A transition during upload/draw must not present the experimental pass.
+            if (target.spec.trial?.trial?.current() == false) {
+                if (uploaded != null) clearTrial()
+                glClear(GL_COLOR_BUFFER_BIT)
+            }
             val swapAt = android.os.SystemClock.elapsedRealtimeNanos()
             if (!eglSwapBuffers(display, target.egl)) {
                 surfaceError(id, "swap")
@@ -598,7 +630,21 @@ internal class CameraGlEngine @Inject constructor() {
         recomputeOcclusion()
     }
 
+    private fun clearTrial() {
+        uploaded?.trial?.stop()
+        uploaded = null
+        if (trialTexture != 0) glDeleteTextures(1, intArrayOf(trialTexture), 0)
+        trialTexture = 0
+        if (groundBinding == null) {
+            groundProgram?.let { glDeleteProgram(it.id) }
+            groundProgram = null
+        }
+    }
+
     private fun clearGround() {
+        revokeTrialFrame()
+        realtimeInput = false
+        clearTrial()
         groundBinding = null
         groundSession = null
         groundProgram?.let { glDeleteProgram(it.id) }
@@ -607,41 +653,80 @@ internal class CameraGlEngine @Inject constructor() {
         groundTexture = 0
     }
 
-    private fun installGround(session: GroundSession, binding: GroundBinding) {
+    private fun uploadLookup(buffer: ByteBuffer): Int {
+        if (groundProgram == null) groundProgram = Program(true, groundFragment)
+        glActiveTexture(GL_TEXTURE1)
+        var name = 0
         try {
-            groundProgram = Program(true, groundFragment)
-            glActiveTexture(GL_TEXTURE1)
-            groundTexture = createTexture(GL_TEXTURE_2D)
-            check(groundTexture != 0)
+            name = createTexture(GL_TEXTURE_2D)
+            check(name != 0)
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 266, 360, 0, GL_RGBA, GL_UNSIGNED_BYTE, binding.uploadBuffer())
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 266, 360, 0, GL_RGBA, GL_UNSIGNED_BYTE, buffer)
             check(glGetError() == GL_NO_ERROR)
-            groundSession = session
-            groundBinding = binding
-        } catch (_: RuntimeException) {
-            clearGround()
-            Log.w(TAG, "Ground projection unavailable")
+            return name
+        } catch (failure: RuntimeException) {
+            if (name != 0) glDeleteTextures(1, intArrayOf(name), 0)
+            throw failure
         } finally {
             glActiveTexture(GL_TEXTURE0)
         }
     }
 
+    private fun installGround(session: GroundSession, binding: GroundBinding) {
+        try {
+            groundTexture = uploadLookup(binding.uploadBuffer())
+            groundSession = session
+            groundBinding = binding
+        } catch (_: RuntimeException) {
+            clearGround()
+            Log.w(TAG, "Ground projection unavailable")
+        }
+    }
+
     private fun drawGround(target: Target, pass: Pass, normal: Program): Boolean {
-        val binding = groundBinding ?: return false
         val spec = target.spec
-        if (target !== targets[GlTargetId.FULL360]) return false
-        if (!binding.matches(groundSession, inputWidth, inputHeight) || binding.map != spec.cameraMap ||
-            spec.feedMode != CameraFeedMode.QUAD_2X2 || !fullGroundFrame(previousSt)) {
+        val full = target === targets[GlTargetId.FULL360] &&
+            (target.width == 1600 || (spec.trial != null && target.width == 1040))
+        val side = target === targets[GlTargetId.SIDE_CAM] && target.width == 1040
+        val image = spec.trial
+        if (image == null && (full || side) && (spec.feedMode != CameraFeedMode.QUAD_2X2 ||
+            !fullGroundFrame(previousSt) || spec.cameraMap != groundBinding?.map)) {
             clearGround()
             return false
         }
-        if (target.width != 1600 || target.height != 720 ||
-            pass.x != 0 || pass.y != 0 || pass.width != 532 || pass.height != 720 ||
-            spec.layoutMode != GlLayoutMode.FULL360_SPLIT ||
-            spec.reverseZoom || spec.calibrateMiniQuad || simulation || yielded || screenOff ||
+        if ((!full && !side) || target.height != 720 || pass.x != 0 || pass.y != 0 ||
+            pass.width != 532 || pass.height != 720 || spec.layoutMode != GlLayoutMode.FULL360_SPLIT ||
+            spec.calibrateMiniQuad || simulation || yielded || screenOff ||
+            spec.feedMode != CameraFeedMode.QUAD_2X2 || !fullGroundFrame(previousSt) ||
             !rawToOes.contentEquals(identity)) return false
+        val texture = if (image != null) {
+            if (!full || spec.reverseZoom || spec.cameraMap != previewMap || !image.trial.current()) return false
+            if (uploaded !== image) {
+                try {
+                    trialTexture = uploadLookup(ByteBuffer.wrap(image.lookup.rgba))
+                    uploaded = image
+                } catch (_: RuntimeException) {
+                    clearTrial()
+                    Log.w(TAG, "Parked preview unavailable")
+                    return false
+                }
+            }
+            if (!image.trial.current()) return false
+            trialTexture
+        } else {
+            if ((side || spec.reverseZoom) && groundSession?.verifiedAllLayouts != true) return false
+            val binding = groundBinding ?: return false
+            if (!binding.matches(groundSession, inputWidth, inputHeight) || binding.map != spec.cameraMap) {
+                clearGround()
+                return false
+            }
+            groundTexture
+        }
         val shader = groundProgram ?: return false
+        glActiveTexture(GL_TEXTURE1)
+        glBindTexture(GL_TEXTURE_2D, texture)
+        glActiveTexture(GL_TEXTURE0)
         glUseProgram(shader.id)
         glUniform1i(shader["uTex"], 0)
         glUniform1i(shader["uGround"], 1)
@@ -663,6 +748,7 @@ internal class CameraGlEngine @Inject constructor() {
         val fallback = hasFallbackFrame && !live
         val program = if (live) requireNotNull(oesProgram) else requireNotNull(program2d)
         val spec = target.spec
+        if (target === targets[GlTargetId.FULL360] && uploaded != null && uploaded !== spec.trial) clearTrial()
         val passes = target.passes ?: buildPasses(target, fallback).also { target.passes = it }
         fun color(argb: Int, write: (Float, Float, Float, Float) -> Unit) {
             write(Color.red(argb) / 255f, Color.green(argb) / 255f, Color.blue(argb) / 255f, Color.alpha(argb) / 255f)
@@ -683,7 +769,10 @@ internal class CameraGlEngine @Inject constructor() {
         glVertexAttribPointer(program.position, 2, GL_FLOAT, false, 0, vertices)
         for (pass in passes) {
             glViewport(pass.x, target.height - pass.y - pass.height, pass.width, pass.height)
-            if (live && pass.mode == 1 && groundBinding != null && drawGround(target, pass, program)) continue
+            if (pass.mode == 1 && (groundBinding != null || spec.trial != null)) {
+                if (live && drawGround(target, pass, program)) continue
+                spec.trial?.trial?.stop()
+            }
             glUniform2f(program["uViewSize"], pass.width.toFloat(), pass.height.toFloat())
             glUniform1i(program["uMode"], pass.mode)
             glUniform2f(program["uHalfTexelQuad"], pass.halfU, pass.halfV)
@@ -781,7 +870,8 @@ internal class CameraGlEngine @Inject constructor() {
 
     private fun destroyTarget(target: Target) {
         presentations.remove(target.window)
-        makeCurrent(pbuffer)
+        target.spec.trial?.trial?.stop()
+        if (makeCurrent(pbuffer) && uploaded != null && uploaded === target.spec.trial) clearTrial()
         eglDestroySurface(display, target.egl)
     }
 
