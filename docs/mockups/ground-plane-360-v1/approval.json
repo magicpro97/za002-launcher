@@ -1,0 +1,13 @@
+{
+  "mock_path": "docs/mockups/ground-plane-360-v1/day-view.png",
+  "mock_sha256": "30ccbefe11bec209ba21c04e40b374641627fdb3d812a13d636633a5c544d9b5",
+  "night_mock_path": "docs/mockups/ground-plane-360-v1/night-view.png",
+  "night_mock_sha256": "3fb70bcbb71721810538ccc53e8ef21ffe1a9702301b9b569add4c9208f6f7b9",
+  "matrix_path": "docs/mockups/ground-plane-360-v1/mock.md",
+  "matrix_sha256_lf": "58b4a0ce780c14ba90d3235a6fa8f1d0374590be2ba6bcac9a80dd69b1af19ef",
+  "matrix_attachment_sha256": "d60eccc3d74391c4d43ba11a807cf947073c68884ee72f38088a02b850e99188",
+  "approved_by": "Orca item 69 owner",
+  "approved_at": "2027-01-01T10:58:44.438+07:00",
+  "approval_reference": "Orca item 69, e2510 attachments, question e2513, owner reply e2519 (chat-question:e2513:option-0) — Duyệt cả hai",
+  "scope": "Day and night ground projection in the left 532 × 720 camera pane only, subject to mock.md. Require verified calibration of all four raw cameras for the specific vehicle and stream. Retain existing rendering if unavailable or invalid. Excludes historical underbody, right pane, controls, reverse guides and vehicle settings."
+}
