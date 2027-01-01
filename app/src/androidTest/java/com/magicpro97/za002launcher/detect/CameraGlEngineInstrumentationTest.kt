@@ -96,6 +96,15 @@ class CameraGlEngineInstrumentationTest {
                 }
                 val p = shot.getPixel(170,574)
                 assertEquals(name,selected >= 0,Color.red(p)>190 && Color.green(p)>135 && Color.blue(p)<160)
+                if (name == "reverse" || name == "return") {
+                    // The dim fixture has no bright red or green pixels. Both guide bars
+                    // must cross the middle of the right pane in R and disappear on exit.
+                    val column = (180 until 720).map { shot.getPixel(1066,it) }
+                    assertEquals("red guide $name", name == "reverse",
+                        column.any { Color.red(it)>240 && Color.green(it) in 70..95 })
+                    assertEquals("green guide $name", name == "reverse",
+                        column.any { Color.green(it)>225 && Color.red(it) in 95..115 })
+                }
                 if (selected >= 0) {
                     val cell = shot.getPixel(133*selected+8,656)
                     assertTrue(name,Color.red(cell)>190 && Color.green(cell)>135)
@@ -125,6 +134,7 @@ class CameraGlEngineInstrumentationTest {
             tap(1500f,680f)
             feed(4)
             capture("menu",-1)
+            feed(3) // Refresh the fixture after synchronous screenshot compression.
             tap(1500f,352f)
             feed(8)
             capture("front",0)
@@ -165,6 +175,7 @@ class CameraGlEngineInstrumentationTest {
             tap(1500f,680f)
             feed(4)
             capture("night-menu",-1)
+            feed(3)
             tap(1500f,352f)
             feed(6)
             capture("reopened",0)
@@ -173,11 +184,11 @@ class CameraGlEngineInstrumentationTest {
             feed(3)
             capture("interrupted",-1)
             instrumentation.runOnMainSync { overlay.setActiveAngle(CameraViewAngle.REAR) }
-            feed(4)
+            feed(15) // Allow the software compositor to present the rear HUD.
             capture("reverse",-1)
             gear.setMcuReverse(false)
             instrumentation.runOnMainSync { overlay.setActiveAngle(CameraViewAngle.FRONT) }
-            feed(4)
+            feed(15)
             capture("return",-1)
             assertEquals(1600,overlay.width)
         } finally {

@@ -38,7 +38,10 @@ Allow space for the emulator status and navigation bars outside the 1600 × 720
 overlay. The fixture feeds Camera2-style OES via a Surface and simulated CAN, selects
 all four angles, lets the 500 ms deadline expire, checks repark, exits by touch and
 simulates MCU reverse followed by coordinator routing. It writes sync-*.png to debug
-files only. No screenshots are generated in the production path.
+files only. The emulator checks cancellation before routing, then checks red and
+green guide bars in the rear pane and their removal on return. This does not
+exercise OEM routing or measure handoff latency. No screenshots are generated
+in the production path.
 
 Verified all-layout coverage must be declared by an independent session provider.
 Legacy front-only bindings retain reverse fallback. The trial has no GroundSession,
