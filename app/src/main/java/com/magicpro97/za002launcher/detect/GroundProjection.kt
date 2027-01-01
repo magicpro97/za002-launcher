@@ -75,7 +75,7 @@ private fun GroundEye.valid(w: Int, h: Int): Boolean {
     return k.all { it.isFinite() } && lower > -1
 }
 
-/** Offline only. Nearest source samples, no averaging across depth discontinuities. */
+/** Worker-side preparation only. Nearest source samples, no averaging across depth discontinuities. */
 internal fun groundLookup(
     profile: GroundProfile?, map: CameraMap, rawWidth: Int, rawHeight: Int,
     width: Int, height: Int, ppm: Double, allowed: () -> Boolean,

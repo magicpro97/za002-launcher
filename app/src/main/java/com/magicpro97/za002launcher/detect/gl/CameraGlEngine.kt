@@ -114,7 +114,7 @@ internal class CameraGlEngine @Inject constructor() {
         val halfV: Float,
     )
 
-    private class Program(oes: Boolean) {
+    private class Program(oes: Boolean, fragmentBody: String = CameraGlShaders.fragment) {
         val id: Int
         val position: Int
         private val uniforms: Map<String, Int>
@@ -136,7 +136,7 @@ internal class CameraGlEngine @Inject constructor() {
             val vertex = compile(GL_VERTEX_SHADER, CameraGlShaders.vertex)
             val fragment = try {
                 val header = if (oes) CameraGlShaders.oesHeader else CameraGlShaders.texture2dHeader
-                compile(GL_FRAGMENT_SHADER, header + "\n" + CameraGlShaders.fragment)
+                compile(GL_FRAGMENT_SHADER, header + "\n" + fragmentBody)
             } catch (failure: RuntimeException) {
                 glDeleteShader(vertex)
                 throw failure
@@ -156,7 +156,7 @@ internal class CameraGlEngine @Inject constructor() {
             }
             position = glGetAttribLocation(id, "aPos")
             uniforms = listOf(
-                "uTex", "uViewSize", "uMode", "uHasFrame", "uPlaceholderColor",
+                "uTex", "uViewSize", "uMode", "uHasFrame", "uPlaceholderColor", "uGround", "uRawSize",
                 "uPxToQuad[0]", "uQuadRoi[0]", "uHalfTexelQuad",
                 "uRawToTex", "uLayout", "uDiag", "uSelectedSlot", "uSwapSrcSlot", "uSwapDstSlot",
             ).associateWith { glGetUniformLocation(id, it) }
@@ -179,6 +179,11 @@ internal class CameraGlEngine @Inject constructor() {
     private var texture2d = 0
     private var oesProgram: Program? = null
     private var program2d: Program? = null
+    private var groundProgram: Program? = null
+    private var groundTexture = 0
+    private var groundBinding: GroundBinding? = null
+    private var groundSession: GroundSession? = null
+    private var preparedSession: GroundSession? = null
     private val targets = mutableMapOf<GlTargetId, Target>()
     private val identity = CameraGlMath.identity()
     private var rawToOes = identity
@@ -319,11 +324,12 @@ internal class CameraGlEngine @Inject constructor() {
         return name[0]
     }
 
-    fun prepareCameraInput(width: Int, height: Int): Surface? = sync { configureInput(width, height) }
+    fun prepareCameraInput(width: Int, height: Int, session: GroundSession? = null): Surface? =
+        sync { configureInput(width, height, session) }
 
-    fun prepareCameraInput(width: Int, height: Int, ready: (Surface?) -> Unit) {
+    fun prepareCameraInput(width: Int, height: Int, session: GroundSession? = null, ready: (Surface?) -> Unit) {
         post {
-            ready(runCatching { configureInput(width, height) }.getOrNull())
+            ready(runCatching { configureInput(width, height, session) }.getOrNull())
         }
     }
 
@@ -331,6 +337,8 @@ internal class CameraGlEngine @Inject constructor() {
     fun resetCameraInput() = sync {
         if (display == EGL_NO_DISPLAY || context == EGL_NO_CONTEXT || pbuffer == EGL_NO_SURFACE) return@sync
         if (!makeCurrent(pbuffer)) return@sync
+        preparedSession = null
+        clearGround()
         inputSurface?.release()
         inputTexture?.release()
         inputSurface = null
@@ -347,12 +355,15 @@ internal class CameraGlEngine @Inject constructor() {
         inputSurface = Surface(inputTexture)
     }
 
-    private fun configureInput(width: Int, height: Int): Surface? {
+    private fun configureInput(width: Int, height: Int, session: GroundSession?): Surface? {
+        preparedSession = null
         initialize()
+        clearGround()
         if (inputWidth != width || inputHeight != height) invalidatePasses()
         inputWidth = width
         inputHeight = height
         inputTexture?.setDefaultBufferSize(width, height)
+        preparedSession = session
         return inputSurface
     }
 
@@ -413,7 +424,15 @@ internal class CameraGlEngine @Inject constructor() {
         return detach.await(timeoutMs)
     }
 
-    fun setCameraStreaming(streaming: Boolean) = post {
+    fun setCameraStreaming(streaming: Boolean, binding: GroundBinding? = null) = post {
+        val session = preparedSession
+        if (streaming) preparedSession = null
+        clearGround()
+        if (streaming && session != null && binding != null &&
+            binding.matches(session, inputWidth, inputHeight) && makeCurrent(pbuffer)) {
+            hasOesFrame = false
+            installGround(session, binding)
+        }
         if (cameraStreaming != streaming || !streaming) {
             previewEpoch++
             oesSerial = 0
@@ -579,6 +598,66 @@ internal class CameraGlEngine @Inject constructor() {
         recomputeOcclusion()
     }
 
+    private fun clearGround() {
+        groundBinding = null
+        groundSession = null
+        groundProgram?.let { glDeleteProgram(it.id) }
+        groundProgram = null
+        if (groundTexture != 0) glDeleteTextures(1, intArrayOf(groundTexture), 0)
+        groundTexture = 0
+    }
+
+    private fun installGround(session: GroundSession, binding: GroundBinding) {
+        try {
+            groundProgram = Program(true, groundFragment)
+            glActiveTexture(GL_TEXTURE1)
+            groundTexture = createTexture(GL_TEXTURE_2D)
+            check(groundTexture != 0)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 266, 360, 0, GL_RGBA, GL_UNSIGNED_BYTE, binding.uploadBuffer())
+            check(glGetError() == GL_NO_ERROR)
+            groundSession = session
+            groundBinding = binding
+        } catch (_: RuntimeException) {
+            clearGround()
+            Log.w(TAG, "Ground projection unavailable")
+        } finally {
+            glActiveTexture(GL_TEXTURE0)
+        }
+    }
+
+    private fun drawGround(target: Target, pass: Pass, normal: Program): Boolean {
+        val binding = groundBinding ?: return false
+        val spec = target.spec
+        if (target !== targets[GlTargetId.FULL360]) return false
+        if (!binding.matches(groundSession, inputWidth, inputHeight) || binding.map != spec.cameraMap ||
+            spec.feedMode != CameraFeedMode.QUAD_2X2 || !fullGroundFrame(previousSt)) {
+            clearGround()
+            return false
+        }
+        if (target.width != 1600 || target.height != 720 ||
+            pass.x != 0 || pass.y != 0 || pass.width != 532 || pass.height != 720 ||
+            spec.layoutMode != GlLayoutMode.FULL360_SPLIT ||
+            spec.reverseZoom || spec.calibrateMiniQuad || simulation || yielded || screenOff ||
+            !rawToOes.contentEquals(identity)) return false
+        val shader = groundProgram ?: return false
+        glUseProgram(shader.id)
+        glUniform1i(shader["uTex"], 0)
+        glUniform1i(shader["uGround"], 1)
+        glUniform2f(shader["uViewSize"], 532f, 720f)
+        glUniform2f(shader["uRawSize"], inputWidth.toFloat(), inputHeight.toFloat())
+        glUniformMatrix3fv(shader["uRawToTex"], 1, false, rawToOes, 0)
+        glEnableVertexAttribArray(shader.position)
+        glVertexAttribPointer(shader.position, 2, GL_FLOAT, false, 0, vertices)
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
+        if (shader.position != normal.position) glDisableVertexAttribArray(shader.position)
+        glUseProgram(normal.id)
+        if (glGetError() == GL_NO_ERROR) return true
+        clearGround()
+        return false
+    }
+
     private fun draw(target: Target) {
         val live = hasOesFrame && cameraStreaming
         val fallback = hasFallbackFrame && !live
@@ -604,6 +683,7 @@ internal class CameraGlEngine @Inject constructor() {
         glVertexAttribPointer(program.position, 2, GL_FLOAT, false, 0, vertices)
         for (pass in passes) {
             glViewport(pass.x, target.height - pass.y - pass.height, pass.width, pass.height)
+            if (live && pass.mode == 1 && groundBinding != null && drawGround(target, pass, program)) continue
             glUniform2f(program["uViewSize"], pass.width.toFloat(), pass.height.toFloat())
             glUniform1i(program["uMode"], pass.mode)
             glUniform2f(program["uHalfTexelQuad"], pass.halfU, pass.halfV)
@@ -788,6 +868,7 @@ internal class CameraGlEngine @Inject constructor() {
         if (pbuffer != EGL_NO_SURFACE) {
             if (makeCurrent(pbuffer)) {
                 oesProgram?.let { glDeleteProgram(it.id) }
+                clearGround()
                 program2d?.let { glDeleteProgram(it.id) }
                 glDeleteTextures(2, intArrayOf(oes, texture2d), 0)
             }
