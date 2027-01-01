@@ -18,15 +18,15 @@ class CameraDrawStatsTest {
         assertFalse(stats.due(30_039 * ms))
         assertTrue(stats.due(30_040 * ms))
         assertEquals(
-            "camdraw screen=SIDE_CAM/LEFT end=tick sec=30.0 glFps=25.0 fps=25.0 maxGapMs=40 gaps60=0 gaps100=0 maxSwapMs=7 " +
-                "winFps=30.0 maxDrawMs=33",
+            "camdraw screen=SIDE_CAM/LEFT end=tick sec=30.000 glFps=25.0 fps=25.0 maxGapMs=40 gaps60=0 gaps100=0 maxSwapMs=7 " +
+                "winFps=30.0 maxDrawMs=33 elapsedMs=30000.000 short=false",
             stats.take(30_040 * ms, 851, 7 * ms, "tick"),
         )
         stats.frame(30_110 * ms, 853) // 70 ms after the picture before the tick
         stats.frame(30_230 * ms, 856)
         assertEquals(
-            "camdraw screen=SIDE_CAM/LEFT end=close sec=0.2 glFps=25.0 fps=10.0 maxGapMs=120 gaps60=2 gaps100=1 maxSwapMs=0 " +
-                "winFps=0.0 maxDrawMs=0",
+            "camdraw screen=SIDE_CAM/LEFT end=close sec=0.200 glFps=25.0 fps=10.0 maxGapMs=120 gaps60=2 gaps100=1 maxSwapMs=0 " +
+                "winFps=0.0 maxDrawMs=0 elapsedMs=200.000 short=true",
             stats.take(30_240 * ms, 856, 0, "close"),
         )
         assertEquals("closed", null, stats.take(40_000 * ms, 900, 0, "close"))

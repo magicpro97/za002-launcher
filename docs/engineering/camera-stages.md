@@ -20,14 +20,24 @@ session is Camera2 configuration start in elapsed realtime ns. The test
 surface uses its stream start. screen adds /trial only to the requested
 experimental view. R retains the existing label. tier is the policy tier at
 flush. cpuMs is process-wide CPU time across cores over the window and
-includes unrelated app work. Divide by sec × 1000 for core equivalents.
+includes unrelated app work. elapsedMs is monotonic duration in milliseconds
+to three decimals. short=true marks windows under one second, including
+brief reverse views. Keep these for transition diagnostics only. Exclude
+them from throughput and CPU comparisons. For longer stable windows divide
+cpuMs by elapsedMs for core equivalents, never by rounded seconds.
 
 capture counts onCaptureStarted callbacks, oes counts advancing timestamps
 after updateTexImage. Both describe the whole session and can overlap
 across targets. unique counts successful swaps with a new source serial,
 including fallback. redraw counts other frame-backed swaps. Neither proves
 physical scanout. fps remains TextureView updates. winFps includes window
-draws without a new image. maxSwapMs now ends immediately after EGL swap.
+draws without a new image. glFps counts successful frame-backed swaps
+including redraws. Both glFps and maxSwapMs read the session and target
+bound at the first TextureView update. The peak covers EGL swap duration
+since the last flush of that target within the session, including startup
+before the first view callback. If B swaps before A's watchdog closes A,
+A still reads only its own counts and peak. Opening B does not reset its
+peak. The engine-wide presentation counters are not used for these logs.
 P95 fields use nearest rank on millisecond bins, floored, 128+ for overflow
 and na without samples. swapP95 measures duration, other P95s measure gaps.
 Missing Camera2 callbacks in synthetic replay are expected.

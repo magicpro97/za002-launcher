@@ -515,9 +515,6 @@ internal class CameraGlEngine @Inject constructor() {
         private set
     private val targetPresents = java.util.concurrent.atomic.AtomicLongArray(GlTargetId.entries.size)
     fun presentedFrames(id: GlTargetId): Long = targetPresents.get(id.ordinal)
-    private val targetMaxSwapNs = java.util.concurrent.atomic.AtomicLongArray(GlTargetId.entries.size)
-    /** The longest swap of this target since the last call. */
-    fun takeMaxSwapNs(id: GlTargetId): Long = targetMaxSwapNs.getAndSet(id.ordinal, 0L)
 
     private var lastLatchNs = 0L
     private var maxLatchGapNs = 0L
@@ -638,7 +635,6 @@ internal class CameraGlEngine @Inject constructor() {
                 presentedFrames++
                 targetPresents.incrementAndGet(id.ordinal)
                 maxSwapNs = maxOf(maxSwapNs, swapNs)
-                if (swapNs > targetMaxSwapNs.get(id.ordinal)) targetMaxSwapNs.set(id.ordinal, swapNs)
             }
         }
         recomputeOcclusion()

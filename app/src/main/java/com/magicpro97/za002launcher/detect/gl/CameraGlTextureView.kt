@@ -70,7 +70,7 @@ internal class CameraTargetTextureView(
     private fun logDraw(end: String) {
         if (!measuring) return
         val line = drawStats.take(
-            SystemClock.elapsedRealtimeNanos(), engine.presentedFrames(id), engine.takeMaxSwapNs(id), end,
+            SystemClock.elapsedRealtimeNanos(), stages.presented, stages.takeMaxSwapNs(), end,
         )
         if (line != null) {
             val detail = stages.take(android.os.Process.getElapsedCpuTime())
@@ -205,10 +205,9 @@ internal class CameraTargetTextureView(
         val now = SystemClock.elapsedRealtimeNanos()
         if (!measuring) {
             measuring = true
-            engine.takeMaxSwapNs(id)
             if (current != null) stages.start(current, id.ordinal, android.os.Process.getElapsedCpuTime(), now)
         } else if (current != null) stages.texture(now)
-        drawStats.frame(now, engine.presentedFrames(id))
+        drawStats.frame(now, stages.presented)
     }
 }
 

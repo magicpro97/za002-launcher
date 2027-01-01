@@ -1,5 +1,6 @@
 package com.magicpro97.za002launcher.camera
 
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicLongArray
 
 // One writer per histogram. The first event counts but has no preceding gap.
@@ -28,12 +29,21 @@ internal class StageHistogram {
 internal class TargetStages {
     val unique = StageHistogram()
     val swaps = StageHistogram()
+    private val peakNs = AtomicLong()
+    @Volatile var presented = 0L
+        private set
     @Volatile var redraws = 0L
         private set
+
+    fun takeMaxSwapNs() = peakNs.getAndSet(0L)
 
     fun swap(nowNs: Long, elapsedNs: Long, fresh: Boolean) {
         swaps.duration(elapsedNs)
         if (fresh) unique.event(nowNs) else redraws++
+        // Only GL raises the peak. The owning window can reset it concurrently.
+        var peak = peakNs.get()
+        while (elapsedNs > peak && !peakNs.compareAndSet(peak, elapsedNs)) peak = peakNs.get()
+        presented++
     }
 }
 
@@ -86,6 +96,10 @@ internal class StageWindow {
     private var index = 0
     var source: CameraStages? = null
         private set
+
+    // The engine may already be on B when the UI flushes A.
+    val presented: Long get() = source?.targets?.get(index)?.presented ?: 0L
+    fun takeMaxSwapNs(): Long = source?.targets?.get(index)?.takeMaxSwapNs() ?: 0L
 
     fun start(stages: CameraStages, target: Int, cpuMs: Long, nowNs: Long) {
         source = stages

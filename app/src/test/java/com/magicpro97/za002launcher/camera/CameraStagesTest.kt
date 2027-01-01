@@ -6,6 +6,37 @@ import org.junit.Test
 class CameraStagesTest {
     private val ms = 1_000_000L
 
+    @Test fun firstSwapOfBPrecedesWatchdogClosingA() {
+        val a = CameraStages(1, 1)
+        val b = CameraStages(2, 1)
+        val w = StageWindow()
+        val draw = CameraDrawStats()
+        w.start(a, 0, 0, ms)
+        draw.frame(ms, w.presented)
+        repeat(25) { i ->
+            a.targets[0].swap((i+1)*40*ms, 3*ms, true)
+            draw.frame((i+1)*40*ms, w.presented)
+        }
+        b.targets[0].swap(1001*ms, 81*ms, true)
+        val old = draw.take(1001*ms, w.presented, w.takeMaxSwapNs(), "switch")!!
+        assertTrue(old, old.contains("glFps=25.0"))
+        assertTrue(old, old.contains("maxSwapMs=3 "))
+        w.close()
+        w.start(b, 0, 20, 1002*ms)
+        assertEquals(1L, w.presented)
+        assertEquals(81*ms, w.takeMaxSwapNs())
+        assertEquals(0L, w.takeMaxSwapNs())
+    }
+
+    @Test fun shortReverseWindowRetainsDurationWithoutRoundedZero() {
+        val draw = CameraDrawStats().apply { screen = "FULL360/R" }
+        draw.frame(ms, 1)
+        draw.frame(41*ms, 2)
+        val line = draw.take(41*ms+125000, 2, ms, "close")!!
+        assertTrue(line, line.contains("elapsedMs=40.125 short=true"))
+        assertFalse(line, line.contains("sec=0.0 "))
+    }
+
     @Test fun redrawAndOverlappingViewsDoNotConsumeEachOthersCounts() {
         val s = CameraStages(77, 2)
         val a = StageWindow()
