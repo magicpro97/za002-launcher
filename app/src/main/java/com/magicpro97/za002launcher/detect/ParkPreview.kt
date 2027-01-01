@@ -55,6 +55,7 @@ internal class ParkTrial(private val inputs: PreviewInputs, val start: DrivingSa
     private val reverse = inputs.gear.reverseGeneration
     private val stockEpoch = inputs.stock.changes.value
     private val epoch = inputs.gl.previewEpoch
+    private val frameGeneration = inputs.gl.trialGeneration
     private val interruption = inputs.gate.engineInterruption.value.generation
     val stopped = MutableStateFlow(false)
     fun stop() { stopped.value = true }
@@ -63,9 +64,29 @@ internal class ParkTrial(private val inputs: PreviewInputs, val start: DrivingSa
         if (stopped.value) return false
         if (stockEpoch != inputs.stock.changes.value || reverse != inputs.gear.reverseGeneration || epoch != inputs.gl.previewEpoch ||
             interruption != inputs.gate.engineInterruption.value.generation ||
-            !inputs.eligible(SystemClock.elapsedRealtime(), start)) stop()
+            !inputs.eligible(SystemClock.elapsedRealtime(), start) || frameGeneration != inputs.gl.trialGeneration) stop()
         return !stopped.value
     }
 }
 
 internal class TrialImage(val trial: ParkTrial, val lookup: GroundLookup)
+
+/** Single writer on the GL thread. Redrawing an already latched image only reads this state. */
+internal class TrialFrameClock {
+    @Volatile var frameMs = 0L
+        private set
+    @Volatile var generation = 0L
+        private set
+
+    fun latch(sensorNs: Long, previousNs: Long, nowNs: Long, supported: Boolean) {
+        if (supported && sensorNs > previousNs && sensorNs >= 1_000_000L &&
+            nowNs - sensorNs in 0 until 500_000_000L) frameMs = sensorNs / 1_000_000
+        else revoke()
+    }
+
+    fun revoke() {
+        if (frameMs == 0L) return
+        frameMs = 0L
+        generation++
+    }
+}

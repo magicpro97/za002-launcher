@@ -185,8 +185,9 @@ internal class CameraGlEngine @Inject constructor() {
     private var trialTexture = 0
     private var uploaded: TrialImage? = null
     private var realtimeInput = false
-    @Volatile var trialFrameMs = 0L
-        private set
+    private val trialClock = TrialFrameClock()
+    val trialFrameMs get() = trialClock.frameMs
+    val trialGeneration get() = trialClock.generation
     private var groundBinding: GroundBinding? = null
     private var groundSession: GroundSession? = null
     private var preparedSession: GroundSession? = null
@@ -517,8 +518,14 @@ internal class CameraGlEngine @Inject constructor() {
         guarded {
             val texture = inputTexture ?: return@guarded
             if (!makeCurrent(pbuffer)) return@guarded
-            texture.updateTexImage()
-            texture.getTransformMatrix(stMatrix)
+            val sensorNs = try {
+                texture.updateTexImage()
+                texture.getTransformMatrix(stMatrix)
+                texture.timestamp
+            } catch (failure: RuntimeException) {
+                revokeTrialFrame()
+                throw failure
+            }
             val st = stMatrixOverrideForTest ?: stMatrix
             if (!st.contentEquals(previousSt)) {
                 st.copyInto(previousSt)
@@ -530,12 +537,13 @@ internal class CameraGlEngine @Inject constructor() {
             if (!hasOesFrame) invalidatePasses()
             hasOesFrame = true
             val now = android.os.SystemClock.elapsedRealtimeNanos()
-            if (texture.timestamp > lastSensorNs) {
-                lastSensorNs = texture.timestamp
-                trialFrameMs = if (realtimeInput && inputWidth == 1280 && inputHeight == 720 &&
-                    !simulation && !yielded && !screenOff && fullGroundFrame(st) &&
-                    rawToOes.contentEquals(identity) && now - lastSensorNs in 0 until 500_000_000L
-                ) lastSensorNs / 1_000_000 else 0L
+            // The texture may have changed even when its timestamp did not advance.
+            trialClock.latch(sensorNs, lastSensorNs, now, realtimeInput && inputWidth == 1280 &&
+                inputHeight == 720 && !simulation && !yielded && !screenOff &&
+                fullGroundFrame(st) && rawToOes.contentEquals(identity))
+            if (trialFrameMs == 0L) targets[GlTargetId.FULL360]?.spec?.trial?.trial?.stop()
+            if (sensorNs > lastSensorNs) {
+                lastSensorNs = sensorNs
                 oesSerial = ++frameSerial
                 latchedFrames++
                 if (lastLatchNs != 0L) maxLatchGapNs = maxOf(maxLatchGapNs, now - lastLatchNs)
@@ -553,11 +561,13 @@ internal class CameraGlEngine @Inject constructor() {
 
     private fun invalidatePasses() = targets.values.forEach { it.passes = null }
 
+    private fun revokeTrialFrame() {
+        trialClock.revoke()
+        targets[GlTargetId.FULL360]?.spec?.trial?.trial?.stop()
+    }
+
     private fun visibilityChanged() {
-        if (screenOff || yielded || simulation) {
-            trialFrameMs = 0L
-            targets[GlTargetId.FULL360]?.spec?.trial?.trial?.stop()
-        }
+        if (screenOff || yielded || simulation) revokeTrialFrame()
         recomputeOcclusion()
         requestRedraw()
     }
@@ -632,7 +642,7 @@ internal class CameraGlEngine @Inject constructor() {
     }
 
     private fun clearGround() {
-        trialFrameMs = 0L
+        revokeTrialFrame()
         realtimeInput = false
         clearTrial()
         groundBinding = null

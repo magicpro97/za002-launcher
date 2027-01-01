@@ -13,6 +13,13 @@ Unknown capability or stale data disables the trial on API 29+ regardless of dev
 Keep USB park continuity and a separate quiet interval so a brief indicator or hazard
 cannot be lost to conflation. Recheck at input, preparation, drawing and expiry.
 
+Each OES latch validates its own timestamp before rendering. A regression,
+duplicate, unsupported frame, future timestamp or age of 500 ms or more
+revokes the trial. A GL-owned generation also invalidates in-progress lookup
+work across rapid recovery. Only a new manual entry can resume. A redraw
+without a latch reads the same timestamp and never extends its deadline.
+The camera presentation epoch, normal frame counters and fallback stay separate.
+
 One attached view owns one cancellable lookup on Default, no retries or queue.
 One 266 × 360 RGBA table (383040 bytes) and one corresponding GL texture during
 preview. The existing GL thread owns upload and cleanup. No new camera demand,

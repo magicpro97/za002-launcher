@@ -13,6 +13,34 @@ class ParkPreviewTest {
     private fun tick(at: Long, raw: Vf3CanFrame = frame) =
         lock.updateDriving(raw, frame, at).let { lock.driving.value!! }
 
+    @Test fun invalidLatchRevokesEvenIfNextFrameRecoversBeforeRedraw() {
+        val ms = 1_000_000L
+        for (sensor in listOf(9000L, 10000L, 0L, -1L, 10101L, 10001L)) {
+            val clock = TrialFrameClock()
+            clock.latch(10000 * ms, 0, 10000 * ms, true)
+            val entry = clock.generation
+            // Repainting without updateTexImage keeps the 100 ms old valid frame.
+            assertEquals(100L, 10100 - clock.frameMs)
+            assertEquals(entry, clock.generation)
+            clock.latch(sensor * ms, 10000 * ms, 10100 * ms, sensor != 10001L)
+            assertEquals("sensor=$sensor", 0L, clock.frameMs)
+            clock.latch(10200 * ms, 10000 * ms, 10200 * ms, true)
+            assertEquals(10200L, clock.frameMs)
+            assertNotEquals(entry, clock.generation)
+        }
+    }
+
+    @Test fun freshLatchesKeepGenerationUntilExactDeadline() {
+        val clock = TrialFrameClock()
+        val entry = clock.generation
+        clock.latch(10_000_000_000, 0, 10_499_999_999, true)
+        assertEquals(10000L, clock.frameMs)
+        assertEquals(entry, clock.generation)
+        clock.latch(10_001_000_000, 10_000_000_000, 10_501_000_000, true)
+        assertEquals(0L, clock.frameMs)
+        assertNotEquals(entry, clock.generation)
+    }
+
     @Test fun interruptionsInvalidateEvenAfterRepark() {
         assertFalse(previewReady(null, 0))
         for (i in 0L..800L step 200) assertFalse(previewReady(tick(i), i))
