@@ -24,7 +24,7 @@ internal class QuadStore(
         val namePattern = Regex("[0-9]{13}-[0-9a-f]{64}\\.zip")
         const val TTL = 86_400_000L
         const val FREE_FLOOR = 32L * 1024 * 1024
-        // Includes 1,382,400 bytes of I420, 64 KiB metadata, ZIP framing and block rounding.
+        // Includes 1,382,400 bytes of I420, 288,054 BMP, 64 KiB metadata and ZIP overhead.
         const val TEMP_BUDGET = 2L * 1024 * 1024
     }
 
@@ -39,7 +39,7 @@ internal class QuadStore(
                 file.delete()
                 return@filter false
             }
-            file.isFile && file.canonicalFile == file.absoluteFile && file.length() in 1..1500000L
+            file.isFile && file.canonicalFile == file.absoluteFile && file.length() in 1..1800000L
         }.sortedBy { it.name }
     }
 
@@ -71,8 +71,9 @@ internal class QuadStore(
         file.inputStream()
     }
 
-    fun save(at: Long, metadata: String, pixels: ByteArray, allowed: () -> Boolean): Boolean = synchronized(lock) {
+    fun save(at: Long, metadata: String, pixels: ByteArray, bmp: ByteArray? = null, allowed: () -> Boolean): Boolean = synchronized(lock) {
         require(pixels.size in 1..1382400 && metadata.toByteArray().size <= 65536)
+        require(bmp == null || bmp.size == 288054)
         check(dir.mkdirs() || dir.isDirectory)
         if (space(dir) < FREE_FLOOR + TEMP_BUDGET) return false
         if (pending.exists()) check(pending.delete())
@@ -86,6 +87,11 @@ internal class QuadStore(
                 zip.putNextEntry(ZipEntry("metadata.json"))
                 zip.write(metadata.toByteArray())
                 zip.closeEntry()
+                if (bmp != null) {
+                    zip.putNextEntry(ZipEntry("surround.bmp"))
+                    zip.write(bmp)
+                    zip.closeEntry()
+                }
             }
             val target = File(dir, at.toString() + "-" + digest.digest().hex() + ".zip")
             val old = current()
