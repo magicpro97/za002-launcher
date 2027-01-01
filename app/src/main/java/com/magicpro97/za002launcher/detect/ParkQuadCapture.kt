@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.Image
 import android.os.SystemClock
 import com.magicpro97.za002launcher.data.exportLauncherConfig
+import com.magicpro97.za002launcher.data.camera.readQuadTileCalibrations
+import com.magicpro97.za002launcher.data.camera.readQuadTileInsets
 import com.magicpro97.za002launcher.data.launcherDataStore
 import com.magicpro97.za002launcher.domain.DrivingSample
 import com.magicpro97.za002launcher.domain.QuadStore
@@ -72,9 +74,12 @@ internal class ParkQuadCapture(
                         .put("timestampSource", "REALTIME").put("parkSinceElapsedMs", parked.quadSinceMs)
                         .put("width", width).put("height", height).put("format", "I420")
                         .put("feed", quad.feedMode.name).put("activeSlots", slots)
+                        .put("surround", "surround.bmp: launcher split CPU reference 266x360 without HUD")
                         .put("settings", exportLauncherConfig(settings)).toString()
                     val pixels = packI420(width, height, planes)
-                    if (allowed() && QuadStore(context.noBackupFilesDir).save(at, metadata, pixels, ::allowed)) {
+                    val bmp = surroundBmp(pixels, width, height, quad.cameraMap,
+                        settings.readQuadTileCalibrations(), settings.readQuadTileInsets(), ::allowed) ?: return@launch
+                    if (allowed() && QuadStore(context.noBackupFilesDir).save(at, metadata, pixels, bmp, ::allowed)) {
                         gate.saved(parked)
                         log("quad snapshot saved")
                     }
