@@ -158,7 +158,9 @@ internal class CameraGlEngine @Inject constructor() {
             uniforms = listOf(
                 "uTex", "uViewSize", "uMode", "uHasFrame", "uPlaceholderColor",
                 "uPxToQuad[0]", "uQuadRoi[0]", "uHalfTexelQuad",
-                "uRawToTex", "uLayout", "uDiag", "uSelectedSlot", "uSwapSrcSlot", "uSwapDstSlot",
+                "uRawToTex", "uLayout", "uDiag",
+                "uDewarpEnabled", "uDewarpIntrinsic", "uDewarpRect",
+                "uSelectedSlot", "uSwapSrcSlot", "uSwapDstSlot",
             ).associateWith { glGetUniformLocation(id, it) }
         }
 
@@ -596,6 +598,9 @@ internal class CameraGlEngine @Inject constructor() {
         glUniform1i(program["uTex"], 0)
         glUniform1i(program["uHasFrame"], if (live || fallback) 1 else 0)
         glUniformMatrix3fv(program["uRawToTex"], 1, false, if (live) rawToOes else identity, 0)
+        glUniform1i(program["uDewarpEnabled"], 1)
+        glUniform4fv(program["uDewarpIntrinsic"], 1, Vf3FisheyeLens.intrinsicUniform, 0)
+        glUniform4fv(program["uDewarpRect"], 1, Vf3FisheyeLens.rectUniform, 0)
         color(spec.placeholderArgb) { r, g, b, a -> glUniform4f(program["uPlaceholderColor"], r, g, b, a) }
         glUniform1i(program["uSelectedSlot"], CameraMap.angles.indexOf(spec.selectedCalibAngle))
         glUniform1i(program["uSwapSrcSlot"], CameraMap.angles.indexOf(spec.swapSrcAngle))

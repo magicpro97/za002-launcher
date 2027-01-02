@@ -95,8 +95,8 @@ internal class Vf3Fisheye(pitchDeg: Double = 19.0, private val heightM: Double =
         if (ray.down <= 0.01 || ray.forward <= 0) null else heightM * ray.forward / ray.down
 
     private fun ray(x: Double, y: Double): GroundRay? {
-        val nx = (x * 1280 - 0.5 - CX) / FX
-        val ny = (y * 720 - 0.5 - CY) / FY
+        val nx = (x * Vf3FisheyeLens.REF_WIDTH - 0.5 - Vf3FisheyeLens.CX) / Vf3FisheyeLens.FX
+        val ny = (y * Vf3FisheyeLens.REF_HEIGHT - 0.5 - Vf3FisheyeLens.CY) / Vf3FisheyeLens.FY
         val radius = hypot(nx, ny)
         if (radius > MAX_RADIUS) return null
         val i = radius * 1024 / MAX_RADIUS
@@ -121,19 +121,15 @@ internal class Vf3Fisheye(pitchDeg: Double = 19.0, private val heightM: Double =
         val forward = heightM * pitchSin + z * pitchCos
         val radius = hypot(x, y)
         val scale = if (radius > 1e-8) distort(atan2(radius, forward)) / radius else 0.0
-        return FisheyePoint((CX + 0.5 + FX * x * scale) / 1280, (CY + 0.5 + FY * y * scale) / 720)
+        return FisheyePoint(
+            (Vf3FisheyeLens.CX + 0.5 + Vf3FisheyeLens.FX * x * scale) / Vf3FisheyeLens.REF_WIDTH,
+            (Vf3FisheyeLens.CY + 0.5 + Vf3FisheyeLens.FY * y * scale) / Vf3FisheyeLens.REF_HEIGHT,
+        )
     }
 
-    private fun distort(theta: Double): Double {
-        val t2 = theta * theta
-        return theta * (1 + t2 * (-0.06014845 + t2 * 0.01594891))
-    }
+    private fun distort(theta: Double): Double = Vf3FisheyeLens.distort(theta)
 
     private companion object {
-        const val FX = 363.5836
-        const val FY = 360.069
-        const val CX = 648.0
-        const val CY = 375.0
         const val MAX_RADIUS = 1.43
         // Supported by shape references in the rain clip. This is provisional, not a field calibration.
         const val STUDY_MIN_M = 1.6
