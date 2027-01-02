@@ -7,6 +7,15 @@ internal data class CameraPresentation(
     val sequence: Long,
     val atMs: Long,
     val branch: CameraSourceBranch = CameraSourceBranch.NONE,
+    // Identity of the submitted image. A successful EGL swap is not a display fence.
+    val targetGeneration: Long = 0L,
+    val routeGeneration: Long = 0L,
+    val sourceSerial: Long = 0L,
+    val sensorNs: Long = 0L,
+    // MONOTONIC bounds for correlating SurfaceTexture timestamps in local traces.
+    val swapStartNs: Long = 0L,
+    val swapEndNs: Long = 0L,
+    val rear: Boolean = false,
 )
 
 internal enum class CameraFreshness { IDLE, WAITING, LIVE, LOST }
