@@ -39,7 +39,7 @@ import kotlin.math.hypot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-internal enum class GlLayoutMode { SINGLE, QUAD_TWO_PIECE_VIEW, QUAD_TWO_PIECE_CALIB, FULL360_SPLIT }
+internal enum class GlLayoutMode { SINGLE, QUAD_TWO_PIECE_VIEW, QUAD_TWO_PIECE_CALIB, FULL360_SPLIT, ORBIT_3D }
 
 internal data class GlRenderSpec(
     val layoutMode: GlLayoutMode,
@@ -65,6 +65,7 @@ internal data class GlRenderSpec(
     /** Single cameras next to the primary one. */
     val extraPanes: List<CameraPane> = emptyList(),
     val trial: TrialImage? = null,
+    val ultraCloseAlert: Boolean = false,
 )
 
 // Both the GL pass and the HUD use the current tile, even while a surface is being replaced.
@@ -185,6 +186,18 @@ internal class CameraGlEngine @Inject constructor() {
     private var oesProgram: Program? = null
     private var program2d: Program? = null
     private var groundProgram: Program? = null
+    private var orbitContext: android.content.Context? = null
+    private var bowlRenderer: Camera3dBowlRenderer? = null
+    private var lastOrbitStepMs = 0L
+    val orbitController = TouchOrbitController()
+
+    fun attachOrbitContext(context: android.content.Context) {
+        orbitContext = context.applicationContext
+    }
+
+    fun requestOrbitRedraw() {
+        if (!handler.hasMessages(REDRAW)) handler.sendEmptyMessage(REDRAW)
+    }
     private var groundTexture = 0
     private var trialTexture = 0
     private var uploaded: TrialImage? = null
@@ -300,7 +313,7 @@ internal class CameraGlEngine @Inject constructor() {
             val count = IntArray(1)
             val attrs = intArrayOf(
                 EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
-                EGL_DEPTH_SIZE, 0, EGL_STENCIL_SIZE, 0,
+                EGL_DEPTH_SIZE, 16, EGL_STENCIL_SIZE, 0,
                 EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT or EGL_PBUFFER_BIT,
                 EGL_NONE,
             )
@@ -774,6 +787,45 @@ internal class CameraGlEngine @Inject constructor() {
         val fallback = hasFallbackFrame && !live
         val program = if (live) requireNotNull(oesProgram) else requireNotNull(program2d)
         val spec = target.spec
+        if (spec.layoutMode == GlLayoutMode.ORBIT_3D) {
+            val ctx = orbitContext
+            val renderer = bowlRenderer ?: Camera3dBowlRenderer().also { bowlRenderer = it }
+            if (ctx != null && renderer.initIfNeeded(ctx)) {
+                val nowMs = SystemClock.uptimeMillis()
+                val dtSec = if (lastOrbitStepMs == 0L) 1f / 60f else ((nowMs - lastOrbitStepMs).coerceIn(1L, 100L) / 1000f)
+                lastOrbitStepMs = nowMs
+                val animating = orbitController.step(dtSec)
+                val rois = FloatArray(16)
+                for ((index, angle) in CameraMap.angles.withIndex()) {
+                    val roi = spec.cameraMap.mappingFor(spec.feedMode, angle).roi
+                    rois[index * 4] = roi.left
+                    rois[index * 4 + 1] = roi.top
+                    rois[index * 4 + 2] = roi.right - roi.left
+                    rois[index * 4 + 3] = roi.bottom - roi.top
+                }
+                val halfU = 0.5f / (inputWidth * 0.5f).coerceAtLeast(1f)
+                val halfV = 0.5f / (inputHeight * 0.5f).coerceAtLeast(1f)
+                val pulse = 0.5f + 0.5f * kotlin.math.sin(nowMs * 0.008).toFloat()
+                renderer.render(
+                    width = target.width,
+                    height = target.height,
+                    orbit = orbitController,
+                    oesTextureId = oes,
+                    hasFrame = live,
+                    quadRois = rois,
+                    rawToTex = if (live) rawToOes else identity,
+                    halfTexelU = halfU,
+                    halfTexelV = halfV,
+                    dewarpEnabled = true,
+                    dewarpIntrinsic = Vf3FisheyeLens.intrinsicUniform,
+                    dewarpRect = Vf3FisheyeLens.rectUniform,
+                    ultraCloseActive = spec.ultraCloseAlert,
+                    alertPulse = pulse,
+                )
+                if (animating && !handler.hasMessages(REDRAW)) handler.sendEmptyMessage(REDRAW)
+                return live
+            }
+        }
         if (target === targets[GlTargetId.FULL360] && uploaded != null && uploaded !== spec.trial) clearTrial()
         val passes = target.passes ?: buildPasses(target, fallback).also { target.passes = it }
         fun color(argb: Int, write: (Float, Float, Float, Float) -> Unit) {
@@ -827,7 +879,7 @@ internal class CameraGlEngine @Inject constructor() {
             }
             val mode = when (spec.layoutMode) {
                 GlLayoutMode.SINGLE, GlLayoutMode.FULL360_SPLIT -> 0
-                GlLayoutMode.QUAD_TWO_PIECE_VIEW -> 1
+                GlLayoutMode.QUAD_TWO_PIECE_VIEW, GlLayoutMode.ORBIT_3D -> 1
                 GlLayoutMode.QUAD_TWO_PIECE_CALIB -> 2
             }
             val rect = spec.primaryRectPx ?: full
@@ -988,6 +1040,8 @@ internal class CameraGlEngine @Inject constructor() {
         hasVisibleTargets = false
         if (pbuffer != EGL_NO_SURFACE) {
             if (makeCurrent(pbuffer)) {
+                bowlRenderer?.release()
+                bowlRenderer = null
                 oesProgram?.let { glDeleteProgram(it.id) }
                 clearGround()
                 program2d?.let { glDeleteProgram(it.id) }

@@ -39,24 +39,27 @@ internal const val IMMINENT_SIDE_LIMIT_MS = 4_000L
 internal const val BSD_CRITICAL_M = 4f
 
 /**
- * Priority time-sliced FRONT + REAR ADAS scheduler designed for thermal safety on UIS8581A (8–10 h/day):
- * runs strictly **1** camera inference per detect tick (never 4× per frame) with zero allocations.
+ * Priority time-sliced 4-way ADAS scheduler designed for thermal safety on UIS8581A (8–10 h/day):
+ * runs strictly **1** camera inference per detect tick (never 4× per frame) with zero allocations:
  *
- * `LEFT` and `RIGHT` cameras are intentionally excluded from the object-detection pipeline to reduce
- * CPU/NPU load and avoid side-camera distortion false positives; only [SurroundSide.FRONT] and
- * [SurroundSide.REAR] are scheduled:
  * - Surround OFF or `SINGLE_FULL`: 100% `FRONT`.
- * - `FRONT` `RED` or `ORANGE` hazard: `FRONT`, except `REAR` still gets a look once it exceeds `2 * limit`.
- * - Highway speed (`>= 70 km/h`): 75% `FRONT`, 25% `REAR` (`F, F, F, R`).
- * - City / default: 66.7% `FRONT`, 33.3% `REAR` (`F, F, R`).
+ * - `FRONT` `RED` hazard (or `ORANGE` when no turn signal is active): `FRONT`, except that no other side
+ *   goes unseen longer than its limit ([SIDE_LIMIT_MS]). In town something is always near ahead: a full
+ *   lock left each side one look in 6-7 s on the car (2026-12-27).
+ * - Active turn signal (`LEFT` or `RIGHT`, while `FRONT` is not `RED`): boosts that blind-spot
+ *   direction to 50% of ticks (`LEFT -> FRONT -> LEFT -> ...` or `RIGHT -> FRONT -> RIGHT -> ...`).
+ * - Highway speed (`>= 70 km/h`, no single-side signal): boosts `FRONT` to 6/9 = 66.7%
+ *   (`F, F, L, F, F, R, F, F, B`).
+ * - City / default: 3/6 = 50% `FRONT` (`F, L, F, R, F, B`).
  */
 internal class SurroundAdasScheduler {
     private var cityIndex = 0
     private var highwayIndex = 0
+    private var signalToggle = false
     private val lookedMs = LongArray(SurroundSide.entries.size)
     private var lastSide: SurroundSide? = null
 
-    /** [pick], unless REAR has waited past its limit. FRONT still gets at least every second look. */
+    /** [pick], unless another side has waited past its limit. FRONT still gets at least every second look. */
     fun nextSide(
         surroundEnabled: Boolean,
         feedMode: CameraFeedMode,
@@ -65,18 +68,19 @@ internal class SurroundAdasScheduler {
         rightSignal: Boolean,
         speedKmh: Float?,
         nowMs: Long,
-        /** A collision is seconds away: REAR waits longer, but still gets its turn. */
+        /** A collision is seconds away: the sides wait longer, but still get their turn. */
         imminent: Boolean = false,
     ): SurroundSide {
         val surround = surroundEnabled && feedMode == CameraFeedMode.QUAD_2X2
         if (lastSide == null) lookedMs.fill(nowMs)
         val limit = if (imminent) IMMINENT_SIDE_LIMIT_MS else SIDE_LIMIT_MS
-        val overdue = OTHER_SIDES.filter { nowMs - lookedMs[it.ordinal] >= 2 * limit }
-            .minByOrNull { lookedMs[it.ordinal] }
+        val overdue = OTHER_SIDES.filter { nowMs - lookedMs[it.ordinal] >= if (it == SurroundSide.REAR) 2 * limit else limit }
+            .minWithOrNull(compareBy({ it == SurroundSide.REAR }, { lookedMs[it.ordinal] }))
         val side = if (surround && lastSide == SurroundSide.FRONT && overdue != null) {
             overdue
         } else {
-            pick(surroundEnabled, feedMode, frontLevel, speedKmh)
+            // A look given out of turn can leave the pattern at another side: that one waits for its own limit.
+            pick(surroundEnabled, feedMode, frontLevel, leftSignal, rightSignal, speedKmh)
                 .takeIf { it == SurroundSide.FRONT || lastSide == null || lastSide == SurroundSide.FRONT } ?: SurroundSide.FRONT
         }
         lookedMs[side.ordinal] = nowMs
@@ -88,22 +92,39 @@ internal class SurroundAdasScheduler {
         surroundEnabled: Boolean,
         feedMode: CameraFeedMode,
         frontLevel: WarnLevel,
+        leftSignal: Boolean,
+        rightSignal: Boolean,
         speedKmh: Float?,
     ): SurroundSide {
         if (!surroundEnabled || feedMode != CameraFeedMode.QUAD_2X2) {
             return SurroundSide.FRONT
         }
-        // Forward RED or ORANGE hazard keeps priority on FRONT (REAR still served when overdue).
-        if (frontLevel == WarnLevel.RED || frontLevel == WarnLevel.ORANGE) {
+        // Something close ahead takes every look that no other side is owed.
+        if (frontLevel == WarnLevel.RED) {
             return SurroundSide.FRONT
         }
-        // Highway speed (>= 70 km/h): 75% FRONT, 25% REAR.
+        // Turn-signal blind-spot boost: 50% active signal side, 50% FRONT (unless FRONT is RED).
+        val singleLeft = leftSignal && !rightSignal
+        val singleRight = rightSignal && !leftSignal
+        if (singleLeft || singleRight) {
+            signalToggle = !signalToggle
+            return if (signalToggle) {
+                if (singleLeft) SurroundSide.LEFT else SurroundSide.RIGHT
+            } else {
+                SurroundSide.FRONT
+            }
+        }
+        // Forward ORANGE hazard without an active lane-change signal locks 100% to FRONT.
+        if (frontLevel == WarnLevel.ORANGE) {
+            return SurroundSide.FRONT
+        }
+        // Highway speed (>= 70 km/h): 66.7% FRONT, 33.3% split equally across LEFT / RIGHT / REAR.
         if (speedKmh != null && speedKmh.isFinite() && speedKmh >= SURROUND_HIGHWAY_KMH) {
             val side = HIGHWAY_CYCLE[highwayIndex]
             highwayIndex = (highwayIndex + 1) % HIGHWAY_CYCLE.size
             return side
         }
-        // Default / city cycle: 66.7% FRONT, 33.3% REAR.
+        // Default / city cycle: 50% FRONT, 50% split equally across LEFT / RIGHT / REAR.
         val side = CITY_CYCLE[cityIndex]
         cityIndex = (cityIndex + 1) % CITY_CYCLE.size
         return side
@@ -112,18 +133,27 @@ internal class SurroundAdasScheduler {
     fun reset() {
         cityIndex = 0
         highwayIndex = 0
+        signalToggle = false
         lastSide = null
     }
 
     private companion object {
-        val OTHER_SIDES = listOf(SurroundSide.REAR)
+        val OTHER_SIDES = listOf(SurroundSide.LEFT, SurroundSide.RIGHT, SurroundSide.REAR)
         val CITY_CYCLE = arrayOf(
             SurroundSide.FRONT,
+            SurroundSide.LEFT,
+            SurroundSide.FRONT,
+            SurroundSide.RIGHT,
             SurroundSide.FRONT,
             SurroundSide.REAR,
         )
         val HIGHWAY_CYCLE = arrayOf(
             SurroundSide.FRONT,
+            SurroundSide.FRONT,
+            SurroundSide.LEFT,
+            SurroundSide.FRONT,
+            SurroundSide.FRONT,
+            SurroundSide.RIGHT,
             SurroundSide.FRONT,
             SurroundSide.FRONT,
             SurroundSide.REAR,

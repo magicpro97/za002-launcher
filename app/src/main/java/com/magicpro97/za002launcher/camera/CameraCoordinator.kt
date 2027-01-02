@@ -57,6 +57,7 @@ internal class CameraCoordinator(
 ) {
 
     val turnSignalController = TurnSignalCameraController()
+    val startupAroundCarCheck = StartupAroundCarCheck()
     var lastTelemetryTurnLeft = false
     var lastTelemetryTurnRight = false
     var lastTelemetryHazard = false
@@ -331,6 +332,7 @@ internal class CameraCoordinator(
     }
 
     fun closeFullScreen360() {
+        startupAroundCarCheck.onUserDismiss()
         if (fullScreen360Open) close(screen.closedByDriver())
     }
 
@@ -454,7 +456,10 @@ internal class CameraCoordinator(
         scope.launch {
             var wasReversing = false
             gearSource.reverseChanges.collect { reversing ->
-                if (reversing) cameraPreviewBridge.reverseDraw = null
+                if (reversing) {
+                    startupAroundCarCheck.onReverseOrHandover()
+                    cameraPreviewBridge.reverseDraw = null
+                }
                 if (reversing && !stockLaunched) clearStockHandover()
                 // Trigger the unified priority evaluation (handles full360 open/close via hold).
                 evaluateTurnSignalOverlay(lastTelemetryTurnLeft, lastTelemetryTurnRight, lastTelemetryHazard)
@@ -480,6 +485,40 @@ internal class CameraCoordinator(
                     reverseProbe = null
                 }
                 wasReversing = reversing
+            }
+        }
+        // Startup Around-Car Check: auto-open 360 surround view on cold boot when in P or <= 10 km/h.
+        scope.launch {
+            val initialTelemetry = viewModel.telemetry.value
+            val initialGear = if (gearSource.reversing) "R" else (initialTelemetry.gear ?: "P")
+            val initialSpeed = (initialTelemetry.displaySpeed ?: 0).toFloat()
+            val startState = startupAroundCarCheck.onLauncherStartOrScreenOn(
+                gear = initialGear,
+                speedKmh = initialSpeed,
+                nowMs = SystemClock.elapsedRealtime(),
+                handoverBlocked = stock360.blocked(),
+            )
+            if (startState.active && !fullScreen360Open &&
+                cameraPreviewBridge.quadConfig.feedMode == CameraFeedMode.QUAD_2X2
+            ) {
+                appLog.writeProbe("cam startup-around-car-check opened gear=$initialGear speed=$initialSpeed")
+                openFullScreen360(CameraViewAngle.ALL_4)
+            }
+            viewModel.telemetry.collect { t ->
+                if (!startupAroundCarCheck.state.active) return@collect
+                val gear = if (gearSource.reversing) "R" else (t.gear ?: "P")
+                val speed = (t.displaySpeed ?: 0).toFloat()
+                val next = startupAroundCarCheck.onTick(
+                    gear = gear,
+                    speedKmh = speed,
+                    nowMs = SystemClock.elapsedRealtime(),
+                    handoverBlocked = stock360.blocked(),
+                    ultraCloseAlertActive = false,
+                )
+                if (!next.active && next.lastDismissReason != StartupCheckDismissReason.REVERSE_OR_OEM_HANDOVER) {
+                    appLog.writeProbe("cam startup-around-car-check dismissed reason=${next.lastDismissReason}")
+                    closeFullScreen360()
+                }
             }
         }
         // Keep observing turn signals even when a floating app has focus.
