@@ -125,7 +125,10 @@ internal data class Full360Ui(
     )
 
     /** Reverse is always the split view with nothing but the close button on it. */
-    fun reversing() = copy(view = Full360View.SPLIT, dock = false, menu = false)
+    fun reversing(internalRear: Boolean = false) = copy(
+        angle = if (internalRear) CameraViewAngle.REAR else angle,
+        view = Full360View.SPLIT, dock = false, menu = false,
+    )
 
     fun idle() = copy(dock = false, menu = false)
 
