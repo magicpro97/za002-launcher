@@ -1,0 +1,8 @@
+{
+  "mock_path": "docs/mockups/camdraw-v1/mock.html",
+  "mock_sha256": "9997560691072c4620fc703470fc37af3592f97f53ec66a4ea382a236042beb4",
+  "approved_by": "Orca item 69 owner",
+  "approved_at": "2027-01-02T08:15:26.411+07:00",
+  "approval_reference": "Orca item 69, attachment e2635, question e2636, owner reply e2638: Duyệt toàn bộ",
+  "scope": "Ten day/night views and the driver state matrix in mock.html. Add camera cadence diagnostics only, including shared HOME and calibration surfaces. Keep images, controls, focus, preview eligibility, cancellation, fallback and OEM/reverse priority unchanged. No capture, audio, on-screen metrics, deployment or performance certification."
+}
