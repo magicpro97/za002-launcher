@@ -1088,6 +1088,55 @@ internal class FullScreen360OverlayView(
 
     private val homeLabel = MoreItem.HOME.label
 
+    private var orbit3dMode = false
+    private var orbitLastX = 0f
+    private var orbitLastY = 0f
+    private var orbitDragging = false
+
+    fun setOrbit3dMode(enabled: Boolean) {
+        if (orbit3dMode == enabled) return
+        orbit3dMode = enabled
+        if (enabled) {
+            cameraTexture.engine.orbitSnapTo3dIso()
+        } else {
+            cameraTexture.engine.orbitSnapToTopDown()
+        }
+        orbit3dButton.text = if (orbit3dMode) "2D" else "3D"
+        orbit3dButton.contentDescription = if (orbit3dMode) "Switch to 2D" else "Switch to 3D"
+        syncControls()
+        cameraTexture.engine.requestOrbitRedraw()
+        invalidate()
+    }
+
+    private val orbit3dButton = Button(context).apply {
+        text = "3D"
+        contentDescription = "Switch to 3D"
+        gravity = Gravity.CENTER
+        maxLines = 1
+        setTextColor(Color.WHITE)
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
+        setTypeface(typeface, Typeface.BOLD)
+        isAllCaps = false
+        minWidth = 0
+        minHeight = 0
+        minimumWidth = 0
+        minimumHeight = 0
+        setPadding(0, 0, 0, 0)
+        stateListAnimator = null
+        backgroundTintList = null
+        isFocusable = false
+        background = GradientDrawable().apply {
+            setColor(0xCC1E293B.toInt())
+            cornerRadius = 10f * density
+            setStroke((1.5f * density).roundToInt(), 0xFF38BDF8.toInt())
+        }
+        setOnClickListener {
+            if (!gearSource.reversing && !calibrating) {
+                setOrbit3dMode(!orbit3dMode)
+            }
+        }
+    }
+
     /**
      * Real [Button] instead of a Canvas-drawn hit rect so TalkBack/UIAutomator see it (role,
      * contentDescription from `fullscreen_home_button`, pressed state list) and it is hidden +
@@ -1130,6 +1179,21 @@ internal class FullScreen360OverlayView(
         speedChipAt = IntOffset(((w * (SURROUND_W + 1f) / 1600f) + 23f * density).roundToInt(), (16f * density).roundToInt())
             .takeIf { reversing }
         homeButton.visibility = if (ui.menu && !reversing) View.VISIBLE else View.GONE
+        orbit3dButton.visibility = if (!reversing && !calibrating) View.VISIBLE else View.GONE
+        val orbLp = orbit3dButton.layoutParams as? FrameLayout.LayoutParams
+        if (orbLp != null) {
+            val ow = (64f * density).roundToInt()
+            val oh = (44f * density).roundToInt()
+            val ol = (w - 148f * density).roundToInt().coerceAtLeast(0)
+            val ot = (14f * density).roundToInt()
+            if (orbLp.width != ow || orbLp.height != oh || orbLp.leftMargin != ol || orbLp.topMargin != ot) {
+                orbLp.width = ow
+                orbLp.height = oh
+                orbLp.leftMargin = ol
+                orbLp.topMargin = ot
+                orbit3dButton.layoutParams = orbLp
+            }
+        }
         val row = moreRect(MoreItem.HOME, w.toFloat(), h.toFloat(), density)
         val lp = homeButton.layoutParams as FrameLayout.LayoutParams
         val l = row.left.toInt()
@@ -1293,7 +1357,9 @@ internal class FullScreen360OverlayView(
     init {
         isFocusable = true
         isFocusableInTouchMode = true
+        cameraTexture.engine.attachOrbitContext(context)
         addView(homeButton, LayoutParams(0, 0, Gravity.TOP or Gravity.START))
+        addView(orbit3dButton, LayoutParams(0, 0, Gravity.TOP or Gravity.START))
         applyTheme(isNight)
     }
 
@@ -1427,8 +1493,16 @@ internal class FullScreen360OverlayView(
         val main = panes.cameras.firstOrNull()
         val reversing = gearSource.reversing && activeAngle == CameraViewAngle.REAR
         val edited = calibrations + pending
+        val use3d = orbit3dMode && !calibrating && !reversing
+        val ultraClose = latestDetect?.surround?.let { s ->
+            com.magicpro97.za002launcher.domain.adas.isUltraClose(s.front.closestDistanceM) ||
+                com.magicpro97.za002launcher.domain.adas.isUltraClose(s.rear.closestDistanceM) ||
+                com.magicpro97.za002launcher.domain.adas.isUltraClose(s.left.closestDistanceM) ||
+                com.magicpro97.za002launcher.domain.adas.isUltraClose(s.right.closestDistanceM)
+        } == true
         val spec = GlRenderSpec(
             when {
+                use3d -> GlLayoutMode.ORBIT_3D
                 !all -> GlLayoutMode.FULL360_SPLIT
                 calibrating -> GlLayoutMode.QUAD_TWO_PIECE_CALIB
                 else -> GlLayoutMode.QUAD_TWO_PIECE_VIEW
@@ -1444,11 +1518,18 @@ internal class FullScreen360OverlayView(
             reverseZoom = reversing && !editingRear,
             rearFill = !editingRear,
             extraPanes = panes.cameras.drop(1), trial = preview,
+            ultraCloseAlert = ultraClose,
         )
         renderSpec(spec)
         if (canvas == null) return
         val (sourceW, sourceH) = cameraTexture.engine.fullSourceSize.value
         rearFit = spec.rearFit(sourceW, sourceH)
+
+        if (use3d) {
+            drawLabel(canvas, "3D Surround", w / 2f)
+            drawCloseButton(canvas, w, density, fillPaint, strokePaint)
+            return
+        }
 
         // Without a picture keep the signal-loss message, but never paint old tracks.
         if (!signalMaskActive()) {
@@ -2012,6 +2093,38 @@ internal class FullScreen360OverlayView(
                 }
             }
             return true
+        }
+        if (orbit3dMode && !calibrating && !gearSource.reversing) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    onTouched()
+                    orbitLastX = x
+                    orbitLastY = y
+                    orbitDragging = !closeTouchRect(width.toFloat(), density).containsPoint(x, y)
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (orbitDragging) {
+                        val dx = x - orbitLastX
+                        val dy = y - orbitLastY
+                        orbitLastX = x
+                        orbitLastY = y
+                        cameraTexture.engine.orbitDrag(dx, dy)
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!orbitDragging && closeTouchRect(width.toFloat(), density).containsPoint(x, y)) {
+                        onClose()
+                    }
+                    orbitDragging = false
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    orbitDragging = false
+                    return true
+                }
+            }
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
