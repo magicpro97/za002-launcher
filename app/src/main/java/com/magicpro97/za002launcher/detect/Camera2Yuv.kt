@@ -390,6 +390,52 @@ internal fun yuv420ToRgbAndLuma(
     flipY: Boolean = false,
 ) {
     if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) return
+    if (AdasNativeBridge.tryYuv420ToRgbAndLuma(
+            yBuf = yBuf, uBuf = uBuf, vBuf = vBuf,
+            yRowStride = yRowStride, yPixelStride = yPixelStride,
+            uvRowStride = uvRowStride, uvPixelStride = uvPixelStride,
+            srcW = srcW, srcH = srcH,
+            dstW = dstW, dstH = dstH,
+            outArgb = outArgb, outLuma = outLuma,
+            roiLeft = roiLeft, roiTop = roiTop, roiRight = roiRight, roiBottom = roiBottom,
+            rotationDeg = rotationDeg, flipX = flipX, flipY = flipY,
+        )
+    ) return
+    yuv420ToRgbAndLumaKotlin(
+        yBuf = yBuf, uBuf = uBuf, vBuf = vBuf,
+        yRowStride = yRowStride, yPixelStride = yPixelStride,
+        uvRowStride = uvRowStride, uvPixelStride = uvPixelStride,
+        srcW = srcW, srcH = srcH,
+        dstW = dstW, dstH = dstH,
+        outArgb = outArgb, outLuma = outLuma,
+        roiLeft = roiLeft, roiTop = roiTop, roiRight = roiRight, roiBottom = roiBottom,
+        rotationDeg = rotationDeg, flipX = flipX, flipY = flipY,
+    )
+}
+
+internal fun yuv420ToRgbAndLumaKotlin(
+    yBuf: ByteBuffer,
+    uBuf: ByteBuffer,
+    vBuf: ByteBuffer,
+    yRowStride: Int,
+    yPixelStride: Int,
+    uvRowStride: Int,
+    uvPixelStride: Int,
+    srcW: Int,
+    srcH: Int,
+    dstW: Int,
+    dstH: Int,
+    outArgb: IntArray,
+    outLuma: IntArray? = null,
+    roiLeft: Float = 0f,
+    roiTop: Float = 0f,
+    roiRight: Float = 1f,
+    roiBottom: Float = 1f,
+    rotationDeg: Int = 0,
+    flipX: Boolean = false,
+    flipY: Boolean = false,
+) {
+    if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) return
     val rLeft = roiLeft.coerceIn(0f, 1f)
     val rTop = roiTop.coerceIn(0f, 1f)
     val rRight = roiRight.coerceIn(0f, 1f)

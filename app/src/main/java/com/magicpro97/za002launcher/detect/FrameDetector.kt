@@ -493,17 +493,13 @@ class FrameDetector internal constructor(
         dstRect.set(dx, dy, dx + dstW, dy + dstH)
         squareCanvas.drawBitmap(source, srcRect, dstRect, paint)
         square.getPixels(pixels, 0, inputWidth, 0, 0, inputWidth, inputHeight)
-        val lut = quantLut
-        val dst = rgbBytes
-        var o = 0
-        for (pixel in pixels) {
-            dst[o++] = lut[(pixel ushr 16) and 0xFF]
-            dst[o++] = lut[(pixel ushr 8) and 0xFF]
-            dst[o++] = lut[pixel and 0xFF]
-        }
-        inputBuffer.rewind()
-        inputBuffer.put(dst)
-        inputBuffer.rewind()
+        AdasNativeBridge.packArgbToQuantizedRgb(
+            pixels = pixels,
+            quantLut = quantLut,
+            dstDirectBuffer = inputBuffer,
+            fallbackRgbBytes = rgbBytes,
+            pixelCount = pixels.size,
+        )
 
         // Pinned outputs: TFLite overwrites these arrays, it does not reallocate them per run.
         interpreter.runForMultipleInputsOutputs(inputsArray, outputs)
