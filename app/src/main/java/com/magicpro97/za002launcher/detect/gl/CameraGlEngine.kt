@@ -96,6 +96,8 @@ internal class CameraGlEngine @Inject constructor() {
         var height: Int,
         var spec: GlRenderSpec,
         var visible: Boolean,
+        val generation: Long,
+        var route: Long = 1L,
         var passes: List<Pass>? = null,
         var lastPresentedSource: Long = 0,
         var presentedSequence: Long = 0,
@@ -207,6 +209,7 @@ internal class CameraGlEngine @Inject constructor() {
     private var hasFallbackFrame = false
     @Volatile var previewEpoch = 0L
         private set
+    private var targetGeneration = 0L
     private var frameSerial = 0L
     private var oesSerial = 0L
     private var fallbackSerial = 0L
@@ -382,7 +385,7 @@ internal class CameraGlEngine @Inject constructor() {
             if (surface == EGL_NO_SURFACE) {
                 surfaceError(id, "attach")
             } else {
-                targets[id] = Target(window, surface, width, height, spec, visible)
+                targets[id] = Target(window, surface, width, height, spec, visible, ++targetGeneration)
             }
             recomputeOcclusion()
             requestRedraw()
@@ -395,13 +398,14 @@ internal class CameraGlEngine @Inject constructor() {
         post {
             val target = targets[id]?.takeIf { it.window === window } ?: return@post
             if (target.width != width || target.height != height || target.spec != spec) {
-                if (target.spec.trial !== spec.trial) target.spec.trial?.trial?.stop()
+                if (target.spec.trial !== spec.trial) target.spec.trial?.trial?.stop("route")
+                target.route++
                 target.width = width
                 target.height = height
                 target.spec = spec
                 target.passes = null
             }
-            if (!visible) target.spec.trial?.trial?.stop()
+            if (!visible) target.spec.trial?.trial?.stop("hidden")
             target.visible = visible
             recomputeOcclusion()
             requestRedraw()
@@ -541,7 +545,7 @@ internal class CameraGlEngine @Inject constructor() {
             trialClock.latch(sensorNs, lastSensorNs, now, realtimeInput && inputWidth == 1280 &&
                 inputHeight == 720 && !simulation && !yielded && !screenOff &&
                 fullGroundFrame(st) && rawToOes.contentEquals(identity))
-            if (trialFrameMs == 0L) targets[GlTargetId.FULL360]?.spec?.trial?.trial?.stop()
+            if (trialFrameMs == 0L) targets[GlTargetId.FULL360]?.spec?.trial?.trial?.stop("invalid-frame")
             if (sensorNs > lastSensorNs) {
                 lastSensorNs = sensorNs
                 oesSerial = ++frameSerial
@@ -596,18 +600,31 @@ internal class CameraGlEngine @Inject constructor() {
                 iterator.remove()
                 continue
             }
-            draw(target)
-            // A transition during upload/draw must not present the experimental pass.
-            if (target.spec.trial?.trial?.current() == false) {
+            val alreadyRevoked = target.spec.trial?.trial?.current() == false
+            val drewSource = if (alreadyRevoked) false else draw(target)
+            // A clear is a window update, never evidence of a fresh camera image.
+            val revoked = alreadyRevoked || target.spec.trial?.trial?.current() == false
+            if (revoked) {
                 if (uploaded != null) clearTrial()
+                val bg = target.spec.bgArgb
+                glClearColor(
+                    Color.red(bg) / 255f,
+                    Color.green(bg) / 255f,
+                    Color.blue(bg) / 255f,
+                    Color.alpha(bg) / 255f,
+                )
                 glClear(GL_COLOR_BUFFER_BIT)
             }
-            val swapAt = android.os.SystemClock.elapsedRealtimeNanos()
-            if (!eglSwapBuffers(display, target.egl)) {
+            val swapAt = System.nanoTime()
+            val swapped = eglSwapBuffers(display, target.egl)
+            val swapEnd = System.nanoTime()
+            if (!swapped) {
                 surfaceError(id, "swap")
                 destroyTarget(target)
                 iterator.remove()
-            } else if ((hasOesFrame && cameraStreaming) || hasFallbackFrame) {
+            } else if (revoked || !drewSource) {
+                presentations.remove(target.window)
+            } else {
                 val liveOes = hasOesFrame && cameraStreaming
                 val serial = if (liveOes) oesSerial else fallbackSerial
                 val branch = if (liveOes) CameraSourceBranch.OES else CameraSourceBranch.FALLBACK
@@ -618,11 +635,18 @@ internal class CameraGlEngine @Inject constructor() {
                         ++target.presentedSequence,
                         SystemClock.elapsedRealtime(),
                         branch,
+                        targetGeneration = target.generation,
+                        routeGeneration = target.route,
+                        sourceSerial = serial,
+                        swapStartNs = swapAt,
+                        swapEndNs = swapEnd,
+                        sensorNs = if (liveOes) lastSensorNs else 0L,
+                        rear = target.spec.reverseZoom && target.spec.primaryAngle == CameraViewAngle.REAR,
                     )
                 }
                 presentedFrames++
                 targetPresents.incrementAndGet(id.ordinal)
-                val swapNs = android.os.SystemClock.elapsedRealtimeNanos() - swapAt
+                val swapNs = swapEnd - swapAt
                 maxSwapNs = maxOf(maxSwapNs, swapNs)
                 if (swapNs > targetMaxSwapNs.get(id.ordinal)) targetMaxSwapNs.set(id.ordinal, swapNs)
             }
@@ -743,7 +767,7 @@ internal class CameraGlEngine @Inject constructor() {
         return false
     }
 
-    private fun draw(target: Target) {
+    private fun draw(target: Target): Boolean {
         val live = hasOesFrame && cameraStreaming
         val fallback = hasFallbackFrame && !live
         val program = if (live) requireNotNull(oesProgram) else requireNotNull(program2d)
@@ -783,6 +807,7 @@ internal class CameraGlEngine @Inject constructor() {
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
         }
         glDisableVertexAttribArray(program.position)
+        return (live || fallback) && passes.isNotEmpty()
     }
 
     private fun buildPasses(target: Target, fallback: Boolean): List<Pass> {

@@ -58,16 +58,39 @@ internal class ParkTrial(private val inputs: PreviewInputs, val start: DrivingSa
     private val frameGeneration = inputs.gl.trialGeneration
     private val interruption = inputs.gate.engineInterruption.value.generation
     val stopped = MutableStateFlow(false)
-    fun stop() { stopped.value = true }
+    // Capture only the first cause. Never log per-frame or retain image data.
+    @Volatile var firstStop: TrialStop? = null
+        private set
+
+    fun stop(reason: String = "owner") {
+        if (!stopped.compareAndSet(false, true)) return
+        val now = SystemClock.elapsedRealtime()
+        val sample = inputs.driving.value
+        val frame = inputs.gl.trialFrameMs
+        val cause = when {
+            reverse != inputs.gear.reverseGeneration || inputs.gear.reversing -> "reverse"
+            stockEpoch != inputs.stock.changes.value || inputs.stock.pendingOrActive -> "stock"
+            epoch != inputs.gl.previewEpoch -> "source"
+            interruption != inputs.gate.engineInterruption.value.generation -> "interruption"
+            sample == null || now - sample.atMs !in 0 until 500L -> "CAN"
+            frameGeneration != inputs.gl.trialGeneration || frame == 0L || now - frame !in 0 until 500L -> "OES"
+            else -> reason
+        }
+        firstStop = TrialStop(
+            reason, cause, now, sample?.let { now - it.atMs }, frame.takeIf { it > 0 }?.let { now - it },
+        )
+    }
 
     fun current(): Boolean {
         if (stopped.value) return false
         if (stockEpoch != inputs.stock.changes.value || reverse != inputs.gear.reverseGeneration || epoch != inputs.gl.previewEpoch ||
             interruption != inputs.gate.engineInterruption.value.generation ||
-            !inputs.eligible(SystemClock.elapsedRealtime(), start) || frameGeneration != inputs.gl.trialGeneration) stop()
+            !inputs.eligible(SystemClock.elapsedRealtime(), start) || frameGeneration != inputs.gl.trialGeneration) stop("eligibility")
         return !stopped.value
     }
 }
+
+internal data class TrialStop(val requestedBy: String, val reason: String, val atMs: Long, val canAgeMs: Long?, val frameAgeMs: Long?)
 
 internal class TrialImage(val trial: ParkTrial, val lookup: GroundLookup)
 

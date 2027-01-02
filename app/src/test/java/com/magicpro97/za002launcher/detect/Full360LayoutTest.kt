@@ -76,6 +76,16 @@ class Full360LayoutTest {
         assertEquals(listOf("4 camera", "Căn chỉnh", "App 360 gốc", "Về Home"), MoreItem.entries.map { it.label })
     }
 
+    @Test fun reverseWaitsForAuthorizedAngleAndClearsEveryParkedLayout() {
+        val rear = Full360Ui(CameraViewAngle.REAR, Full360View.SPLIT, dock = false, menu = false)
+        for (angle in CameraViewAngle.entries) for (view in Full360View.entries) {
+            val interrupted = Full360Ui(angle, view, menu = true).reversing()
+            assertEquals(rear.copy(angle = angle), interrupted)
+            assertEquals(rear, interrupted.reversing(internalRear = true))
+            assertEquals(rear, interrupted.reversing(internalRear = true).reversing())
+        }
+    }
+
     @Test fun reverseShowsTheSplitViewWithoutAnyButton() {
         for (view in Full360View.entries) {
             val ui = front.copy(view = view, menu = true).show(CameraViewAngle.REAR).reversing()

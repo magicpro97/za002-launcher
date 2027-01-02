@@ -30,10 +30,10 @@ import android.widget.TextView
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -619,6 +619,8 @@ internal abstract class CameraHudLayout(
     /** Top left corner (px) of the speed and gear chip; null hides it. */
     protected var speedChipAt by mutableStateOf<IntOffset?>(null)
 
+    protected var prepareReverseChip by mutableStateOf(false)
+
     protected var menuOpen by mutableStateOf(false)
 
     fun setSpeedLimit(limit: Int?) {
@@ -635,8 +637,16 @@ internal abstract class CameraHudLayout(
             val telemetry by telemetryFlow.collectAsStateWithLifecycle()
             Box(Modifier.fillMaxSize()) {
                 CameraSignalMask(cameraFreshness)
-                speedChipAt?.let { at ->
-                    SpeedGearChip(telemetry, limitKmh, Modifier.offset { at })
+                val at = speedChipAt
+                if (at != null || prepareReverseChip) {
+                    // Pay first composition during the parked trial. An unplaced
+                    // child is neither drawn nor exposed as an active control.
+                    Layout(content = { SpeedGearChip(telemetry, limitKmh) }) { children, constraints ->
+                        val chip = children.single().measure(constraints)
+                        layout(chip.width, chip.height) {
+                            if (at != null) chip.placeRelative(at.x, at.y)
+                        }
+                    }
                 }
                 if (drivingLocked && menuOpen) {
                     androidx.compose.material3.Surface(
@@ -1030,11 +1040,7 @@ internal class FullScreen360OverlayView(
             launch { cameraPreviewBridge.verifiedReverseSteering.sample.collect { if (gearSource.reversing) invalidate() } }
             launch {
                 gearSource.reverseChanges.collect { reversing ->
-                    if (reversing) {
-                        calibrating = false
-                        clearGesture()
-                        ui = ui.reversing()
-                    }
+                    if (reversing) enterReverse(internalRear = false)
                     syncControls()
                     invalidate()
                 }
@@ -1188,6 +1194,7 @@ internal class FullScreen360OverlayView(
     private fun endTrial(restore: Boolean = true) {
         val old = trial ?: return
         trial = null
+        prepareReverseChip = false
         old.stop()
         trialImage = null
         trialJob?.cancel()
@@ -1211,6 +1218,7 @@ internal class FullScreen360OverlayView(
         val token = ParkTrial(inputs, start)
         if (!token.current()) return
         trial = token
+        prepareReverseChip = true
         onTouched()
         trialRowVisible = false
         firstTap = null
@@ -1311,7 +1319,25 @@ internal class FullScreen360OverlayView(
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
+    // The gear collector and coordinator may arrive in either order. Revoke first,
+    // then update the existing texture before waiting for Compose/HUD traversal.
+    // Window ownership, OEM yield and camera demand remain with the coordinator.
+    private fun enterReverse(internalRear: Boolean) {
+        val next = ui.reversing(internalRear)
+        val publish = trial != null || calibrating || ui != next
+        endTrial()
+        calibrating = false
+        selectedTile = null
+        clearGesture()
+        ui = next
+        if (internalRear && publish && isAttachedToWindow) renderFull360(null)
+    }
+
     fun setActiveAngle(angle: CameraViewAngle) {
+        if (gearSource.reversing && angle == CameraViewAngle.REAR) {
+            enterReverse(internalRear = true)
+            return
+        }
         if (activeAngle == angle) {
             if (trial != null) refreshTrial()
             return
@@ -1381,7 +1407,10 @@ internal class FullScreen360OverlayView(
         return super.dispatchKeyEvent(event)
     }
 
-    override fun drawHud(canvas: Canvas) {
+    override fun drawHud(canvas: Canvas) = renderFull360(canvas)
+
+    // A null canvas publishes the same layout early, without drawing a second HUD.
+    private fun renderFull360(canvas: Canvas?) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 1f || h <= 1f) return
@@ -1417,6 +1446,7 @@ internal class FullScreen360OverlayView(
             extraPanes = panes.cameras.drop(1), trial = preview,
         )
         renderSpec(spec)
+        if (canvas == null) return
         val (sourceW, sourceH) = cameraTexture.engine.fullSourceSize.value
         rearFit = spec.rearFit(sourceW, sourceH)
 

@@ -32,6 +32,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 
+internal fun shouldRefreshTextureLayer(previous: GlRenderSpec?, next: GlRenderSpec): Boolean =
+    previous != null && (
+        previous.trial !== next.trial ||
+            previous.reverseZoom != next.reverseZoom ||
+            previous.primaryAngle != next.primaryAngle ||
+            previous.layoutMode != next.layoutMode
+        )
+
 internal class CameraTargetTextureView(
     context: Context,
     private val id: GlTargetId,
@@ -119,8 +127,20 @@ internal class CameraTargetTextureView(
     }
 
     fun setRenderSpec(value: GlRenderSpec) {
+        val refreshLayer = shouldRefreshTextureLayer(spec, value)
         spec = value
-        surfaceTexture?.takeIf { isAvailable }?.let { connect(it, width, height) }
+        val texture = surfaceTexture?.takeIf { isAvailable } ?: return
+        val wasConnected = connected === texture
+        connect(texture, width, height)
+        if (refreshLayer && wasConnected && isAttachedToWindow && isShown) {
+            // Without a size change, TextureView's main-looper OnFrameAvailableListener
+            // cannot mark mUpdateLayer while Choreographer is already inside doFrame.
+            // Restoring isOpaque immediately flags the existing TextureLayer without
+            // resizing or recreating the SurfaceTexture.
+            val opaque = isOpaque
+            isOpaque = !opaque
+            isOpaque = opaque
+        }
     }
 
     override fun onDetachedFromWindow() {

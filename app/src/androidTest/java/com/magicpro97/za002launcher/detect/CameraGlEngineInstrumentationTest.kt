@@ -204,6 +204,65 @@ class CameraGlEngineInstrumentationTest {
     }
 
     @Test
+    fun revokedTrialClearCannotConsumeTheNextRealPresentation() {
+        grantOverlayPermission()
+        val engine = CameraGlEngine()
+        val view = CameraTargetTextureView(context, GlTargetId.FULL360, engine)
+        val inputs = PreviewInputs(context.appEntryPoints(), MutableStateFlow(false))
+        val token = ParkTrial(inputs, com.magicpro97.za002launcher.domain.DrivingSample("P", 0, true, 1))
+        token.stop()
+        val rear = GlRenderSpec(
+            GlLayoutMode.FULL360_SPLIT, CameraFeedMode.QUAD_2X2, previewMap,
+            primaryAngle = CameraViewAngle.REAR, primaryRectPx = RegionRect(533f, 0f, 1600f, 720f),
+            secondaryRectPx = RegionRect(0f, 0f, 532f, 720f),
+        )
+        val frame = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+        try {
+            val input = checkNotNull(engine.prepareCameraInput(1280, 720))
+            val clear = java.util.concurrent.CountDownLatch(1)
+            val secondClear = java.util.concurrent.CountDownLatch(1)
+            val real = java.util.concurrent.CountDownLatch(1)
+            engine.setCameraStreaming(true, realtime = true)
+            instrumentation.runOnMainSync {
+                val listener = checkNotNull(view.surfaceTextureListener)
+                view.surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener by listener {
+                    override fun onSurfaceTextureUpdated(texture: android.graphics.SurfaceTexture) {
+                        listener.onSurfaceTextureUpdated(texture)
+                        if (engine.latchedFrames > 0) clear.countDown()
+                        if (engine.latchedFrames > 1) secondClear.countDown()
+                        if (engine.presentation(texture) != null) real.countDown()
+                    }
+                }
+                view.setRenderSpec(rear.copy(trial = TrialImage(token, GroundLookup(1, 1, 1280))))
+                windows.addView(view, overlayParams(1600, 720))
+            }
+            instrumentation.waitForIdleSync()
+            post(input, frame)
+            assertTrue(clear.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            // A first TextureView callback can belong to attach. The second
+            // latched source guarantees the GL owner finished the first swap.
+            post(input, frame)
+            assertTrue(secondClear.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            val window = checkNotNull(view.surfaceTexture)
+            assertEquals(2L, engine.latchedFrames)
+            assertEquals(null, engine.presentation(window))
+            // No new post. A real redraw must still be able to consume this same source.
+            instrumentation.runOnMainSync { view.setRenderSpec(rear) }
+            assertTrue(real.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            val first = checkNotNull(engine.presentation(window))
+            assertEquals(1L, first.sequence)
+            assertTrue(first.targetGeneration > 0 && first.routeGeneration > 1)
+            assertTrue(first.sourceSerial > 0 && first.sensorNs > 0)
+            assertTrue(first.swapEndNs >= first.swapStartNs)
+            assertEquals("owner", token.firstStop?.requestedBy)
+        } finally {
+            instrumentation.runOnMainSync { if (view.isAttachedToWindow) windows.removeViewImmediate(view) }
+            engine.close()
+            frame.recycle()
+        }
+    }
+
+    @Test
     fun leftGroundOesDayNightReverseAndRevocation() {
         grantOverlayPermission()
         val engine = CameraGlEngine()
