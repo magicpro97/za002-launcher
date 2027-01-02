@@ -188,11 +188,34 @@ internal class CameraGlEngine @Inject constructor() {
     private var groundProgram: Program? = null
     private var orbitContext: android.content.Context? = null
     private var bowlRenderer: Camera3dBowlRenderer? = null
+    private var hasDepthBuffer = false
     private var lastOrbitStepMs = 0L
-    val orbitController = TouchOrbitController()
+    // Accessed strictly on the GL thread to prevent UI/GL thread races.
+    private val orbitController = TouchOrbitController()
 
     fun attachOrbitContext(context: android.content.Context) {
         orbitContext = context.applicationContext
+    }
+
+    fun orbitDrag(dx: Float, dy: Float) {
+        post {
+            orbitController.onDrag(dx, dy)
+            requestOrbitRedraw()
+        }
+    }
+
+    fun orbitSnapTo3dIso() {
+        post {
+            orbitController.snapTo3dIso()
+            requestOrbitRedraw()
+        }
+    }
+
+    fun orbitSnapToTopDown() {
+        post {
+            orbitController.snapToTopDown()
+            requestOrbitRedraw()
+        }
     }
 
     fun requestOrbitRedraw() {
@@ -311,13 +334,24 @@ internal class CameraGlEngine @Inject constructor() {
             check(display != EGL_NO_DISPLAY && eglInitialize(display, null, 0, null, 0))
             val choices = arrayOfNulls<EGLConfig>(1)
             val count = IntArray(1)
-            val attrs = intArrayOf(
+            val attrsWithDepth = intArrayOf(
                 EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
                 EGL_DEPTH_SIZE, 16, EGL_STENCIL_SIZE, 0,
                 EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT or EGL_PBUFFER_BIT,
                 EGL_NONE,
             )
-            check(eglChooseConfig(display, attrs, 0, choices, 0, 1, count, 0) && count[0] > 0)
+            if (eglChooseConfig(display, attrsWithDepth, 0, choices, 0, 1, count, 0) && count[0] > 0) {
+                hasDepthBuffer = true
+            } else {
+                hasDepthBuffer = false
+                val attrsNoDepth = intArrayOf(
+                    EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+                    EGL_DEPTH_SIZE, 0, EGL_STENCIL_SIZE, 0,
+                    EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT or EGL_PBUFFER_BIT,
+                    EGL_NONE,
+                )
+                check(eglChooseConfig(display, attrsNoDepth, 0, choices, 0, 1, count, 0) && count[0] > 0)
+            }
             config = choices[0]
             context = eglCreateContext(display, config, EGL_NO_CONTEXT, intArrayOf(EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE), 0)
             pbuffer = eglCreatePbufferSurface(display, config, intArrayOf(EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE), 0)
@@ -787,7 +821,7 @@ internal class CameraGlEngine @Inject constructor() {
         val fallback = hasFallbackFrame && !live
         val program = if (live) requireNotNull(oesProgram) else requireNotNull(program2d)
         val spec = target.spec
-        if (spec.layoutMode == GlLayoutMode.ORBIT_3D) {
+        if (spec.layoutMode == GlLayoutMode.ORBIT_3D && hasDepthBuffer) {
             val ctx = orbitContext
             val renderer = bowlRenderer ?: Camera3dBowlRenderer().also { bowlRenderer = it }
             if (ctx != null && renderer.initIfNeeded(ctx)) {

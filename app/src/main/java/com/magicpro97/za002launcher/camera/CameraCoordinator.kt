@@ -30,6 +30,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.magicpro97.za002launcher.detect.AdasAlertHost
+import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.detect.AlertInputs
 import android.Manifest
 import android.content.ComponentName
@@ -504,16 +505,25 @@ internal class CameraCoordinator(
                 appLog.writeProbe("cam startup-around-car-check opened gear=$initialGear speed=$initialSpeed")
                 openFullScreen360(CameraViewAngle.ALL_4)
             }
-            viewModel.telemetry.collect { t ->
-                if (!startupAroundCarCheck.state.active) return@collect
+            val bus = activity.appEntryPoints().detectionBus()
+            while (startupAroundCarCheck.state.active) {
+                kotlinx.coroutines.delay(500L)
+                if (!startupAroundCarCheck.state.active) break
+                val t = viewModel.telemetry.value
                 val gear = if (gearSource.reversing) "R" else (t.gear ?: "P")
                 val speed = (t.displaySpeed ?: 0).toFloat()
+                val ultraClose = bus.frames.value?.surround?.let { s ->
+                    com.magicpro97.za002launcher.domain.adas.isUltraClose(s.front.closestDistanceM) ||
+                        com.magicpro97.za002launcher.domain.adas.isUltraClose(s.rear.closestDistanceM) ||
+                        com.magicpro97.za002launcher.domain.adas.isUltraClose(s.left.closestDistanceM) ||
+                        com.magicpro97.za002launcher.domain.adas.isUltraClose(s.right.closestDistanceM)
+                } == true
                 val next = startupAroundCarCheck.onTick(
                     gear = gear,
                     speedKmh = speed,
                     nowMs = SystemClock.elapsedRealtime(),
                     handoverBlocked = stock360.blocked(),
-                    ultraCloseAlertActive = false,
+                    ultraCloseAlertActive = ultraClose,
                 )
                 if (!next.active && next.lastDismissReason != StartupCheckDismissReason.REVERSE_OR_OEM_HANDOVER) {
                     appLog.writeProbe("cam startup-around-car-check dismissed reason=${next.lastDismissReason}")

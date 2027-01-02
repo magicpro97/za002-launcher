@@ -1097,9 +1097,9 @@ internal class FullScreen360OverlayView(
         if (orbit3dMode == enabled) return
         orbit3dMode = enabled
         if (enabled) {
-            cameraTexture.engine.orbitController.snapTo3dIso()
+            cameraTexture.engine.orbitSnapTo3dIso()
         } else {
-            cameraTexture.engine.orbitController.snapToTopDown()
+            cameraTexture.engine.orbitSnapToTopDown()
         }
         orbit3dButton.text = if (orbit3dMode) "2D" else "3D"
         orbit3dButton.contentDescription = if (orbit3dMode) "Switch to 2D" else "Switch to 3D"
@@ -2109,8 +2109,7 @@ internal class FullScreen360OverlayView(
                         val dy = y - orbitLastY
                         orbitLastX = x
                         orbitLastY = y
-                        cameraTexture.engine.orbitController.onDrag(dx, dy)
-                        cameraTexture.engine.requestOrbitRedraw()
+                        cameraTexture.engine.orbitDrag(dx, dy)
                     }
                     return true
                 }
