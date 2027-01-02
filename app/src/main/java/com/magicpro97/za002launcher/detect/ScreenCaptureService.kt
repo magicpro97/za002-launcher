@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher.detect
 
+import com.magicpro97.za002launcher.camera.CameraStages
+import com.magicpro97.za002launcher.detect.gl.GlTargetId
 import com.magicpro97.za002launcher.data.speed.readMirroredSpeed
 import com.magicpro97.za002launcher.domain.adas.AdasFrame
 import com.magicpro97.za002launcher.domain.adas.COLLISION_TTC_S
@@ -1080,6 +1082,7 @@ class ScreenCaptureService : Service() {
                         }
                         cameraSession = session
                         quadSessionStartNs = SystemClock.elapsedRealtimeNanos()
+                        val stages = CameraStages(quadSessionStartNs, GlTargetId.entries.size)
                         try {
                             session.setRepeatingRequest(
                                 reqBuilder.build(),
@@ -1091,7 +1094,9 @@ class ScreenCaptureService : Service() {
                                         frameNumber: Long,
                                     ) {
                                         if (session !== cameraSession) return
-                                        cameraCaptureAtMs = SystemClock.elapsedRealtime()
+                                        val callbackNs = SystemClock.elapsedRealtimeNanos()
+                                        stages.capture.event(callbackNs)
+                                        cameraCaptureAtMs = callbackNs / 1_000_000
                                         cameraCapturesForTest++
                                         if (frameNumber % 300L == 0L) {
                                             log("cam sensor frame=$frameNumber sensorNs=$timestamp atNs=${SystemClock.elapsedRealtimeNanos()}")
@@ -1103,7 +1108,7 @@ class ScreenCaptureService : Service() {
                             detectGate.source = AdasSource.CAMERA
                             detectGate.previewActive = preview != null
                             glEngine.setCameraYielded(false)
-                            glEngine.setCameraStreaming(preview != null, realtime = quadRealtime)
+                            glEngine.setCameraStreaming(preview != null, realtime = quadRealtime, stages = stages)
                             log(
                                 "cam started id=${device.id} step=${attemptIdx + 1}/${plan.size} " +
                                     "chosenSize=${attempt.width}x${attempt.height} surfaces=$surfaceLabel " +
