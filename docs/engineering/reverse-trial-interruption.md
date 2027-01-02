@@ -47,3 +47,38 @@ An EGL swap may submit a clear after a trial is revoked. On d1b00d6c the dedicat
 The existing per-window camera sample carries the target lifetime, render specification revision, source serial, OES timestamp and swap bounds. A new target gets a distinct identity. Size or specification changes advance its route revision. Redraws cannot extend the freshness of an already consumed source. A trial publishes cancellation before recording one diagnostic snapshot of observed state and CAN/OES ages. It holds no additional images or frame history.
 
 In local instrumentation, match source post intervals to sensor timestamps and unique swaps. Correlate the TextureView buffer timestamp with a swap interval only when it falls inside that interval on a compatible clock. Associate the view update with the enclosing draw and window FrameTimeline token. Unmatched or skipped callbacks remain unknown. Only the marked pixels in the first sample count as visual proof. None of the software callbacks establishes physical scanout.
+
+## Paired width isolation (1040→1600 vs keep 1600)
+
+Paired interleaved runs on `c004a037` (same `PairedWidthTest` APK, `za002_ref33` API 33 x86_64 SwiftShader, 4 vCPUs, 1600×720 overlay inside 1600×900 mdpi display, `flags=00`, `Launcher3` focused, `data_loss=0` across all 16 Perfetto traces) isolated `resize 1040→1600` (`side=true`) against `keep 1600` (`side=false`) under quiet (`cpu=0`) and 12-worker (`cpu=12`) load with identical reverse signal and three 70 ms source posts:
+
+1. **TextureView invalidation (`keep 1600` vs `resize`):** On `c004a037`, `0/4` `keep 1600` runs (`baseqH1`, `baseqH2`, `baselH1`, `baselH2`) executed `SurfaceTexture.updateTexImage()` during `draw 1`'s `RenderThread::syncFrameState` (`0.06–0.10 ms`, zero `SurfaceTexture` ops), even when `camera-gl` finished `eglSwapBuffers` 5–148 ms earlier. Because `TextureView`'s `OnFrameAvailableListener` runs on the main looper, it cannot set `mUpdateLayer` while `Choreographer#doFrame` is already running `draw 1`. In `baselH1`, `draw 1` composited at +1618.8 ms (103 ms before `captureDisplay`) and presented the new reverse guides over the stale parked-trial image. By contrast, `resize 1040→1600` (`baseqR1`, `baseqR2`, `baselR2`) ran `TextureView.onSizeChanged` during `draw 1`'s layout pass, synchronously marking `mUpdateLayer` so `draw 1` latched the latest GL swap.
+2. **CPU contention and first-frame shader compile:** In quiet runs, `draw 1`'s `DrawFrames` took 209–221 ms (including 50–73 ms of SwiftShader `shader_compile` + 105–122 ms `eglSwapBuffersWithDamageKHR`), finishing SF composite at +276–286 ms regardless of resize. Under `cpu=12`, 12 `yes` workers used 2275–2327 ms of CPU in `[R..R+600 ms]`, leaving `camera-gl` runnable for 495–594 ms; whenever `camera-gl` had not completed a swap before `syncFrameState` (`baselR1`, `candlR2`), no `TextureView` invalidation could latch a new buffer.
+3. **Serial attribution (`onSurfaceTextureUpdated` off-by-one):** `TextureView.onSurfaceTextureUpdated` fires on the main thread during `draw()` before `RenderThread::syncFrameState` calls `updateTexImage()`, so `texture.timestamp` observed in `draw N` belongs to `draw N-1`'s latch. In `baseqR2`, `draw 1`'s `syncFrameState` (+48.6–53.7 ms) latched source 1 (`swap 74`, composited at +276.4 ms and captured as `FF1437DC` at +281.1 ms), while `tv ts` only reported that timestamp at `draw 3` (+262.6 ms). Route-change redraws of an already-consumed OES serial also swap without rewriting `CameraPresentation` (preserving freshness invariants), so their buffer timestamps can fall outside the first swap interval.
+
+### Minimal local fix and paired verification
+
+Without forcing any window resize or changing OEM/R priority, `CameraTargetTextureView.setRenderSpec` now refreshes its existing `TextureLayer` on route/trial/reverse/layout transitions (`shouldRefreshTextureLayer`, verified by `CameraGlTextureViewTest`) by toggling and immediately restoring `isOpaque`, and `CameraGlEngine.redraw` skips `draw(target)` when a trial is already revoked before clearing to `bgArgb` (retaining the post-draw revocation check and clear-exclusion freshness contract).
+
+| Run | Mode | CPU | `draw 1` `syncFrameState` | `draw 1` latched | `draw 1` SF end (ms) | `captureDisplay` (ms) | First tint | First right pixel |
+|---|---|---:|---:|---|---:|---|---|---|
+| `baseqH1` | keep 1600 | 0 | 0.07 ms | no | 277.9 | 260.7..264.0 | present | stale `070c17` |
+| `baseqH2` | keep 1600 | 0 | 0.06 ms | no | 285.2 | 265.6..267.7 | present | stale `070c17` |
+| `baseqR1` | 1040→1600 | 0 | 29.51 ms | yes | 280.6 | 288.1..290.2 | gone | serial 1 (`ff1437dc`) |
+| `baseqR2` | 1040→1600 | 0 | 5.14 ms | yes | 276.4 | 281.1..284.2 | gone | serial 1 (`ff1437dc`) |
+| `baselH1` | keep 1600 | 12 | 0.10 ms | no | 1618.8 | 1722.1..1731.2 | gone | stale `070c17` |
+| `baselH2` | keep 1600 | 12 | 0.09 ms | no | 1302.8 | 1296.2..1297.9 | gone | stale `070c17` |
+| `baselR1` | 1040→1600 | 12 | 0.33 ms | no | 1274.2 | 1826.6..1829.5 | gone | unmarked `ff666666` |
+| `baselR2` | 1040→1600 | 12 | 79.78 ms | yes | 2155.7 | 2167.5..2171.1 | gone | unmarked rear (`ff5e6062`) |
+| `candqH1` | keep 1600 | 0 | 1.71 ms | yes | 342.2 | 355.7..358.6 | gone | cleared `070c17` |
+| `candqH2` | keep 1600 | 0 | 1.87 ms | yes | 291.9 | 275.5..277.2 | present | stale `070c17` |
+| `candqR1` | 1040→1600 | 0 | 5.49 ms | yes | 310.4 | 311.2..313.7 | gone | serial 1 (`ff1437dc`) |
+| `candqR2` | 1040→1600 | 0 | 8.46 ms | yes | 282.0 | 289.1..293.0 | gone | serial 1 (`ff1437dc`) |
+| `candlH1` | keep 1600 | 12 | 40.32 ms | yes | 1852.3 | 2001.0..2003.5 | gone | cleared `070c17` |
+| `candlH2` | keep 1600 | 12 | 29.20 ms | yes | 1571.4 | 1782.0..1783.8 | gone | serial 1 (`ff1437dc`) |
+| `candlR1` | 1040→1600 | 12 | 1.10 ms | yes | 2191.2 | 2171.9..2174.4 | present | stale `070c17` |
+| `candlR2` | 1040→1600 | 12 | 0.27 ms | no | 2144.9 | 2151.1..2153.7 | gone | unmarked `ff666666` |
+
+On the candidate, `4/4` `keep 1600` runs latched in `draw 1` (`candlH2` presented rear serial 1 on the first read under 12-worker load; `candqH1` and `candlH1` presented the cleanly cleared revoked buffer instead of the stale parked-trial image; `candqH2` latched source 1 in `draw 1` before `captureDisplay` landed 14.7 ms ahead of SF composite). Unmodified `CameraGlEngineInstrumentationTest` with `parkProof=true` passed 7/7.
+
+**Limits.** Toggling `isOpaque` relies on AOSP `TextureView.setOpaque` calling `updateLayerAndInvalidate` (API 14–36); if a ROM omits that side effect it degrades safely to prior behavior without crashing or altering opacity. This fix does not remove SwiftShader first-frame shader compilation (~200 ms) or 12-worker CPU starvation, and emulator traces do not prove ZA002 API 29 Mali/OEM routing, hardware present fences, or physical scanout. Keep PR 73 and PR 71 on HOLD pending physical stationary bench verification.

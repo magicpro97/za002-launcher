@@ -600,11 +600,19 @@ internal class CameraGlEngine @Inject constructor() {
                 iterator.remove()
                 continue
             }
-            val drewSource = draw(target)
+            val alreadyRevoked = target.spec.trial?.trial?.current() == false
+            val drewSource = if (alreadyRevoked) false else draw(target)
             // A clear is a window update, never evidence of a fresh camera image.
-            val revoked = target.spec.trial?.trial?.current() == false
+            val revoked = alreadyRevoked || target.spec.trial?.trial?.current() == false
             if (revoked) {
                 if (uploaded != null) clearTrial()
+                val bg = target.spec.bgArgb
+                glClearColor(
+                    Color.red(bg) / 255f,
+                    Color.green(bg) / 255f,
+                    Color.blue(bg) / 255f,
+                    Color.alpha(bg) / 255f,
+                )
                 glClear(GL_COLOR_BUFFER_BIT)
             }
             val swapAt = System.nanoTime()
