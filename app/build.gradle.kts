@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.util.concurrent.TimeUnit
 
 plugins {
     alias(libs.plugins.android.application)
@@ -17,6 +18,36 @@ val localProps: Properties = Properties().apply {
 val vietmapApiKey: String = localProps.getProperty("vietmap.apikey", "").trim()
 val goongApiKey: String = localProps.getProperty("goong.apikey", "").trim()
 val tomtomApiKey: String = localProps.getProperty("tomtom.apikey", "").trim()
+// Public SPKI only. Check strict canonical named P-256 DER and public point
+// before embedding ANY bytes. No property in command arguments or logs.
+fun validatedPublisherKey(raw: String?): String {
+    if (raw == null || !Regex("[A-Za-z0-9+/]{122}==").matches(raw)) return ""
+    var process: Process? = null
+    return try {
+        val executable = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "java.exe" else "java"
+        val java = File(File(System.getProperty("java.home"), "bin"), executable)
+        val child = ProcessBuilder(java.absolutePath,
+            rootProject.file("scripts/ValidateUpdatePublisherKey.java").absolutePath)
+            .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        process = child
+        child.outputStream.use { it.write(raw.toByteArray(Charsets.US_ASCII)) }
+        if (child.waitFor(10, TimeUnit.SECONDS) && child.exitValue() == 0 &&
+            child.inputStream.use { it.readNBytes(8).toString(Charsets.US_ASCII) } == "VALID\n") raw else ""
+    } catch (_: Exception) { "" }
+    finally { process?.takeIf { it.isAlive }?.destroyForcibly() }
+}
+// Owner-approved public verification pin, not an APK signing or publisher private key.
+// An omitted property uses this exact pin. An explicit override can only repeat it.
+// Missing/invalid validation is a build failure, never a silently keyless build.
+val pinnedUpdatePublisherPublicSpki = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEyAvyT3+fI/pOCQ4abEBgNt2/WujY3WE3sSH8CRDYZcTkuyLd5yALcbdFCJJjhWCZZacL4cUStEt1KV7uiP/YbA=="
+val requestedUpdatePublisherPublicSpki = findProperty("updatePublisherPublicSpki")
+require(requestedUpdatePublisherPublicSpki == null || requestedUpdatePublisherPublicSpki == pinnedUpdatePublisherPublicSpki) {
+    "Updater publisher verification pin override is not authorized"
+}
+val updatePublisherPublicSpki = validatedPublisherKey(pinnedUpdatePublisherPublicSpki)
+require(updatePublisherPublicSpki == pinnedUpdatePublisherPublicSpki) {
+    "Updater publisher verification pin validation failed"
+}
 // Screenshot-only stand-in for the CAN bus on an emulator: -PfakeSignals=true, off by default.
 val fakeSignals: Boolean = (project.findProperty("fakeSignals") as String?)?.toBoolean() ?: false
 // Speed the fake signals report, so two screenshots can show the streaks at two speeds.
@@ -26,12 +57,14 @@ val fakeSpeed: Int = (project.findProperty("fakeSpeed") as String?)?.toIntOrNull
 // za002-launcher-v<versionName>-<abi>-<buildType>-<git sha>.apk
 // Before this, Gradle wrote app-release.apk and whoever uploaded it renamed it by hand, so no two
 // builds carried the same name and none of them said which commit they came from.
-val appVersionName = "0.1.0" // x-release-please-version
+val appVersionName = "0.3.0" // x-release-please-version
 val apkAbiTag: String = ((findProperty("abiFilters") as String?) ?: "arm64-v8a").replace(",", "+")
+val sourceRevision: String = providers.exec { commandLine("git", "rev-parse", "HEAD") }
+    .standardOutput.asText.get().trim()
 val gitSha: String = providers.exec { commandLine("git", "rev-parse", "--short=7", "HEAD") }
     .standardOutput.asText.get().trim().ifEmpty { "nogit" }
-// One versionCode per commit on this history, so Play/OTA/MDM never sees the same code twice
-// across builds. Falls back to 1 on a shallow clone with no history (CI rarely needs it).
+// Use full main history for monotonic upgrades. Drive test builds reached versionCode 419.
+val versionCodeOffset = 20
 val gitCommitCount: Int = providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }
     .standardOutput.asText.get().trim().toIntOrNull() ?: 1
 
@@ -43,13 +76,15 @@ android {
         applicationId = "com.magicpro97.za002launcher"
         minSdk = 29
         targetSdk = 31
-        versionCode = gitCommitCount
+        versionCode = gitCommitCount + versionCodeOffset
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "VIETMAP_APIKEY", "\"$vietmapApiKey\"")
         buildConfigField("String", "GOONG_APIKEY", "\"$goongApiKey\"")
         buildConfigField("String", "TOMTOM_APIKEY", "\"$tomtomApiKey\"")
         buildConfigField("boolean", "FAKE_SIGNALS", "$fakeSignals")
+        buildConfigField("String", "UPDATE_PUBLISHER_PUBLIC_SPKI", "\"$updatePublisherPublicSpki\"")
+        buildConfigField("String", "SOURCE_REVISION", "\"$sourceRevision\"")
         buildConfigField("int", "FAKE_SPEED", "$fakeSpeed")
     }
 

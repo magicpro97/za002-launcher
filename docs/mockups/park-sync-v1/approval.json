@@ -1,0 +1,25 @@
+{
+  "mock_path": "docs/mockups/park-sync-v1/overview.png",
+  "mock_sha256": "886debd0f36d0af2a500cb3e453cea18a09495ce516395ede286696231dee003",
+  "approved_by": "Orca item 69 owner",
+  "approved_at": "2027-01-01T16:07:51.172+07:00",
+  "approval_reference": "Orca item 69, e2596 scope, question e2599, owner reply e2601 (chat-question:e2599:option-0) — Duyệt toàn bộ",
+  "scope": "Shared left surround pane for manual 360, left and right turn views and reverse. Actual operation requires independently verified calibration for the vehicle and stream, otherwise retain existing fallback. Unverified multi-scene preview only by explicit manual selection in stable P for at least 1 s, zero speed, CAN age below 500 ms, no reverse or indicator and valid source. Cancel immediately on loss of eligibility. Preserve OEM/reverse priority, right pane, guides, HUD and underbody. See mock.md for all states and controls. No calibration certification.",
+  "archive_sha256": "4bab049fdd8fc472f0587a918b4711deea5b2f9d76426aa33da073af4673ae19",
+  "archive_name": "mock-park-sync.zip",
+  "archive_member_sha256": {
+    "day-front.png": "61e11914ec06ea6e8617ef54a5cb0bc133b45763f26acf8cd4b5c934d0be2544",
+    "day-left.png": "f4827a6a47d67c7d222a7a02dd6cc4fbbab0230c777d6bad0970662de2f39ada",
+    "day-open.png": "e4caede05eeb7434507a32f615109f25b5e6d81c10b46abb9093a9cf61fb84c8",
+    "day-rear.png": "1912ad6ce888091ec5b81868b850da59cca6cfbc4ee6a61ccb9b27470283f79b",
+    "day-right.png": "393c396abffeef99a6a6ff7ef9106cba3ef397afa9bcffcc8e0b8a2d25b9b78d",
+    "mock.md": "3c5e9a3125af9f1ce4e775ebb1b75f826faa1c289b1f0f42d0f8a882734e1b52",
+    "night-front.png": "a0930a5bdca62589b03bf922ff68b5fb1d3ee8a8a6fc1d775304f6e6f5dd804b",
+    "night-left.png": "c25283a8040df4c12e51bf31d7263fff997ab01addf6d4cb219a812f3830ebaa",
+    "night-open.png": "5a6c090d9ac84cdc538c4511019f622f7063074b30d9595a9012af815ce7cbc3",
+    "night-rear.png": "656f186f185c96192ba39312e9786d3cd748221bf8802db47edf00da22a10066",
+    "night-right.png": "79fdad0f7fae01bbe82f6a3f801b79b6514ccffd1497145e23baa006d1d714c2",
+    "overview.png": "886debd0f36d0af2a500cb3e453cea18a09495ce516395ede286696231dee003"
+  },
+  "matrix_sha256_lf": "d5fdf427a99cd8357d5896a51fb88b9b24d5e8a3f059aa67abdf8cf161ecd149"
+}

@@ -1,0 +1,8 @@
+{
+  "mock_path": "docs/mockups/network-capability-v5/za002-network-capability-v5.png",
+  "mock_sha256": "98b688b86eef4bf7e03e3f97ea103097c3801f925f7e41f42445440bc258f0e6",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-28T11:35:46+07:00",
+  "approval_reference": "ChatGPT owner picker selection: Sentinel_998485a48f488191a1a0934beb44ebc4",
+  "scope": "Network controls only, mock v5 supersedes v4 network layout. Retains three independent 64×64 dp fixed slots with 8 dp gaps, parked-only explicit action, icon slash plus color and lock state. Preserve actual REC, unread count and bell behavior in pinned measured-width bell; 96 dp illustration only. Hide individual unsupported controls; preserve reserved slots during moving/unknown capability loss until freshly confirmed parked. With zero support or insufficient measured space preserve old layout. No new surrounding UI or live device activity approved."
+}

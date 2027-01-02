@@ -75,7 +75,8 @@ import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
 import com.magicpro97.za002launcher.domain.camera.NormalizedRoi
 import com.magicpro97.za002launcher.domain.speed.adasSpeed
 import com.magicpro97.za002launcher.di.appEntryPoints
-import com.magicpro97.za002launcher.thermal.AndroidThermalMonitor
+import com.magicpro97.za002launcher.thermal.ThermalDemand
+import com.magicpro97.za002launcher.thermal.ThermalDemandOwner
 import com.magicpro97.za002launcher.thermal.ThermalTier
 import com.magicpro97.za002launcher.thermal.inferenceGapMs
 import kotlinx.coroutines.CoroutineScope
@@ -307,6 +308,9 @@ class ScreenCaptureService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var cameraReader: ImageReader? = null
+    // Owned by cameraHandler, including session callbacks and drainCamera.
+    private var quadRealtime = false
+    private var quadSessionStartNs = 0L
     private lateinit var cameraThread: HandlerThread
     private lateinit var cameraHandler: Handler
     private var closingCamera: CameraDevice? = null
@@ -338,7 +342,7 @@ class ScreenCaptureService : Service() {
     @Volatile private var cameraDevice: CameraDevice? = null
     @Volatile private var cameraOpenGeneration = 0L
     @Volatile private var cameraSession: CameraCaptureSession? = null
-    private var sessionGen: Long = 0L
+    @Volatile private var sessionGen: Long = 0L
     private var cameraRetryMs = CAMERA_RETRY_MIN_MS
     @Volatile private var cameraDestroying = false
     private var detectionGeneration = 0L
@@ -551,7 +555,7 @@ class ScreenCaptureService : Service() {
     /** Last `detect mask ...` line, so a steady pane logs its shape once, not 3x a second. */
     private var lastMaskLine: String? = null
 
-    private var thermalMonitor: AndroidThermalMonitor? = null
+    private var cameraThermalDemand: ThermalDemandOwner.Handle? = null
     @Volatile private var thermalPolicyGen = 0L
     private var thermalSkippedInferences = 0L
     private var lastThermalSummaryMs = 0L
@@ -561,10 +565,9 @@ class ScreenCaptureService : Service() {
         detectionGeneration = detectionBus.beginSession()
         thread = HandlerThread("detect").also { it.start() }
         handler = Handler(thread!!.looper)
-        val heat = kotlinx.coroutines.flow.MutableStateFlow(ThermalTier.NORMAL)
-        thermalMonitor = AndroidThermalMonitor(getSystemService(android.os.PowerManager::class.java), {
-            heat.value = it
-        }, ::log).also { it.start(serviceScope) }
+        val processThermal = appEntryPoints().processThermalMonitor()
+        cameraThermalDemand = processThermal.open(ThermalDemand.CAMERA, initial = true)
+        val heat = processThermal.heat
         serviceScope.launch {
             kotlinx.coroutines.flow.combine(heat, resourceManager.pressure) { temperature, memory ->
                 maxOf(temperature, memory)
@@ -588,6 +591,8 @@ class ScreenCaptureService : Service() {
         serviceScope.launch {
             while (true) {
                 delay(30_000)
+                if (processThermal.cameraAwaitingWorker.value)
+                    log("thermal monitor unavailable; camera inference remains suspended")
                 if (projectionRequested && !screenOff && !gearSource.reversing &&
                     overlay?.isAttachedToWindow != true && android.provider.Settings.canDrawOverlays(this@ScreenCaptureService)
                 ) {
@@ -776,7 +781,7 @@ class ScreenCaptureService : Service() {
             log("cam yield reason=$reason atNs=${SystemClock.elapsedRealtimeNanos()}")
             cameraHandler.removeCallbacks(cameraRetryRunnable)
             reopenOnClose = false
-            detectGate.cameraBusy.value = false
+            detectGate.setCameraBusy(false)
             closeCameraPipeline()
         }
         handler.post { resetSurroundState(); detectionBus.publish(detectionGeneration, null) }
@@ -884,6 +889,10 @@ class ScreenCaptureService : Service() {
             return
         }
         val characteristics = runCatching { manager.getCameraCharacteristics(targetId) }.getOrNull()
+        quadRealtime = runCatching {
+            characteristics?.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
+                CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+        }.getOrDefault(false)
         val fps = characteristics?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ?.filter { it.upper == 30 }?.maxByOrNull { it.lower }
         val yuvSizes = runCatching {
@@ -929,7 +938,7 @@ class ScreenCaptureService : Service() {
                             return
                         }
                         reopenOnClose = false
-                        detectGate.cameraBusy.value = false
+                        detectGate.setCameraBusy(false)
                         cameraRetryMs = CAMERA_RETRY_MIN_MS
                         tryCameraSessionPlan(device, initialPlan, attemptIdx = 0, fps = fps)
                     }
@@ -959,7 +968,7 @@ class ScreenCaptureService : Service() {
                         closeCameraPipeline()
                         if (!cameraWanted()) return
                         log("cam failure id=$targetId reason=$reason nextState=$state")
-                        detectGate.cameraBusy.value = state == AdasSource.CAMERA_YIELDED
+                        detectGate.setCameraBusy(state == AdasSource.CAMERA_YIELDED)
                         if (state == AdasSource.CAMERA_YIELDED) detectGate.source = state
                         else detectGate.reportCameraError(reason)
                         scheduleCameraRetry()
@@ -973,7 +982,7 @@ class ScreenCaptureService : Service() {
             val (nextState, reason) = classifyCameraAccessError(e.reason)
             log("cam open CameraAccessException errorCode=${e.reason} reason=$reason nextState=$nextState msg=${e.message}")
             closeCameraPipeline()
-            detectGate.cameraBusy.value = nextState == AdasSource.CAMERA_YIELDED
+            detectGate.setCameraBusy(nextState == AdasSource.CAMERA_YIELDED)
             if (nextState == AdasSource.CAMERA_YIELDED) {
                 detectGate.source = AdasSource.CAMERA_YIELDED
             } else {
@@ -985,7 +994,7 @@ class ScreenCaptureService : Service() {
             releaseCameraLease()
             log("cam open exception ${e.javaClass.simpleName}: ${e.message} nextState=CAMERA_ERROR")
             closeCameraPipeline()
-            detectGate.cameraBusy.value = false
+            detectGate.setCameraBusy(false)
             detectGate.reportCameraError(e.javaClass.simpleName)
             scheduleCameraRetry()
         }
@@ -1031,6 +1040,7 @@ class ScreenCaptureService : Service() {
     ) {
         val attempt = plan[attemptIdx]
         val gen = ++sessionGen
+        quadSessionStartNs = 0L
         val oldSession = cameraSession
         cameraSession = null
         detectGate.previewActive = false
@@ -1069,6 +1079,7 @@ class ScreenCaptureService : Service() {
                             return
                         }
                         cameraSession = session
+                        quadSessionStartNs = SystemClock.elapsedRealtimeNanos()
                         try {
                             session.setRepeatingRequest(
                                 reqBuilder.build(),
@@ -1092,7 +1103,7 @@ class ScreenCaptureService : Service() {
                             detectGate.source = AdasSource.CAMERA
                             detectGate.previewActive = preview != null
                             glEngine.setCameraYielded(false)
-                            glEngine.setCameraStreaming(preview != null)
+                            glEngine.setCameraStreaming(preview != null, realtime = quadRealtime)
                             log(
                                 "cam started id=${device.id} step=${attemptIdx + 1}/${plan.size} " +
                                     "chosenSize=${attempt.width}x${attempt.height} surfaces=$surfaceLabel " +
@@ -1272,10 +1283,23 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    private val parkQuad by lazy {
+        val driving = appEntryPoints().drivingLock().driving
+        ParkQuadCapture(applicationContext, serviceScope, { driving.value },
+            { cameraPreviewBridge.quadConfig }, { sessionGen },
+            { cameraWanted() && !gearSource.reversing &&
+                detectGate.thermalTier.value == ThermalTier.NORMAL }, ::log)
+    }
+
     private fun drainCamera(reader: ImageReader) {
         if (reader !== cameraReader) return
         val image = runCatching { reader.acquireLatestImage() }.getOrNull() ?: return
         val now = SystemClock.elapsedRealtimeNanos()
+        try {
+            parkQuad.offer(image, now, quadRealtime, quadSessionStartNs)
+        } catch (_: RuntimeException) {
+            // Optional calibration must not interrupt camera drain or normal image ownership.
+        }
         val previous = cameraLastDrainNs
         cameraLastDrainNs = now
         if (previous != 0L) cameraMaxGapNs = maxOf(cameraMaxGapNs, now - previous)
@@ -2210,7 +2234,8 @@ class ScreenCaptureService : Service() {
         cameraDestroying = true
         ++sourceGeneration
         cameraMode = false
-        thermalMonitor?.close()
+        cameraThermalDemand?.close()
+        cameraThermalDemand = null
         detectGate.thermalTier.value = ThermalTier.NORMAL
         serviceScope.cancel()
         cameraPreviewBridge.reconcileCamera = null
@@ -2222,7 +2247,7 @@ class ScreenCaptureService : Service() {
         getSystemService(CameraManager::class.java)?.unregisterAvailabilityCallback(cameraAvailability)
         cameraHandler.post {
             cameraHandler.removeCallbacks(cameraRetryRunnable)
-            detectGate.cameraBusy.value = false
+            detectGate.setCameraBusy(false)
             closeCameraPipeline()
             if (!cameraLease) cameraThread.quitSafely()
         }

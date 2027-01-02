@@ -12,6 +12,9 @@ import android.view.WindowManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.magicpro97.za002launcher.detect.gl.CameraGlEngine
+import com.magicpro97.za002launcher.detect.gl.GroundBinding
+import com.magicpro97.za002launcher.detect.gl.GroundSession
+import com.magicpro97.za002launcher.detect.gl.GroundKey
 import com.magicpro97.za002launcher.di.appEntryPoints
 import com.magicpro97.za002launcher.detect.gl.CameraGlMath
 import com.magicpro97.za002launcher.detect.gl.CameraTargetTextureView
@@ -40,6 +43,243 @@ class CameraGlEngineInstrumentationTest {
     private val windows = context.getSystemService(WindowManager::class.java)
     private val cameraMap = CameraMap.from(listOf(0, 1, 2, 3), listOf(0, 0, 0, 0))
     private val overlayTelemetry = MutableStateFlow(TelemetryState())
+
+    @Test
+    fun parkedTrialOes() {
+        val proof = InstrumentationRegistry.getArguments().getString("parkProof") == "true"
+        org.junit.Assume.assumeTrue("Dedicated 1600x720 mdpi emulator fixture", proof)
+        grantOverlayPermission()
+        val app = context.appEntryPoints()
+        val engine = app.cameraGlEngine()
+        val bridge = app.cameraPreviewBridge()
+        val gate = app.detectGate()
+        val gear = app.gearSource()
+        val lock = app.drivingLock()
+        val inputs = PreviewInputs(app, MutableStateFlow(false))
+        val day = checkNotNull(android.graphics.BitmapFactory.decodeFile(context.filesDir.resolve("quad.png").path))
+        val night = Bitmap.createBitmap(1280,720,Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(night).apply {
+            drawBitmap(day,0f,0f,null)
+            drawColor(0x99000000.toInt())
+        }
+        val s = checkNotNull(engine.prepareCameraInput(1280,720))
+        val frame = com.magicpro97.za002launcher.domain.Vf3CanFrame(0,"P",true,0,false,false,null,null,false,false,
+            false,null,null,null,false,false,false,false,false,false)
+        val lp = overlayParams(1600,720)
+        lateinit var overlay: FullScreen360OverlayView
+        var source = day
+        fun feed(count: Int, can: Boolean = true) {
+            repeat(count) {
+                if (can) lock.updateDriving(frame,frame,SystemClock.elapsedRealtime())
+                post(s,source)
+                SystemClock.sleep(70)
+            }
+        }
+        fun tap(x: Float,y: Float) {
+            instrumentation.runOnMainSync {
+                val now = SystemClock.uptimeMillis()
+                for (action in 0..1) {
+                    val e = android.view.MotionEvent.obtain(now,now,action,x,y,0)
+                    try { overlay.dispatchTouchEvent(e) } finally { e.recycle() }
+                }
+            }
+        }
+        fun capture(name: String, selected: Int) {
+            val origin = IntArray(2)
+            instrumentation.runOnMainSync { overlay.getLocationOnScreen(origin) }
+            val display = instrumentation.uiAutomation.takeScreenshot()
+            val shot = Bitmap.createBitmap(display,origin[0],origin[1],1600,720)
+            if (shot !== display) display.recycle()
+            try {
+                context.filesDir.resolve("sync-$name.png").outputStream().use {
+                    shot.compress(Bitmap.CompressFormat.PNG,100,it)
+                }
+                val p = shot.getPixel(170,574)
+                assertEquals(name,selected >= 0,Color.red(p)>190 && Color.green(p)>135 && Color.blue(p)<160)
+                if (name == "reverse" || name == "return") {
+                    // The dim fixture has no bright red or green pixels. Both guide bars
+                    // must cross the middle of the right pane in R and disappear on exit.
+                    val column = (180 until 720).map { shot.getPixel(1066,it) }
+                    assertEquals("red guide $name", name == "reverse",
+                        column.any { Color.red(it)>240 && Color.green(it) in 70..95 })
+                    assertEquals("green guide $name", name == "reverse",
+                        column.any { Color.green(it)>225 && Color.red(it) in 95..115 })
+                }
+                if (selected >= 0) {
+                    val cell = shot.getPixel(133*selected+8,656)
+                    assertTrue(name,Color.red(cell)>190 && Color.green(cell)>135)
+                }
+            } finally { shot.recycle() }
+        }
+        try {
+            bridge.updateUserConfig(CameraFeedMode.QUAD_2X2,CameraViewAngle.FRONT,true,previewMap)
+            gear.gear = "P"
+            gate.source = AdasSource.CAMERA
+            gate.previewActive = true
+            engine.setCameraStreaming(true,realtime = true)
+            instrumentation.runOnMainSync {
+                overlay = FullScreen360OverlayView(context,CameraViewAngle.FRONT,false,{}, { _, _ -> },
+                    onClose = {}, onOpenStock360 = {}, telemetry = overlayTelemetry, manualPreview = inputs,
+                    resizePreview = { v,narrow ->
+                        lp.width = if (narrow) 1040 else 1600
+                        windows.updateViewLayout(v,lp)
+                        true
+                    })
+                overlay.updateCameraSource(AdasSource.CAMERA)
+                overlay.updateDrivingState(com.magicpro97.za002launcher.domain.DrivingState.PARKED)
+                windows.addView(overlay,lp)
+            }
+            feed(30)
+            check(inputs.eligible(SystemClock.elapsedRealtime())) { "source=${engine.trialFrameMs}, ${lock.driving.value}" }
+            tap(1500f,680f)
+            feed(4)
+            capture("menu",-1)
+            feed(3) // Refresh the fixture after synchronous screenshot compression.
+            tap(1500f,352f)
+            feed(8)
+            capture("front",0)
+            for (i in 1..3) {
+                tap(i*133f+66f,680f)
+                feed(5)
+                capture("angle$i",i)
+            }
+            source = night
+            instrumentation.runOnMainSync { overlay.applyTheme(true) }
+            feed(5)
+            capture("night",3)
+            tap(66f,680f)
+            feed(5)
+            capture("night-360",0)
+            for (i in 1..3) {
+                tap(i*133f+66f,680f)
+                feed(5)
+                capture("night-angle$i",i)
+            }
+            feed(10,false)
+            capture("stale",-1)
+            feed(20)
+            capture("repark",-1)
+            assertEquals(1600,overlay.width)
+            tap(800f,400f)
+            feed(3)
+            tap(1500f,680f)
+            feed(3)
+            tap(1500f,352f)
+            feed(6)
+            capture("night-front",0)
+            tap(240f,596f)
+            feed(5)
+            capture("exit",-1)
+            tap(800f,400f)
+            feed(3)
+            tap(1500f,680f)
+            feed(4)
+            capture("night-menu",-1)
+            feed(3)
+            tap(1500f,352f)
+            feed(6)
+            capture("reopened",0)
+            gear.setMcuReverse(true)
+            // The real coordinator selects rear after gear publication. Check cancellation before routing.
+            feed(3)
+            capture("interrupted",-1)
+            instrumentation.runOnMainSync { overlay.setActiveAngle(CameraViewAngle.REAR) }
+            feed(15) // Allow the software compositor to present the rear HUD.
+            capture("reverse",-1)
+            gear.setMcuReverse(false)
+            instrumentation.runOnMainSync { overlay.setActiveAngle(CameraViewAngle.FRONT) }
+            feed(15)
+            capture("return",-1)
+            assertEquals(1600,overlay.width)
+        } finally {
+            instrumentation.runOnMainSync { if (overlay.isAttachedToWindow) windows.removeViewImmediate(overlay) }
+            engine.setCameraStreaming(false)
+            gate.source = AdasSource.NONE
+            gear.setMcuReverse(false)
+            gear.gear = null
+            lock.clear()
+            day.recycle()
+            night.recycle()
+        }
+    }
+
+    @Test
+    fun leftGroundOesDayNightReverseAndRevocation() {
+        grantOverlayPermission()
+        val engine = CameraGlEngine()
+        val view = CameraTargetTextureView(context, GlTargetId.FULL360, engine)
+        val map = CameraMap.from(listOf(0,1,2,3), listOf(0,0,270,90))
+        val spec = GlRenderSpec(GlLayoutMode.FULL360_SPLIT, CameraFeedMode.QUAD_2X2, map,
+            primaryRectPx = RegionRect(533f,0f,1600f,720f), secondaryRectPx = RegionRect(0f,0f,532f,720f))
+        val key = GroundKey("fixture","quad","full",map,1280,720)
+        val session = GroundSession(key)
+        val valid = java.util.concurrent.atomic.AtomicBoolean(true)
+        fun eye(x: Double,y: Double,h: Double,yaw: Double,pitch: Double) =
+            GroundEye(x,y,h,Math.toRadians(yaw),Math.toRadians(pitch),0.0,185.0,185.0,
+                319.5,179.5,1.55,listOf(-.025,0.0,0.0,0.0))
+        val profile = GroundProfile(map,1280,720,.84,1.59,listOf(
+            eye(0.0,1.58,.66,0.0,29.0), eye(0.0,-1.58,.8,180.0,34.0),
+            eye(-.91,.5,.96,-90.0,45.0), eye(.91,.5,.96,90.0,45.0)))
+        val binding = checkNotNull(GroundBinding.prepare(session,key,profile,45.0,valid::get))
+        val input = checkNotNull(engine.prepareCameraInput(1280,720))
+        val proof = InstrumentationRegistry.getArguments().getString("groundProof") == "true"
+        val day = if (proof) checkNotNull(android.graphics.BitmapFactory.decodeFile(context.filesDir.resolve("quad.png").path))
+            else Bitmap.createBitmap(1280,720,Bitmap.Config.ARGB_8888).apply { eraseColor(Color.YELLOW) }
+        val night = day.copy(Bitmap.Config.ARGB_8888,true)
+        android.graphics.Canvas(night).drawColor(0x88000000.toInt())
+        var dayRight: Int? = null
+        fun capture(name: String, projected: Boolean, frame: Bitmap): Int {
+            post(input,frame)
+            var right = 0
+            val error = awaitDifference(view) { bitmap ->
+                val center = bitmap.getPixel(266,360)
+                val masked = abs(Color.red(center)-10)<3 && abs(Color.green(center)-18)<3 && abs(Color.blue(center)-28)<3
+                right = bitmap.getPixel(1080,360)
+                val source = frame.getPixel(320,160)
+                val reference = dayRight
+                val expected = if (frame === day) reference else reference?.let { Color.rgb(
+                    Color.red(it)*119/255, Color.green(it)*119/255, Color.blue(it)*119/255) }
+                val wrongFrame = name != "reverse" && expected != null &&
+                    (abs(Color.red(right)-Color.red(expected))>3 || abs(Color.green(right)-Color.green(expected))>3 ||
+                        abs(Color.blue(right)-Color.blue(expected))>3)
+                if (masked != projected || wrongFrame || Color.alpha(right) != 255 || Color.alpha(center) != 255 ||
+                    right == Color.BLACK || center == Color.BLACK || right == spec.placeholderArgb ||
+                    (!proof && abs(Color.red(right)-Color.red(source))>3)) 255.0
+                else {
+                    if (proof) context.filesDir.resolve("$name.png").outputStream().use {
+                        bitmap.compress(Bitmap.CompressFormat.PNG,100,it)
+                    }
+                    0.0
+                }
+            }
+            assertEquals(name,0.0,error,0.0)
+            return right
+        }
+        try {
+            instrumentation.runOnMainSync {
+                view.setRenderSpec(spec)
+                windows.addView(view,overlayParams(1600,720))
+            }
+            engine.setCameraStreaming(true)
+            val before = capture("before",false,day)
+            dayRight = before
+            checkNotNull(engine.prepareCameraInput(1280,720,session))
+            engine.setCameraStreaming(true,binding)
+            assertEquals(before,capture("day",true,day))
+            capture("night",true,night)
+            instrumentation.runOnMainSync { view.setRenderSpec(spec.copy(primaryAngle=CameraViewAngle.REAR,reverseZoom=true)) }
+            capture("reverse",false,night)
+            instrumentation.runOnMainSync { view.setRenderSpec(spec) }
+            capture("return",true,day)
+            valid.set(false)
+            assertEquals(before,capture("revoked",false,day))
+        } finally {
+            instrumentation.runOnMainSync { windows.removeViewImmediate(view) }
+            engine.close()
+            day.recycle()
+            night.recycle()
+        }
+    }
 
     @Test
     fun splitRearSwapsDisplayedColumnsOnlyInReverse() {

@@ -1,0 +1,10 @@
+{
+  "mock_path": "docs/mockups/auto-log-sync-v1/za002-auto-log-sync-v1.png",
+  "mock_sha256": "26a9b972637a9921f769ba51d05ecefa408178ac94252c31d3de760d6e5b155d",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-28T12:15:40+07:00",
+  "approval_reference": "ChatGPT owner picker selection: Sentinel_6140b93c08788191806dda8063856554",
+  "question_reference": "Sentinel_9af76c3142d88191a2342803457a7bbc",
+  "image_reference": "Sentinel_17c265eee38481919c2e75046ec430cf",
+  "scope": "Settings-only automatic diagnostic-log sync, default OFF, one-time explicit parked destination selection, bounded background export only when freshly confirmed parked, resource-stable and unmetered. Preserve local logging and user-owned remote files; data-minimum allowlist only. Provider acceptance is not independently confirmed cloud arrival. Pause locally on missing/unknown/revoked access; no automatic permission request, HOME or driving UI changes, deployment or actual device interaction approved."
+}

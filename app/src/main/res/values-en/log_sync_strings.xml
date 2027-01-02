@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="log_sync_title">Diagnostic logs</string>
+    <string name="log_sync_heading">Launcher Settings / Diagnostic logs</string>
+    <string name="log_sync_section">AUTOMATIC LOG SYNC</string>
+    <string name="log_sync_park_only">Configure only while parked</string>
+    <string name="log_sync_background">Background sync</string>
+    <string name="log_sync_paused">PAUSED • Logs stay local</string>
+    <string name="log_sync_on">ON • Automatic</string>
+    <string name="log_sync_off">OFF • Logs stay local</string>
+    <string name="log_sync_paused_help">Missing access or provider does not support a writable folder.</string>
+    <string name="log_sync_on_help">Unmetered network\nWait for park + stable resources</string>
+    <string name="log_sync_off_help">Select a private Drive folder once. The app sends when eligible.</string>
+    <string name="log_sync_enable">Enable &amp; choose folder</string>
+    <string name="log_sync_disable">Disable &amp; revoke access</string>
+    <string name="log_sync_reselect">Choose again while parked</string>
+    <string name="log_sync_no_auto_permission">No automatic permission request.</string>
+    <string name="log_sync_no_driving_popup">No permission dialog while driving.</string>
+    <string name="log_sync_unmetered">Default: unmetered network</string>
+    <string name="log_sync_destination">Destination &amp; status</string>
+    <string name="log_sync_no_valid_destination">No valid writable destination</string>
+    <string name="log_sync_granted">Folder granted</string>
+    <string name="log_sync_unselected">No folder selected</string>
+    <string name="log_sync_queue">Queue: %1$d package(s)</string>
+    <string name="log_sync_local_only">Keep logs on device</string>
+    <string name="log_sync_provider_accepted">Saved to provider</string>
+    <string name="log_sync_not_sent">No confirmed export.</string>
+    <string name="log_sync_oauth_unconfigured">Drive API requires legitimate OAuth configuration.</string>
+    <string name="log_sync_cloud_unconfirmed">Drive arrival independently unconfirmed</string>
+    <string name="log_sync_drive_capability">Drive appears only if supported by the provider and authorized by you.</string>
+    <string name="log_sync_no_last">No confirmed export yet</string>
+    <string name="log_sync_last">Last provider save: %1$s</string>
+    <string name="log_sync_gap">Local log gaps: %1$d</string>
+    <string name="log_sync_revoke_incomplete">Export disabled; access revocation incomplete.</string>
+    <string name="log_sync_privacy">Privacy</string>
+    <string name="log_sync_privacy_data">Only allowlisted diagnostics; no location, address or access tokens.</string>
+    <string name="log_sync_privacy_files">No Drive sharing changes. Disable while parked; exported files remain yours.</string>
+    <string name="log_sync_mutation_unconfirmed">Consent change not confirmed; export stopped in this session.</string>
+    <string name="log_sync_ambiguous_help">Previous export unconfirmed; no automatic resend.</string>
+    <string name="log_sync_selected_unconfirmed">Destination selected; export unconfirmed</string>
+    <string name="log_sync_resume">Resume while parked</string>
+    <string name="log_sync_interrupted">Consent change incomplete</string>
+    <string name="log_sync_previous_grant">Previous folder grant still valid</string>
+    <string name="log_sync_resume_exit">Close settings to finish resuming; no export yet.</string>
+    <string name="log_sync_resume_no_chooser">Resume does not open the folder picker or request access.</string>
+    <string name="log_sync_destination_paused">Destination retained; write access unverified or paused</string>
+</resources>

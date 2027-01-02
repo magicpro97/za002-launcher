@@ -87,41 +87,44 @@ class CarSignalsPollTest {
     }
 
     @Test
-    fun batteryPrefersSettingsThenMcu() = CarSignalsHarness().use { car ->
-        car.mcuInstalled = true
+    fun unverifiedMcuIsNeverBoundAndSettingsIsAuthoritative() = CarSignalsHarness().use { car ->
+        car.mcuInstalled = true // Presence and numeric range are not a verified traction contract.
         car.start()
+        assertEquals(0, car.mcuBinds.size)
         assertNull(car.signals.battery.value.value)
-        var mcu = 55
-        car.connectMcu { mcu }
-        assertEquals("a connected MCU is read at once", 55, car.signals.battery.value.value)
         car.setting("car_battery_volume", 80)
         car.clock.advance(1_000)
         assertEquals(80, car.signals.battery.value.value)
         car.setting("car_battery_volume", 101)
-        mcu = 120
-        car.clock.advance(1_000)
-        assertNull("out of range is no reading", car.signals.battery.value.value)
-        assertEquals("one verdict, not one line per second", 1, car.probed("can layer=mcu").size)
+        car.clock.advance(5_000)
+        assertNull(car.signals.battery.value.value)
+        assertEquals(0, car.mcuBinds.size)
     }
 
     @Test
-    fun refusedMcuIsAskedAgainButABrokenOneIsDropped() = CarSignalsHarness().use { car ->
-        car.mcuInstalled = true
+    fun blockedMirrorReadCannotPublishAfterStop() = CarSignalsHarness().use { car ->
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
         car.start()
-        var calls = 0
-        var failure: Throwable = SecurityException("uid")
-        car.connectMcu { calls++; throw failure }
-        failure = RemoteException()
-        car.clock.advance(1_000)
-        assertEquals(2, calls)
-        failure = NullPointerException("remote")
-        car.clock.advance(1_000)
-        assertEquals(3, calls)
-        car.clock.advance(5_000)
-        assertEquals("a transaction mismatch is never retried on this binder", 3, calls)
+        car.setting(GEAR_KEY, 102)
+        android.provider.Settings.System.beforeRead = java.util.function.Consumer { key ->
+            if (key == GEAR_KEY) {
+                entered.countDown()
+                check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            }
+        }
+        val worker = kotlin.concurrent.thread { car.clock.advance(1_000) }
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            car.signals.stop()
+        } finally {
+            release.countDown()
+            worker.join(5_000)
+        }
+        car.clock.advance(0)
+        assertNull(car.signals.gear.value)
         assertNull(car.signals.battery.value.value)
-        assertEquals(1, car.probed("binder call mcu getBattery").size)
-        assertEquals(1, car.probed("can layer=mcu result=err").size)
+        assertFalse(car.bus.reversing)
     }
 
     @Test

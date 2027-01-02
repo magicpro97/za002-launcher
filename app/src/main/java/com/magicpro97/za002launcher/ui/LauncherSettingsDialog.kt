@@ -1,6 +1,9 @@
 package com.magicpro97.za002launcher.ui
 
 import com.magicpro97.za002launcher.domain.CarColor
+import com.magicpro97.za002launcher.domain.HomeEditEpoch
+import com.magicpro97.za002launcher.domain.HomeEditPermit
+import com.magicpro97.za002launcher.domain.HomeEditFocus
 import com.magicpro97.za002launcher.domain.DrivingState
 import com.magicpro97.za002launcher.domain.adas.formatAdasDiagnosticLine
 import android.content.ComponentName
@@ -111,9 +114,19 @@ internal fun LauncherSettingsDialog(
     actions: HomeActions,
     onEditPlate: () -> Unit,
     onDismiss: () -> Unit,
+    editEpoch: HomeEditEpoch? = null,
+    currentEdit: () -> HomeEditEpoch? = { null },
 ) {
     val palette = LocalLauncherPalette.current
-    val alertSounds = LocalContext.current.appEntryPoints().alertSounds()
+    val entries = LocalContext.current.appEntryPoints()
+    val gear = entries.gearSource()
+    val reversing by gear.reverseChanges.collectAsStateWithLifecycle(initialValue = gear.reversing)
+    if (reversing) {
+        // Remove the whole dialog, including its locked fallback, before the OEM handoff.
+        LaunchedEffect(Unit) { onDismiss() }
+        return
+    }
+    val alertSounds = entries.alertSounds()
     val telemetry by telemetryFlow.collectAsStateWithLifecycle()
     val surfaceBg = palette.background
     val cardBg = palette.panel.copy(alpha = 0.72f)
@@ -123,7 +136,30 @@ internal fun LauncherSettingsDialog(
         DrivingSettingsLockedDialog(telemetry, onDismiss)
         return
     }
-    var pickingSlot by remember { mutableStateOf<QuickLaunchSlot?>(null) }
+    var engineOpen by remember { mutableStateOf(false) }
+    if (engineOpen) {
+        EngineSoundDialog(onDismiss = { engineOpen = false })
+        return
+    }
+    var updaterOpen by remember { mutableStateOf(false) }
+    if (updaterOpen) {
+        AppUpdateDialog(onDismiss = { updaterOpen = false })
+        return
+    }
+    var diagnosticSyncOpen by remember { mutableStateOf(false) }
+    if (diagnosticSyncOpen) {
+        DiagnosticLogSyncDialog(onDismiss = { diagnosticSyncOpen = false })
+        return
+    }
+    var pickingSlot by remember { mutableStateOf<Pair<QuickLaunchSlot, HomeEditPermit>?>(null) }
+    val observedSlot = pickingSlot
+    val activeSlot = observedSlot?.takeIf { it.second.visible(editEpoch) }
+    LaunchedEffect(editEpoch, observedSlot) {
+        if (observedSlot != null && activeSlot == null && pickingSlot === observedSlot) {
+            observedSlot.second.cancel()
+            pickingSlot = null
+        }
+    }
     var calibratingTurnCamera by remember { mutableStateOf(false) }
     val tilesByPkg = remember(state.tiles) { state.tiles.associateBy { it.packageName } }
 
@@ -147,6 +183,14 @@ internal fun LauncherSettingsDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        val settingsWindow = rememberEngineForeground(true)
+        val settingsFocus = if (settingsWindow.visible) settingsWindow.epoch() else null
+        fun newEdit(): Pair<HomeEditPermit, HomeEditFocus>? {
+            val epoch = editEpoch ?: return null
+            return if (settingsFocus != null && settingsWindow.epoch() == settingsFocus && currentEdit() == epoch) {
+                HomeEditPermit(epoch) to HomeEditFocus(settingsFocus, settingsWindow::epoch)
+            } else null
+        }
         Surface(
             modifier = Modifier
                 .width(1140.dp)
@@ -594,7 +638,7 @@ internal fun LauncherSettingsDialog(
                                     modifier = Modifier.weight(1f),
                                 )
                                 TextButton(
-                                    onClick = actions.onResetQuickApps,
+                                    onClick = { newEdit()?.let { (permit, focus) -> actions.onResetQuickApps(permit, focus) } },
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
                                     Text(
@@ -623,8 +667,8 @@ internal fun LauncherSettingsDialog(
                                     appTitle = appTitle,
                                     iconEntry = displayEntry,
                                     isFullscreen = state.quickApps.isFullscreen(slot),
-                                    onToggleFullscreen = { actions.onToggleQuickSlotFullscreen(slot) },
-                                    onPickApp = { pickingSlot = slot },
+                                    onToggleFullscreen = { newEdit()?.let { (permit, focus) -> actions.onToggleQuickSlotFullscreen(permit, focus, slot) } },
+                                    onPickApp = { if (activeSlot == null) newEdit()?.let { pickingSlot = slot to it.first } },
                                 )
                             }
                         }
@@ -874,7 +918,29 @@ internal fun LauncherSettingsDialog(
                                 onClick = actions.onReconnectUsbCan,
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            TailscaleRow()
+                            ActionPill(
+                                label = stringResource(R.string.log_sync_title),
+                                bg = palette.panel,
+                                fg = palette.ink,
+                                onClick = { diagnosticSyncOpen = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            ActionPill(
+                                label = stringResource(R.string.update_title),
+                                bg = palette.panel,
+                                fg = palette.ink,
+                                onClick = { updaterOpen = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                             AnrServiceSetting()
+                            ActionPill(
+                                label = stringResource(R.string.engine_sound_title),
+                                bg = palette.panel,
+                                fg = palette.ink,
+                                onClick = { if (entries.engineControlsOwner().parked()) engineOpen = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -920,17 +986,22 @@ internal fun LauncherSettingsDialog(
             calibratingTurnCamera = false
         }
     }
-    val activeSlot = pickingSlot
     if (activeSlot != null) {
+        val (slot, permit) = activeSlot
+        DisposableEffect(permit) { onDispose { permit.cancel() } }
         QuickAppPickerDialog(
-            slot = activeSlot,
-            currentCustomPkg = state.quickApps.customPackageFor(activeSlot),
+            slot = slot,
+            currentCustomPkg = state.quickApps.customPackageFor(slot),
             tiles = state.tiles,
-            onSelectPackage = { pkg ->
-                actions.onSetQuickSlotPackage(activeSlot, pkg)
-                pickingSlot = null
+            authorized = { permit.active(currentEdit()) },
+            onSelectPackage = { pkg, focus ->
+                if (pickingSlot?.second === permit && permit.active(currentEdit())) {
+                    actions.onSetQuickSlotPackage(permit, focus, slot, pkg) {
+                        if (pickingSlot?.second === permit) pickingSlot = null
+                    }
+                }
             },
-            onDismiss = { pickingSlot = null },
+            onDismiss = { permit.cancel(); if (pickingSlot?.second === permit) pickingSlot = null },
         )
     }
 }
@@ -1647,8 +1718,9 @@ internal fun QuickAppPickerDialog(
     slot: QuickLaunchSlot,
     currentCustomPkg: String?,
     tiles: List<AppEntry>,
-    onSelectPackage: (String?) -> Unit,
+    onSelectPackage: (String?, HomeEditFocus) -> Unit,
     onDismiss: () -> Unit,
+    authorized: () -> Boolean = { false },
 ) {
     val palette = LocalLauncherPalette.current
     val borderColor = palette.ink.copy(alpha = 0.16f)
@@ -1656,6 +1728,13 @@ internal fun QuickAppPickerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        val dialogWindow = rememberEngineForeground(true, onLoss = onDismiss)
+        val dialogFocus = if (dialogWindow.visible) dialogWindow.epoch() else null
+        fun select(pkg: String?) {
+            if (dialogFocus != null && dialogWindow.epoch() == dialogFocus && authorized()) {
+                onSelectPackage(pkg, HomeEditFocus(dialogFocus, dialogWindow::epoch))
+            }
+        }
         Surface(
             modifier = Modifier
                 .width(760.dp)
@@ -1702,7 +1781,7 @@ internal fun QuickAppPickerDialog(
                         .clip(defShape)
                         .background(if (defSelected) palette.actionFill else palette.panel, defShape)
                         .border(1.dp, if (defSelected) palette.actionFill else borderColor, defShape)
-                        .clickable(role = Role.RadioButton) { onSelectPackage(null) }
+                        .clickable(role = Role.RadioButton) { select(null) }
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1737,7 +1816,7 @@ internal fun QuickAppPickerDialog(
                                 .clip(tileShape)
                                 .background(if (isChosen) palette.actionFill else palette.panel.copy(alpha = 0.8f), tileShape)
                                 .border(1.dp, if (isChosen) palette.actionFill else borderColor, tileShape)
-                                .clickable(role = Role.RadioButton) { onSelectPackage(entry.packageName) }
+                                .clickable(role = Role.RadioButton) { select(entry.packageName) }
                                 .padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),

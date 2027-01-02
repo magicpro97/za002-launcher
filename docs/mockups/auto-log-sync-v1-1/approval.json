@@ -1,0 +1,10 @@
+{
+  "mock_path": "docs/mockups/auto-log-sync-v1-1/za002-auto-log-sync-v1-1.png",
+  "mock_sha256": "b0f7abc1ee5196df339f0a01c21b676f1e65718722fbf716c93334fd17642574",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-28T12:58:37+07:00",
+  "approval_reference": "ChatGPT owner picker selection (index 0): Sentinel_014c52f057848191b8274e229cd5e4f0",
+  "question_reference": "Sentinel_80292759787c8191953f01ad0a9587b2",
+  "image_reference": "Sentinel_8bfe92fa43348191b8af8cd7421d8fad",
+  "scope": "Supplement v1 only with rare interrupted durable consent-change recovery when the old feature-owned grant is still valid: paused local logging, explicit fresh-park Resume using that grant or OFF/revoke, 64 dp action targets, no chooser/new grant for Resume. No per-boot resume requirement; normal startup continues automatic opted-in sync under v1 gates. No retry of ambiguous writes, false OFF, unrelated grant revocation, remote file modification, HOME/driving UI, device contact, deployment or cloud proof approved."
+}

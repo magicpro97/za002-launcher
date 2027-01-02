@@ -16,9 +16,15 @@ import com.magicpro97.za002launcher.data.quickapps.writeQuickSlotPackage
 import com.magicpro97.za002launcher.data.camera.writeReplaceStock360Enabled
 import com.magicpro97.za002launcher.data.writeReturnHomeAfterBootEnabled
 import com.magicpro97.za002launcher.data.camera.writeTurnSignalCamEnabled
+import com.magicpro97.za002launcher.domain.HomeEditEpoch
+import com.magicpro97.za002launcher.domain.HomeEditFocus
+import com.magicpro97.za002launcher.domain.HomeEditPermit
 import com.magicpro97.za002launcher.domain.CAR_SETTINGS_PACKAGE
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
+import com.magicpro97.za002launcher.domain.pane.OwnBarsObservation
+import com.magicpro97.za002launcher.domain.pane.OwnBarsPolicy
+import com.magicpro97.za002launcher.domain.pane.OwnBarsRequest
 import com.magicpro97.za002launcher.domain.pane.isAlwaysFullscreenPackage
 import com.magicpro97.za002launcher.domain.quickapps.QuickLaunchSlot
 import kotlinx.coroutines.flow.Flow
@@ -33,24 +39,16 @@ import org.junit.Test
 class QuickAppsAndStatusBarTest {
 
     @Test
-    fun statusBarPolicyHidesStatusBarAcrossFloatingAppsWithoutDisturbingIme() {
-        val policy = resolveStatusBarPolicyControl("com.magicpro97.za002launcher")
-        assertEquals(
-            "immersive.status=apps:immersive.navigation=com.magicpro97.za002launcher",
-            policy,
-        )
-        assertFalse("must never force global immersive.full=*", policy.contains("immersive.full=*"))
-
-        // Hiding ONLY the top status bar stays allowed when Home has focus & IME is closed
-        // (even while a floating pane app is active), while strictly blocked when IME is visible.
-        assertTrue(shouldHideStatusBarOnly(launcherVisible = true, hasWindowFocus = true, imeVisible = false))
-        assertFalse(shouldHideStatusBarOnly(launcherVisible = true, hasWindowFocus = true, imeVisible = true))
-        assertFalse(shouldHideStatusBarOnly(launcherVisible = true, hasWindowFocus = false, imeVisible = false))
-        assertFalse(shouldHideStatusBarOnly(launcherVisible = false, hasWindowFocus = true, imeVisible = false))
-
-        assertTrue(shouldScheduleStatusBarRehide(launcherVisible = true, hasWindowFocus = true, imeVisible = false, statusBarVisible = true))
-        assertFalse(shouldScheduleStatusBarRehide(launcherVisible = true, hasWindowFocus = true, imeVisible = true, statusBarVisible = true))
-        assertFalse(shouldScheduleStatusBarRehide(launcherVisible = true, hasWindowFocus = true, imeVisible = false, statusBarVisible = false))
+    fun statusBarPolicyRequestsOnlyOwnStatusWithPaneAndKnownHiddenIme() {
+        val ready = OwnBarsObservation(true, true, true, false, 1L, true, false, true, true, true, true)
+        val policy = OwnBarsPolicy()
+        val ticket = policy.observe(ready, 0L, 1200L)!!
+        assertEquals(OwnBarsRequest.STATUS, policy.take(ticket, ready, 1200L))
+        for (blocked in listOf(ready.copy(imeVisible = true), ready.copy(imeVisible = null),
+            ready.copy(focused = false), ready.copy(launcherVisible = false),
+            ready.copy(statusVisible = false))) {
+            assertNull(OwnBarsPolicy().observe(blocked, 0L, 1200L))
+        }
     }
 
     @Test
@@ -157,6 +155,57 @@ class QuickAppsAndStatusBarTest {
         assertNull(afterReset.quickApps.radioPkg)
         assertFalse(afterReset.quickApps.isFullscreen(QuickLaunchSlot.NAV))
         assertTrue(afterReset.quickApps.isFullscreen(QuickLaunchSlot.AUDIO))
+    }
+
+    @Test
+    fun queuedQuickAppWritesRecheckAuthorizationInsideDataStoreTransform() = runTest {
+        val state = MutableStateFlow(emptyPreferences())
+        var allowed = true
+        var revokeBeforeTransform = false
+        val ds = object : DataStore<Preferences> {
+            override val data: Flow<Preferences> = state
+            override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
+                if (revokeBeforeTransform) allowed = false
+                val updated = transform(state.value)
+                state.value = updated
+                return updated
+            }
+        }
+        writeQuickSlotPackage(ds, QuickLaunchSlot.NAV, "com.waze") { allowed }
+        val before = state.value
+        revokeBeforeTransform = true
+        writeQuickSlotPackage(ds, QuickLaunchSlot.NAV, "other") { allowed }
+        assertEquals(before, state.value)
+        allowed = true
+        writeQuickSlotFullscreen(ds, QuickLaunchSlot.NAV, true) { allowed }
+        assertEquals(before, state.value)
+        allowed = true
+        assertFalse(resetQuickAppsInDataStore(ds) { allowed })
+        assertEquals(before, state.value)
+        revokeBeforeTransform = false
+        allowed = true
+        assertTrue(resetQuickAppsInDataStore(ds) { allowed })
+        assertNull(readPersistedCam360AndQuickPrefs(ds).quickApps.navPkg)
+    }
+
+    @Test
+    fun queuedSelectionFocusLossAndRegainCannotWriteUnderSameParkEpoch() = runTest {
+        val state = MutableStateFlow(emptyPreferences())
+        val epoch = HomeEditEpoch(1, 0, 0, 0, 1)
+        var windowEpoch: Long? = 1
+        val permit = HomeEditPermit(epoch)
+        assertTrue(permit.submit(epoch, HomeEditFocus(1) { windowEpoch }))
+        val ds = object : DataStore<Preferences> {
+            override val data: Flow<Preferences> = state
+            override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
+                // DataStore was busy before it admitted our transformation.
+                windowEpoch = null
+                windowEpoch = 3
+                return transform(state.value).also { state.value = it }
+            }
+        }
+        writeQuickSlotPackage(ds, QuickLaunchSlot.NAV, "com.waze") { permit.admitWrite(epoch) }
+        assertNull(readPersistedCam360AndQuickPrefs(ds).quickApps.navPkg)
     }
 
     @Test

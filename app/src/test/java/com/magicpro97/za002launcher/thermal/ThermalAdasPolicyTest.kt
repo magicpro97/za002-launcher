@@ -106,7 +106,7 @@ class ThermalAdasPolicyTest {
             assertTrue(tiers.contains(ThermalTier.SUSPENDED))
             assertTrue(tiers.contains(ThermalTier.REDUCED))
         } finally {
-            monitor.close()
+            monitor.stopAndJoin()
             root.deleteRecursively()
         }
     }

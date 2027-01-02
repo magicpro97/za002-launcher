@@ -1,0 +1,12 @@
+{
+  "mock_path": "docs/mockups/engine-sound-v1/za002-engine-sound-v1.png",
+  "mock_sha256": "ff441bf3341d4c9fbaa26727c7a8535dc0d9aa3c79ca3552d349170fa1383bc1",
+  "design_readme_path": "docs/mockups/engine-sound-v1/README.md",
+  "design_readme_sha256": "fa638d93e9d911b325c6b602042077e9f3c76d3a92c824656572eb068014dbb7",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-29T17:52:19+07:00",
+  "approval_reference": "ChatGPT owner picker selection: Duyệt v1: chân ga hoặc tải đã xác minh — Sentinel_3a2de77ed53881919824de414eac68ed",
+  "question_reference": "Sentinel_dcfe7f1ab6b481919657c563d8dc0f61",
+  "image_reference": "Sentinel_da3d99796f1c8191993d088049e83c4a",
+  "scope": "Exact day/night settings mock v1, parked-only setup and preview, default OFF, real verified pedal or verified load fallback disclosed as such, unsupported controls hidden, two sound styles and separate capped gain, no HOME control; suppress sound for reverse, stale/unknown, pressure and higher-priority audio. Approval is visual and feature scope only; no source semantics, deployment, physical evidence or gate waiver."
+}

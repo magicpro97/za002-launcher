@@ -159,6 +159,8 @@ internal fun shouldAttemptPaneRestore(
 
 interface CarPrefsRepository {
     val preferences: Flow<CarPreferences>
+    suspend fun tailscaleAutoConnect(): Boolean
+    suspend fun setTailscaleAutoConnect(enabled: Boolean, authorized: () -> Boolean): Boolean
 
     suspend fun setNightMode(mode: NightMode)
 
@@ -204,16 +206,16 @@ interface CarPrefsRepository {
     suspend fun setAutoOpen360OnHazard(enabled: Boolean)
     suspend fun setAutoOpen360OnReverse(enabled: Boolean)
     suspend fun setReturnHomeAfterBootEnabled(enabled: Boolean)
-    suspend fun setQuickSlotPackage(slot: QuickLaunchSlot, packageName: String?)
-    suspend fun setQuickSlotFullscreen(slot: QuickLaunchSlot, fullscreen: Boolean)
-    suspend fun resetQuickApps()
+    suspend fun setQuickSlotPackage(slot: QuickLaunchSlot, packageName: String?, authorized: () -> Boolean)
+    suspend fun setQuickSlotFullscreen(slot: QuickLaunchSlot, fullscreen: Boolean, authorized: () -> Boolean)
+    suspend fun resetQuickApps(authorized: () -> Boolean): Boolean
     suspend fun setShowMedia(shown: Boolean)
     suspend fun setShowCalendar(shown: Boolean)
     suspend fun setCarModel(id: String)
     suspend fun setCarColor(id: String)
     suspend fun setPlate(raw: String)
     suspend fun setShowBubble(shown: Boolean)
-    suspend fun setBubblePosition(x: Float, y: Float)
+    suspend fun setBubblePosition(x: Float, y: Float, authorized: () -> Boolean)
     suspend fun importModel(uri: Uri): Result<ImportedModel>
     suspend fun deleteImportedModel(model: ImportedModel)
     fun modelFile(model: ImportedModel): File
@@ -250,6 +252,25 @@ internal suspend fun Context.writePersistedAdasEnabled(enabled: Boolean) = withC
     Unit
 }
 
+internal val tailscaleKey = booleanPreferencesKey("tailscale_auto_connect")
+
+internal suspend fun DataStore<Preferences>.readTailscaleAutoConnect(): Boolean =
+    data.first()[tailscaleKey] ?: true
+
+internal suspend fun DataStore<Preferences>.writeTailscaleAutoConnect(
+    enabled: Boolean,
+    authorized: () -> Boolean,
+): Boolean {
+    var accepted = false
+    val saved = edit {
+        if (authorized()) {
+            it[tailscaleKey] = enabled
+            accepted = true
+        }
+    }
+    return accepted && saved[tailscaleKey] == enabled
+}
+
 internal class DefaultCarPrefsRepository(
     context: Context,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -257,6 +278,12 @@ internal class DefaultCarPrefsRepository(
 
     private val appContext = context.applicationContext
     private val dataStore = appContext.launcherDataStore
+
+    // Keep the connect gate independent of the broad UI flow's IOException defaults.
+    override suspend fun tailscaleAutoConnect() = dataStore.readTailscaleAutoConnect()
+
+    override suspend fun setTailscaleAutoConnect(enabled: Boolean, authorized: () -> Boolean) =
+        dataStore.writeTailscaleAutoConnect(enabled, authorized)
     private val modelFiles = ModelFiles(appContext, ioDispatcher)
 
     override val preferences: Flow<CarPreferences> = dataStore.data
@@ -470,16 +497,16 @@ internal class DefaultCarPrefsRepository(
         writeReturnHomeAfterBootEnabled(dataStore, enabled)
     }
 
-    override suspend fun setQuickSlotPackage(slot: QuickLaunchSlot, packageName: String?) {
-        writeQuickSlotPackage(dataStore, slot, packageName)
+    override suspend fun setQuickSlotPackage(slot: QuickLaunchSlot, packageName: String?, authorized: () -> Boolean) {
+        writeQuickSlotPackage(dataStore, slot, packageName, authorized)
     }
 
-    override suspend fun setQuickSlotFullscreen(slot: QuickLaunchSlot, fullscreen: Boolean) {
-        writeQuickSlotFullscreen(dataStore, slot, fullscreen)
+    override suspend fun setQuickSlotFullscreen(slot: QuickLaunchSlot, fullscreen: Boolean, authorized: () -> Boolean) {
+        writeQuickSlotFullscreen(dataStore, slot, fullscreen, authorized)
     }
 
-    override suspend fun resetQuickApps() {
-        resetQuickAppsInDataStore(dataStore)
+    override suspend fun resetQuickApps(authorized: () -> Boolean): Boolean {
+        return resetQuickAppsInDataStore(dataStore, authorized)
     }
 
     override suspend fun setShowMedia(shown: Boolean) {
@@ -517,9 +544,10 @@ internal class DefaultCarPrefsRepository(
         dataStore.edit { it[KEY_BUBBLE] = shown }
     }
 
-    override suspend fun setBubblePosition(x: Float, y: Float) {
+    override suspend fun setBubblePosition(x: Float, y: Float, authorized: () -> Boolean) {
         val (nx, ny) = clampBubble(x, y, BUBBLE_SIZE_DP.toFloat())
         dataStore.edit {
+            if (!authorized()) return@edit
             it[KEY_BUBBLE_X] = nx
             it[KEY_BUBBLE_Y] = ny
         }

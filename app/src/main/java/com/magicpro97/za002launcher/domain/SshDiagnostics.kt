@@ -60,6 +60,7 @@ internal class SshDiagnostics(
         require(relative.split('/').none { it == ".." || it == "." })
         val media = shared[name]
         if (media != null) {
+            if (media is QuadStore) require(verb != "tail" && (verb != "ls" || relative.isEmpty()))
             val files = media.files()
             if (verb == "ls") {
                 require(relative !in files)

@@ -177,6 +177,7 @@ internal class DiagnosticSsh @Inject constructor(
                         "bugs" to File(ctx.filesDir, "bugs"),
                     ), mapOf(
                         "download" to MediaFolder(ctx, MediaStore.Downloads.EXTERNAL_CONTENT_URI, "Download/za002-launcher"),
+                        "quad" to com.magicpro97.za002launcher.domain.QuadStore(ctx.noBackupFilesDir),
                         "pictures" to MediaFolder(ctx, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, SCREENSHOT_RELATIVE_DIR),
                     ), state = ::state, snapshot = { bugSnapshot.write(ctx, it, "ssh") }) {
                         appLog.writeProbe("ssh screenshot requested")

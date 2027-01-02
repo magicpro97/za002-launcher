@@ -1,0 +1,647 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1680" height="4350" viewBox="0 0 1680 4350">
+<rect x="0" y="0" width="1680" height="4350" rx="0" fill="#dfe7ed"/>
+<text x="40" y="55" font-family="DejaVu Sans" font-size="40" font-weight="700" text-anchor="start" fill="#132b3d">ZA002 • Pane status v1.1 / REC không che cảnh báo</text>
+<text x="40" y="90" font-family="DejaVu Sans" font-size="21" font-weight="400" text-anchor="start" fill="#425b70">Bổ sung cần duyệt • sơ đồ 1600×720 mdpi theo source c4b95c4b • không phải ảnh đo trên xe</text>
+<text x="40" y="126" font-family="DejaVu Sans" font-size="20" font-weight="700" text-anchor="start" fill="#ab2935">V1: pill nằm ở y6–54, chồng vùng AC 152×64dp. Dời riêng +S vẫn có thể che AC và tốc độ.</text>
+<text x="40" y="153" font-family="DejaVu Sans" font-size="19" font-weight="400" text-anchor="start" fill="#425b70">V1.1: giữ 60dp riêng ở tâm ngay khi chọn profile đỗ an toàn; REC OFF để trống, REC ON không dời bố cục.</text>
+<text x="40" y="202" font-family="DejaVu Sans" font-size="27" font-weight="700" text-anchor="start" fill="#132b3d">A  •  DAY  •  Pane trái  •  REC ON</text>
+<g transform="translate(40,220)">
+<rect x="0" y="0" width="1600" height="720" rx="8" fill="#e9edf2" stroke="#c2ccd7"/>
+<rect x="95" y="0" width="1" height="720" rx="0" fill="#c2ccd7"/>
+<rect x="559" y="0" width="1" height="720" rx="0" fill="#c2ccd7"/>
+<rect x="1039" y="0" width="1" height="720" rx="0" fill="#c2ccd7"/>
+<rect x="1503" y="0" width="1" height="720" rx="0" fill="#c2ccd7"/>
+<rect x="96" y="0" width="464" height="64" rx="0" fill="#e9edf2" stroke="#c2ccd7"/>
+<rect x="1040" y="0" width="464" height="64" rx="0" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="112" y="29" font-family="DejaVu Sans" font-size="25" font-weight="700" text-anchor="start" fill="#111d2a">09:15</text>
+<text x="112" y="49" font-family="DejaVu Sans" font-size="14" font-weight="400" text-anchor="start" fill="#536578">Thứ hai, 28/12</text>
+<rect x="240" y="0" width="64" height="64" rx="12" fill="#1e6794"/>
+<text x="272.0" y="36.76" font-family="DejaVu Sans" font-size="14" font-weight="700" text-anchor="middle" fill="#fff">Wi-Fi</text>
+<rect x="312" y="0" width="64" height="64" rx="12" fill="#1e6794"/>
+<text x="344.0" y="38.12" font-family="DejaVu Sans" font-size="18" font-weight="700" text-anchor="middle" fill="#fff">4G</text>
+<rect x="455" y="0" width="97" height="64" rx="12" fill="#b13238"/>
+<text x="503.5" y="37.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#fff">♟  REC</text>
+<rect x="1048" y="0" width="64" height="64" rx="12" fill="#1e6794"/>
+<text x="1080.0" y="37.44" font-family="DejaVu Sans" font-size="16" font-weight="700" text-anchor="middle" fill="#fff">Nhạc</text>
+<rect x="1120" y="0" width="64" height="64" rx="12" fill="#1e6794"/>
+<text x="1152.0" y="37.44" font-family="DejaVu Sans" font-size="16" font-weight="700" text-anchor="middle" fill="#fff">Lịch</text>
+<rect x="1344" y="0" width="152" height="64" rx="12" fill="#d6e0eb"/>
+<text x="1420.0" y="37.1" font-family="DejaVu Sans" font-size="15" font-weight="700" text-anchor="middle" fill="#111d2a">↔  Đưa sang phải</text>
+<rect x="96" y="64" width="464" height="656" rx="0" fill="#d6e0eb" stroke="#c2ccd7"/>
+<text x="328" y="388.0" font-family="DejaVu Sans" font-size="26" font-weight="700" text-anchor="middle" fill="#536578">Ứng dụng trong pane</text>
+<text x="328" y="417.0" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#536578">TRÁI  •  464 × 656dp</text>
+<rect x="1040" y="64" width="464" height="148" rx="0" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1068" y="110" font-family="DejaVu Sans" font-size="40" font-weight="700" text-anchor="start" fill="#111d2a">09:15</text>
+<text x="1068" y="144" font-family="DejaVu Sans" font-size="20" font-weight="400" text-anchor="start" fill="#111d2a">Đà Nẵng    25°C</text>
+<rect x="1040" y="212" width="464" height="154" rx="0" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1272" y="300" font-family="DejaVu Sans" font-size="36" font-weight="400" text-anchor="middle" fill="#111d2a">|◀     ▶     ▶|</text>
+<rect x="1040" y="366" width="464" height="354" rx="0" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1272" y="405" font-family="DejaVu Sans" font-size="24" font-weight="700" text-anchor="middle" fill="#111d2a">Tháng 12, 2026</text>
+<text x="1075" y="438" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">CN</text>
+<text x="1140" y="438" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">T2</text>
+<text x="1205" y="438" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">T3</text>
+<text x="1270" y="438" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">T4</text>
+<text x="1335" y="438" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">T5</text>
+<text x="1400" y="438" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">T6</text>
+<text x="1465" y="438" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">T7</text>
+<text x="1205" y="470" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">1</text>
+<text x="1270" y="470" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">2</text>
+<text x="1335" y="470" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">3</text>
+<text x="1400" y="470" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">4</text>
+<text x="1465" y="470" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">5</text>
+<text x="1075" y="511" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">6</text>
+<text x="1140" y="511" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">7</text>
+<text x="1205" y="511" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">8</text>
+<text x="1270" y="511" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">9</text>
+<text x="1335" y="511" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">10</text>
+<text x="1400" y="511" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">11</text>
+<text x="1465" y="511" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">12</text>
+<text x="1075" y="552" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">13</text>
+<text x="1140" y="552" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">14</text>
+<text x="1205" y="552" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">15</text>
+<text x="1270" y="552" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">16</text>
+<text x="1335" y="552" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">17</text>
+<text x="1400" y="552" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">18</text>
+<text x="1465" y="552" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">19</text>
+<text x="1075" y="593" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">20</text>
+<text x="1140" y="593" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">21</text>
+<text x="1205" y="593" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">22</text>
+<text x="1270" y="593" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">23</text>
+<text x="1335" y="593" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">24</text>
+<text x="1400" y="593" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">25</text>
+<text x="1465" y="593" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">26</text>
+<text x="1075" y="634" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">27</text>
+<text x="1140" y="634" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">28</text>
+<text x="1205" y="634" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">29</text>
+<text x="1270" y="634" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">30</text>
+<text x="1335" y="634" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">31</text>
+<rect x="14" y="44" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="48" y="83" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">⚙</text>
+<rect x="14" y="150" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="48" y="189" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">●</text>
+<rect x="14" y="265" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="48" y="304" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">▲</text>
+<rect x="14" y="379" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="48" y="418" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">♫</text>
+<rect x="14" y="494" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="48" y="533" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">◉</text>
+<rect x="14" y="609" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="48" y="648" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">≡</text>
+<rect x="1518" y="18" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1552" y="59" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">▦</text>
+<rect x="1518" y="94" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1552" y="135" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">↔</text>
+<rect x="1518" y="170" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1552" y="211" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">↗</text>
+<rect x="1518" y="246" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1552" y="287" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">×</text>
+<rect x="1518" y="322" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1552" y="363" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">♫</text>
+<rect x="1518" y="414" width="66" height="200" rx="33" fill="#d6e0eb" stroke="#c2ccd7"/>
+<text x="1551" y="479" font-family="DejaVu Sans" font-size="34" font-weight="400" text-anchor="middle" fill="#111d2a">+</text>
+<text x="1551" y="581" font-family="DejaVu Sans" font-size="34" font-weight="400" text-anchor="middle" fill="#111d2a">−</text>
+<circle cx="1552" cy="678" r="28" fill="#e9edf2" stroke="#111d2a"/>
+<text x="1552" y="685" font-family="DejaVu Sans" font-size="15" font-weight="700" text-anchor="middle" fill="#111d2a">360</text>
+<rect x="692" y="6" width="216" height="48" rx="12" fill="#ad2935"/>
+<text x="800.0" y="35.1" font-family="DejaVu Sans" font-size="15" font-weight="700" text-anchor="middle" fill="#fff">●  REC  03:12  •  DỪNG</text>
+<rect x="568" y="76" width="36" height="36" rx="5" fill="#d6e0eb" stroke="#c2ccd7"/>
+<text x="586" y="99" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">P!</text>
+<rect x="608" y="76" width="36" height="36" rx="5" fill="#d6e0eb" stroke="#c2ccd7"/>
+<text x="626" y="99" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">CỬA</text>
+<rect x="648" y="76" width="36" height="36" rx="5" fill="#d6e0eb" stroke="#c2ccd7"/>
+<text x="666" y="99" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">CỐP</text>
+<rect x="688" y="76" width="36" height="36" rx="5" fill="#d6e0eb" stroke="#c2ccd7"/>
+<text x="706" y="99" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">BELT</text>
+<rect x="728" y="60" width="152" height="64" rx="6" fill="none" stroke="#c2ccd7"/>
+<text x="804" y="98" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#111d2a">L 22.5  R 24  AC</text>
+<rect x="886" y="74" width="76" height="42" rx="12" fill="#d6e0eb"/>
+<text x="924.0" y="100.44" font-family="DejaVu Sans" font-size="16" font-weight="700" text-anchor="middle" fill="#111d2a">❋  3</text>
+<circle cx="997" cy="95" r="23" fill="#d6e0eb" stroke="#c2ccd7"/>
+<text x="997" y="100" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#111d2a">°C</text>
+<text x="597" y="152" font-family="DejaVu Sans" font-size="28" font-weight="400" text-anchor="middle" fill="#111d2a">←</text>
+<text x="1022" y="152" font-family="DejaVu Sans" font-size="28" font-weight="400" text-anchor="middle" fill="#111d2a">→</text>
+<text x="610" y="195" font-family="DejaVu Sans" font-size="18" font-weight="400" text-anchor="middle" fill="#536578">◁ ◉ ▷</text>
+<text x="980" y="195" font-family="DejaVu Sans" font-size="18" font-weight="400" text-anchor="middle" fill="#536578">CAN</text>
+<text x="800" y="203" font-family="DejaVu Sans" font-size="86" font-weight="700" text-anchor="middle" fill="#111d2a">0</text>
+<text x="800" y="242" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#111d2a">km/h</text>
+<text x="574" y="284" font-family="DejaVu Sans" font-size="14" font-weight="700" text-anchor="start" fill="#30a45a">READY ECO</text>
+<text x="785" y="292" font-family="DejaVu Sans" font-size="46" font-weight="700" text-anchor="middle" fill="#30a45a">P</text>
+<text x="1028" y="285" font-family="DejaVu Sans" font-size="16" font-weight="400" text-anchor="end" fill="#111d2a">156 km  73%</text>
+<rect x="600" y="304" width="400" height="6" rx="3" fill="#c2ccd7"/>
+<rect x="600" y="304" width="292" height="6" rx="3" fill="#2b9c58"/>
+<text x="800" y="348" font-family="DejaVu Sans" font-size="38" font-weight="700" text-anchor="middle" fill="#111d2a">VF3</text>
+<text x="800" y="380" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#536578">Vùng mẫu xe / ADAS</text>
+<text x="800" y="400" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">480 × 302dp • chưa kiểm camera</text>
+<rect x="755" y="424" width="90" height="118" rx="29" fill="#d6e0eb" stroke="#c2ccd7"/>
+<rect x="572" y="620" width="145" height="48" rx="12" fill="#d6e0eb"/>
+<text x="644.5" y="649.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#111d2a">Nhập model</text>
+<rect x="727" y="620" width="145" height="48" rx="12" fill="#1e6794"/>
+<text x="799.5" y="649.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#fff">360</text>
+<rect x="882" y="620" width="145" height="48" rx="12" fill="#d6e0eb"/>
+<text x="954.5" y="649.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#111d2a">ADAS</text>
+<text x="800" y="696" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#536578">Vị trí hiện tại</text>
+</g>
+<text x="40" y="970" font-family="DejaVu Sans" font-size="18" font-weight="400" text-anchor="start" fill="#425b70">Header y0–64, pane y64–720; REC x692–908 y6–54; telemetry y60–314; ADAS 302dp • NORMAL.</text>
+<text x="40" y="1022" font-family="DejaVu Sans" font-size="27" font-weight="700" text-anchor="start" fill="#132b3d">B  •  DAY  •  Pane trái  •  REC ON</text>
+<g transform="translate(40,1040)">
+<rect x="0" y="0" width="1600" height="720" rx="8" fill="#e9edf2" stroke="#c2ccd7"/>
+<rect x="0" y="0" width="1600" height="24" rx="0" fill="#202832"/>
+<text x="10" y="17" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="start" fill="#fff">09:15   ◉</text>
+<text x="1587" y="17" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="end" fill="#fff">4G  ▮▮▮  ▱</text>
+<rect x="95" y="24" width="1" height="696" rx="0" fill="#c2ccd7"/>
+<rect x="559" y="24" width="1" height="696" rx="0" fill="#c2ccd7"/>
+<rect x="1039" y="24" width="1" height="696" rx="0" fill="#c2ccd7"/>
+<rect x="1503" y="24" width="1" height="696" rx="0" fill="#c2ccd7"/>
+<rect x="96" y="24" width="464" height="64" rx="0" fill="#e9edf2" stroke="#c2ccd7"/>
+<rect x="1040" y="24" width="464" height="64" rx="0" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="112" y="53" font-family="DejaVu Sans" font-size="25" font-weight="700" text-anchor="start" fill="#111d2a">09:15</text>
+<text x="112" y="73" font-family="DejaVu Sans" font-size="14" font-weight="400" text-anchor="start" fill="#536578">Thứ hai, 28/12</text>
+<rect x="240" y="24" width="64" height="64" rx="12" fill="#1e6794"/>
+<text x="272.0" y="60.76" font-family="DejaVu Sans" font-size="14" font-weight="700" text-anchor="middle" fill="#fff">Wi-Fi</text>
+<rect x="312" y="24" width="64" height="64" rx="12" fill="#1e6794"/>
+<text x="344.0" y="62.12" font-family="DejaVu Sans" font-size="18" font-weight="700" text-anchor="middle" fill="#fff">4G</text>
+<rect x="455" y="24" width="97" height="64" rx="12" fill="#b13238"/>
+<text x="503.5" y="61.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#fff">♟  REC</text>
+<rect x="1048" y="24" width="64" height="64" rx="12" fill="#1e6794"/>
+<text x="1080.0" y="61.44" font-family="DejaVu Sans" font-size="16" font-weight="700" text-anchor="middle" fill="#fff">Nhạc</text>
+<rect x="1120" y="24" width="64" height="64" rx="12" fill="#1e6794"/>
+<text x="1152.0" y="61.44" font-family="DejaVu Sans" font-size="16" font-weight="700" text-anchor="middle" fill="#fff">Lịch</text>
+<rect x="1344" y="24" width="152" height="64" rx="12" fill="#d6e0eb"/>
+<text x="1420.0" y="61.1" font-family="DejaVu Sans" font-size="15" font-weight="700" text-anchor="middle" fill="#111d2a">↔  Đưa sang phải</text>
+<rect x="96" y="88" width="464" height="632" rx="0" fill="#d6e0eb" stroke="#c2ccd7"/>
+<text x="328" y="400.0" font-family="DejaVu Sans" font-size="26" font-weight="700" text-anchor="middle" fill="#536578">Ứng dụng trong pane</text>
+<text x="328" y="429.0" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#536578">TRÁI  •  464 × 632dp</text>
+<rect x="1040" y="88" width="464" height="148" rx="0" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1068" y="134" font-family="DejaVu Sans" font-size="40" font-weight="700" text-anchor="start" fill="#111d2a">09:15</text>
+<text x="1068" y="168" font-family="DejaVu Sans" font-size="20" font-weight="400" text-anchor="start" fill="#111d2a">Đà Nẵng    25°C</text>
+<rect x="1040" y="236" width="464" height="154" rx="0" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1272" y="324" font-family="DejaVu Sans" font-size="36" font-weight="400" text-anchor="middle" fill="#111d2a">|◀     ▶     ▶|</text>
+<rect x="1040" y="390" width="464" height="330" rx="0" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1272" y="429" font-family="DejaVu Sans" font-size="24" font-weight="700" text-anchor="middle" fill="#111d2a">Tháng 12, 2026</text>
+<text x="1075" y="462" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">CN</text>
+<text x="1140" y="462" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">T2</text>
+<text x="1205" y="462" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">T3</text>
+<text x="1270" y="462" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">T4</text>
+<text x="1335" y="462" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">T5</text>
+<text x="1400" y="462" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">T6</text>
+<text x="1465" y="462" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">T7</text>
+<text x="1205" y="494" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">1</text>
+<text x="1270" y="494" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">2</text>
+<text x="1335" y="494" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">3</text>
+<text x="1400" y="494" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">4</text>
+<text x="1465" y="494" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">5</text>
+<text x="1075" y="535" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">6</text>
+<text x="1140" y="535" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">7</text>
+<text x="1205" y="535" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">8</text>
+<text x="1270" y="535" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">9</text>
+<text x="1335" y="535" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">10</text>
+<text x="1400" y="535" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">11</text>
+<text x="1465" y="535" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">12</text>
+<text x="1075" y="576" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">13</text>
+<text x="1140" y="576" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">14</text>
+<text x="1205" y="576" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">15</text>
+<text x="1270" y="576" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">16</text>
+<text x="1335" y="576" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">17</text>
+<text x="1400" y="576" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">18</text>
+<text x="1465" y="576" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">19</text>
+<text x="1075" y="617" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">20</text>
+<text x="1140" y="617" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">21</text>
+<text x="1205" y="617" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">22</text>
+<text x="1270" y="617" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">23</text>
+<text x="1335" y="617" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">24</text>
+<text x="1400" y="617" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">25</text>
+<text x="1465" y="617" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">26</text>
+<text x="1075" y="658" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">27</text>
+<text x="1140" y="658" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">28</text>
+<text x="1205" y="658" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">29</text>
+<text x="1270" y="658" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">30</text>
+<text x="1335" y="658" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="middle" fill="#111d2a">31</text>
+<rect x="14" y="44" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="48" y="83" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">⚙</text>
+<rect x="14" y="150" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="48" y="189" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">●</text>
+<rect x="14" y="265" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="48" y="304" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">▲</text>
+<rect x="14" y="379" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="48" y="418" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">♫</text>
+<rect x="14" y="494" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="48" y="533" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">◉</text>
+<rect x="14" y="609" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="48" y="648" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">≡</text>
+<rect x="1518" y="24" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1552" y="65" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">▦</text>
+<rect x="1518" y="94" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1552" y="135" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">↔</text>
+<rect x="1518" y="170" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1552" y="211" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">↗</text>
+<rect x="1518" y="246" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1552" y="287" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">×</text>
+<rect x="1518" y="322" width="68" height="64" rx="10" fill="#e9edf2" stroke="#c2ccd7"/>
+<text x="1552" y="363" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#111d2a">♫</text>
+<rect x="1518" y="414" width="66" height="200" rx="33" fill="#d6e0eb" stroke="#c2ccd7"/>
+<text x="1551" y="479" font-family="DejaVu Sans" font-size="34" font-weight="400" text-anchor="middle" fill="#111d2a">+</text>
+<text x="1551" y="581" font-family="DejaVu Sans" font-size="34" font-weight="400" text-anchor="middle" fill="#111d2a">−</text>
+<circle cx="1552" cy="678" r="28" fill="#e9edf2" stroke="#111d2a"/>
+<text x="1552" y="685" font-family="DejaVu Sans" font-size="15" font-weight="700" text-anchor="middle" fill="#111d2a">360</text>
+<rect x="692" y="30" width="216" height="48" rx="12" fill="#ad2935"/>
+<text x="800.0" y="59.1" font-family="DejaVu Sans" font-size="15" font-weight="700" text-anchor="middle" fill="#fff">●  REC  03:12  •  DỪNG</text>
+<rect x="568" y="100" width="36" height="36" rx="5" fill="#d6e0eb" stroke="#c2ccd7"/>
+<text x="586" y="123" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">P!</text>
+<rect x="608" y="100" width="36" height="36" rx="5" fill="#d6e0eb" stroke="#c2ccd7"/>
+<text x="626" y="123" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">CỬA</text>
+<rect x="648" y="100" width="36" height="36" rx="5" fill="#d6e0eb" stroke="#c2ccd7"/>
+<text x="666" y="123" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">CỐP</text>
+<rect x="688" y="100" width="36" height="36" rx="5" fill="#d6e0eb" stroke="#c2ccd7"/>
+<text x="706" y="123" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">BELT</text>
+<rect x="728" y="84" width="152" height="64" rx="6" fill="none" stroke="#c2ccd7"/>
+<text x="804" y="122" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#111d2a">L 22.5  R 24  AC</text>
+<rect x="886" y="98" width="76" height="42" rx="12" fill="#d6e0eb"/>
+<text x="924.0" y="124.44" font-family="DejaVu Sans" font-size="16" font-weight="700" text-anchor="middle" fill="#111d2a">❋  3</text>
+<circle cx="997" cy="119" r="23" fill="#d6e0eb" stroke="#c2ccd7"/>
+<text x="997" y="124" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#111d2a">°C</text>
+<text x="597" y="176" font-family="DejaVu Sans" font-size="28" font-weight="400" text-anchor="middle" fill="#111d2a">←</text>
+<text x="1022" y="176" font-family="DejaVu Sans" font-size="28" font-weight="400" text-anchor="middle" fill="#111d2a">→</text>
+<text x="610" y="219" font-family="DejaVu Sans" font-size="18" font-weight="400" text-anchor="middle" fill="#536578">◁ ◉ ▷</text>
+<text x="980" y="219" font-family="DejaVu Sans" font-size="18" font-weight="400" text-anchor="middle" fill="#536578">CAN</text>
+<text x="800" y="227" font-family="DejaVu Sans" font-size="86" font-weight="700" text-anchor="middle" fill="#111d2a">0</text>
+<text x="800" y="266" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#111d2a">km/h</text>
+<text x="574" y="308" font-family="DejaVu Sans" font-size="14" font-weight="700" text-anchor="start" fill="#30a45a">READY ECO</text>
+<text x="785" y="316" font-family="DejaVu Sans" font-size="46" font-weight="700" text-anchor="middle" fill="#30a45a">P</text>
+<text x="1028" y="309" font-family="DejaVu Sans" font-size="16" font-weight="400" text-anchor="end" fill="#111d2a">156 km  73%</text>
+<rect x="600" y="328" width="400" height="6" rx="3" fill="#c2ccd7"/>
+<rect x="600" y="328" width="292" height="6" rx="3" fill="#2b9c58"/>
+<rect x="856" y="84" width="184" height="36" rx="18" fill="#513414"/>
+<text x="948" y="107" font-family="DejaVu Sans" font-size="14" font-weight="400" text-anchor="middle" fill="#fff">ADAS giảm nhịp</text>
+<text x="800" y="372" font-family="DejaVu Sans" font-size="38" font-weight="700" text-anchor="middle" fill="#111d2a">VF3</text>
+<text x="800" y="404" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#536578">Vùng mẫu xe / ADAS</text>
+<text x="800" y="424" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#536578">480 × 278dp • chưa kiểm camera</text>
+<rect x="755" y="448" width="90" height="118" rx="29" fill="#d6e0eb" stroke="#c2ccd7"/>
+<rect x="572" y="620" width="145" height="48" rx="12" fill="#d6e0eb"/>
+<text x="644.5" y="649.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#111d2a">Nhập model</text>
+<rect x="727" y="620" width="145" height="48" rx="12" fill="#1e6794"/>
+<text x="799.5" y="649.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#fff">360</text>
+<rect x="882" y="620" width="145" height="48" rx="12" fill="#d6e0eb"/>
+<text x="954.5" y="649.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#111d2a">ADAS</text>
+<text x="800" y="696" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#536578">Vị trí hiện tại</text>
+</g>
+<text x="40" y="1790" font-family="DejaVu Sans" font-size="18" font-weight="400" text-anchor="start" fill="#425b70">Header y24–88, pane y88–720; REC x692–908 y30–78; telemetry y84–338; ADAS 278dp • REDUCED.</text>
+<text x="40" y="1842" font-family="DejaVu Sans" font-size="27" font-weight="700" text-anchor="start" fill="#132b3d">A  •  NIGHT  •  Pane phải  •  REC ON</text>
+<g transform="translate(40,1860)">
+<rect x="0" y="0" width="1600" height="720" rx="8" fill="#181d24" stroke="#394451"/>
+<rect x="95" y="0" width="1" height="720" rx="0" fill="#394451"/>
+<rect x="559" y="0" width="1" height="720" rx="0" fill="#394451"/>
+<rect x="1039" y="0" width="1" height="720" rx="0" fill="#394451"/>
+<rect x="1503" y="0" width="1" height="720" rx="0" fill="#394451"/>
+<rect x="96" y="0" width="464" height="64" rx="0" fill="#181d24" stroke="#394451"/>
+<rect x="1040" y="0" width="464" height="64" rx="0" fill="#181d24" stroke="#394451"/>
+<text x="112" y="29" font-family="DejaVu Sans" font-size="25" font-weight="700" text-anchor="start" fill="#f1f4fb">09:15</text>
+<text x="112" y="49" font-family="DejaVu Sans" font-size="14" font-weight="400" text-anchor="start" fill="#acb6c3">Thứ hai, 28/12</text>
+<rect x="240" y="0" width="64" height="64" rx="12" fill="#39779e"/>
+<text x="272.0" y="36.76" font-family="DejaVu Sans" font-size="14" font-weight="700" text-anchor="middle" fill="#fff">Wi-Fi</text>
+<rect x="312" y="0" width="64" height="64" rx="12" fill="#39779e"/>
+<text x="344.0" y="38.12" font-family="DejaVu Sans" font-size="18" font-weight="700" text-anchor="middle" fill="#fff">4G</text>
+<rect x="455" y="0" width="97" height="64" rx="12" fill="#b13238"/>
+<text x="503.5" y="37.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#fff">♟  REC</text>
+<rect x="1362" y="0" width="64" height="64" rx="12" fill="#2c774c"/>
+<text x="1394.0" y="42.2" font-family="DejaVu Sans" font-size="30" font-weight="700" text-anchor="middle" fill="#fff">↗</text>
+<rect x="1432" y="0" width="64" height="64" rx="12" fill="#b13238"/>
+<text x="1464.0" y="42.88" font-family="DejaVu Sans" font-size="32" font-weight="700" text-anchor="middle" fill="#fff">×</text>
+<rect x="1040" y="64" width="464" height="656" rx="0" fill="#28323d" stroke="#394451"/>
+<text x="1272" y="388.0" font-family="DejaVu Sans" font-size="26" font-weight="700" text-anchor="middle" fill="#acb6c3">Ứng dụng trong pane</text>
+<text x="1272" y="417.0" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#acb6c3">PHẢI  •  464 × 656dp</text>
+<rect x="112" y="80" width="432" height="48" rx="12" fill="#28323d"/>
+<text x="328.0" y="109.44" font-family="DejaVu Sans" font-size="16" font-weight="700" text-anchor="middle" fill="#f1f4fb">Trái   •   Phải   •   Toàn màn</text>
+<circle cx="150" cy="171" r="32" fill="#28323d" stroke="#394451"/>
+<text x="150" y="178" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">♪</text>
+<text x="150" y="225" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Nhạc</text>
+<circle cx="259" cy="171" r="32" fill="#28323d" stroke="#394451"/>
+<text x="259" y="178" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">▲</text>
+<text x="259" y="225" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Bản đồ</text>
+<circle cx="368" cy="171" r="32" fill="#28323d" stroke="#394451"/>
+<text x="368" y="178" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">28</text>
+<text x="368" y="225" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Lịch</text>
+<circle cx="477" cy="171" r="32" fill="#28323d" stroke="#394451"/>
+<text x="477" y="178" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">◉</text>
+<text x="477" y="225" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Camera</text>
+<circle cx="150" cy="319" r="32" fill="#28323d" stroke="#394451"/>
+<text x="150" y="326" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">⊙</text>
+<text x="150" y="373" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Trình duyệt</text>
+<circle cx="259" cy="319" r="32" fill="#28323d" stroke="#394451"/>
+<text x="259" y="326" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">◷</text>
+<text x="259" y="373" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Đồng hồ</text>
+<circle cx="368" cy="319" r="32" fill="#28323d" stroke="#394451"/>
+<text x="368" y="326" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">●</text>
+<text x="368" y="373" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Danh bạ</text>
+<circle cx="477" cy="319" r="32" fill="#28323d" stroke="#394451"/>
+<text x="477" y="326" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">△</text>
+<text x="477" y="373" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Drive</text>
+<circle cx="150" cy="467" r="32" fill="#28323d" stroke="#394451"/>
+<text x="150" y="474" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">▤</text>
+<text x="150" y="521" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Tệp</text>
+<circle cx="259" cy="467" r="32" fill="#28323d" stroke="#394451"/>
+<text x="259" y="474" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">✉</text>
+<text x="259" y="521" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Gmail</text>
+<circle cx="368" cy="467" r="32" fill="#28323d" stroke="#394451"/>
+<text x="368" y="474" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">◆</text>
+<text x="368" y="521" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Maps</text>
+<circle cx="477" cy="467" r="32" fill="#28323d" stroke="#394451"/>
+<text x="477" y="474" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">≡</text>
+<text x="477" y="521" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Tin nhắn</text>
+<rect x="14" y="44" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="48" y="83" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">⚙</text>
+<rect x="14" y="150" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="48" y="189" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">●</text>
+<rect x="14" y="265" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="48" y="304" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">▲</text>
+<rect x="14" y="379" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="48" y="418" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">♫</text>
+<rect x="14" y="494" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="48" y="533" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">◉</text>
+<rect x="14" y="609" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="48" y="648" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">≡</text>
+<rect x="1518" y="18" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="1552" y="59" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">▦</text>
+<rect x="1518" y="94" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="1552" y="135" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">↔</text>
+<rect x="1518" y="170" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="1552" y="211" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">↗</text>
+<rect x="1518" y="246" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="1552" y="287" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">×</text>
+<rect x="1518" y="322" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="1552" y="363" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">♫</text>
+<rect x="1518" y="414" width="66" height="200" rx="33" fill="#28323d" stroke="#394451"/>
+<text x="1551" y="479" font-family="DejaVu Sans" font-size="34" font-weight="400" text-anchor="middle" fill="#f1f4fb">+</text>
+<text x="1551" y="581" font-family="DejaVu Sans" font-size="34" font-weight="400" text-anchor="middle" fill="#f1f4fb">−</text>
+<circle cx="1552" cy="678" r="28" fill="#181d24" stroke="#f1f4fb"/>
+<text x="1552" y="685" font-family="DejaVu Sans" font-size="15" font-weight="700" text-anchor="middle" fill="#f1f4fb">360</text>
+<rect x="692" y="6" width="216" height="48" rx="12" fill="#ad2935"/>
+<text x="800.0" y="35.1" font-family="DejaVu Sans" font-size="15" font-weight="700" text-anchor="middle" fill="#fff">●  REC  03:12  •  DỪNG</text>
+<rect x="568" y="76" width="36" height="36" rx="5" fill="#28323d" stroke="#394451"/>
+<text x="586" y="99" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#f1f4fb">P!</text>
+<rect x="608" y="76" width="36" height="36" rx="5" fill="#28323d" stroke="#394451"/>
+<text x="626" y="99" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#f1f4fb">CỬA</text>
+<rect x="648" y="76" width="36" height="36" rx="5" fill="#28323d" stroke="#394451"/>
+<text x="666" y="99" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#f1f4fb">CỐP</text>
+<rect x="688" y="76" width="36" height="36" rx="5" fill="#28323d" stroke="#394451"/>
+<text x="706" y="99" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#f1f4fb">BELT</text>
+<rect x="728" y="60" width="152" height="64" rx="6" fill="none" stroke="#394451"/>
+<text x="804" y="98" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">L 22.5  R 24  AC</text>
+<rect x="886" y="74" width="76" height="42" rx="12" fill="#28323d"/>
+<text x="924.0" y="100.44" font-family="DejaVu Sans" font-size="16" font-weight="700" text-anchor="middle" fill="#f1f4fb">❋  3</text>
+<circle cx="997" cy="95" r="23" fill="#28323d" stroke="#394451"/>
+<text x="997" y="100" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">°C</text>
+<text x="597" y="152" font-family="DejaVu Sans" font-size="28" font-weight="400" text-anchor="middle" fill="#f1f4fb">←</text>
+<text x="1022" y="152" font-family="DejaVu Sans" font-size="28" font-weight="400" text-anchor="middle" fill="#f1f4fb">→</text>
+<text x="610" y="195" font-family="DejaVu Sans" font-size="18" font-weight="400" text-anchor="middle" fill="#acb6c3">◁ ◉ ▷</text>
+<text x="980" y="195" font-family="DejaVu Sans" font-size="18" font-weight="400" text-anchor="middle" fill="#acb6c3">CAN</text>
+<text x="800" y="203" font-family="DejaVu Sans" font-size="86" font-weight="700" text-anchor="middle" fill="#f1f4fb">0</text>
+<text x="800" y="242" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">km/h</text>
+<text x="574" y="284" font-family="DejaVu Sans" font-size="14" font-weight="700" text-anchor="start" fill="#30a45a">READY ECO</text>
+<text x="785" y="292" font-family="DejaVu Sans" font-size="46" font-weight="700" text-anchor="middle" fill="#30a45a">P</text>
+<text x="1028" y="285" font-family="DejaVu Sans" font-size="16" font-weight="400" text-anchor="end" fill="#f1f4fb">156 km  73%</text>
+<rect x="600" y="304" width="400" height="6" rx="3" fill="#394451"/>
+<rect x="600" y="304" width="292" height="6" rx="3" fill="#2b9c58"/>
+<text x="800" y="348" font-family="DejaVu Sans" font-size="38" font-weight="700" text-anchor="middle" fill="#f1f4fb">VF3</text>
+<text x="800" y="380" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#acb6c3">Vùng mẫu xe / ADAS</text>
+<text x="800" y="400" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#acb6c3">480 × 302dp • chưa kiểm camera</text>
+<rect x="755" y="424" width="90" height="118" rx="29" fill="#28323d" stroke="#394451"/>
+<rect x="572" y="620" width="145" height="48" rx="12" fill="#28323d"/>
+<text x="644.5" y="649.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#f1f4fb">Nhập model</text>
+<rect x="727" y="620" width="145" height="48" rx="12" fill="#39779e"/>
+<text x="799.5" y="649.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#fff">360</text>
+<rect x="882" y="620" width="145" height="48" rx="12" fill="#28323d"/>
+<text x="954.5" y="649.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#f1f4fb">ADAS</text>
+<text x="800" y="696" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#acb6c3">Vị trí hiện tại</text>
+</g>
+<text x="40" y="2610" font-family="DejaVu Sans" font-size="18" font-weight="400" text-anchor="start" fill="#425b70">Header y0–64, pane y64–720; REC x692–908 y6–54; telemetry y60–314; ADAS 302dp • NORMAL.</text>
+<text x="40" y="2662" font-family="DejaVu Sans" font-size="27" font-weight="700" text-anchor="start" fill="#132b3d">B  •  NIGHT  •  Pane phải  •  REC ON</text>
+<g transform="translate(40,2680)">
+<rect x="0" y="0" width="1600" height="720" rx="8" fill="#181d24" stroke="#394451"/>
+<rect x="0" y="0" width="1600" height="24" rx="0" fill="#202832"/>
+<text x="10" y="17" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="start" fill="#fff">09:15   ◉</text>
+<text x="1587" y="17" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="end" fill="#fff">4G  ▮▮▮  ▱</text>
+<rect x="95" y="24" width="1" height="696" rx="0" fill="#394451"/>
+<rect x="559" y="24" width="1" height="696" rx="0" fill="#394451"/>
+<rect x="1039" y="24" width="1" height="696" rx="0" fill="#394451"/>
+<rect x="1503" y="24" width="1" height="696" rx="0" fill="#394451"/>
+<rect x="96" y="24" width="464" height="64" rx="0" fill="#181d24" stroke="#394451"/>
+<rect x="1040" y="24" width="464" height="64" rx="0" fill="#181d24" stroke="#394451"/>
+<text x="112" y="53" font-family="DejaVu Sans" font-size="25" font-weight="700" text-anchor="start" fill="#f1f4fb">09:15</text>
+<text x="112" y="73" font-family="DejaVu Sans" font-size="14" font-weight="400" text-anchor="start" fill="#acb6c3">Thứ hai, 28/12</text>
+<rect x="240" y="24" width="64" height="64" rx="12" fill="#39779e"/>
+<text x="272.0" y="60.76" font-family="DejaVu Sans" font-size="14" font-weight="700" text-anchor="middle" fill="#fff">Wi-Fi</text>
+<rect x="312" y="24" width="64" height="64" rx="12" fill="#39779e"/>
+<text x="344.0" y="62.12" font-family="DejaVu Sans" font-size="18" font-weight="700" text-anchor="middle" fill="#fff">4G</text>
+<rect x="455" y="24" width="97" height="64" rx="12" fill="#b13238"/>
+<text x="503.5" y="61.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#fff">♟  REC</text>
+<rect x="1362" y="24" width="64" height="64" rx="12" fill="#2c774c"/>
+<text x="1394.0" y="66.2" font-family="DejaVu Sans" font-size="30" font-weight="700" text-anchor="middle" fill="#fff">↗</text>
+<rect x="1432" y="24" width="64" height="64" rx="12" fill="#b13238"/>
+<text x="1464.0" y="66.88" font-family="DejaVu Sans" font-size="32" font-weight="700" text-anchor="middle" fill="#fff">×</text>
+<rect x="1040" y="88" width="464" height="632" rx="0" fill="#28323d" stroke="#394451"/>
+<text x="1272" y="400.0" font-family="DejaVu Sans" font-size="26" font-weight="700" text-anchor="middle" fill="#acb6c3">Ứng dụng trong pane</text>
+<text x="1272" y="429.0" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#acb6c3">PHẢI  •  464 × 632dp</text>
+<rect x="112" y="104" width="432" height="48" rx="12" fill="#28323d"/>
+<text x="328.0" y="133.44" font-family="DejaVu Sans" font-size="16" font-weight="700" text-anchor="middle" fill="#f1f4fb">Trái   •   Phải   •   Toàn màn</text>
+<circle cx="150" cy="195" r="32" fill="#28323d" stroke="#394451"/>
+<text x="150" y="202" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">♪</text>
+<text x="150" y="249" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Nhạc</text>
+<circle cx="259" cy="195" r="32" fill="#28323d" stroke="#394451"/>
+<text x="259" y="202" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">▲</text>
+<text x="259" y="249" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Bản đồ</text>
+<circle cx="368" cy="195" r="32" fill="#28323d" stroke="#394451"/>
+<text x="368" y="202" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">28</text>
+<text x="368" y="249" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Lịch</text>
+<circle cx="477" cy="195" r="32" fill="#28323d" stroke="#394451"/>
+<text x="477" y="202" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">◉</text>
+<text x="477" y="249" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Camera</text>
+<circle cx="150" cy="343" r="32" fill="#28323d" stroke="#394451"/>
+<text x="150" y="350" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">⊙</text>
+<text x="150" y="397" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Trình duyệt</text>
+<circle cx="259" cy="343" r="32" fill="#28323d" stroke="#394451"/>
+<text x="259" y="350" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">◷</text>
+<text x="259" y="397" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Đồng hồ</text>
+<circle cx="368" cy="343" r="32" fill="#28323d" stroke="#394451"/>
+<text x="368" y="350" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">●</text>
+<text x="368" y="397" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Danh bạ</text>
+<circle cx="477" cy="343" r="32" fill="#28323d" stroke="#394451"/>
+<text x="477" y="350" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">△</text>
+<text x="477" y="397" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Drive</text>
+<circle cx="150" cy="491" r="32" fill="#28323d" stroke="#394451"/>
+<text x="150" y="498" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">▤</text>
+<text x="150" y="545" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Tệp</text>
+<circle cx="259" cy="491" r="32" fill="#28323d" stroke="#394451"/>
+<text x="259" y="498" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">✉</text>
+<text x="259" y="545" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Gmail</text>
+<circle cx="368" cy="491" r="32" fill="#28323d" stroke="#394451"/>
+<text x="368" y="498" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">◆</text>
+<text x="368" y="545" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Maps</text>
+<circle cx="477" cy="491" r="32" fill="#28323d" stroke="#394451"/>
+<text x="477" y="498" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">≡</text>
+<text x="477" y="545" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">Tin nhắn</text>
+<rect x="14" y="44" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="48" y="83" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">⚙</text>
+<rect x="14" y="150" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="48" y="189" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">●</text>
+<rect x="14" y="265" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="48" y="304" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">▲</text>
+<rect x="14" y="379" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="48" y="418" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">♫</text>
+<rect x="14" y="494" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="48" y="533" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">◉</text>
+<rect x="14" y="609" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="48" y="648" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">≡</text>
+<rect x="1518" y="24" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="1552" y="65" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">▦</text>
+<rect x="1518" y="94" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="1552" y="135" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">↔</text>
+<rect x="1518" y="170" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="1552" y="211" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">↗</text>
+<rect x="1518" y="246" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="1552" y="287" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">×</text>
+<rect x="1518" y="322" width="68" height="64" rx="10" fill="#181d24" stroke="#394451"/>
+<text x="1552" y="363" font-family="DejaVu Sans" font-size="27" font-weight="400" text-anchor="middle" fill="#f1f4fb">♫</text>
+<rect x="1518" y="414" width="66" height="200" rx="33" fill="#28323d" stroke="#394451"/>
+<text x="1551" y="479" font-family="DejaVu Sans" font-size="34" font-weight="400" text-anchor="middle" fill="#f1f4fb">+</text>
+<text x="1551" y="581" font-family="DejaVu Sans" font-size="34" font-weight="400" text-anchor="middle" fill="#f1f4fb">−</text>
+<circle cx="1552" cy="678" r="28" fill="#181d24" stroke="#f1f4fb"/>
+<text x="1552" y="685" font-family="DejaVu Sans" font-size="15" font-weight="700" text-anchor="middle" fill="#f1f4fb">360</text>
+<rect x="692" y="30" width="216" height="48" rx="12" fill="#ad2935"/>
+<text x="800.0" y="59.1" font-family="DejaVu Sans" font-size="15" font-weight="700" text-anchor="middle" fill="#fff">●  REC  03:12  •  DỪNG</text>
+<rect x="568" y="100" width="36" height="36" rx="5" fill="#28323d" stroke="#394451"/>
+<text x="586" y="123" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#f1f4fb">P!</text>
+<rect x="608" y="100" width="36" height="36" rx="5" fill="#28323d" stroke="#394451"/>
+<text x="626" y="123" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#f1f4fb">CỬA</text>
+<rect x="648" y="100" width="36" height="36" rx="5" fill="#28323d" stroke="#394451"/>
+<text x="666" y="123" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#f1f4fb">CỐP</text>
+<rect x="688" y="100" width="36" height="36" rx="5" fill="#28323d" stroke="#394451"/>
+<text x="706" y="123" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#f1f4fb">BELT</text>
+<rect x="728" y="84" width="152" height="64" rx="6" fill="none" stroke="#394451"/>
+<text x="804" y="122" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">L 22.5  R 24  AC</text>
+<rect x="886" y="98" width="76" height="42" rx="12" fill="#28323d"/>
+<text x="924.0" y="124.44" font-family="DejaVu Sans" font-size="16" font-weight="700" text-anchor="middle" fill="#f1f4fb">❋  3</text>
+<circle cx="997" cy="119" r="23" fill="#28323d" stroke="#394451"/>
+<text x="997" y="124" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#f1f4fb">°C</text>
+<text x="597" y="176" font-family="DejaVu Sans" font-size="28" font-weight="400" text-anchor="middle" fill="#f1f4fb">←</text>
+<text x="1022" y="176" font-family="DejaVu Sans" font-size="28" font-weight="400" text-anchor="middle" fill="#f1f4fb">→</text>
+<text x="610" y="219" font-family="DejaVu Sans" font-size="18" font-weight="400" text-anchor="middle" fill="#acb6c3">◁ ◉ ▷</text>
+<text x="980" y="219" font-family="DejaVu Sans" font-size="18" font-weight="400" text-anchor="middle" fill="#acb6c3">CAN</text>
+<text x="800" y="227" font-family="DejaVu Sans" font-size="86" font-weight="700" text-anchor="middle" fill="#f1f4fb">0</text>
+<text x="800" y="266" font-family="DejaVu Sans" font-size="22" font-weight="400" text-anchor="middle" fill="#f1f4fb">km/h</text>
+<text x="574" y="308" font-family="DejaVu Sans" font-size="14" font-weight="700" text-anchor="start" fill="#30a45a">READY ECO</text>
+<text x="785" y="316" font-family="DejaVu Sans" font-size="46" font-weight="700" text-anchor="middle" fill="#30a45a">P</text>
+<text x="1028" y="309" font-family="DejaVu Sans" font-size="16" font-weight="400" text-anchor="end" fill="#f1f4fb">156 km  73%</text>
+<rect x="600" y="328" width="400" height="6" rx="3" fill="#394451"/>
+<rect x="600" y="328" width="292" height="6" rx="3" fill="#2b9c58"/>
+<rect x="856" y="84" width="184" height="36" rx="18" fill="#513414"/>
+<text x="948" y="107" font-family="DejaVu Sans" font-size="14" font-weight="400" text-anchor="middle" fill="#fff">ADAS tạm dừng</text>
+<text x="800" y="372" font-family="DejaVu Sans" font-size="38" font-weight="700" text-anchor="middle" fill="#f1f4fb">VF3</text>
+<text x="800" y="404" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#acb6c3">Vùng mẫu xe / ADAS</text>
+<text x="800" y="424" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#acb6c3">480 × 278dp • chưa kiểm camera</text>
+<rect x="755" y="448" width="90" height="118" rx="29" fill="#28323d" stroke="#394451"/>
+<rect x="572" y="620" width="145" height="48" rx="12" fill="#28323d"/>
+<text x="644.5" y="649.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#f1f4fb">Nhập model</text>
+<rect x="727" y="620" width="145" height="48" rx="12" fill="#39779e"/>
+<text x="799.5" y="649.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#fff">360</text>
+<rect x="882" y="620" width="145" height="48" rx="12" fill="#28323d"/>
+<text x="954.5" y="649.78" font-family="DejaVu Sans" font-size="17" font-weight="700" text-anchor="middle" fill="#f1f4fb">ADAS</text>
+<text x="800" y="696" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#acb6c3">Vị trí hiện tại</text>
+</g>
+<text x="40" y="3430" font-family="DejaVu Sans" font-size="18" font-weight="400" text-anchor="start" fill="#425b70">Header y24–88, pane y88–720; REC x692–908 y30–78; telemetry y84–338; ADAS 278dp • SUSPENDED.</text>
+<text x="40" y="3485" font-family="DejaVu Sans" font-size="24" font-weight="700" text-anchor="start" fill="#132b3d">So sánh vùng giữa B • REC OFF / ON: cùng slot, không đổi khi bắt đầu hoặc dừng ghi</text>
+<g transform="translate(40,3510)">
+<rect x="0" y="0" width="780" height="225" rx="8" fill="#e9edf2" stroke="#bac5cd"/>
+<text x="16" y="26" font-family="DejaVu Sans" font-size="16" font-weight="700" text-anchor="start" fill="#425b70">REC OFF</text>
+<rect x="150" y="32" width="480" height="24" rx="0" fill="#202832"/>
+<text x="390" y="49" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#fff">OS / S = 24dp (minh hoạ)</text>
+<rect x="150" y="56" width="480" height="60" rx="0" fill="none" stroke="#3e789e"/>
+<text x="390" y="92" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#64768c">Dải REC trống</text>
+<rect x="150" y="116" width="480" height="64" rx="0" fill="none" stroke="#3e789e"/>
+<rect x="158" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="176.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">P!</text>
+<rect x="198" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="216.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">CỬA</text>
+<rect x="238" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="256.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">CỐP</text>
+<rect x="278" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="296.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">BELT</text>
+<rect x="318" y="116" width="152" height="64" rx="6" fill="none" stroke="#9aafc0"/>
+<text x="394" y="154" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#111d2a">L 22.5  R 24  AC</text>
+<text x="390" y="208" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#425b70">Hàng cảnh báo + AC giữ nguyên 64dp</text>
+</g>
+<g transform="translate(860,3510)">
+<rect x="0" y="0" width="780" height="225" rx="8" fill="#e9edf2" stroke="#bac5cd"/>
+<text x="16" y="26" font-family="DejaVu Sans" font-size="16" font-weight="700" text-anchor="start" fill="#425b70">REC ON</text>
+<rect x="150" y="32" width="480" height="24" rx="0" fill="#202832"/>
+<text x="390" y="49" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#fff">OS / S = 24dp (minh hoạ)</text>
+<rect x="150" y="56" width="480" height="60" rx="0" fill="none" stroke="#3e789e"/>
+<rect x="282" y="62" width="216" height="48" rx="12" fill="#ad2935"/>
+<text x="390.0" y="91.1" font-family="DejaVu Sans" font-size="15" font-weight="700" text-anchor="middle" fill="#fff">●  REC  03:12  •  DỪNG</text>
+<rect x="150" y="116" width="480" height="64" rx="0" fill="none" stroke="#3e789e"/>
+<rect x="158" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="176.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">P!</text>
+<rect x="198" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="216.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">CỬA</text>
+<rect x="238" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="256.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">CỐP</text>
+<rect x="278" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="296.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">BELT</text>
+<rect x="318" y="116" width="152" height="64" rx="6" fill="none" stroke="#9aafc0"/>
+<text x="394" y="154" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#111d2a">L 22.5  R 24  AC</text>
+<text x="390" y="208" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#425b70">Hàng cảnh báo + AC giữ nguyên 64dp</text>
+</g>
+<text x="40" y="3775" font-family="DejaVu Sans" font-size="24" font-weight="700" text-anchor="start" fill="#132b3d">Nhiệt/RAM • REDUCED và SUSPENDED giữ ưu tiên cũ, không đè REC</text>
+<g transform="translate(40,3800)">
+<rect x="0" y="0" width="780" height="225" rx="8" fill="#e9edf2" stroke="#bac5cd"/>
+<text x="16" y="26" font-family="DejaVu Sans" font-size="16" font-weight="700" text-anchor="start" fill="#425b70">REDUCED</text>
+<rect x="150" y="32" width="480" height="24" rx="0" fill="#202832"/>
+<text x="390" y="49" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#fff">OS / S = 24dp</text>
+<rect x="150" y="56" width="480" height="60" rx="0" fill="none" stroke="#3e789e"/>
+<rect x="282" y="62" width="216" height="48" rx="12" fill="#ad2935"/>
+<text x="390.0" y="91.1" font-family="DejaVu Sans" font-size="15" font-weight="700" text-anchor="middle" fill="#fff">●  REC  03:12  •  DỪNG</text>
+<rect x="150" y="116" width="480" height="64" rx="0" fill="none" stroke="#3e789e"/>
+<rect x="158" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="176.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">P!</text>
+<rect x="198" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="216.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">CỬA</text>
+<rect x="238" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="256.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">CỐP</text>
+<rect x="278" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="296.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">BELT</text>
+<rect x="318" y="116" width="152" height="64" rx="6" fill="none" stroke="#9aafc0"/>
+<text x="394" y="154" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#111d2a">L 22.5  R 24  AC</text>
+<rect x="446" y="116" width="184" height="36" rx="12" fill="#513414"/>
+<text x="538.0" y="138.76" font-family="DejaVu Sans" font-size="14" font-weight="700" text-anchor="middle" fill="#fff">ADAS giảm nhịp</text>
+<text x="390" y="208" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#425b70">Thermal 184×36dp; AC/fan có thể bị che như trước</text>
+</g>
+<g transform="translate(860,3800)">
+<rect x="0" y="0" width="780" height="225" rx="8" fill="#e9edf2" stroke="#bac5cd"/>
+<text x="16" y="26" font-family="DejaVu Sans" font-size="16" font-weight="700" text-anchor="start" fill="#425b70">SUSPENDED</text>
+<rect x="150" y="32" width="480" height="24" rx="0" fill="#202832"/>
+<text x="390" y="49" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#fff">OS / S = 24dp</text>
+<rect x="150" y="56" width="480" height="60" rx="0" fill="none" stroke="#3e789e"/>
+<rect x="282" y="62" width="216" height="48" rx="12" fill="#ad2935"/>
+<text x="390.0" y="91.1" font-family="DejaVu Sans" font-size="15" font-weight="700" text-anchor="middle" fill="#fff">●  REC  03:12  •  DỪNG</text>
+<rect x="150" y="116" width="480" height="64" rx="0" fill="none" stroke="#3e789e"/>
+<rect x="158" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="176.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">P!</text>
+<rect x="198" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="216.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">CỬA</text>
+<rect x="238" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="256.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">CỐP</text>
+<rect x="278" y="132" width="36" height="36" rx="12" fill="#d6e0eb"/>
+<text x="296.0" y="153.4" font-family="DejaVu Sans" font-size="10" font-weight="700" text-anchor="middle" fill="#111d2a">BELT</text>
+<rect x="318" y="116" width="152" height="64" rx="6" fill="none" stroke="#9aafc0"/>
+<text x="394" y="154" font-family="DejaVu Sans" font-size="13" font-weight="400" text-anchor="middle" fill="#111d2a">L 22.5  R 24  AC</text>
+<rect x="446" y="116" width="184" height="36" rx="12" fill="#513414"/>
+<text x="538.0" y="138.76" font-family="DejaVu Sans" font-size="14" font-weight="700" text-anchor="middle" fill="#fff">ADAS tạm dừng</text>
+<text x="390" y="208" font-family="DejaVu Sans" font-size="15" font-weight="400" text-anchor="middle" fill="#425b70">Thermal 184×36dp; AC/fan có thể bị che như trước</text>
+</g>
+<text x="40" y="4060" font-family="DejaVu Sans" font-size="20" font-weight="400" text-anchor="start" fill="#425b70">S phải được đo và kiểm tra đủ chỗ trên thiết bị, không dùng 24dp làm mặc định.</text>
+<text x="40" y="4095" font-family="DejaVu Sans" font-size="20" font-weight="400" text-anchor="start" fill="#425b70">Không thu nhỏ nút, chữ, cảnh báo, thay biến đổi camera, che OS / OEM hay tự đổi pane khi đang lái.</text>
+<text x="40" y="4130" font-family="DejaVu Sans" font-size="20" font-weight="700" text-anchor="start" fill="#ad2935">Nếu camera/ADAS, locale/font, khung hệ thống hoặc bố cục không đủ chỗ: không mở profile pane mới.</text>
+<text x="40" y="4165" font-family="DejaVu Sans" font-size="18" font-weight="400" text-anchor="start" fill="#425b70">Các glyph, giờ, số và nội dung pane trong sơ đồ chỉ minh hoạ. Không khẳng định quyền ẩn thanh của app khác.</text>
+<text x="40" y="4200" font-family="DejaVu Sans" font-size="18" font-weight="400" text-anchor="start" fill="#425b70">Nút dừng REC giữ một chạm, chiều cao thật 48dp; chiều rộng 216dp chỉ là ví dụ, đo text + padding thực.</text>
+<text x="40" y="4235" font-family="DejaVu Sans" font-size="18" font-weight="400" text-anchor="start" fill="#425b70">Không đổi profile khi REC bật/tắt, thanh hiện/ẩn tạm, đổi focus, IME hoặc reverse; giữ ưu tiên OEM.</text>
+<text x="40" y="4270" font-family="DejaVu Sans" font-size="17" font-weight="400" text-anchor="start" fill="#425b70">Nhãn thermal trong hình rút gọn để chỉ hình học; giữ nguyên text production, kiểm đo đủ đọc khi triển khai.</text>
+</svg>

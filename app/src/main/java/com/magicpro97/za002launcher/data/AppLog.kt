@@ -1,5 +1,7 @@
 package com.magicpro97.za002launcher.data
 
+import com.magicpro97.za002launcher.domain.logsync.DiagnosticMarker
+import java.util.concurrent.atomic.AtomicBoolean
 import com.magicpro97.za002launcher.work.StorageQuota
 import com.magicpro97.za002launcher.work.pruneFiles
 import android.content.Context
@@ -11,8 +13,6 @@ import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.concurrent.Executor
-import java.util.concurrent.Executors
 
 /** A log line summarises the reply, it never copies it: the result field is cut at this many chars. */
 internal const val LOG_RESULT_MAX = 200
@@ -52,21 +52,21 @@ internal fun isUrgentMirrorLine(body: String): Boolean =
  * chunk opens. One short line per API attempt — ISO time, level, provider, HTTP status or
  * exception class, latency, lat/lon at 3 decimals, result. Never the key, the URL or the body.
  *
- * Every line is mirrored to Downloads as it is written (not on a timer), because the process is
+ * Admitted urgent lines mirror immediately; routine lines coalesce on append (not on a timer), because the process is
  * killed without notice on this unit and the private file is unreadable off-device: the mirror is
  * the only copy the owner can pull over ssh. A failed mirror is logcat-only, once per distinct
  * reason, so it can never append to the log it is copying.
  */
 @Singleton
-class AppLog private constructor(
+class AppLog internal constructor(
     private val dir: File,
-    private val executor: Executor?,
+    private val executor: BoundedLogExecutor?,
     private val mirror: ((name: String, file: File) -> String?)?,
 ) {
     @Inject
     constructor(@ApplicationContext context: Context) : this(
         dir = File(context.filesDir, "logs"),
-        executor = Executors.newSingleThreadExecutor { r -> Thread(r, "applog-io").apply { isDaemon = true } },
+        executor = BoundedLogExecutor(),
         mirror = LogMirror(context)::mirror,
     )
 
@@ -101,6 +101,73 @@ class AppLog private constructor(
 
     fun writeProbe(text: String) = enqueue("tag=carprobe $text")
 
+    private val journal by lazy { DiagnosticJournal(File(dir.parentFile, "diagnostic-sync-records")) }
+    @Volatile private var capture: DiagnosticCapture? = null
+    private val typedPending = AtomicBoolean(false)
+    internal val currentDiagnosticFileName: String? get() = if (capture == null) null else journal.currentFileName
+    internal fun setDiagnosticCapture(value: DiagnosticCapture?) { capture = value }
+    /** Opaque generation identity for optional producer deduplication only; never log it. */
+    internal fun diagnosticCaptureIdentity(): Any? = capture
+
+    /** Preserve raw local log and attach at most ONE typed record to the existing IO queue. */
+    internal fun writeDiagnostic(marker: DiagnosticMarker, rawText: String = marker.probeText()) {
+        val active = capture
+        if (active == null || !typedPending.compareAndSet(false, true)) {
+            writeProbe(rawText)
+            return
+        }
+        submitTyped(active, marker, "tag=carprobe $rawText")
+    }
+
+    /** Optional availability evidence: share the existing single slot even without capture.
+     * No fallback queue on contention, no retry; reject a capture boundary change. */
+    internal fun tryWriteOptionalDiagnostic(marker: DiagnosticMarker, expectedCapture: Any?, ownerCurrent: () -> Boolean = { true }): Boolean {
+        val active = capture
+        if (active !== expectedCapture || !ownerCurrent() || !typedPending.compareAndSet(false, true)) return false
+        if (capture !== active || !ownerCurrent()) {
+            typedPending.set(false)
+            return false
+        }
+        // Admission was current. It is now a historical observation, not a current state claim.
+        return submitTyped(active, marker, "tag=carprobe ${marker.probeText()}", urgent = false)
+    }
+
+    /** The typed slot is already acquired; release it on rejection or worker completion.
+     * Raw and typed records share one bounded FIFO; no alternate path on overflow. */
+    private fun submitTyped(
+        active: DiagnosticCapture?,
+        marker: DiagnosticMarker,
+        body: String,
+        urgent: Boolean = isUrgentMirrorLine(body),
+    ): Boolean {
+        val now = Instant.now()
+        val afterAppend = {
+            if (active != null && capture === active) runCatching { journal.append(active, marker, now) }
+            Unit
+        }
+        return try {
+            val exec = executor
+            if (exec != null) {
+                val admitted = exec.submitWithCompletion(now, body, urgent, ::append, afterAppend) {
+                    typedPending.set(false)
+                }
+                if (!admitted) typedPending.set(false)
+                admitted
+            } else {
+                try {
+                    append(now, body, forceMirror = urgent)
+                    afterAppend()
+                    true
+                } finally {
+                    typedPending.set(false)
+                }
+            }
+        } catch (_: RuntimeException) {
+            typedPending.set(false)
+            false
+        }
+    }
+
     /**
      * Synchronously appends and mirrors an uncaught crash stack trace on the calling thread before
      * the process terminates (the background `applog-io` daemon thread would otherwise be killed
@@ -118,16 +185,15 @@ class AppLog private constructor(
     private fun enqueue(body: String) {
         val now = Instant.now()
         val urgent = isUrgentMirrorLine(body)
-        val task = Runnable { append(now, body, forceMirror = urgent) }
         val exec = executor
-        if (exec != null) exec.execute(task) else task.run()
+        if (exec != null) exec.submit(now, body, urgent, ::append) else append(now, body, forceMirror = urgent)
     }
 
     /**
      * Append one physical line, rolling to a new day (and pruning) first when the day changed.
      *
      * On the async production executor, burst lines (such as the 60-key `settings ns=` startup
-     * dump) coalesce mirror copies to at most once per second (or every 12 lines), drastically
+     * dump) coalesce mirror copies every 8 seconds (or every 24 lines), drastically
      * reducing flash wear and `MediaProvider` IPC during 8–10 h/day operation while still mirroring
      * urgent lifecycle/CAN/ADAS/crash events immediately. Synchronous unit-test instances
      * (`executor == null`) always mirror every line.

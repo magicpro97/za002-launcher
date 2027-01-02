@@ -65,6 +65,9 @@ internal class CameraCoordinator(
     val currentSideOverlay: SideCamOverlay get() = screen.side
     val fullScreen360Open: Boolean get() = screen.full360
     val fullScreen360Angle: CameraViewAngle get() = screen.angle
+    // Last main-owned camera priority evaluation; unknown until the first evaluation.
+    var ownBarsPriorityBlocked = true
+        private set
 
     val turnSignalExpiryRunnable = Runnable {
         evaluateTurnSignalOverlay(
@@ -215,9 +218,13 @@ internal class CameraCoordinator(
 
     internal fun applyCameraOverlayVisibility() {
         scheduleScreenExpiry()
-        if (gearSource.reversing || fullScreen360Open || stock360.blocked()) {
-            activity.fullscreenHome.dismiss("camera-priority")
+        val cameraPriority = gearSource.reversing || fullScreen360Open || stock360.blocked()
+        val barPriority = cameraPriority || currentSideOverlay != SideCamOverlay.NONE
+        if (ownBarsPriorityBlocked != barPriority) {
+            ownBarsPriorityBlocked = barPriority
+            activity.ownBarsPriorityChanged(barPriority)
         }
+        if (cameraPriority) activity.fullscreenHome.dismiss("camera-priority")
         cameraPreviewBridge.requestedSideOverlay = if (fullScreen360Open) SideCamOverlay.NONE else currentSideOverlay
         cameraPreviewBridge.fullScreen360Open = fullScreen360Open
         cameraPreviewBridge.rearWatch = gearSource.reversing && screen.rearWatch

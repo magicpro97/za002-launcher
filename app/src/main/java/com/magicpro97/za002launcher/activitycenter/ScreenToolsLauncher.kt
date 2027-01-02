@@ -1,6 +1,5 @@
 package com.magicpro97.za002launcher.activitycenter
 
-import android.os.Handler
 import android.content.Intent
 import com.magicpro97.za002launcher.MainActivity
 import com.magicpro97.za002launcher.data.AppLog
@@ -14,7 +13,6 @@ internal class ScreenToolsLauncher(
     private val activity: MainActivity,
     private val viewModel: HomeViewModel,
     private val appLog: AppLog,
-    private val mainHandler: Handler,
 ) {
 
     fun dispatchScreenToolsService(action: String, resultCode: Int, data: Intent) {
@@ -32,7 +30,7 @@ internal class ScreenToolsLauncher(
             false
         }
         if (ok) {
-            mainHandler.postDelayed(activity.rehideSystemBarsRunnable, 300L)
+            activity.requestOwnBarsRehide()
         } else {
             activity.toast("Không khởi chạy được dịch vụ chụp/quay màn hình")
         }

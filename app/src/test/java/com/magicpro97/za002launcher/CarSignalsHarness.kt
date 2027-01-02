@@ -31,6 +31,7 @@ internal class CarSignalsHarness : AutoCloseable {
     private val threads: MutableMap<String, Thread> = Collections.synchronizedMap(mutableMapOf<String, Thread>())
     val prefs = mutableMapOf<String, String>()
     var prefsFailure: RuntimeException? = null
+    var beforeCacheWrite: (() -> Unit)? = null
     val bus = TestBus()
     val a11y = CanAccessibilityBridge()
 
@@ -85,7 +86,7 @@ internal class CarSignalsHarness : AutoCloseable {
         }
     }
 
-    val signals: CarSignals = CarSignals(context, a11y, bus.gears, bus.lock, Vf3UsbCan(context, bus.router)) {
+    val signals: CarSignals = CarSignals(context, a11y, bus.gears, bus.lock, Vf3UsbCan(context, bus.router), com.magicpro97.za002launcher.data.climate.ClimateIpcOwner(Handler())) {
         probes += it
         threads["${probes.size} $it"] = Thread.currentThread()
     }
@@ -118,7 +119,18 @@ internal class CarSignalsHarness : AutoCloseable {
         }),
     )
 
-    fun connectAir(iface: String = AIR_IFACE) = airBinds.last().onServiceConnected(null, binder(iface, air))
+    fun scheduleAir(iface: String = AIR_IFACE) {
+        val connection = airBinds.last()
+        connection.onServiceConnected(null, binder(iface, air))
+    }
+
+    fun connectAir(iface: String = AIR_IFACE) { scheduleAir(iface); clock.advance(0) }
+
+    fun disconnectAir() {
+        val connection = airBinds.last()
+        connection.onServiceDisconnected(null)
+        clock.advance(0)
+    }
 
     fun probed(prefix: String) = synchronized(probes) { probes.filter { it.startsWith(prefix) } }
 
@@ -131,6 +143,7 @@ internal class CarSignalsHarness : AutoCloseable {
         clock.advance(0)
         Handler.clock = null
         Settings.System.values.clear()
+        Settings.System.beforeRead = null
     }
 
     private fun Intent.isMcu() = action == MCU_IFACE
@@ -147,7 +160,7 @@ internal class CarSignalsHarness : AutoCloseable {
         when (method) {
             "getString" -> prefs["$name/${args[0]}"] ?: args[1]
             "edit" -> fake<SharedPreferences.Editor> { self, call, values ->
-                if (call == "putString") self.also { prefs["$name/${values[0]}"] = values[1] as String } else null
+                if (call == "putString") self.also { beforeCacheWrite?.invoke(); prefs["$name/${values[0]}"] = values[1] as String } else null
             }
             else -> error("unexpected $method")
         }

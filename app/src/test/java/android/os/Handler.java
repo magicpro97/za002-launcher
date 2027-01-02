@@ -13,22 +13,31 @@ public class Handler {
     public static final class Clock {
         private static final class Task { Handler owner; Runnable run; long at; }
         private final List<Task> tasks = new ArrayList<>();
-        public long now;
+        public volatile long now;
 
         public void advance(long ms) {
             long end = now + ms;
             while (true) {
-                Task next = null;
-                for (Task t : tasks) if (t.at <= end && (next == null || t.at < next.at)) next = t;
+                Task next = takeDue(end);
                 if (next == null) break;
-                tasks.remove(next);
                 now = Math.max(now, next.at);
                 next.run.run();
             }
             now = end;
         }
 
-        public int pending() { return tasks.size(); }
+        private synchronized Task takeDue(long end) {
+            Task next = null;
+            for (Task t : tasks) if (t.at <= end && (next == null || t.at < next.at)) next = t;
+            if (next != null) tasks.remove(next);
+            return next;
+        }
+        public void runOneDue() {
+            Task next = takeDue(now);
+            if (next == null) throw new IllegalStateException("no due work");
+            next.run.run();
+        }
+        public synchronized int pending() { return tasks.size(); }
     }
 
     public static volatile Clock clock;
@@ -46,17 +55,17 @@ public class Handler {
         if (mine == null) return false;
         Clock.Task t = new Clock.Task();
         t.owner = this; t.run = r; t.at = mine.now + delay;
-        return mine.tasks.add(t);
+        synchronized (mine) { return mine.tasks.add(t); }
     }
 
     public final boolean postAtFrontOfQueue(Runnable r) { return postDelayed(r, 0); }
 
     public final void removeCallbacks(Runnable r) {
-        if (mine != null) mine.tasks.removeIf(t -> t.owner == this && t.run == r);
+        if (mine != null) synchronized (mine) { mine.tasks.removeIf(t -> t.owner == this && t.run == r); }
     }
 
     public final void removeCallbacksAndMessages(Object token) {
-        if (mine != null) mine.tasks.removeIf(t -> t.owner == this);
+        if (mine != null) synchronized (mine) { mine.tasks.removeIf(t -> t.owner == this); }
     }
 
     public final boolean sendEmptyMessage(int what) { return false; }

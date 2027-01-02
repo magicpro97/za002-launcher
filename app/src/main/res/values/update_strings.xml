@@ -1,0 +1,35 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="vi">
+    <string name="update_title">Cập nhật ứng dụng</string>
+    <string name="update_automatic">Cập nhật tự động</string>
+    <string name="update_on">BẬT</string>
+    <string name="update_off">TẮT</string>
+    <string name="update_private_source">Chỉ nguồn cập nhật riêng tư đã xác minh.</string>
+    <string name="update_enable">Bật &amp; chọn nguồn</string>
+    <string name="update_disable">Tắt tự động</string>
+    <string name="update_status">Phiên bản và trạng thái</string>
+    <string name="update_current_version">Phiên bản đang chạy: %1$s (%2$d)</string>
+    <string name="update_unavailable">Chưa có nguồn tin cậy và bộ xác minh APK tương thích.</string>
+    <string name="update_waiting">Chờ Internet, đỗ xe và tài nguyên ổn định.</string>
+    <string name="update_checking">Đang kiểm tra / tải</string>
+    <string name="update_verifying">Đang xác minh</string>
+    <string name="update_paused">Tạm dừng</string>
+    <string name="update_progress">Đã tải: %1$d%%</string>
+    <string name="update_no_silent_install">Không tự cài đặt hoặc khởi động lại.</string>
+    <string name="update_park_only">Chỉ thiết lập và cài khi đỗ xe.</string>
+    <string name="update_heading">Cài đặt Launcher / Cập nhật ứng dụng</string>
+    <string name="update_current_heading">Bản đang dùng</string>
+    <string name="update_check_download">Tự kiểm tra &amp; tải</string>
+    <string name="update_no_work">Không chạy tác vụ cập nhật. Không tự cài đặt.</string>
+    <string name="update_candidate_ready">Bản mới sẵn sàng</string>
+    <string name="update_source_unselected">Chưa kết nối nguồn cập nhật riêng tư.</string>
+    <string name="update_ready_home">Đã xác minh. Cài từ biểu tượng HOME khi đỗ xe.</string>
+    <string name="update_installer_denied">Quyền cài đặt chưa có. Chỉ cấp trong Cài đặt Android khi đỗ xe.</string>
+    <string name="update_source_unverified">Nguồn hoặc quyền chưa xác minh. Giữ nguyên bản đang dùng.</string>
+    <string name="update_daily">Kiểm tra hằng ngày. Có thể mất phí dữ liệu di động.</string>
+    <string name="update_safety_footer">Đỗ xe · Chữ ký đúng · Không xóa dữ liệu</string>
+    <string name="update_install_confirmation">Cài bản cập nhật, mở xác nhận Android</string>
+    <string name="update_candidate_version">Bản mới: v%1$s (%2$d)</string>
+    <string name="update_local_disabled_unknown">Đã dừng cập nhật trên máy. Quyền cũ chưa xác minh; không thu hồi hoặc sử dụng quyền không rõ.</string>
+    <string name="update_installed_bytes_unverified">Phiên bản và chữ ký khớp; chưa xác minh chính xác tệp APK đã cài. Không tự thử lại.</string>
+    <string name="update_data_charges">Dùng cả mạng di động. Có thể mất phí dữ liệu.</string>
+</resources>

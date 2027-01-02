@@ -23,106 +23,117 @@ import com.hcn.autocan.hiworld.gm.air.AIR
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.FlowCollector
 internal const val ACTION_AIR_INFO = "ACTION_AIR_INFO"
 
 /** Climate without the USB bus: AutoCan's pushes, the values polled off its AIDL, the scraped screen and the last frame. */
 internal class ClimateSource(
     private val context: Context,
-    handler: Handler,
+    private val handler: Handler,
     private val probe: (String) -> Unit,
-    /** Reads the getters of a fresh link; every answer comes back as a polled value. */
-    private val inspect: (AirEvent.Linked, (String, String) -> Unit) -> Unit,
 ) {
     private val _reading = MutableStateFlow(Reading<ClimateState>(null, null))
     val reading: StateFlow<Reading<ClimateState>> = _reading.asStateFlow()
-
-    /** Which source last set each climate field, so a poll never overwrites a fresher push. */
-    private val fieldRank = java.util.concurrent.ConcurrentHashMap<CanField, Int>()
-
+    private val state = Any() // memory-only critical section; no IPC or preferences under this lock
+    private val fieldRank = mutableMapOf<CanField, Int>()
     private fun current() = _reading.value.value ?: ClimateState()
-
-    private fun isEmpty() = current().isEmpty()
-
+    @Volatile private var accepting = false
+    private var pendingCache: ClimateState? = null
+    private var cachePosted = false
+    private val cacheTask = Runnable {
+        val frame = synchronized(state) {
+            cachePosted = false
+            pendingCache.also { pendingCache = null }
+        }
+        // A snapshot admitted before loss remains historical cache, not live telemetry.
+        // One serial writer; no old completion can overwrite a newer queued frame.
+        if (frame != null && accepting)
+            runCatching { context.saveClimateFrame(encodeClimate(frame)) }
+                .onFailure { probe(binderCallLine("air cache", it)) }
+    }
+    private fun queueCache(next: ClimateState) {
+        pendingCache = next
+        if (!cachePosted) {
+            cachePosted = handler.post(cacheTask)
+            if (!cachePosted) pendingCache = null
+        }
+    }
     private val link = AutoCanLink(context, handler, probe)
-    private var airJob: Job? = null
-    @Volatile private var lastLogged: ClimateState? = null
-    @Volatile private var airReported = false
+    private var lastLogged: ClimateState? = null
+    private var airReported = false
 
-    fun start(scope: CoroutineScope) {
-        restore()
-        if (airJob?.isActive == true) link.bind() else airJob = scope.launch {
-            // Binder used to hand a failed callback back to the vendor; it must not crash the launcher.
-            link.events.collect { try { airEvents.emit(it) } catch (e: Exception) { probe(binderCallLine("air event", e)) } }
+    fun activate() = synchronized(state) { accepting = true }
+
+    fun start() {
+        if (!accepting) return
+        val cached = runCatching { decodeClimate(context.readClimateFrame()) }.getOrNull()
+        synchronized(state) {
+            if (!accepting) return
+            if (cached != null && !cached.isEmpty()) {
+                val old = _reading.value
+                val merged = cached.mergeWith(current())
+                _reading.value = Reading(merged, old.source ?: Source.CACHE)
+            }
+        }
+        link.start({ accepting }) { try { onAirEvent(it) } catch (e: Exception) { probe(binderCallLine("air event", e)) } }
+    }
+
+    fun deactivate() {
+        synchronized(state) {
+            accepting = false
+            clearLocked(keepRanks = false)
+            cachePosted = false
+        }
+        handler.removeCallbacks(cacheTask)
+        link.cancelRetry()
+    }
+
+    fun unlink() = link.stop()
+
+    private fun onAirEvent(value: AirEvent) {
+        when (value) {
+            is AirEvent.Linked -> return
+            AirEvent.Lost -> synchronized(state) { if (accepting) clearLocked(keepRanks = true) }
+            is AirEvent.Frame -> {
+                val air = value.air
+                val next = air.climate()
+                val blankReset = air.powerFlag == 0 && air.acFlag == 0 && air.windLevel == 0 &&
+                    air.windMode == 0 && air.leftTempNum.isNullOrBlank() && air.rightTempNum.isNullOrBlank() &&
+                    air.leftTempValue == 0f && air.rightTempValue == 0f
+                var first = false
+                var changed = false
+                var blankIgnored = false
+                synchronized(state) {
+                    if (!accepting || !value.current()) return
+                    if (blankReset && !current().isEmpty()) {
+                        blankIgnored = true
+                    } else {
+                        first = !airReported
+                        airReported = true
+                        changed = next != lastLogged
+                        lastLogged = next
+                        CanField.entries.forEach { fieldRank[it] = RANK_PUSH }
+                        _reading.value = Reading(next, Source.AIDL)
+                        queueCache(next)
+                    }
+                }
+                if (blankIgnored) probe("air blank reset frame ignored")
+                if (changed) Log.i(CAR_LOG, "air $next")
+                if (first) probe("air first callback ac=${next.acOn} left=${next.leftTemp} right=${next.rightTemp} fan=${next.fanLevel} flow=${next.airFlow}")
+            }
         }
     }
 
-    fun cancelRetry() = link.cancelRetry()
-
-    fun unlink() { airJob?.cancel() }
-
-    private val airEvents = object : FlowCollector<AirEvent> {
-        override suspend fun emit(value: AirEvent) {
-            val air = when (value) {
-                is AirEvent.Frame -> value.air
-                is AirEvent.Linked -> return inspect(value) { k, v -> absorb(k, v, RANK_POLL) }
-                AirEvent.Lost -> { clear(keepRanks = true); return }
-            }
-            // CansetActivity.clearStatus() sends a blank `new AIR()` with every field zero/null.
-            // Ignore empty reset frames so a cached or live climate state is not wiped.
-            val blankReset = air.powerFlag == 0 && air.acFlag == 0 && air.windLevel == 0 &&
-                air.windMode == 0 && air.leftTempNum.isNullOrBlank() && air.rightTempNum.isNullOrBlank() &&
-                air.leftTempValue == 0f && air.rightTempValue == 0f
-            if (blankReset && !isEmpty()) {
-                probe("air blank reset frame ignored")
-                return
-            }
-            val next = air.climate()
-            if (next != lastLogged) Log.i(CAR_LOG, "air $next")
-            if (!airReported) {
-                airReported = true
-                probe(
-                    "air first callback ac=${next.acOn} left=${next.leftTemp} right=${next.rightTemp} " +
-                        "fan=${next.fanLevel} flow=${next.airFlow}",
-                )
-            }
-            lastLogged = next
-            push(next)
-        }
-    }
-
-    /** The last frame before this start; a live value is never replaced by it. */
-    private fun restore() {
-        if (!isEmpty()) return
-        val cached = decodeClimate(context.readClimateFrame())
-        if (!cached.isEmpty()) _reading.value = Reading(cached, Source.CACHE)
-    }
-
-    /** One whole AIDL frame. */
-    private fun push(next: ClimateState) {
-        CanField.entries.forEach { fieldRank[it] = RANK_PUSH }
-        _reading.value = Reading(next, Source.AIDL)
-        context.saveClimateFrame(encodeClimate(next))
-    }
-
-    /** Absorb any climate reading published by CanAccessibilityService on VF3 builds. */
     fun fillFrom(scraped: ClimateState) {
+      synchronized(state) {
+        if (!accepting) return@synchronized
         val merged = current().mergeWith(scraped)
         if (merged != current()) {
             _reading.value = Reading(merged, Source.ACCESSIBILITY)
-            context.saveClimateFrame(encodeClimate(merged))
+            queueCache(merged)
         }
+      }
     }
 
-    /**
-     * The vendor's climate broadcast, the one channel that needs no binder and no signature. AutoCan
-     * only sends it under `Util.isPort()` (`Util.java:301,393`), so this landscape build never sees
-     * one - a unit whose car model is wired portrait does, and then this reads climate without AIDL.
-     */
     fun onBroadcast(intent: Intent) {
         val fields = airBroadcastFields(intent)
         if (fields.isEmpty()) return
@@ -130,35 +141,28 @@ internal class ClimateSource(
         for ((name, value) in fields) absorb(name, value, RANK_PUSH)
     }
 
-    /**
-     * One value the probe read off the vendor AIDL or a pushed key: a name that matches a climate
-     * key updates the pane unless a higher-ranked source set that field last ([RANK_PUSH] beats
-     * [RANK_POLL]). A name that is not a climate key, or a value that cannot be read, changes
-     * nothing. Called from the probe thread, so the state flow is updated atomically.
-     */
-    fun absorb(name: String, value: String, rank: Int) {
-        val field = canField(name) ?: return
-        var updated = false
-        _reading.update { old ->
-            val state = old.value ?: ClimateState()
-            val current = fieldRank[field]
-            if (current != null && current < rank) return@update old
-            val next = applyCanField(state, field, value)
-            if (next != state) {
-                fieldRank[field] = rank
-                updated = true
-            }
-            if (next != state) Reading(next, if (rank == RANK_PUSH) Source.BROADCAST else Source.POLL) else old
+    fun absorb(name: String, value: String, rank: Int, sourceCurrent: () -> Boolean = { true }) {
+      synchronized(state) {
+        if (!accepting || !sourceCurrent()) return@synchronized
+        val field = canField(name) ?: return@synchronized
+        val old = current()
+        val authority = fieldRank[field]
+        if (authority != null && authority < rank) return@synchronized
+        val next = applyCanField(old, field, value)
+        if (next != old) {
+            fieldRank[field] = rank
+            _reading.value = Reading(next, if (rank == RANK_PUSH) Source.BROADCAST else Source.POLL)
+            queueCache(next)
         }
-        if (updated) {
-            context.saveClimateFrame(encodeClimate(current()))
-        }
+      }
     }
 
-    fun clear(keepRanks: Boolean = false) {
+    private fun clearLocked(keepRanks: Boolean) {
         if (!keepRanks) fieldRank.clear()
+        pendingCache = null
         _reading.value = Reading(null, null)
     }
+
 }
 
 /** The readings an `ACTION_AIR_INFO` intent carries, as the vendor named them. Pure, for the test. */

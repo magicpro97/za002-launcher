@@ -1,0 +1,15 @@
+{
+  "mock_path": "docs/mockups/pane-status-protection-v1-1/za002-pane-status-protection-v1-1-r2.png",
+  "mock_sha256": "628bdbf379dae9a667cb4de9c634158bad11ef1bd5a5093cc00c5063a8baed8a",
+  "design_readme_path": "docs/mockups/pane-status-protection-v1-1/README.md",
+  "design_readme_sha256": "0f0da03db85d299a10a50aa3283b58cd2f6760e4795faae0ff8ffa30bba139b6",
+  "source_artifact_path": "docs/mockups/pane-status-protection-v1-1/za002-pane-status-protection-v1-1-r2.svg",
+  "source_artifact_sha256": "e98462b995ae0710d89282b41cb7c490a92db99b12a7b8092d309e7ce2948bc3",
+  "prior_approval_path": "docs/mockups/pane-status-protection-v1/approval.json",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-31T23:15:12+07:00",
+  "approval_reference": "ChatGPT owner selection: Duyệt v1.1: tách REC — Sentinel_7ed6b21e92dc81918ad7d3251126f510",
+  "question_reference": "Sentinel_c91c0885c13c8191b6a9f2ef30d5aa73",
+  "image_reference": "Sentinel_4b233f0162c08191a679bb49cf28c3bd",
+  "scope": "Exact R2 supplemental v1.1 visual and state matrix: both A and B reserve a latched 60dp center REC row with 48dp actual stop hit and 6dp gaps; REC OFF has no hit or semantics and no reflow. Move entire existing 254dp telemetry region and thermal sibling together, preserve thermal precedence and all existing unmodified target/overlay contracts. No profile admission without positive route/geometry, actual REC and climate dispatch and all reachable camera/ADAS/quad calibration fit evidence. Keep all v1 capability and state gates except the explicitly approved dedicated REC row. No new start path, no focus stealing/foreign/global hide/permission acquisition and no masking. Original README heading is proposal-era wording; this record supplies subsequent owner approval. Design-only approval, SOURCE/HOST R2 geometry proof is not Android runtime/physical PASS or installation/deployment/release authorization."
+}

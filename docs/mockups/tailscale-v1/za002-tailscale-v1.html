@@ -1,0 +1,35 @@
+<!doctype html><html lang="vi"><meta charset="utf-8"><title>Tailscale · ZA002 · Đề xuất</title>
+<style>
+body{background:#e4e9ef;color:#172d41;font:18px "Segoe UI",sans-serif;margin:32px auto;width:1600px}
+section{height:720px;display:grid;place-items:center;background:#728394;--bg:#f2f6fa;--card:white;--fill:#096053;--on:white;--line:#c6d3df}
+.night{background:#070d13;--bg:#111c27;--card:#1b2b39;color:#edf6ff;--fill:#81e0cb;--on:#12332f;--line:#3b5364}
+article{background:var(--bg);width:1092px;height:656px;border-radius:20px;padding:14px 24px}
+header,div{display:flex;align-items:center;justify-content:space-between;gap:16px}
+header{height:48px;border-bottom:1px solid var(--line);font:bold 22px "Segoe UI";margin-bottom:12px}
+aside{background:var(--card);width:506px;height:550px;padding:16px;border-radius:16px}
+p{margin:18px 0}b,i{display:grid;place-items:center;color:var(--on);background:var(--fill);border-radius:32px;height:48px;font:bold 16px "Segoe UI"}
+small{font:16px "Segoe UI"}div.row{padding:12px 0;border-block:1px solid var(--line);margin:16px 0}
+.row b{height:64px;width:156px}.row i{width:68px;height:36px;display:flex;justify-content:space-around}
+i:after{content:"";background:var(--on);width:24px;height:24px;border-radius:100%}
+.filler{background:repeating-linear-gradient(var(--line) 0 8px,transparent 8px 54px);opacity:.45;margin-top:30px;height:210px}
+table{border-collapse:collapse;width:100%;background:white}td,th{padding:15px;text-align:left;border:1px solid #c6d3df}
+</style>
+<h1>Tailscale · Cài đặt Launcher</h1>
+<p>Đề xuất chờ duyệt · 1600 × 720 mdpi · Cột phải cuộn tới Hệ thống. Nét mờ chỉ nội dung hiện có. Không đổi HOME.</p><h2>Ban ngày</h2><section class="day"><article><header>Cài đặt Launcher <small>Đóng</small></header>
+<div><aside><strong>Màn hình chính &amp; Khung nổi</strong><p>Chế độ đêm</p><div class="filler"></div><div class="filler"></div></aside>
+<aside><strong>Hệ thống &amp; Kết nối</strong><p>USB CAN</p><b>Xin quyền USB / Kết nối lại CAN</b>
+<div class="row"><span><strong>Tự động bật Tailscale</strong><br><small>Đang ngắt</small></span><i>Bật</i><b >Kết nối ngay</b></div>
+<div class="filler"></div></aside></div></article></section><h2>Ban đêm</h2><section class="night"><article><header>Cài đặt Launcher <small>Đóng</small></header>
+<div><aside><strong>Màn hình chính &amp; Khung nổi</strong><p>Chế độ đêm</p><div class="filler"></div><div class="filler"></div></aside>
+<aside><strong>Hệ thống &amp; Kết nối</strong><p>USB CAN</p><b>Xin quyền USB / Kết nối lại CAN</b>
+<div class="row"><span><strong>Tự động bật Tailscale</strong><br><small>Đã kết nối VPN</small></span><i>Bật</i><b style="background:var(--line);color:inherit">Kết nối ngay</b></div>
+<div class="filler"></div></aside></div></article></section><h2>Phạm vi duyệt</h2>
+<p>Vùng chạm công tắc 68 × 64 dp (Bật / Tắt), nút 156 × 64 dp, cách nhau ít nhất 16 dp. Mặc định bật. Tắt tự động vẫn cho phép kết nối thủ công khi đủ điều kiện. Không ngắt VPN.</p>
+<table><tr><th>Trạng thái xe</th><th>Hành vi</th></tr>
+<tr><td>P xác nhận, tốc độ 0, dữ liệu mới, không lùi</td><td>Cho phép thay đổi và kết nối. Kiểm tra lại ngay khi chạm. Nút bỏ qua thời gian chờ, chống chạm lặp. Quay lại để đóng.</td></tr>
+<tr><td>Dừng ngoài P</td><td>Khóa cài đặt, hủy thao tác chưa gửi.</td></tr>
+<tr><td>Đang chạy</td><td>Không hiện hàng điều khiển, không giành tiêu điểm.</td></tr>
+<tr><td>Lùi</td><td>Ưu tiên camera OEM. Không che hình, không mở ứng dụng.</td></tr>
+<tr><td>CAN mất, cũ hoặc mâu thuẫn</td><td>Khóa ngay, không tự thực hiện lại khi có dữ liệu mới.</td></tr></table>
+<p>Chưa cài · Đã kết nối VPN · Đang ngắt · Không có Internet · Không xác định. Chỉ bật nút khi đã cài, có Internet ngoài VPN, xác nhận chưa có VPN và có đường gửi hợp lệ. VPN hiện hữu không xác nhận danh tính Tailscale. Chỉ cập nhật trạng thái theo dữ liệu thật. Không mở hộp thoại hay yêu cầu cấp quyền.</p>
+</html>

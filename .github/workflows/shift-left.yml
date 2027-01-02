@@ -1,0 +1,57 @@
+name: Shift-left quality gates
+# PR checks never restore the shared debug signer; main-signed-build.yml is a separate push-only job.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    name: PR evidence and skill integrity
+    runs-on: ubuntu-latest
+    outputs:
+      android: ${{ steps.gate.outputs.android }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test gate
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Validate evidence
+        id: gate
+        run: python3 scripts/shift_left_gate.py --event "$GITHUB_EVENT_PATH" --github-output "$GITHUB_OUTPUT"
+
+  android:
+    name: Android build, lint, unit and instrumentation compilation
+    needs: evidence
+    if: ${{ !cancelled() && needs.evidence.outputs.android == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          # v3 defaults to deprecated "tools platform-tools"; tools is no longer served.
+          packages: platform-tools
+      # Empty for fork PRs and unset secrets: the build is then keyless, as before.
+      - name: Write API keys from repository secrets
+        env:
+          VIETMAP_APIKEY: ${{ secrets.VIETMAP_APIKEY }}
+          GOONG_APIKEY: ${{ secrets.GOONG_APIKEY }}
+          TOMTOM_APIKEY: ${{ secrets.TOMTOM_APIKEY }}
+        run: python3 scripts/write_ci_api_keys.py
+      - name: Install target compile SDK
+        run: sdkmanager 'platforms;android-37.0'
+      - name: Compile and verify
+        run: bash ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin :autocan-sim:testDebugUnitTest :autocan-sim:assembleDebug :baselineprofile:assemble

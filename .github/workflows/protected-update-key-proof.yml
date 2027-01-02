@@ -1,0 +1,51 @@
+name: Protected updater key correspondence proof
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: za002-protected-update-key-proof
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Check canonical current main before approval
+    if: ${{ github.repository == 'magicpro97/za002-launcher' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify exact live main and source tree
+        env:
+          ZA002_PROOF_GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/protected_update_key_proof.py guard
+
+  correspondence:
+    name: Protected non-release key proof
+    needs: preflight
+    if: ${{ github.repository == 'magicpro97/za002-launcher' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: za002-stable-release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Recheck live main after approval
+        env:
+          ZA002_PROOF_GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/protected_update_key_proof.py guard
+      - name: Verify protected private key correspondence
+        env:
+          ZA002_PROOF_GITHUB_TOKEN: ${{ github.token }}
+          ZA002_UPDATE_SIGNING_KEY_PEM: ${{ secrets.ZA002_UPDATE_SIGNING_KEY_PEM }}
+        run: python3 -B scripts/protected_update_key_proof.py prove

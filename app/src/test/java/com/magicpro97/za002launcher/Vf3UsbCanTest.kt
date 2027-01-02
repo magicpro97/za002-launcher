@@ -300,6 +300,55 @@ class Vf3UsbCanTest {
     }
 
     @Test
+    fun parkedReadyRequiresTwoAcceptedObservationsAndInvalidatesAcrossLoss() {
+        val bus = TestBus()
+        val p = checkNotNull(parseVf3CanFrame(frame(0 to 0, 2 to 0, 6 to 0, 8 to 0x20)))
+        bus.lock.updateDriving(p, null, 100)
+        assertEquals(0L, bus.lock.driving.value?.readyParkGeneration)
+        bus.lock.updateDriving(p, p, 150)
+        assertEquals(0L, bus.lock.driving.value?.readyParkGeneration)
+        bus.lock.updateDriving(p, p, 200)
+        val first = requireNotNull(bus.lock.driving.value).readyParkGeneration
+        assertTrue(first > 0)
+        val parked = bus.lock.parkGeneration
+        bus.lock.updateDriving(p.copy(ready = false), p, 250)
+        assertEquals(0L, bus.lock.driving.value?.readyParkGeneration)
+        assertEquals(parked, bus.lock.parkGeneration)
+        bus.lock.updateDriving(p, p, 300)
+        assertEquals(0L, bus.lock.driving.value?.readyParkGeneration)
+        bus.lock.updateDriving(p, p, 350)
+        assertTrue(requireNotNull(bus.lock.driving.value).readyParkGeneration > first)
+        bus.lock.updateDriving(p, p, 850)
+        assertEquals(0L, bus.lock.driving.value?.readyParkGeneration)
+        bus.lock.clear()
+        assertNull(bus.lock.driving.value)
+    }
+
+    @Test
+    fun pendingParkedActionsCannotSurviveTransientInterruptions() {
+        val bus = TestBus()
+        val park = checkNotNull(parseVf3CanFrame(frame(0 to 0, 2 to 0, 6 to 0)))
+        bus.lock.updateDriving(park, park, 100)
+        val first = bus.lock.parkGeneration
+        bus.lock.updateDriving(park, park, 200)
+        assertEquals(first, bus.lock.parkGeneration)
+        bus.lock.updateDriving(park, null, 250)
+        bus.lock.updateDriving(park, park, 300)
+        assertTrue(bus.lock.parkGeneration > first)
+        val second = bus.lock.parkGeneration
+        bus.lock.updateDriving(park, park, 5300)
+        assertTrue(bus.lock.parkGeneration > second)
+        val third = bus.lock.parkGeneration
+        bus.lock.clear()
+        bus.lock.updateDriving(park, park, 5400)
+        assertTrue(bus.lock.parkGeneration > third)
+        val reverse = bus.gears.reverseGeneration
+        bus.setMcuReverse(true)
+        bus.setMcuReverse(false)
+        assertTrue(bus.gears.reverseGeneration > reverse)
+    }
+
+    @Test
     fun conservativeDrivingLockTriggersOnFirstCandidateAndUnlocksOnlyAfterConfirmedPark() {
         val liveCanBus = TestBus()
         liveCanBus.clear()

@@ -1,86 +1,63 @@
 #!/usr/bin/env bash
-# harness-run.sh — Pull DVR frames from device, run AdasHarnessTest, compare baseline vs current.
-#
-# Usage:
-#   ./harness-run.sh [--frames /local/path/to/frames]  [--serial emulator-5554]
-#
-# Output:
-#   ./adas-harness-results.jsonl  — per-frame JSONL from the device
-#   ./adas-harness-summary.txt    — human-readable diff table
-#
-# NOTES:
-# - Push frames manually if on a head unit without ADB root:
-#   adb push ./dvr_frames/ /sdcard/adas_harness/
-# - Baseline numbers (commit a105153, NEAR_THRESHOLD=0.32) must be run separately by checking
-#   out that commit, building, pushing, and running this script again with --baseline flag.
-# - Current (this commit): NEAR_THRESHOLD=0.5, isValidBox filter, 3-hit confirm, TTC<1.5s gate.
-
+# Offline replay harness. Use only with an authorized stationary test device/emulator.
+# A successful invocation publishes adas-harness-results.jsonl in the current directory.
+# Compare baseline and candidate by running their respective APKs with the same frame set.
 set -euo pipefail
 
 SERIAL="${SERIAL:-}"
 FRAMES_DIR="${FRAMES_DIR:-}"
-DEVICE="${1:-}"
-SERIAL_ARGS=()
-[ -n "$SERIAL" ] && SERIAL_ARGS=(-s "$SERIAL")
-
-# Parse args
 while [[ $# -gt 0 ]]; do
     case $1 in
-        --frames) FRAMES_DIR="$2"; shift 2 ;;
-        --serial) SERIAL_ARGS=(-s "$2"); shift 2 ;;
-        *) shift ;;
+        --frames) FRAMES_DIR="${2:?--frames requires a directory}"; shift 2 ;;
+        --serial) SERIAL="${2:?--serial requires a device serial}"; shift 2 ;;
+        *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
 done
+ADB=(adb)
+[[ -z "$SERIAL" ]] || ADB+=(-s "$SERIAL")
 
-ADB="adb ${SERIAL_ARGS[*]-}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+STAGING="$(mktemp -d ./.adas-harness.XXXXXXXXXX)"
+REPORT_NAME="adas_harness_report-${STAGING##*.}.jsonl"
+REMOTE_REPORT="/sdcard/$REPORT_NAME"
+cleanup() {
+    local status=$?
+    # Remove only this invocation's unique, test-owned report.
+    "${ADB[@]}" shell rm -f "$REMOTE_REPORT" >/dev/null 2>&1 || true
+    rm -rf -- "$STAGING"
+    if (( status != 0 )); then
+        echo "Harness failed; any previous local report is unchanged and is NOT evidence of this run." >&2
+    fi
+}
+trap cleanup EXIT
 
 echo "=== AdasHarness: pushing frames ==="
-if [ -n "$FRAMES_DIR" ]; then
-    $ADB shell mkdir -p /sdcard/adas_harness
-    $ADB push "$FRAMES_DIR/" /sdcard/adas_harness/
-    echo "Pushed frames from $FRAMES_DIR"
+if [[ -n "$FRAMES_DIR" ]]; then
+    "${ADB[@]}" shell mkdir -p /sdcard/adas_harness
+    "${ADB[@]}" push "$FRAMES_DIR/" /sdcard/adas_harness/
 else
     echo "No --frames provided — assuming frames already on device at /sdcard/adas_harness/"
 fi
 
-echo ""
 echo "=== Running AdasHarnessTest ==="
-$ADB shell am instrument -w \
-    -e class com.magicpro97.za002launcher.detect.AdasHarnessTest \
-    com.magicpro97.za002launcher.test/androidx.test.runner.AndroidJUnitRunner \
-    || true  # don't fail the script if the test returns non-zero (harness never asserts)
+if ! result=$("${ADB[@]}" shell am instrument -w \
+    -e class 'com.magicpro97.za002launcher.detect.AdasHarnessTest#replayFramesAndEmitJsonl' \
+    -e harnessReportName "$REPORT_NAME" \
+    com.magicpro97.za002launcher.test/androidx.test.runner.AndroidJUnitRunner 2>&1); then
+    printf '%s\n' "$result" >&2
+    exit 1
+fi
+printf '%s\n' "$result"
+# Some instrumentation runners return shell status zero with a failed JUnit result.
+if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|shortMsg=' <<< "$result" ||
+   ! grep -Eq '^OK \(1 test\)[[:space:]]*$' <<< "$result"; then
+    echo "Instrumentation did not confirm one successful replay test." >&2
+    exit 1
+fi
 
-echo ""
-echo "=== Pulling report ==="
-$ADB pull /sdcard/adas_harness_report.jsonl ./adas-harness-results.jsonl
-
-echo ""
-echo "=== Summary (from JSONL) ==="
-python3 - <<'EOF'
-import json, sys
-
-try:
-    rows = [json.loads(l) for l in open("adas-harness-results.jsonl") if l.strip()]
-except FileNotFoundError:
-    print("No JSONL output found — did the harness run?")
-    sys.exit(0)
-
-summary = next((r for r in rows if r.get("summary")), None)
-if summary:
-    print(f"Frames: {summary.get('frames', '?')}")
-    print(f"Avg raw boxes/frame: {summary.get('avg_raw', '?'):.3f}")
-    print(f"Avg kept boxes/frame: {summary.get('avg_kept', '?'):.3f}")
-    print(f"Collision alerts total: {summary.get('alerts_total', '?')}")
-    print(f"Collision alerts/min: {summary.get('alerts_per_min', '?'):.2f}")
-    print(f"NEAR_THRESHOLD={summary.get('NEAR_THRESHOLD','?')} LIVE_MIN_HITS={summary.get('LIVE_MIN_HITS','?')} COLLISION_TTC_S={summary.get('COLLISION_TTC_S','?')}")
-else:
-    frames = [r for r in rows if not r.get("summary")]
-    n = len(frames)
-    raw_avg = sum(r.get("raw",0) for r in frames) / max(n,1)
-    kept_avg = sum(r.get("kept",0) for r in frames) / max(n,1)
-    alert_n = sum(1 for r in frames if r.get("alert") == "COLLISION")
-    print(f"Frames: {n}")
-    print(f"Avg raw boxes/frame: {raw_avg:.3f}")
-    print(f"Avg kept boxes/frame: {kept_avg:.3f}")
-    print(f"Collision alerts: {alert_n}")
-EOF
+echo "=== Pulling fresh report ==="
+"${ADB[@]}" pull "$REMOTE_REPORT" "$STAGING/report.jsonl"
+python3 "$SCRIPT_DIR/harness_report.py" "$STAGING/report.jsonl" > "$STAGING/summary.txt"
+mv -- "$STAGING/report.jsonl" ./adas-harness-results.jsonl
+echo "=== Summary (from fresh JSONL) ==="
+cat "$STAGING/summary.txt"

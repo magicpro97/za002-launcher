@@ -151,8 +151,23 @@ internal class CameraPreviewBridge @Inject constructor() {
     /** True while the launcher's `Cam AR` viewport is actively mounted on screen. */
     @Volatile var arModeActive: Boolean = false
 
+    /** Atomic producer-owned overlay snapshot: a pending side request is a veto even
+     * before CameraCoordinator reconciles the demand or the window is drawn. */
+    internal data class OverlaySnapshot(
+        val side: SideCamOverlay = SideCamOverlay.NONE, val full360: Boolean = false,
+        val covered: Boolean = false, val generation: Long = 0,
+    ) {
+        val blocked: Boolean get() = side != SideCamOverlay.NONE || full360 || covered
+    }
+    private val _overlay = MutableStateFlow(OverlaySnapshot())
+    val overlayChanges = _overlay.asStateFlow()
+
     /** Active turn-signal side overlay requested by MainActivity (`NONE`, `LEFT`, or `RIGHT`). */
-    @Volatile var requestedSideOverlay: SideCamOverlay = SideCamOverlay.NONE
+    var requestedSideOverlay: SideCamOverlay
+        get() = _overlay.value.side
+        set(value) { _overlay.update { old ->
+            if (old.side == value) old else old.copy(side = value, generation = old.generation + 1)
+        } }
 
     @Volatile var turnCameraDvrLayout: Boolean = false
     private val _turnCameraTrial = MutableStateFlow<TurnCameraTrial?>(null)
@@ -166,10 +181,21 @@ internal class CameraPreviewBridge @Inject constructor() {
     // Main-thread draw receipt for the reverse entry probe.
     internal var reverseDraw: String? = null
 
-    @Volatile var fullScreen360Open: Boolean = false
+    var fullScreen360Open: Boolean
+        get() = _overlay.value.full360
+        set(value) { _overlay.update { old ->
+            if (old.full360 == value) old else old.copy(full360 = value, generation = old.generation + 1)
+        } }
 
     /** A camera window covers the car column of Home, so whatever moves there only takes pictures from the camera. */
-    val homeCovered = MutableStateFlow(false)
+    private val _homeCovered = MutableStateFlow(false)
+    val homeCovered = _homeCovered.asStateFlow()
+    @Synchronized fun setHomeCovered(value: Boolean) {
+        _overlay.update { old ->
+            if (old.covered == value) old else old.copy(covered = value, generation = old.generation + 1)
+        }
+        _homeCovered.value = value
+    }
 
     /** The driver closed the rear view and is still in R: analyse and beep as if it were open. */
     @Volatile var rearWatch: Boolean = false
@@ -238,7 +264,14 @@ internal class CameraPreviewBridge @Inject constructor() {
         _quadConfig.value = QuadCameraConfig(feedMode, cameraMap, viewAngle, surroundEnabled, bodyLines)
     }
 
-    @Volatile internal var cameraDemand = CameraDemand.Idle
+    internal data class DemandSnapshot(val demand: CameraDemand, val generation: Long)
+    private val _cameraDemand = MutableStateFlow(DemandSnapshot(CameraDemand.Idle, 0))
+    val cameraDemandChanges = _cameraDemand.asStateFlow()
+    internal var cameraDemand: CameraDemand
+        get() = _cameraDemand.value.demand
+        set(value) { _cameraDemand.update { old ->
+            if (old.demand == value) old else DemandSnapshot(value, old.generation + 1)
+        } }
     @Volatile internal var reconcileCamera: ((CameraDemand) -> Unit)? = null
 
 
@@ -273,6 +306,25 @@ internal class DetectGate @Inject constructor() {
     @Volatile
     var launcherHoldingCamera0: Boolean = false
 
+    /** One atomic camera/ADAS interruption snapshot for optional engine controls.
+     * Retains every actual transition even when a bool observer conflates true/false. */
+    internal data class EngineInterruption(val generation: Long = 0, val mask: Int = 0) {
+        val blocked: Boolean get() = mask != 0
+    }
+    private val _engineInterruption = MutableStateFlow(EngineInterruption())
+    val engineInterruption = _engineInterruption.asStateFlow()
+
+    // Serialize the existing Boolean publication with its interruption generation. The
+    // snapshot is authoritative for engine admission, not the asynchronously read mirrors.
+    @Synchronized
+    private fun publishInterruption(bit: Int, value: Boolean, mirror: MutableStateFlow<Boolean>) {
+        val before = _engineInterruption.value
+        val mask = if (value) before.mask or bit else before.mask and bit.inv()
+        if (mask == before.mask) return
+        _engineInterruption.value = EngineInterruption(before.generation + 1, mask)
+        mirror.value = value
+    }
+
     private val _live = MutableStateFlow(false)
     val liveFlow: StateFlow<Boolean> = _live.asStateFlow()
 
@@ -280,6 +332,7 @@ internal class DetectGate @Inject constructor() {
     val sourceFlow: StateFlow<AdasSource> = _source.asStateFlow()
 
     internal val thermalTier = MutableStateFlow(com.magicpro97.za002launcher.thermal.ThermalTier.NORMAL)
+    internal val optionalThermal = com.magicpro97.za002launcher.thermal.OptionalThermalEvidence()
 
     private val _previewActive = MutableStateFlow(false)
     val previewActiveFlow: StateFlow<Boolean> = _previewActive.asStateFlow()
@@ -290,27 +343,29 @@ internal class DetectGate @Inject constructor() {
     var live: Boolean
         get() = _live.value
         set(value) {
-            _live.value = value
+            publishInterruption(1, value, _live)
             if (!value) {
                 _source.value = AdasSource.NONE
-                _previewActive.value = false
+                previewActive = false
                 _cameraErrorReason.value = null
             }
         }
 
     /** True while we want the camera and another app holds it, across every refused retry. */
-    val cameraBusy = MutableStateFlow(false)
+    private val _cameraBusy = MutableStateFlow(false)
+    val cameraBusy = _cameraBusy.asStateFlow()
+    fun setCameraBusy(value: Boolean) = publishInterruption(4, value, _cameraBusy)
 
     /** Analysis mode can change while the existing Camera2 preview remains streaming. */
     fun setAnalysisLive(value: Boolean) {
-        _live.value = value
+        publishInterruption(1, value, _live)
     }
 
     var source: AdasSource
         get() = _source.value
         set(value) {
             _source.value = value
-            if (value != AdasSource.CAMERA) _previewActive.value = false
+            if (value != AdasSource.CAMERA) previewActive = false
             if (value != AdasSource.CAMERA_ERROR) _cameraErrorReason.value = null
         }
 
@@ -323,12 +378,12 @@ internal class DetectGate @Inject constructor() {
     fun reportCameraError(reason: String) {
         _cameraErrorReason.value = reason
         _source.value = AdasSource.CAMERA_ERROR
-        _previewActive.value = false
+        previewActive = false
     }
 
     var previewActive: Boolean
         get() = _previewActive.value
         set(value) {
-            _previewActive.value = value
+            publishInterruption(2, value, _previewActive)
         }
 }

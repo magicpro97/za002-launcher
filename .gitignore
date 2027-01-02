@@ -5,3 +5,6 @@ local.properties
 .idea/
 .kotlin/
 .hermes/plans/
+
+# Python quality gate test cache
+__pycache__/

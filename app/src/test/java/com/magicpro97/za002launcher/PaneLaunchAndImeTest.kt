@@ -4,6 +4,9 @@ import com.magicpro97.za002launcher.domain.Home
 import com.magicpro97.za002launcher.domain.pane.FULLSCREEN_PREFERRED_PACKAGES
 import com.magicpro97.za002launcher.domain.pane.PaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.PaneSlot
+import com.magicpro97.za002launcher.domain.pane.OwnBarsObservation
+import com.magicpro97.za002launcher.domain.pane.OwnBarsPolicy
+import com.magicpro97.za002launcher.domain.pane.OwnBarsRequest
 import com.magicpro97.za002launcher.domain.pane.opposite
 import com.magicpro97.za002launcher.domain.pane.parsePaneLaunchMode
 import com.magicpro97.za002launcher.domain.pane.toLaunchMode
@@ -150,52 +153,17 @@ class PaneLaunchAndImeTest {
     }
 
     @Test
-    fun imeSafeSystemBarGuardBlocksRehideWhenImeOrFloatingPaneOrUnfocused() {
-        // Only allowed when launcher is visible, holds focus, IME is closed, and no floating pane is up.
-        assertTrue(
-            shouldRehideSystemBars(
-                launcherVisible = true,
-                hasWindowFocus = true,
-                imeVisible = false,
-                paneActive = false,
-            ),
-        )
-        // Must NEVER re-hide system bars while IME is visible.
-        assertFalse(
-            shouldRehideSystemBars(
-                launcherVisible = true,
-                hasWindowFocus = true,
-                imeVisible = true,
-                paneActive = false,
-            ),
-        )
-        // Must NEVER re-hide while launcher lacks window focus (floating app or dialog is focused).
-        assertFalse(
-            shouldRehideSystemBars(
-                launcherVisible = true,
-                hasWindowFocus = false,
-                imeVisible = false,
-                paneActive = false,
-            ),
-        )
-        // Must NEVER re-hide while a floating pane app is active on top of Home.
-        assertFalse(
-            shouldRehideSystemBars(
-                launcherVisible = true,
-                hasWindowFocus = true,
-                imeVisible = false,
-                paneActive = true,
-            ),
-        )
-        // Must NEVER re-hide when launcher is hidden.
-        assertFalse(
-            shouldRehideSystemBars(
-                launcherVisible = false,
-                hasWindowFocus = true,
-                imeVisible = false,
-                paneActive = false,
-            ),
-        )
+    fun imeSafeSystemBarGuardBlocksFullRehideWhenImeOrFloatingPaneOrUnfocused() {
+        val ready = OwnBarsObservation(true, true, true, false, 1L, false, false, true, true, true, true)
+        val p = OwnBarsPolicy()
+        assertEquals(OwnBarsRequest.BOTH, p.take(p.observe(ready, 0L, 0L)!!, ready, 0L))
+        for (blocked in listOf(ready.copy(imeVisible = true), ready.copy(imeVisible = null),
+            ready.copy(focused = false), ready.copy(launcherVisible = false))) {
+            assertNull(OwnBarsPolicy().observe(blocked, 0L, 0L))
+        }
+        val pane = ready.copy(paneActive = true)
+        val p2 = OwnBarsPolicy()
+        assertEquals(OwnBarsRequest.STATUS, p2.take(p2.observe(pane, 0L, 0L)!!, pane, 0L))
     }
 
     @Test

@@ -1,0 +1,14 @@
+{
+  "mock_path": "docs/mockups/tailscale-v1/za002-tailscale-v1.png",
+  "mock_sha256": "2a9b460f1b87aff8ef00c91a7da6474cf358ee0c4bb8408e119ab7ae0c8ab375",
+  "source_path": "docs/mockups/tailscale-v1/za002-tailscale-v1.html",
+  "source_sha256": "2fce39968d698f43855afc9c360f09230845474d6fcaa7d5d2f13c4552156c9a",
+  "design_readme_path": "docs/mockups/tailscale-v1/README.md",
+  "design_readme_sha256": "af30128fc2cc7e8f9016b8cf1b96008c3d1a7107170a0ef59046a39fc888563d",
+  "approved_by": "Ngô Thế Linh",
+  "approved_at": "2026-12-30T14:48:35+07:00",
+  "approval_reference": "Orca item 69 e2248 — Duyệt bản vẽ này, làm tiếp PR tài liệu rồi code và build bản mới",
+  "question_reference": "Orca item 69 e2246 — Anh duyệt bản vẽ giao diện Tailscale trong Cài đặt Launcher này chứ?",
+  "image_reference": "Orca item 69 e2245 — tailscale-mock-21d300ee.png",
+  "scope": "Day/night Tailscale settings row only. Default On, independent manual connect with verified prerequisites, no disconnect or prompts. Fresh parked authorization required for interaction, OEM reverse priority, no replay or HOME layout change. See the linked driver state matrix."
+}

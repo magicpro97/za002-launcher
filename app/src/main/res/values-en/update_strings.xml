@@ -1,0 +1,35 @@
+<resources>
+    <string name="update_title">App updates</string>
+    <string name="update_automatic">Automatic updates</string>
+    <string name="update_on">ON</string>
+    <string name="update_off">OFF</string>
+    <string name="update_private_source">Verified private update source only.</string>
+    <string name="update_enable">Enable &amp; choose source</string>
+    <string name="update_disable">Disable automatic updates</string>
+    <string name="update_status">Version and status</string>
+    <string name="update_current_version">Running version: %1$s (%2$d)</string>
+    <string name="update_unavailable">No trusted source and compatible APK verifier configured.</string>
+    <string name="update_waiting">Waiting for Internet, park and stable resources.</string>
+    <string name="update_checking">Checking / downloading</string>
+    <string name="update_verifying">Verifying</string>
+    <string name="update_paused">Paused</string>
+    <string name="update_progress">Downloaded: %1$d%%</string>
+    <string name="update_no_silent_install">No automatic installation or restart.</string>
+    <string name="update_park_only">Configure and install only while parked.</string>
+    <string name="update_heading">Launcher Settings / App updates</string>
+    <string name="update_current_heading">Current version</string>
+    <string name="update_check_download">Automatic check &amp; download</string>
+    <string name="update_no_work">No update work. No automatic installation.</string>
+    <string name="update_candidate_ready">New version ready</string>
+    <string name="update_source_unselected">Private update source not connected.</string>
+    <string name="update_ready_home">Verified. Install from the HOME icon while parked.</string>
+    <string name="update_installer_denied">Install access unavailable. Grant only in Android Settings while parked.</string>
+    <string name="update_source_unverified">Source or access unverified. Keep current version.</string>
+    <string name="update_daily">Daily checks. Mobile data charges may apply.</string>
+    <string name="update_safety_footer">Parked · Matching signature · No data deletion</string>
+    <string name="update_install_confirmation">Install update, open Android confirmation</string>
+    <string name="update_candidate_version">New version: v%1$s (%2$d)</string>
+    <string name="update_local_disabled_unknown">Local updates stopped. Previous access is unverified; unknown grants were not revoked or reused.</string>
+    <string name="update_installed_bytes_unverified">Version and signer match; exact installed APK bytes are unverified. No automatic retry.</string>
+    <string name="update_data_charges">Uses mobile data too. Data charges may apply.</string>
+</resources>
