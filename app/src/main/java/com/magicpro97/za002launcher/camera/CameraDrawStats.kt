@@ -54,14 +54,16 @@ internal class CameraDrawStats {
             lastNs = 0L
             return null
         }
-        val seconds = (nowNs - sinceNs) / 1e9
+        val elapsedNs = nowNs - sinceNs
+        val seconds = elapsedNs / 1e9
         fun rate(count: Number) = if (seconds > 0) count.toDouble() / seconds else 0.0
         val line = String.format(
-            Locale.US, "camdraw screen=%s end=%s sec=%.1f glFps=%.1f fps=%.1f maxGapMs=%d gaps60=%d gaps100=%d maxSwapMs=%d " +
-                "winFps=%.1f maxDrawMs=%d",
+            Locale.US, "camdraw screen=%s end=%s sec=%.3f glFps=%.1f fps=%.1f maxGapMs=%d gaps60=%d gaps100=%d maxSwapMs=%d " +
+                "winFps=%.1f maxDrawMs=%d elapsedMs=%.3f short=%b",
             screen, end, seconds, rate(glFrames - glSince), rate(frames),
             maxOf(maxGapNs, nowNs - lastNs) / 1_000_000, gaps60, gaps100, maxSwapNs / 1_000_000,
             rate(draws.getAndSet(0)), maxDrawNs.getAndSet(0) / 1_000_000,
+            elapsedNs / 1e6, elapsedNs < 1_000_000_000L,
         )
         sinceNs = nowNs
         glSince = glFrames

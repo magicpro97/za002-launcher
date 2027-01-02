@@ -1,6 +1,7 @@
 package com.magicpro97.za002launcher.detect.gl
 
 import com.magicpro97.za002launcher.camera.CameraPresentation
+import com.magicpro97.za002launcher.camera.CameraStages
 import com.magicpro97.za002launcher.camera.CameraSourceBranch
 import android.os.SystemClock
 import java.util.concurrent.ConcurrentHashMap
@@ -433,7 +434,16 @@ internal class CameraGlEngine @Inject constructor() {
         return detach.await(timeoutMs)
     }
 
-    fun setCameraStreaming(streaming: Boolean, binding: GroundBinding? = null, realtime: Boolean = false) = post {
+    @Volatile var cameraStages: CameraStages? = null
+        private set
+
+    fun setCameraStreaming(
+        streaming: Boolean,
+        binding: GroundBinding? = null,
+        realtime: Boolean = false,
+        stages: CameraStages? = null,
+    ) = post {
+        cameraStages = stages ?: if (streaming) CameraStages(SystemClock.elapsedRealtimeNanos(), GlTargetId.entries.size) else null
         val session = preparedSession
         if (streaming) preparedSession = null
         clearGround()
@@ -505,9 +515,6 @@ internal class CameraGlEngine @Inject constructor() {
         private set
     private val targetPresents = java.util.concurrent.atomic.AtomicLongArray(GlTargetId.entries.size)
     fun presentedFrames(id: GlTargetId): Long = targetPresents.get(id.ordinal)
-    private val targetMaxSwapNs = java.util.concurrent.atomic.AtomicLongArray(GlTargetId.entries.size)
-    /** The longest swap of this target since the last call. */
-    fun takeMaxSwapNs(id: GlTargetId): Long = targetMaxSwapNs.getAndSet(id.ordinal, 0L)
 
     private var lastLatchNs = 0L
     private var maxLatchGapNs = 0L
@@ -546,6 +553,7 @@ internal class CameraGlEngine @Inject constructor() {
                 lastSensorNs = sensorNs
                 oesSerial = ++frameSerial
                 latchedFrames++
+                cameraStages?.oes?.event(now)
                 if (lastLatchNs != 0L) maxLatchGapNs = maxOf(maxLatchGapNs, now - lastLatchNs)
                 lastLatchNs = now
                 if (latchedFrames % 300L == 0L) {
@@ -611,7 +619,11 @@ internal class CameraGlEngine @Inject constructor() {
                 val liveOes = hasOesFrame && cameraStreaming
                 val serial = if (liveOes) oesSerial else fallbackSerial
                 val branch = if (liveOes) CameraSourceBranch.OES else CameraSourceBranch.FALLBACK
-                if (serial > 0 && target.lastPresentedSource != serial) {
+                val fresh = serial > 0 && target.lastPresentedSource != serial
+                val swappedAt = SystemClock.elapsedRealtimeNanos()
+                val swapNs = swappedAt - swapAt
+                cameraStages?.targets?.get(id.ordinal)?.swap(swappedAt, swapNs, fresh)
+                if (fresh) {
                     target.lastPresentedSource = serial
                     presentations[target.window] = CameraPresentation(
                         previewEpoch,
@@ -622,9 +634,7 @@ internal class CameraGlEngine @Inject constructor() {
                 }
                 presentedFrames++
                 targetPresents.incrementAndGet(id.ordinal)
-                val swapNs = android.os.SystemClock.elapsedRealtimeNanos() - swapAt
                 maxSwapNs = maxOf(maxSwapNs, swapNs)
-                if (swapNs > targetMaxSwapNs.get(id.ordinal)) targetMaxSwapNs.set(id.ordinal, swapNs)
             }
         }
         recomputeOcclusion()
