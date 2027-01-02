@@ -879,8 +879,9 @@ internal class CameraGlEngine @Inject constructor() {
                     angle, inset, spec.calibrations[angle] ?: QuadTileCalibration.IDENTITY,
                     region.visibleAnchor.x - bounds.left, region.visibleAnchor.y - bounds.top,
                 )
-                CameraGlMath.buildTilePxToQuadMatrix(
+                CameraGlMath.buildBevTilePxToQuadMatrix(
                     tile, sourceW, sourceH, bounds.left, bounds.top, mapping.rotation, mapping.flipX, mapping.flipY,
+                    BevTileHomography.defaultFor(angle),
                 )
             }
             matrix.copyInto(matrices, index * 9)
