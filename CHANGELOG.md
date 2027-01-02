@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.4.0](https://github.com/magicpro97/za002-launcher/compare/za002-launcher-v0.3.0...za002-launcher-v0.4.0) (2027-01-02)
+
+
+### Features
+
+* authorized private updater and parked HOME v2 (HOLD) ([#28](https://github.com/magicpro97/za002-launcher/issues/28)) ([314d751](https://github.com/magicpro97/za002-launcher/commit/314d751f1a656682a4d9236c35fbbaeba5e9b330))
+* **camera,3d:** add Sculta 3D VF3/bowl GLB assets, GLES touch-orbit view, and startup around-car check ([#76](https://github.com/magicpro97/za002-launcher/issues/76)) ([be29734](https://github.com/magicpro97/za002-launcher/commit/be29734b7447a27c3cf5b70b602405c8cb2766a7))
+* **camera,adas:** BEV 360 homography stitch, FRONT/REAR-only ADAS, and &lt;50cm alert ([#75](https://github.com/magicpro97/za002-launcher/issues/75)) ([decafb6](https://github.com/magicpro97/za002-launcher/commit/decafb6e527f7ab70fbe8634f1c6fd14a5a0d2d1))
+* **camera:** pair parked QUAD with a private surround reference ([73291a6](https://github.com/magicpro97/za002-launcher/commit/73291a6f584a8ff0f90c10d4f3e6c4267af95397))
+* **camera:** pair parked QUAD with private surround layer reference ([2e3f94e](https://github.com/magicpro97/za002-launcher/commit/2e3f94ef52e819be67dbf039a2a58371ce4b6ea1))
+* **camera:** retain bounded parked QUAD calibration frames for diagnostic SSH ([092a03d](https://github.com/magicpro97/za002-launcher/commit/092a03d5a29c57e8eb79dc563cff84b117e1e221))
+* **camera:** save one private QUAD calibration sample while parked ([863d88c](https://github.com/magicpro97/za002-launcher/commit/863d88ca890abbb80de1a3c83aaa271d1e7604b1))
+* **camera:** unify rectilinear fisheye dewarp across all 4 cameras ([#74](https://github.com/magicpro97/za002-launcher/issues/74)) ([96178ad](https://github.com/magicpro97/za002-launcher/commit/96178ad50a25980914e47b4b7ac3a96eb02b78a1))
+* capability-first conditional network icon controls ([#14](https://github.com/magicpro97/za002-launcher/issues/14)) ([f223c73](https://github.com/magicpro97/za002-launcher/commit/f223c7312d28d5e25570d7ae6a98ab3248e90f7c))
+* consent-gated automatic diagnostic log sync (v1.1) ([#17](https://github.com/magicpro97/za002-launcher/issues/17)) ([997a879](https://github.com/magicpro97/za002-launcher/commit/997a879f039e57c374df72824b02d3fee6e19cd8))
+* protected non-release updater key correspondence proof ([#45](https://github.com/magicpro97/za002-launcher/issues/45)) ([e45d652](https://github.com/magicpro97/za002-launcher/commit/e45d6523b12a76303518f041b45e72ae50ce18e2))
+
+
+### Bug Fixes
+
+* bound own-window system bar recovery ([f44fa65](https://github.com/magicpro97/za002-launcher/commit/f44fa65c3fb57a29ba2355219a59b9d93b21816d))
+* **camera,adas:** wire 3D orbit + startup check and restore LEFT/RIGHT blind spot ([#78](https://github.com/magicpro97/za002-launcher/issues/78)) ([c3e14fb](https://github.com/magicpro97/za002-launcher/commit/c3e14fbb28e8c1ef578ad4e67f3ddee8040e2198))
+* **camera:** admit only proven parked exposures and reserve ZIP space ([cdfc170](https://github.com/magicpro97/za002-launcher/commit/cdfc170977d3a5177aab4f1c12151085244ef180))
+* integrate audited runtime and approved driving-lock ([#57](https://github.com/magicpro97/za002-launcher/issues/57)) ([47ccf82](https://github.com/magicpro97/za002-launcher/commit/47ccf821ea20c5d0c2630cd80c3b0be3a5b72dba))
+* **updater:** allow validated mobile data and bound reconnect recovery ([feb8f15](https://github.com/magicpro97/za002-launcher/commit/feb8f15b0960a70bd3de2e70765334a837892e36))
+* **updater:** download on validated Internet and recover interrupted reads ([e07ae96](https://github.com/magicpro97/za002-launcher/commit/e07ae962c403a0776ad0bc55916c56b77ff5e943))
+* **updater:** fence late network samples across default-network changes ([a3eb9ac](https://github.com/magicpro97/za002-launcher/commit/a3eb9acd3ab311943c0a18d8b04987ff4d7062b4))
+
+
+### Performance Improvements
+
+* **adas:** offload YUV420-&gt;ARGB+Luma and RGB quantization to NDK C++ NEON JNI ([#77](https://github.com/magicpro97/za002-launcher/issues/77)) ([7797460](https://github.com/magicpro97/za002-launcher/commit/7797460829fb7e4e7fbb3f3ab2a0b8e34cb04df8))
+
 ## [0.3.0](https://github.com/magicpro97/za002-launcher/compare/za002-launcher-v0.2.0...za002-launcher-v0.3.0) (2026-12-29)
 
 
