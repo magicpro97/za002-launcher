@@ -44,10 +44,26 @@ internal object CameraGlShaders {
         uniform highp vec4 uLayout;       // (W, H, frontSplitY, featherHalfPx)
         uniform highp vec4 uDiag;         // (cx, cy, nx, ny) với nx=(H-cy)/len, ny=cx/len
 
+        // Tham số khử méo mắt cá (fisheye dewarp) đồng nhất cho cả 4 camera (Vf3FisheyeLens)
+        uniform int uDewarpEnabled;       // 0 = raw fisheye, 1 = rectilinear dewarp
+        uniform highp vec4 uDewarpIntrinsic; // (fxNorm, fyNorm, cxNorm, cyNorm)
+        uniform highp vec4 uDewarpRect;      // (invFxOut, invFyOut, k1, k2)
+
         // Tham số Calibration (uMode == 2): -1 = không áp dụng
         uniform int uSelectedSlot;        // 0..3
         uniform int uSwapSrcSlot;         // 0..3
         uniform int uSwapDstSlot;         // 0..3
+
+        highp vec2 dewarpUv(highp vec2 uvRect) {
+            if (uDewarpEnabled == 0) return uvRect;
+            highp vec2 p = (uvRect - vec2(0.5)) * uDewarpRect.xy;
+            highp float r = length(p);
+            highp float theta = atan(r);
+            highp float t2 = theta * theta;
+            highp float thetaD = theta * (1.0 + t2 * (uDewarpRect.z + t2 * uDewarpRect.w));
+            highp float scale = (r > 1e-5) ? (thetaD / r) : 1.0;
+            return uDewarpIntrinsic.zw + uDewarpIntrinsic.xy * p * scale;
+        }
 
         vec4 sampleSlot(int idx, highp vec2 px) {
             highp vec2 uvQuad;
@@ -66,6 +82,7 @@ internal object CameraGlShaders {
                 uvQuad = (uPxToQuad[3] * vec3(px, 1.0)).xy;
                 roi = uQuadRoi[3];
             }
+            uvQuad = dewarpUv(uvQuad);
             // Clamp nghiêm ngặt trong biên quadrant với lề 0.5 texel -> 0 rò pixel giữa 4 camera!
             uvQuad = clamp(uvQuad, uHalfTexelQuad, 1.0 - uHalfTexelQuad);
             highp vec2 uvRaw = roi.xy + uvQuad * roi.zw;
