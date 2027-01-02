@@ -1,0 +1,68 @@
+# Combined VinFast VF3 + 3D Surround Bowl + <50cm Ultra-Close Warning Ring
+# Used to generate multi-angle visual inspection renders for owner review.
+
+units("m")
+
+# --- 3D Surround Bowl ---
+bowl = revolve([
+    (0.05,  0.00),
+    (2.80,  0.00),
+    (3.40,  0.14),
+    (4.00,  0.46),
+    (4.60,  1.02),
+    (5.05,  1.66),
+    (5.20,  2.10),
+    (5.32,  2.10),
+    (5.17,  1.62),
+    (4.72,  0.96),
+    (4.10,  0.38),
+    (3.46,  0.05),
+    (2.82, -0.08),
+    (0.05, -0.08)
+], segs=48) | mat("bowl_surface", color=(0.14, 0.19, 0.27), roughness=0.75)
+
+# --- 4 Camera Placeholder Sector Strips (FRONT/REAR/LEFT/RIGHT) on the bowl floor ---
+sector_front = box(2.60, 0.10, 0.015, at=(0,  2.65, 0.01)) | mat("cam_front", color=(0.20, 0.78, 0.96), emissive=(0.10, 0.45, 0.65), roughness=0.4)
+sector_rear  = box(2.60, 0.10, 0.015, at=(0, -2.65, 0.01)) | mat("cam_rear",  color=(0.98, 0.52, 0.18), emissive=(0.60, 0.28, 0.08), roughness=0.4)
+sector_left  = box(0.10, 3.60, 0.015, at=(-2.10, 0, 0.01)) | mat("cam_left",  color=(0.25, 0.85, 0.48), emissive=(0.10, 0.45, 0.22), roughness=0.4)
+sector_right = box(0.10, 3.60, 0.015, at=( 2.10, 0, 0.01)) | mat("cam_right", color=(0.72, 0.45, 0.96), emissive=(0.35, 0.18, 0.55), roughness=0.4)
+
+# --- <50cm Ultra-Close Warning Ring ---
+_ring_outer = box(2.68, 4.19, 0.03, at=(0, 0, 0.025)) | bevel("vertical", 0.72, segs=8)
+_ring_inner = box(2.50, 4.01, 0.06, at=(0, 0, 0.025)) | bevel("vertical", 0.64, segs=8)
+ultra_close_ring = _ring_outer | cut(_ring_inner) | mat("alert_ring", color=(0.95, 0.18, 0.15), emissive=(0.95, 0.15, 0.12), roughness=0.25)
+
+# --- VinFast VF3 (3190 x 1679 x 1622 mm) ---
+wheel_r = 0.32
+wheel_w = 0.20
+wheel_x = 0.74
+wheel_y_f = 1.035
+wheel_y_r = -1.035
+wheel_z = wheel_r
+body_z0 = 0.20
+
+lower_body   = box(1.56, 3.06, 0.68) | align_z0(body_z0) | bevel("vertical", 0.05, segs=2) | mat("vf3_paint", color=(0.94, 0.78, 0.16), metallic=0.25, roughness=0.32)
+front_bumper = box(1.60, 0.14, 0.30, at=(0,  1.52, body_z0 + 0.14)) | bevel("vertical", 0.03, segs=1) | mat("cladding", color=(0.11, 0.12, 0.14), roughness=0.78)
+rear_bumper  = box(1.60, 0.14, 0.30, at=(0, -1.52, body_z0 + 0.14)) | bevel("vertical", 0.03, segs=1) | mat("cladding", color=(0.11, 0.12, 0.14), roughness=0.78)
+flare_fl     = box(0.10, 0.72, 0.24, at=(-0.79, wheel_y_f, body_z0 + 0.18)) | mat("cladding", color=(0.11, 0.12, 0.14), roughness=0.78)
+flare_fr     = box(0.10, 0.72, 0.24, at=( 0.79, wheel_y_f, body_z0 + 0.18)) | mat("cladding", color=(0.11, 0.12, 0.14), roughness=0.78)
+flare_rl     = box(0.10, 0.72, 0.24, at=(-0.79, wheel_y_r, body_z0 + 0.18)) | mat("cladding", color=(0.11, 0.12, 0.14), roughness=0.78)
+flare_rr     = box(0.10, 0.72, 0.24, at=( 0.79, wheel_y_r, body_z0 + 0.18)) | mat("cladding", color=(0.11, 0.12, 0.14), roughness=0.78)
+cabin        = box(1.44, 2.02, 0.72, at=(0, -0.26, 0.88 + 0.36)) | bevel("vertical", 0.05, segs=2) | mat("vf3_roof", color=(0.95, 0.96, 0.97), metallic=0.1, roughness=0.35)
+glass_side   = box(1.47, 1.80, 0.46, at=(0, -0.26, 1.21)) | mat("glass", color=(0.08, 0.12, 0.18), roughness=0.12)
+glass_fb     = box(1.26, 2.05, 0.46, at=(0, -0.26, 1.21)) | mat("glass", color=(0.08, 0.12, 0.18), roughness=0.12)
+mirror_l     = box(0.16, 0.12, 0.14, at=(-0.82, 0.52, 1.02)) | mat("cladding", color=(0.11, 0.12, 0.14), roughness=0.72)
+mirror_r     = box(0.16, 0.12, 0.14, at=( 0.82, 0.52, 1.02)) | mat("cladding", color=(0.11, 0.12, 0.14), roughness=0.72)
+grille       = box(1.36, 0.05, 0.22, at=(0, 1.54, 0.68)) | mat("grille", color=(0.09, 0.10, 0.12), roughness=0.5)
+headlight_l  = box(0.24, 0.06, 0.14, at=(-0.54,  1.55, 0.68)) | mat("headlight", color=(0.96, 0.98, 1.0), emissive=(0.9, 0.95, 1.0), roughness=0.15)
+headlight_r  = box(0.24, 0.06, 0.14, at=( 0.54,  1.55, 0.68)) | mat("headlight", color=(0.96, 0.98, 1.0), emissive=(0.9, 0.95, 1.0), roughness=0.15)
+taillight_l  = box(0.26, 0.06, 0.14, at=(-0.52, -1.55, 0.72)) | mat("taillight", color=(0.90, 0.12, 0.10), emissive=(0.85, 0.08, 0.08), roughness=0.2)
+taillight_r  = box(0.26, 0.06, 0.14, at=( 0.52, -1.55, 0.72)) | mat("taillight", color=(0.90, 0.12, 0.10), emissive=(0.85, 0.08, 0.08), roughness=0.2)
+tire_fl      = cyl(wheel_r, wheel_w, segs=20, axis="x", at=(-wheel_x, wheel_y_f, wheel_z)) | mat("tire", color=(0.09, 0.09, 0.10), roughness=0.88)
+tire_fr      = cyl(wheel_r, wheel_w, segs=20, axis="x", at=( wheel_x, wheel_y_f, wheel_z)) | mat("tire", color=(0.09, 0.09, 0.10), roughness=0.88)
+tire_rl      = cyl(wheel_r, wheel_w, segs=20, axis="x", at=(-wheel_x, wheel_y_r, wheel_z)) | mat("tire", color=(0.09, 0.09, 0.10), roughness=0.88)
+tire_rr      = cyl(wheel_r, wheel_w, segs=20, axis="x", at=( wheel_x, wheel_y_r, wheel_z)) | mat("tire", color=(0.09, 0.09, 0.10), roughness=0.88)
+rim_fl       = cyl(0.18, wheel_w + 0.02, segs=16, axis="x", at=(-wheel_x, wheel_y_f, wheel_z)) | mat("rim", color=(0.74, 0.76, 0.80), metallic=0.7, roughness=0.28)
+rim_fr       = cyl(0.18, wheel_w + 0.02, segs=16, axis="x", at=( wheel_x, wheel_y_f, wheel_z)) | mat("rim", color=(0.74, 0.76, 0.80), metallic=0.7, roughness=0.28)
+rim_rl       = cyl(0.18, wheel_w + 0.02, segs=16, axis="x", at=(-wheel_x, wheel_y_r, wheel_z)) | mat("rim", color=(0.74, 0.76, 0.80), metallic=0.7, roughness=0.28)
+rim_rr       = cyl(0.18, wheel_w + 0.02, segs=16, axis="x", at=( wheel_x, wheel_y_r, wheel_z)) | mat("rim", color=(0.74, 0.76, 0.80), metallic=0.7, roughness=0.28)

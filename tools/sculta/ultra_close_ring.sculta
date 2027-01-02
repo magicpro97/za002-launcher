@@ -1,0 +1,10 @@
+# Ultra-Close <50cm Warning Ring around VinFast VF3
+# VF3 footprint: 1.679m x 3.190m -> half-extents 0.84m x 1.595m
+# +0.50m safety perimeter -> outer half-extents ~1.34m x 2.095m
+# Rendered as a sleek glowing stadium/pill ring at z=0.03m above ground.
+
+units("m")
+
+_ring_outer = box(2.68, 4.19, 0.03, at=(0, 0, 0.025)) | bevel("vertical", 0.72, segs=8)
+_ring_inner = box(2.50, 4.01, 0.06, at=(0, 0, 0.025)) | bevel("vertical", 0.64, segs=8)
+ultra_close_ring = _ring_outer | cut(_ring_inner) | mat("alert_ring", color=(0.95, 0.18, 0.15), emissive=(0.95, 0.15, 0.12), roughness=0.25)

@@ -1,0 +1,62 @@
+# VinFast VF3 3D Model (Exact Real Dimensions: 3190 x 1679 x 1622 mm)
+# Coordinate system (Sculta Z-up, units = meters):
+#   X: width  [-0.8395 .. +0.8395] (1.679 m)
+#   Y: length [-1.5950 .. +1.5950] (3.190 m, +Y = FRONT, -Y = REAR)
+#   Z: height [ 0.0000 .. +1.6220] (1.622 m, Z=0 ground plane)
+
+units("m")
+
+# Wheel parameters (16-inch rugged SUV wheels, ~0.64m outer diameter, 0.20m wide)
+wheel_r = 0.32
+wheel_w = 0.20
+wheel_x = 0.74
+wheel_y_f = 1.035
+wheel_y_r = -1.035
+wheel_z = wheel_r
+
+# Ground clearance ~0.19m
+body_z0 = 0.20
+
+# Lower boxy SUV body (classic VF3 upright stance)
+lower_body = box(1.56, 3.06, 0.68) | align_z0(body_z0) | bevel("vertical", 0.05, segs=2) | mat("vf3_paint", color=(0.94, 0.78, 0.16), metallic=0.25, roughness=0.32)
+
+# Front & rear rugged black bumpers / skid plates
+front_bumper = box(1.60, 0.14, 0.30, at=(0, 1.52, body_z0 + 0.14)) | bevel("vertical", 0.03, segs=1) | mat("cladding", color=(0.11, 0.12, 0.14), metallic=0.05, roughness=0.78)
+rear_bumper  = box(1.60, 0.14, 0.30, at=(0, -1.52, body_z0 + 0.14)) | bevel("vertical", 0.03, segs=1) | mat("cladding", color=(0.11, 0.12, 0.14), metallic=0.05, roughness=0.78)
+
+# Side fender flares (square-ish rugged arches)
+flare_fl = box(0.10, 0.72, 0.24, at=(-0.79, wheel_y_f, body_z0 + 0.18)) | mat("cladding", color=(0.11, 0.12, 0.14), roughness=0.78)
+flare_fr = box(0.10, 0.72, 0.24, at=( 0.79, wheel_y_f, body_z0 + 0.18)) | mat("cladding", color=(0.11, 0.12, 0.14), roughness=0.78)
+flare_rl = box(0.10, 0.72, 0.24, at=(-0.79, wheel_y_r, body_z0 + 0.18)) | mat("cladding", color=(0.11, 0.12, 0.14), roughness=0.78)
+flare_rr = box(0.10, 0.72, 0.24, at=( 0.79, wheel_y_r, body_z0 + 0.18)) | mat("cladding", color=(0.11, 0.12, 0.14), roughness=0.78)
+
+# Upper greenhouse / cabin (shifted slightly rearward, upright boxy VF3 silhouette)
+cabin = box(1.44, 2.02, 0.72, at=(0, -0.26, 0.88 + 0.36)) | bevel("vertical", 0.05, segs=2) | mat("vf3_roof", color=(0.95, 0.96, 0.97), metallic=0.1, roughness=0.35)
+
+# Tinted glass wrap (windshield, side windows, rear glass)
+glass_side = box(1.47, 1.80, 0.46, at=(0, -0.26, 1.21)) | mat("glass", color=(0.08, 0.12, 0.18), metallic=0.1, roughness=0.12)
+glass_fb   = box(1.26, 2.05, 0.46, at=(0, -0.26, 1.21)) | mat("glass", color=(0.08, 0.12, 0.18), metallic=0.1, roughness=0.12)
+
+# Side mirrors (characteristic blocky VF3 mirrors)
+mirror_l = box(0.16, 0.12, 0.14, at=(-0.82, 0.52, 1.02)) | mat("cladding", color=(0.11, 0.12, 0.14), roughness=0.72)
+mirror_r = box(0.16, 0.12, 0.14, at=( 0.82, 0.52, 1.02)) | mat("cladding", color=(0.11, 0.12, 0.14), roughness=0.72)
+
+# Front grille & V-wing headlights
+grille      = box(1.36, 0.05, 0.22, at=(0, 1.54, 0.68)) | mat("grille", color=(0.09, 0.10, 0.12), roughness=0.5)
+headlight_l = box(0.24, 0.06, 0.14, at=(-0.54, 1.55, 0.68)) | mat("headlight", color=(0.96, 0.98, 1.0), emissive=(0.9, 0.95, 1.0), roughness=0.15)
+headlight_r = box(0.24, 0.06, 0.14, at=( 0.54, 1.55, 0.68)) | mat("headlight", color=(0.96, 0.98, 1.0), emissive=(0.9, 0.95, 1.0), roughness=0.15)
+
+# Rear taillights (red LED bar)
+taillight_l = box(0.26, 0.06, 0.14, at=(-0.52, -1.55, 0.72)) | mat("taillight", color=(0.90, 0.12, 0.10), emissive=(0.85, 0.08, 0.08), roughness=0.2)
+taillight_r = box(0.26, 0.06, 0.14, at=( 0.52, -1.55, 0.72)) | mat("taillight", color=(0.90, 0.12, 0.10), emissive=(0.85, 0.08, 0.08), roughness=0.2)
+
+# 4 Wheels (tire + rim)
+tire_fl = cyl(wheel_r, wheel_w, segs=20, axis="x", at=(-wheel_x, wheel_y_f, wheel_z)) | mat("tire", color=(0.09, 0.09, 0.10), roughness=0.88)
+tire_fr = cyl(wheel_r, wheel_w, segs=20, axis="x", at=( wheel_x, wheel_y_f, wheel_z)) | mat("tire", color=(0.09, 0.09, 0.10), roughness=0.88)
+tire_rl = cyl(wheel_r, wheel_w, segs=20, axis="x", at=(-wheel_x, wheel_y_r, wheel_z)) | mat("tire", color=(0.09, 0.09, 0.10), roughness=0.88)
+tire_rr = cyl(wheel_r, wheel_w, segs=20, axis="x", at=( wheel_x, wheel_y_r, wheel_z)) | mat("tire", color=(0.09, 0.09, 0.10), roughness=0.88)
+
+rim_fl = cyl(0.18, wheel_w + 0.02, segs=16, axis="x", at=(-wheel_x, wheel_y_f, wheel_z)) | mat("rim", color=(0.74, 0.76, 0.80), metallic=0.7, roughness=0.28)
+rim_fr = cyl(0.18, wheel_w + 0.02, segs=16, axis="x", at=( wheel_x, wheel_y_f, wheel_z)) | mat("rim", color=(0.74, 0.76, 0.80), metallic=0.7, roughness=0.28)
+rim_rl = cyl(0.18, wheel_w + 0.02, segs=16, axis="x", at=(-wheel_x, wheel_y_r, wheel_z)) | mat("rim", color=(0.74, 0.76, 0.80), metallic=0.7, roughness=0.28)
+rim_rr = cyl(0.18, wheel_w + 0.02, segs=16, axis="x", at=( wheel_x, wheel_y_r, wheel_z)) | mat("rim", color=(0.74, 0.76, 0.80), metallic=0.7, roughness=0.28)
