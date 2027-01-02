@@ -20,7 +20,7 @@ import org.junit.Test
 class SurroundAdasSchedulerTest {
 
     @Test
-    fun cityDefaultCycleGivesFrontHalfAndSplitsLeftRightRearEqually() {
+    fun cityDefaultCycleSchedulesOnlyFrontAndRear() {
         val scheduler = SurroundAdasScheduler()
         val seq = List(12) {
             scheduler.nextSide(
@@ -35,17 +35,17 @@ class SurroundAdasSchedulerTest {
         }
         assertEquals(
             listOf(
-                SurroundSide.FRONT, SurroundSide.LEFT, SurroundSide.FRONT,
-                SurroundSide.RIGHT, SurroundSide.FRONT, SurroundSide.REAR,
-                SurroundSide.FRONT, SurroundSide.LEFT, SurroundSide.FRONT,
-                SurroundSide.RIGHT, SurroundSide.FRONT, SurroundSide.REAR,
+                SurroundSide.FRONT, SurroundSide.FRONT, SurroundSide.REAR,
+                SurroundSide.FRONT, SurroundSide.FRONT, SurroundSide.REAR,
+                SurroundSide.FRONT, SurroundSide.FRONT, SurroundSide.REAR,
+                SurroundSide.FRONT, SurroundSide.FRONT, SurroundSide.REAR,
             ),
             seq,
         )
-        assertEquals(6, seq.count { it == SurroundSide.FRONT })
-        assertEquals(2, seq.count { it == SurroundSide.LEFT })
-        assertEquals(2, seq.count { it == SurroundSide.RIGHT })
-        assertEquals(2, seq.count { it == SurroundSide.REAR })
+        assertEquals(8, seq.count { it == SurroundSide.FRONT })
+        assertEquals(0, seq.count { it == SurroundSide.LEFT })
+        assertEquals(0, seq.count { it == SurroundSide.RIGHT })
+        assertEquals(4, seq.count { it == SurroundSide.REAR })
     }
 
     @Test
@@ -80,7 +80,7 @@ class SurroundAdasSchedulerTest {
     }
 
     @Test
-    fun turnSignalsBoostMatchingBlindSpotSideTo50PercentWhenFrontNotRed() {
+    fun turnSignalsNeverScheduleLeftOrRightSideCameras() {
         val scheduler = SurroundAdasScheduler()
         val leftSeq = List(6) {
             scheduler.nextSide(
@@ -93,41 +93,27 @@ class SurroundAdasSchedulerTest {
                 nowMs = 0L,
             )
         }
-        assertEquals(
-            listOf(
-                SurroundSide.LEFT, SurroundSide.FRONT,
-                SurroundSide.LEFT, SurroundSide.FRONT,
-                SurroundSide.LEFT, SurroundSide.FRONT,
-            ),
-            leftSeq,
-        )
+        assertTrue(leftSeq.none { it == SurroundSide.LEFT || it == SurroundSide.RIGHT })
 
         scheduler.reset()
         val rightSeq = List(6) {
             scheduler.nextSide(
                 surroundEnabled = true,
                 feedMode = CameraFeedMode.QUAD_2X2,
-                frontLevel = WarnLevel.ORANGE,
+                frontLevel = WarnLevel.NONE,
                 leftSignal = false,
                 rightSignal = true,
                 speedKmh = 80f,
                 nowMs = 0L,
             )
         }
-        assertEquals(
-            listOf(
-                SurroundSide.RIGHT, SurroundSide.FRONT,
-                SurroundSide.RIGHT, SurroundSide.FRONT,
-                SurroundSide.RIGHT, SurroundSide.FRONT,
-            ),
-            rightSeq,
-        )
+        assertTrue(rightSeq.none { it == SurroundSide.LEFT || it == SurroundSide.RIGHT })
     }
 
     @Test
-    fun highwaySpeedGivesFrontAtLeast66PercentOfTicks() {
+    fun highwaySpeedGivesFront75PercentAndRear25Percent() {
         val scheduler = SurroundAdasScheduler()
-        val seq = List(9) {
+        val seq = List(8) {
             scheduler.nextSide(
                 surroundEnabled = true,
                 feedMode = CameraFeedMode.QUAD_2X2,
@@ -139,9 +125,9 @@ class SurroundAdasSchedulerTest {
             )
         }
         assertEquals(6, seq.count { it == SurroundSide.FRONT })
-        assertEquals(1, seq.count { it == SurroundSide.LEFT })
-        assertEquals(1, seq.count { it == SurroundSide.RIGHT })
-        assertEquals(1, seq.count { it == SurroundSide.REAR })
+        assertEquals(0, seq.count { it == SurroundSide.LEFT })
+        assertEquals(0, seq.count { it == SurroundSide.RIGHT })
+        assertEquals(2, seq.count { it == SurroundSide.REAR })
     }
 
     @Test
@@ -310,23 +296,24 @@ class SurroundAdasSchedulerTest {
     private fun List<Long>.longestGap() = zipWithNext { a, b -> b - a }.max()
 
     @Test
-    fun everySideIsSeenInTimeWhateverIsAheadAndFrontKeepsMostLooks() {
+    fun frontAndRearAreSeenInTimeWhileLeftAndRightStayOff() {
         for (level in WarnLevel.entries) for (signal in listOf(false, true)) {
             val at = drive(level, signal = signal)
-            for (side in listOf(SurroundSide.LEFT, SurroundSide.RIGHT)) {
-                assertTrue("$level signal=$signal $side ${at.getValue(side).longestGap()}", at.getValue(side).longestGap() <= SURROUND_HOLD_MS)
-            }
+            assertTrue("$level signal=$signal LEFT must be off", at.getValue(SurroundSide.LEFT).isEmpty())
+            assertTrue("$level signal=$signal RIGHT must be off", at.getValue(SurroundSide.RIGHT).isEmpty())
             assertTrue("$level rear", at.getValue(SurroundSide.REAR).longestGap() <= 2 * SIDE_LIMIT_MS + 1_000L)
             assertTrue("$level front", at.getValue(SurroundSide.FRONT).longestGap() <= 900L)
         }
         val locked = drive(WarnLevel.RED)
-        assertTrue(locked.getValue(SurroundSide.FRONT).size > locked.getValue(SurroundSide.LEFT).size * 3)
+        assertTrue(locked.getValue(SurroundSide.FRONT).size > locked.getValue(SurroundSide.REAR).size * 3)
     }
 
     @Test
-    fun aCollisionSecondsAwayMakesTheSidesWaitLongerButNotForever() {
+    fun aCollisionSecondsAwayMakesRearWaitLongerButNotForever() {
         val at = drive(WarnLevel.RED, imminent = true)
-        assertTrue(at.getValue(SurroundSide.LEFT).longestGap() in SIDE_LIMIT_MS..IMMINENT_SIDE_LIMIT_MS + 900L)
+        assertTrue(at.getValue(SurroundSide.LEFT).isEmpty())
+        assertTrue(at.getValue(SurroundSide.RIGHT).isEmpty())
+        assertTrue(at.getValue(SurroundSide.REAR).longestGap() in (2 * SIDE_LIMIT_MS)..(2 * IMMINENT_SIDE_LIMIT_MS + 900L))
         assertTrue(at.getValue(SurroundSide.FRONT).size > drive(WarnLevel.RED).getValue(SurroundSide.FRONT).size)
     }
 }

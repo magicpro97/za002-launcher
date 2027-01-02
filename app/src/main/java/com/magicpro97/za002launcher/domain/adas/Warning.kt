@@ -6,10 +6,15 @@ import kotlin.math.roundToInt
 /** Baseline pinhole ratio for raw box depth, crop geometry and lateral projection. */
 const val FOCAL_RATIO = 0.42f
 
-/** Ladder thresholds, metres: yellow 20, orange 10, red 5. */
+/** Ladder thresholds, metres: yellow 20, orange 10, red 5, ultra-close 0.5 (50 cm). */
 const val YELLOW_M = 20f
 const val ORANGE_M = 10f
 const val RED_M = 5f
+const val ULTRA_CLOSE_M = 0.5f
+
+/** True when a valid metric reading is strictly closer than 50 cm (0.5 m). */
+fun isUltraClose(distanceM: Float): Boolean =
+    distanceM.isFinite() && distanceM > 0f && distanceM < ULTRA_CLOSE_M
 
 /** TTC ladder per ISO 15623 / HMI research: yellow 2.5 s, orange 1.5 s, red 1.0 s. */
 const val YELLOW_S = 2.5f
@@ -128,7 +133,8 @@ internal fun Warning.calibrated(
         objectClass == ObjectClass.CAR -> 0.78f * distanceM.pow(0.70f)
         else -> distanceM
     }
-    val bounded = if (metres.isNaN()) 150f else metres.coerceIn(1.2f, 150f)
+    val minM = if (estimate != null) 0.2f else 1.2f
+    val bounded = if (metres.isNaN()) 150f else metres.coerceIn(minM, 150f)
     return copy(distanceM = bounded, level = warnLevel(bounded), fisheyeEstimate = estimate, rawDistanceM = distanceM)
 }
 
@@ -177,7 +183,10 @@ internal fun roundMetres(metres: Float): Int = if (metres < 2f) 1 else metres.ro
 
 internal fun metresText(metres: Int): String = if (metres < 2) "<2m" else "${metres}m"
 
-internal fun metresText(metres: Float): String = metresText(roundMetres(metres))
+internal fun metresText(metres: Float): String = when {
+    isUltraClose(metres) -> "<50cm"
+    else -> metresText(roundMetres(metres))
+}
 
 /** A closer object than [BLIND_M] far off the lane centre is in the mirror's dead zone. */
 const val BLIND_M = 6f

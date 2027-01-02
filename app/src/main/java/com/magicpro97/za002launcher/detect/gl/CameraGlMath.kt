@@ -1,10 +1,12 @@
 package com.magicpro97.za002launcher.detect.gl
 
 import com.magicpro97.za002launcher.domain.camera.CameraViewAngle
+import com.magicpro97.za002launcher.detect.BevTileHomography
 import com.magicpro97.za002launcher.detect.TileImageTransform
 import com.magicpro97.za002launcher.detect.ViewportTransform
 import com.magicpro97.za002launcher.detect.defaultQuadSourceFocus
 import com.magicpro97.za002launcher.detect.focusedCropTransform
+import com.magicpro97.za002launcher.detect.mulMat3ColumnMajor
 import com.magicpro97.za002launcher.detect.RegionRect
 import com.magicpro97.za002launcher.domain.camera.RearCameraTrim
 import kotlin.math.abs
@@ -106,6 +108,20 @@ internal object CameraGlMath {
         rotation: Int,
         flipX: Boolean,
         flipY: Boolean,
+    ): FloatArray = buildBevTilePxToQuadMatrix(
+        tile, sourceWidth, sourceHeight, originX, originY, rotation, flipX, flipY, BevTileHomography.IDENTITY,
+    )
+
+    fun buildBevTilePxToQuadMatrix(
+        tile: TileImageTransform,
+        sourceWidth: Float,
+        sourceHeight: Float,
+        originX: Float,
+        originY: Float,
+        rotation: Int,
+        flipX: Boolean,
+        flipY: Boolean,
+        bev: BevTileHomography,
     ): FloatArray {
         val radians = Math.toRadians(tile.rotDeg.toDouble())
         val c = cos(radians).toFloat() / tile.warpScale
@@ -114,13 +130,19 @@ internal object CameraGlMath {
         val yScale = tile.srcHeight / (sourceHeight * (tile.baseDstBottom - tile.baseDstTop))
         val x = originX + tile.pivotX + tile.translateX
         val y = originY + tile.pivotY + tile.translateY
-        return orient(
-            c * xScale, s * xScale,
-            (tile.pivotX - tile.baseDstLeft - c * x - s * y) * xScale + tile.srcLeft / sourceWidth,
-            -s * yScale, c * yScale,
-            (tile.pivotY - tile.baseDstTop + s * x - c * y) * yScale + tile.srcTop / sourceHeight,
-            rotation, flipX, flipY,
-        )
+        val xx = c * xScale
+        val xy = s * xScale
+        val xt = (tile.pivotX - tile.baseDstLeft - c * x - s * y) * xScale + tile.srcLeft / sourceWidth
+        val yx = -s * yScale
+        val yy = c * yScale
+        val yt = (tile.pivotY - tile.baseDstTop + s * x - c * y) * yScale + tile.srcTop / sourceHeight
+        if (bev == BevTileHomography.IDENTITY) {
+            return orient(xx, xy, xt, yx, yy, yt, rotation, flipX, flipY)
+        }
+        val base = floatArrayOf(xx, yx, 0f, xy, yy, 0f, xt, yt, 1f)
+        val warped = mulMat3ColumnMajor(bev.toColumnMajorMat3(), base)
+        val orientMat = orient(1f, 0f, 0f, 0f, 1f, 0f, rotation, flipX, flipY)
+        return mulMat3ColumnMajor(orientMat, warped)
     }
 
     fun buildSinglePxToQuadMatrix(

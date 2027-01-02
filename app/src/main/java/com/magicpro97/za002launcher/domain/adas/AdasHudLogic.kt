@@ -50,6 +50,8 @@ internal data class AdasEmergencyAlert(
     /** The turn signal points at [side]. */
     val signal: Boolean = false,
     val staying: Boolean = false,
+    /** True when the obstacle is strictly closer than [ULTRA_CLOSE_M] (50 cm / 0.5 m). */
+    val ultraClose: Boolean = false,
 )
 
 /**
@@ -127,12 +129,18 @@ internal fun selectEmergencyAlert(
             .filter {
                 !it.warning.blind &&
                     it.warning.level == WarnLevel.RED &&
-                    it.warning.ttcS.let { ttc -> ttc != null && ttc <= COLLISION_TTC_S }
+                    (isUltraClose(it.warning.distanceM) ||
+                        it.warning.ttcS.let { ttc -> ttc != null && ttc <= COLLISION_TTC_S })
             }
             .minByOrNull { it.warning.distanceM }
         if (redForward != null) {
             val dist = redForward.warning.displayDistanceM.takeIf { it.isFinite() && it > 0f }?.let(::roundMetres)
-            return AdasEmergencyAlert(AdasAlertKind.COLLISION, dist)
+            return AdasEmergencyAlert(
+                AdasAlertKind.COLLISION,
+                dist,
+                side = SurroundSide.FRONT,
+                ultraClose = isUltraClose(redForward.warning.distanceM),
+            )
         }
         val surround = frame.surround
         if (surround.left.level == WarnLevel.RED) {
@@ -148,7 +156,12 @@ internal fun selectEmergencyAlert(
             )
         }
         if (surround.rear.level == WarnLevel.RED) {
-            return AdasEmergencyAlert(AdasAlertKind.REAR_WARNING, surround.rear.closestRoundedM)
+            return AdasEmergencyAlert(
+                AdasAlertKind.REAR_WARNING,
+                surround.rear.closestRoundedM,
+                side = SurroundSide.REAR,
+                ultraClose = isUltraClose(surround.rear.closestDistanceM),
+            )
         }
         val blindSpot = frame.tracks
             .filter { it.warning.blind && it.warning.level >= WarnLevel.ORANGE }

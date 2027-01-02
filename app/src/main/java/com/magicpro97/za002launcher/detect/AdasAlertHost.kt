@@ -32,12 +32,15 @@ import kotlinx.coroutines.launch
 internal data class AlertInputs(val speedKmh: Int?, val speedLimitKmh: Int?, val soundOn: Boolean)
 
 internal fun Context.alertText(alert: AdasEmergencyAlert): String {
-    val m = metresText(alert.distanceM ?: 0)
+    val m = if (alert.ultraClose) "<50cm" else metresText(alert.distanceM ?: 0)
     return when (alert.kind) {
         AdasAlertKind.COLLISION -> getString(R.string.adas_alert_collision, m)
         AdasAlertKind.BLIND_SPOT_LEFT -> getString(R.string.adas_alert_blindspot_left, m)
         AdasAlertKind.BLIND_SPOT_RIGHT -> getString(R.string.adas_alert_blindspot_right, m)
-        AdasAlertKind.REAR_WARNING -> getString(R.string.adas_alert_rear, alert.distanceM?.let(::metresText) ?: "?")
+        AdasAlertKind.REAR_WARNING -> getString(
+            R.string.adas_alert_rear,
+            if (alert.ultraClose) "<50cm" else alert.distanceM?.let(::metresText) ?: "?",
+        )
         AdasAlertKind.BLIND_SPOT -> when (alert.side) {
             SurroundSide.LEFT -> getString(R.string.adas_alert_blindspot_left, m)
             SurroundSide.RIGHT -> getString(R.string.adas_alert_blindspot_right, m)

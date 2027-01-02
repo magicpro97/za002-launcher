@@ -66,22 +66,23 @@ internal object CameraGlShaders {
         }
 
         vec4 sampleSlot(int idx, highp vec2 px) {
-            highp vec2 uvQuad;
+            highp vec3 h;
             highp vec4 roi;
             // Tránh dynamic array indexing (vài driver GLES 2.0 PowerVR không tối ưu hoặc lỗi index biến)
             if (idx == 0) {
-                uvQuad = (uPxToQuad[0] * vec3(px, 1.0)).xy;
+                h = uPxToQuad[0] * vec3(px, 1.0);
                 roi = uQuadRoi[0];
             } else if (idx == 1) {
-                uvQuad = (uPxToQuad[1] * vec3(px, 1.0)).xy;
+                h = uPxToQuad[1] * vec3(px, 1.0);
                 roi = uQuadRoi[1];
             } else if (idx == 2) {
-                uvQuad = (uPxToQuad[2] * vec3(px, 1.0)).xy;
+                h = uPxToQuad[2] * vec3(px, 1.0);
                 roi = uQuadRoi[2];
             } else {
-                uvQuad = (uPxToQuad[3] * vec3(px, 1.0)).xy;
+                h = uPxToQuad[3] * vec3(px, 1.0);
                 roi = uQuadRoi[3];
             }
+            highp vec2 uvQuad = h.xy / max(h.z, 1e-5);
             uvQuad = dewarpUv(uvQuad);
             // Clamp nghiêm ngặt trong biên quadrant với lề 0.5 texel -> 0 rò pixel giữa 4 camera!
             uvQuad = clamp(uvQuad, uHalfTexelQuad, 1.0 - uHalfTexelQuad);
